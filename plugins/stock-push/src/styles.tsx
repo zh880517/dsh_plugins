@@ -172,6 +172,15 @@ export const css = `
   flex:none;padding-top:2px;font-size:11px;color:var(--dsw-alias-label-secondary)}
 .dsp-pager-actions{display:inline-flex;align-items:center;gap:6px}
 .dsp-pager-page{font-variant-numeric:tabular-nums;white-space:nowrap}
+
+/* ---- 左侧主导航入口打开的主区域整页：限宽居中，内部复用面板 ---- */
+.dsp-mainpage{display:flex;flex-direction:column;height:100%;min-height:0;overflow:auto;box-sizing:border-box;
+  padding:20px clamp(16px,3vw,24px) 24px;
+  background:var(--dsw-alias-bg-base);color:var(--dsw-alias-label-primary);
+  font-family:inherit;font-size:13px;line-height:1.5}
+.dsp-mainpage-inner{display:flex;flex-direction:column;flex:1 1 auto;min-height:0;
+  width:100%;max-width:1100px;margin:0 auto}
+.dsp-mainpage-inner > .dsp-panel{flex:1 1 auto;min-height:0}
 `;
 
 /** 把插件样式作为 <style> 元素渲染；随组件卸载一起移除。 */

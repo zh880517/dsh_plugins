@@ -1,6 +1,6 @@
 {
   "name": "@stock-push/dsh-plugin",
-  "version": "0.3.1",
+  "version": "0.3.2",
   "private": true,
   "type": "module",
   "description": "在 DSH 右侧面板接收 AI 持仓（选股）与卖出实时推送，并让 Agent 读取推送状态、最近事件与历史记录",

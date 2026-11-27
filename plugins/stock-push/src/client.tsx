@@ -1,14 +1,16 @@
-// Client 半入口：把「股票推送」接进 DSH 的右侧栏。
+// Client 半入口：把「股票推送」接进 DSH 的右侧栏与左侧主导航。
 //
-// 三件事，全部挂在 ctx.effect 上、随插件卸载撤销：
+// 注册项全部挂在 ctx.effect 上、随插件卸载撤销：
 // 1. 页签类型：ctx.sidebarRightTabs.register（id = 包名、kind = `stock-push`，含引导页入口）；
 // 2. 面板正文：sidebar.right.pane.tab，key 必须是页签类型的 id，`locale: NS` 拿绑定到本插件命名空间的 t；
-// 3. 入口按钮：sidebar.footer.action（宽栏图标+文字，窄栏只有图标）。点击只在右侧栏
+// 3. 侧栏底部入口：sidebar.footer.action（宽栏图标+文字，窄栏只有图标）。点击只在右侧栏
 //    openTab 打开本插件的页签（面板自带展示模式按钮切全屏）；没有会话时右侧栏不存在，
 //    点击直接返回、不抛错。
+// 4. 左侧主导航入口（0.3.2）：sidebar.panellist 出「股票推送」行（Plugins 之后），main 槽按同一 id
+//    在主区域渲染独立整页面板——不依赖会话、不依赖右侧栏是否展开；点击行由宿主自己 selectPanel。
 //
-// 为什么入口放在侧栏底部而不是输入框：这是「常驻看板」，用户希望在任意页面都能打开，
-// 不依赖当前会话的输入框；右侧栏本身只在有会话时才存在（无会话时点击无副作用）。
+// 为什么多给一个主区域入口：右侧栏只在有会话时存在、且宽度有限；常驻看板需要一个「任何页面都能从
+// 左侧导航点开的大视图」，和「定时任务」「动析」的交互一致。两个入口共用同一套面板与数据源。
 //
 // 0.3.0 起还负责两件后台能力（都不依赖面板是否挂载）：
 // - 常驻 feed watcher（`feed-watch.ts`）：每 2s 拉 `/stock-push/feed?since=`，把新事件推进共享 store；
@@ -20,6 +22,7 @@ import { resolveEndpoint } from './endpoint.js';
 import { FeedWatcher } from './feed-watch.js';
 import { formatPrice, formatSignedPercent, normalizeFeed } from './feed.js';
 import { NS, registerTexts, type Translate } from './i18n.js';
+import { StockPushMainPage } from './main-page.js';
 import {
   NotificationCenter,
   notificationPermission,
@@ -56,6 +59,15 @@ const BODY_SLOT = 'sidebar.right.pane.tab';
 
 /** 侧栏底部动作注册的槽位。 */
 const ENTRY_SLOT = 'sidebar.footer.action';
+
+/** 左侧主导航的面板图标列表槽位。 */
+const SIDEBAR_LIST_SLOT = 'sidebar.panellist';
+
+/** 主区域的面板槽位（keyed by 面板 id）。 */
+const MAIN_SLOT = 'main';
+
+/** 左侧导航面板 id，必须与 main 槽位的 key 完全一致。 */
+const PANEL_ID = 'stock-push';
 
 /** feed 路由（同源，Host 半注册；watcher 与面板轮询共用）。 */
 const FEED_PATH = '/stock-push/feed';
@@ -119,8 +131,15 @@ function deliverNotification(plan: NotificationPlan, ctx: any): void {
   });
 }
 
-/** 入口 / guide 胶囊共用图标：折线 + 信号点（描边 currentColor，尺寸随宿主传入）。 */
-function StockPushGlyph({ size = 16 }: { size?: number }): React.ReactElement {
+/**
+ * 入口 / guide / 左侧导航共用图标：折线 + 信号点（描边 currentColor，尺寸随宿主传入）。
+ *
+ * 左侧导航行会按选中态传 `active`：选中用品牌色、未选中用次级文字色（与宿主其它面板图标一致）；
+ * footer 与 guide 不传 active，按未选中色画。
+ * @param props - 尺寸与选中态。
+ * @returns SVG 图标。
+ */
+function StockPushGlyph({ size = 18, active = false }: { size?: number; active?: boolean }): React.ReactElement {
   return (
     <svg
       width={size}
@@ -132,6 +151,10 @@ function StockPushGlyph({ size = 16 }: { size?: number }): React.ReactElement {
       strokeLinecap="round"
       strokeLinejoin="round"
       aria-hidden="true"
+      style={{
+        display: 'block',
+        color: active ? 'var(--dsw-alias-brand-primary)' : 'var(--dsw-alias-label-secondary)',
+      }}
     >
       {/* 底部基准线 */}
       <path d="M3.5 20h17" />
@@ -257,6 +280,34 @@ export function apply(ctx: any): void {
         ),
       ),
     ),
+  );
+
+  // 左侧主导航入口：Plugins 之后（order 5）、定时任务（10）之前的一行「股票推送」。
+  // 行的点击由宿主 sidebar 自己 selectPanel(id)，插件不调 ctx.layout；这里只提供图标。
+  ctx.effect(() =>
+    ctx.slots.inject(SIDEBAR_LIST_SLOT, () =>
+      ctx.slots.register(
+        { name: SIDEBAR_LIST_SLOT, id: PANEL_ID, order: 5, label: () => t('title') },
+        (props: { size?: number; active?: boolean }) => (
+          <StockPushGlyph size={props.size} active={props.active} />
+        ),
+      ),
+    ),
+  );
+
+  // 主区域面板：key 必须与 sidebar.panellist 的 id 完全一致；main 槽是 root 作用域，不需要会话。
+  // keyed slot 用 try/catch 注册（与 kinemesh 同款：面板冲突时不影响其余插槽）。
+  ctx.effect(() =>
+    ctx.slots.inject(MAIN_SLOT, () => {
+      try {
+        return ctx.slots.register(
+          { name: MAIN_SLOT, key: PANEL_ID, locale: NS },
+          (props: Record<string, unknown>) => <StockPushMainPage t={translateOf(props)} />,
+        );
+      } catch {
+        return () => undefined;
+      }
+    }),
   );
 
   // 常驻 feed watcher：面板没打开时也要知道有没有新推送（红点 + 系统通知的数据源）。

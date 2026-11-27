@@ -193,20 +193,22 @@
 
 ---
 
-## 6. Client 半（右侧面板）
+## 6. Client 半（右侧面板 + 左侧主导航）
 
 ### 6.1 注册点
 
 入口 `src/client.tsx`，`export const inject = ['slots', 'locale', 'sidebarRightTabs', 'sidebarRight']`
-（缺任一服务插件不激活）。三个注册全部包在 `ctx.effect` 里，插件卸载即撤销：
+（缺任一服务插件不激活）。五个注册全部包在 `ctx.effect` 里，插件卸载即撤销：
 
 | 注册点 | 关键参数 | 作用 |
 |---|---|---|
 | `ctx.sidebarRightTabs.register` | `id='@stock-push/dsh-plugin'`（也是正文 key）、`kind='stock-push'`、`title`、`guide` | 页签类型；引导页入口 id `feed`、order 20、`title`/`description` 是 thunk，`icon` 用本插件股票图标（不给会落宿主的 CubeGlyph 占位） |
 | `sidebar.right.pane.tab` | `key` 必须等于页签类型 id、`locale: NS` | 面板正文；`t` 由槽位下发 |
 | `sidebar.footer.action` | `id='stock-push'`、order 20、`locale: NS` | 侧栏底部入口按钮；宽栏图标+文字，窄栏仅图标并保留 `aria-label` |
+| `sidebar.panellist` | `id='stock-push'`、order 5、`label: () => t('title')` | 左侧主导航「插件」下方的一行入口；图标组件收 `{ size, active }`，选中态用品牌色 |
+| `main` | `key` 必须与 `sidebar.panellist` 的 id 完全一致、`locale: NS` | 主区域整页面板（`StockPushMainPage` 复用 `StockPushPanel`）；root 作用域，不需要会话 |
 
-除三个注册点外，`apply` 里还有第四个 effect：常驻 feed watcher（`feed-watch.ts`），它不注册槽位，
+除五个注册点外，`apply` 里还有第六个 effect：常驻 feed watcher（`feed-watch.ts`），它不注册槽位，
 只做「新事件 → 未读/通知」的数据源，随插件卸载停止（见 §6.4）。
 
 ### 6.2 打开流程
@@ -333,7 +335,22 @@ reset 不通知、同 seq 去重、权限 denied 不弹、并发权限请求去�
 - 文案在 `src/i18n.ts` 注册到 locale 命名空间 `stock-push`（只注册 en / zh 两个基线，细分标签走 locale 回退链）；
   `locale/zh.json`、`locale/en.json` 是同一批 key 的镜像（保留 `meta` 段）。
 
-### 6.9 卸载
+### 6.9 左侧主导航主面板（0.3.2）
+
+- **入口行**：`sidebar.panellist` 注册 `{ id: 'stock-push', order: 5, label: () => t('title') }`，渲染
+  `StockPushGlyph`（收 `{ size, active }`：选中用 `--dsw-alias-brand-primary`、未选中用
+  `--dsw-alias-label-secondary`）。order 5 让它排在 Plugins（0）之后、定时任务（10）之前。
+- **主区域面板**：`main` 槽 keyed 注册 **同一个 id** `stock-push`（必须与 panellist 的 id 完全一致；
+  `conversation` 是宿主保留 key，不能占用）。组件 `StockPushMainPage` 提供整页容器（高 100%、`overflow:auto`、
+  padding 20–24px、内部限宽 1100px 居中），内部直接复用 `StockPushPanel`，不复制数据逻辑、不再叠大标题。
+- **点击行为**：左侧行的点击由宿主 sidebar 自己 `selectPanel('stock-push')`，插件**不**调 `ctx.layout`。
+- **无会话可用**：`main` 是 root 作用域，`StockPushMainPage` 不依赖 sessionId 或右侧栏是否展开；
+  这也是本次加主区域入口的动机（右侧栏只在有会话时存在、宽度有限）。
+- **可见性与未读**：主页面板不传 `useTabInfo`，`StockPushPanel` 走「挂载即可见」回退分支
+  （`hasTabInfo=false` → `setPanelVisibility(instanceId, true)` → 未读清零）；主面板卸载时 cleanup
+  置 false，未读恢复累计。两个入口（左侧整页 / 右侧页签）各自是独立面板实例，共用同一套 watcher 与未读 store。
+
+### 6.10 卸载
 
 轮询定时器、在飞 feed 请求、历史请求都在 effect 的 disposer 里清理 / abort；页签关闭即卸载组件，
 不残留定时器与监听器。常驻 watcher 与通知中心挂在插件级 effect 上：卸载时 `stop()` 清定时器并 abort
@@ -342,7 +359,8 @@ reset 不通知、同 seq 去重、权限 denied 不弹、并发权限请求去�
 
 ## 7. 后续
 
-- 安装后真机验收：`sidebar.footer.action` 出现入口、页签能打开、面板视觉与交互由用户确认；
+- 安装后真机验收：左侧「插件」下方出现「股票推送」行、点开在中间主区域显示整页面板（无会话也可用）；
+  `sidebar.footer.action` 入口仍能打开右侧栏页签；面板视觉与交互由用户确认；
 - 0.3.0 真机待确认：浏览器通知权限弹窗（入口点击）、系统通知实际弹出与点击回焦、
   红点在窄栏下的位置与对比度（明暗主题各看一次）、3s 合并窗口在多事件下的观感；
 - 0.3.1 真机待确认：收起右侧边栏（docked 正文不卸载）后到达新推送 → 红点/通知恢复；重新展开 → 未读清零；

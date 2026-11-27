@@ -712,223 +712,6 @@ function registerTexts(ctx) {
 }
 //#endregion
 //#region
-/** 合并窗口：3s 内的多条事件合成一条通知。 */
-var NOTIFY_WINDOW_MS = 3e3;
-/**
-* 权限是否为 granted。只有 granted 才允许创建系统通知（default 未授权、denied 已拒绝）。
-* @param permission - 当前通知权限。
-* @returns 可弹系统通知时为 true。
-*/
-function canNotify(permission) {
-	return permission === "granted";
-}
-/**
-* 事件对应的通知标题 key：新推荐 / 卖出确认。
-* @param type - 事件类型。
-* @returns i18n key。
-*/
-function notificationTitleKey(type) {
-	return type === "sell" ? "notify.title.sell" : "notify.title.pick";
-}
-/**
-* 名称 + 代码的展示头部（名称缺失时用代码当名称，与面板 NameRow 同口径）。
-* @param event - 推送事件。
-* @returns 形如 `贵州茅台 (600519)`。
-*/
-function notificationHead(event) {
-	const item = event.item;
-	return `${item.name === "" ? item.code : item.name} (${item.code})`;
-}
-/**
-* 单条事件正文：pending 用选股日，sold 用卖出价 + 收益率（需求 3 的正文口径）。
-* @param event - 推送事件。
-* @param t - 本地化翻译函数。
-* @param formats - 价格/收益率格式化函数。
-* @returns 形如 `贵州茅台 (600519) · 选股日 2026-11-26`。
-*/
-function describeEvent(event, t, formats) {
-	const head = notificationHead(event);
-	const item = event.item;
-	if (item.status === "sold") return t("notify.body.sold", {
-		head,
-		price: formats.price(item.aiSellPrice),
-		change: formats.signedPercent(item.returnRatePercent)
-	});
-	return t("notify.body.pending", {
-		head,
-		date: item.sourceScreeningDate === "" ? "—" : item.sourceScreeningDate
-	});
-}
-/**
-* 生成一条通知计划：单条给具体事件；多条合并成「N 条新推送」+ 名称列表。
-* @param events - 同一合并窗口内的事件（按到达顺序，调用方保证非空）。
-* @param t - 本地化翻译函数。
-* @param formats - 价格/收益率格式化函数。
-* @returns 通知计划；空数组返回 null。
-*/
-function planNotification(events, t, formats) {
-	const first = events[0];
-	if (first === void 0) return null;
-	if (events.length === 1) return {
-		title: t(notificationTitleKey(first.type)),
-		body: describeEvent(first, t, formats),
-		tag: `stock-push:${first.seq}`
-	};
-	const last = events[events.length - 1] ?? first;
-	const heads = events.slice(0, 3).map((event) => notificationHead(event));
-	const separator = t("notify.listSeparator");
-	const rest = events.length - heads.length;
-	const body = rest > 0 ? `${heads.join(separator)}${t("notify.body.more", { rest })}` : heads.join(separator);
-	return {
-		title: t("notify.title.batch", { count: events.length }),
-		body,
-		tag: `stock-push:batch:${first.seq}-${last.seq}`
-	};
-}
-/**
-* 系统通知中心：负责「面板不可见 + granted」的闸门与 3s 合并窗口。
-*
-* 调用顺序约定：watcher 先把新事件交给 unread store（计数），再调 `push`（通知）；
-* 两处都读同一个面板开关，但判定互不依赖，任一处失败不影响另一处。
-*/
-var NotificationCenter = class {
-	deps;
-	windowMs;
-	pending = [];
-	timer = void 0;
-	disposed = false;
-	/**
-	* @param deps - 注入依赖。
-	* @param windowMs - 合并窗口毫秒数（缺省 3s；测试可缩短）。
-	*/
-	constructor(deps, windowMs = NOTIFY_WINDOW_MS) {
-		this.deps = deps;
-		this.windowMs = windowMs;
-	}
-	/**
-	* 接收一批新事件：面板可见或权限不足时直接丢弃（只留红点），否则进入合并窗口。
-	* @param events - 新事件（watcher 已按 seq 去重）。
-	* @returns 是否进入窗口等待投递（测试与诊断用）。
-	*/
-	push(events) {
-		if (this.disposed || events.length === 0) return false;
-		if (this.deps.isPanelOpen()) return false;
-		if (!canNotify(this.deps.permission())) return false;
-		for (const event of events) this.pending.push(event);
-		if (this.timer === void 0) this.timer = this.deps.setTimer(() => {
-			this.timer = void 0;
-			this.flush();
-		}, this.windowMs);
-		return true;
-	}
-	/**
-	* 立即投递窗口内的事件（窗口定时器到期时调用；测试里可直接调用）。
-	* 投递前再检查一次面板/权限：3s 窗口里面板可能刚被打开或权限被撤销。
-	*/
-	flush() {
-		if (this.timer !== void 0) {
-			this.deps.clearTimer(this.timer);
-			this.timer = void 0;
-		}
-		if (this.disposed) {
-			this.pending = [];
-			return;
-		}
-		if (this.pending.length === 0) return;
-		if (this.deps.isPanelOpen() || !canNotify(this.deps.permission())) {
-			this.pending = [];
-			return;
-		}
-		const batch = this.pending;
-		this.pending = [];
-		const plan = this.deps.plan(batch);
-		if (plan !== null) this.deps.deliver(plan);
-	}
-	/** 插件卸载：清定时器、丢弃待投递事件（不在卸载后弹通知）。 */
-	dispose() {
-		this.disposed = true;
-		if (this.timer !== void 0) {
-			this.deps.clearTimer(this.timer);
-			this.timer = void 0;
-		}
-		this.pending = [];
-	}
-};
-/** F3：权限请求是否在飞（模块级去重，避免首次连点入口并发弹两次授权框）。 */
-var permissionRequestInFlight = false;
-/**
-* 取宿主环境（浏览器 / 桌面壳）的 `globalThis.Notification`；不支持时 undefined。
-* 权限探测与构造通知都走这一个入口，避免「权限读全局、构造读模块作用域」的不一致（F4）。
-* @returns Notification 构造器或 undefined。
-*/
-function notificationApi() {
-	return globalThis.Notification;
-}
-/**
-* 读当前浏览器通知权限（没有 Notification API 时归为 unsupported）。
-* @returns 归一化后的权限状态。
-*/
-function notificationPermission() {
-	const api = notificationApi();
-	if (typeof api !== "function") return "unsupported";
-	const permission = api.permission;
-	if (permission === "granted" || permission === "denied" || permission === "default") return permission;
-	return "unsupported";
-}
-/**
-* 请求通知权限：只在 `default` 时请求一次（granted / denied / 不支持都不再请求）。
-*
-* - 调用点只有入口按钮 onClick（用户手势）；打开面板本身不再自动请求——刷新后右栏自动恢复挂载时
-*   没有用户手势，浏览器会直接判 denied，且之后无法恢复（F2）；
-* - 模块级在飞去重（F3）：首次连点入口时只发一次 `requestPermission()`。
-*/
-function requestNotificationPermission() {
-	if (notificationPermission() !== "default") return;
-	if (permissionRequestInFlight) return;
-	const api = notificationApi();
-	if (typeof api !== "function") return;
-	const request = api.requestPermission;
-	if (typeof request !== "function") return;
-	permissionRequestInFlight = true;
-	try {
-		const result = request.call(api);
-		Promise.resolve(result).catch(() => void 0).finally(() => {
-			permissionRequestInFlight = false;
-		});
-	} catch {
-		permissionRequestInFlight = false;
-	}
-}
-/**
-* 创建一条系统通知；返回是否成功创建（权限被撤销/环境不支持时 false，调用方无需处理）。
-* @param plan - 通知标题、正文与 tag。
-* @param onClick - 用户点击通知时的动作（回焦页面并打开面板）。
-* @returns 已创建通知为 true。
-*/
-function showSystemNotification(plan, onClick) {
-	const api = notificationApi();
-	if (typeof api !== "function") return false;
-	try {
-		const notice = new api(plan.title, {
-			body: plan.body,
-			tag: plan.tag
-		});
-		notice.onclick = () => {
-			try {
-				onClick();
-			} finally {
-				try {
-					notice.close?.();
-				} catch {}
-			}
-		};
-		return true;
-	} catch {
-		return false;
-	}
-}
-//#endregion
-//#region
 var css = `
 /* ---- 侧栏底部的入口按钮（宽栏图标+文字，窄栏只有图标） ---- */
 .dsp-entry{display:flex;align-items:center;gap:8px;width:100%;height:34px;flex:none;
@@ -1098,6 +881,15 @@ var css = `
   flex:none;padding-top:2px;font-size:11px;color:var(--dsw-alias-label-secondary)}
 .dsp-pager-actions{display:inline-flex;align-items:center;gap:6px}
 .dsp-pager-page{font-variant-numeric:tabular-nums;white-space:nowrap}
+
+/* ---- 左侧主导航入口打开的主区域整页：限宽居中，内部复用面板 ---- */
+.dsp-mainpage{display:flex;flex-direction:column;height:100%;min-height:0;overflow:auto;box-sizing:border-box;
+  padding:20px clamp(16px,3vw,24px) 24px;
+  background:var(--dsw-alias-bg-base);color:var(--dsw-alias-label-primary);
+  font-family:inherit;font-size:13px;line-height:1.5}
+.dsp-mainpage-inner{display:flex;flex-direction:column;flex:1 1 auto;min-height:0;
+  width:100%;max-width:1100px;margin:0 auto}
+.dsp-mainpage-inner > .dsp-panel{flex:1 1 auto;min-height:0}
 `;
 /** 把插件样式作为 <style> 元素渲染；随组件卸载一起移除。 */
 function Styles() {
@@ -1848,6 +1640,237 @@ function RefreshIcon() {
 }
 //#endregion
 //#region
+/**
+* 主区域整页容器：高 100%、可滚动、水平居中限宽，内部直接复用股票推送面板。
+* 面板自身已有标题与连接状态，这里不再叠一层大标题。
+* @param props - 本地化翻译函数。
+* @returns 主区域页面根节点。
+*/
+function StockPushMainPage({ t }) {
+	return /* @__PURE__ */ react.createElement("div", { className: "dsp-mainpage" }, /* @__PURE__ */ react.createElement(Styles, null), /* @__PURE__ */ react.createElement("div", { className: "dsp-mainpage-inner" }, /* @__PURE__ */ react.createElement(StockPushPanel, {
+		t,
+		useTabInfo: void 0
+	})));
+}
+//#endregion
+//#region
+/** 合并窗口：3s 内的多条事件合成一条通知。 */
+var NOTIFY_WINDOW_MS = 3e3;
+/**
+* 权限是否为 granted。只有 granted 才允许创建系统通知（default 未授权、denied 已拒绝）。
+* @param permission - 当前通知权限。
+* @returns 可弹系统通知时为 true。
+*/
+function canNotify(permission) {
+	return permission === "granted";
+}
+/**
+* 事件对应的通知标题 key：新推荐 / 卖出确认。
+* @param type - 事件类型。
+* @returns i18n key。
+*/
+function notificationTitleKey(type) {
+	return type === "sell" ? "notify.title.sell" : "notify.title.pick";
+}
+/**
+* 名称 + 代码的展示头部（名称缺失时用代码当名称，与面板 NameRow 同口径）。
+* @param event - 推送事件。
+* @returns 形如 `贵州茅台 (600519)`。
+*/
+function notificationHead(event) {
+	const item = event.item;
+	return `${item.name === "" ? item.code : item.name} (${item.code})`;
+}
+/**
+* 单条事件正文：pending 用选股日，sold 用卖出价 + 收益率（需求 3 的正文口径）。
+* @param event - 推送事件。
+* @param t - 本地化翻译函数。
+* @param formats - 价格/收益率格式化函数。
+* @returns 形如 `贵州茅台 (600519) · 选股日 2026-11-26`。
+*/
+function describeEvent(event, t, formats) {
+	const head = notificationHead(event);
+	const item = event.item;
+	if (item.status === "sold") return t("notify.body.sold", {
+		head,
+		price: formats.price(item.aiSellPrice),
+		change: formats.signedPercent(item.returnRatePercent)
+	});
+	return t("notify.body.pending", {
+		head,
+		date: item.sourceScreeningDate === "" ? "—" : item.sourceScreeningDate
+	});
+}
+/**
+* 生成一条通知计划：单条给具体事件；多条合并成「N 条新推送」+ 名称列表。
+* @param events - 同一合并窗口内的事件（按到达顺序，调用方保证非空）。
+* @param t - 本地化翻译函数。
+* @param formats - 价格/收益率格式化函数。
+* @returns 通知计划；空数组返回 null。
+*/
+function planNotification(events, t, formats) {
+	const first = events[0];
+	if (first === void 0) return null;
+	if (events.length === 1) return {
+		title: t(notificationTitleKey(first.type)),
+		body: describeEvent(first, t, formats),
+		tag: `stock-push:${first.seq}`
+	};
+	const last = events[events.length - 1] ?? first;
+	const heads = events.slice(0, 3).map((event) => notificationHead(event));
+	const separator = t("notify.listSeparator");
+	const rest = events.length - heads.length;
+	const body = rest > 0 ? `${heads.join(separator)}${t("notify.body.more", { rest })}` : heads.join(separator);
+	return {
+		title: t("notify.title.batch", { count: events.length }),
+		body,
+		tag: `stock-push:batch:${first.seq}-${last.seq}`
+	};
+}
+/**
+* 系统通知中心：负责「面板不可见 + granted」的闸门与 3s 合并窗口。
+*
+* 调用顺序约定：watcher 先把新事件交给 unread store（计数），再调 `push`（通知）；
+* 两处都读同一个面板开关，但判定互不依赖，任一处失败不影响另一处。
+*/
+var NotificationCenter = class {
+	deps;
+	windowMs;
+	pending = [];
+	timer = void 0;
+	disposed = false;
+	/**
+	* @param deps - 注入依赖。
+	* @param windowMs - 合并窗口毫秒数（缺省 3s；测试可缩短）。
+	*/
+	constructor(deps, windowMs = NOTIFY_WINDOW_MS) {
+		this.deps = deps;
+		this.windowMs = windowMs;
+	}
+	/**
+	* 接收一批新事件：面板可见或权限不足时直接丢弃（只留红点），否则进入合并窗口。
+	* @param events - 新事件（watcher 已按 seq 去重）。
+	* @returns 是否进入窗口等待投递（测试与诊断用）。
+	*/
+	push(events) {
+		if (this.disposed || events.length === 0) return false;
+		if (this.deps.isPanelOpen()) return false;
+		if (!canNotify(this.deps.permission())) return false;
+		for (const event of events) this.pending.push(event);
+		if (this.timer === void 0) this.timer = this.deps.setTimer(() => {
+			this.timer = void 0;
+			this.flush();
+		}, this.windowMs);
+		return true;
+	}
+	/**
+	* 立即投递窗口内的事件（窗口定时器到期时调用；测试里可直接调用）。
+	* 投递前再检查一次面板/权限：3s 窗口里面板可能刚被打开或权限被撤销。
+	*/
+	flush() {
+		if (this.timer !== void 0) {
+			this.deps.clearTimer(this.timer);
+			this.timer = void 0;
+		}
+		if (this.disposed) {
+			this.pending = [];
+			return;
+		}
+		if (this.pending.length === 0) return;
+		if (this.deps.isPanelOpen() || !canNotify(this.deps.permission())) {
+			this.pending = [];
+			return;
+		}
+		const batch = this.pending;
+		this.pending = [];
+		const plan = this.deps.plan(batch);
+		if (plan !== null) this.deps.deliver(plan);
+	}
+	/** 插件卸载：清定时器、丢弃待投递事件（不在卸载后弹通知）。 */
+	dispose() {
+		this.disposed = true;
+		if (this.timer !== void 0) {
+			this.deps.clearTimer(this.timer);
+			this.timer = void 0;
+		}
+		this.pending = [];
+	}
+};
+/** F3：权限请求是否在飞（模块级去重，避免首次连点入口并发弹两次授权框）。 */
+var permissionRequestInFlight = false;
+/**
+* 取宿主环境（浏览器 / 桌面壳）的 `globalThis.Notification`；不支持时 undefined。
+* 权限探测与构造通知都走这一个入口，避免「权限读全局、构造读模块作用域」的不一致（F4）。
+* @returns Notification 构造器或 undefined。
+*/
+function notificationApi() {
+	return globalThis.Notification;
+}
+/**
+* 读当前浏览器通知权限（没有 Notification API 时归为 unsupported）。
+* @returns 归一化后的权限状态。
+*/
+function notificationPermission() {
+	const api = notificationApi();
+	if (typeof api !== "function") return "unsupported";
+	const permission = api.permission;
+	if (permission === "granted" || permission === "denied" || permission === "default") return permission;
+	return "unsupported";
+}
+/**
+* 请求通知权限：只在 `default` 时请求一次（granted / denied / 不支持都不再请求）。
+*
+* - 调用点只有入口按钮 onClick（用户手势）；打开面板本身不再自动请求——刷新后右栏自动恢复挂载时
+*   没有用户手势，浏览器会直接判 denied，且之后无法恢复（F2）；
+* - 模块级在飞去重（F3）：首次连点入口时只发一次 `requestPermission()`。
+*/
+function requestNotificationPermission() {
+	if (notificationPermission() !== "default") return;
+	if (permissionRequestInFlight) return;
+	const api = notificationApi();
+	if (typeof api !== "function") return;
+	const request = api.requestPermission;
+	if (typeof request !== "function") return;
+	permissionRequestInFlight = true;
+	try {
+		const result = request.call(api);
+		Promise.resolve(result).catch(() => void 0).finally(() => {
+			permissionRequestInFlight = false;
+		});
+	} catch {
+		permissionRequestInFlight = false;
+	}
+}
+/**
+* 创建一条系统通知；返回是否成功创建（权限被撤销/环境不支持时 false，调用方无需处理）。
+* @param plan - 通知标题、正文与 tag。
+* @param onClick - 用户点击通知时的动作（回焦页面并打开面板）。
+* @returns 已创建通知为 true。
+*/
+function showSystemNotification(plan, onClick) {
+	const api = notificationApi();
+	if (typeof api !== "function") return false;
+	try {
+		const notice = new api(plan.title, {
+			body: plan.body,
+			tag: plan.tag
+		});
+		notice.onclick = () => {
+			try {
+				onClick();
+			} finally {
+				try {
+					notice.close?.();
+				} catch {}
+			}
+		};
+		return true;
+	} catch {
+		return false;
+	}
+}
+//#endregion
+//#region
 /** 需要的 Client 服务；缺任一服务时插件根不激活（DSH 约定）。 */
 var inject = [
 	"slots",
@@ -1865,6 +1888,12 @@ var ENTRY_ID = "stock-push";
 var BODY_SLOT = "sidebar.right.pane.tab";
 /** 侧栏底部动作注册的槽位。 */
 var ENTRY_SLOT = "sidebar.footer.action";
+/** 左侧主导航的面板图标列表槽位。 */
+var SIDEBAR_LIST_SLOT = "sidebar.panellist";
+/** 主区域的面板槽位（keyed by 面板 id）。 */
+var MAIN_SLOT = "main";
+/** 左侧导航面板 id，必须与 main 槽位的 key 完全一致。 */
+var PANEL_ID = "stock-push";
 /** feed 路由（同源，Host 半注册；watcher 与面板轮询共用）。 */
 var FEED_PATH = "/stock-push/feed";
 /** 从槽位 props 里取翻译函数；没有时退回「显示 key」的兜底。 */
@@ -1919,8 +1948,15 @@ function deliverNotification(plan, ctx) {
 		openStockPanel(ctx);
 	});
 }
-/** 入口 / guide 胶囊共用图标：折线 + 信号点（描边 currentColor，尺寸随宿主传入）。 */
-function StockPushGlyph({ size = 16 }) {
+/**
+* 入口 / guide / 左侧导航共用图标：折线 + 信号点（描边 currentColor，尺寸随宿主传入）。
+*
+* 左侧导航行会按选中态传 `active`：选中用品牌色、未选中用次级文字色（与宿主其它面板图标一致）；
+* footer 与 guide 不传 active，按未选中色画。
+* @param props - 尺寸与选中态。
+* @returns SVG 图标。
+*/
+function StockPushGlyph({ size = 18, active = false }) {
 	return /* @__PURE__ */ react.createElement("svg", {
 		width: size,
 		height: size,
@@ -1930,7 +1966,11 @@ function StockPushGlyph({ size = 16 }) {
 		strokeWidth: "1.8",
 		strokeLinecap: "round",
 		strokeLinejoin: "round",
-		"aria-hidden": "true"
+		"aria-hidden": "true",
+		style: {
+			display: "block",
+			color: active ? "var(--dsw-alias-brand-primary)" : "var(--dsw-alias-label-secondary)"
+		}
 	}, /* @__PURE__ */ react.createElement("path", { d: "M3.5 20h17" }), /* @__PURE__ */ react.createElement("path", { d: "M5 15.8 9.3 11l3.1 2.7L18.2 7" }), /* @__PURE__ */ react.createElement("circle", {
 		cx: "18.6",
 		cy: "6.4",
@@ -2006,6 +2046,26 @@ function apply(ctx) {
 		t: translateOf(props),
 		onOpen: () => openStockPanel(ctx)
 	}))));
+	ctx.effect(() => ctx.slots.inject(SIDEBAR_LIST_SLOT, () => ctx.slots.register({
+		name: SIDEBAR_LIST_SLOT,
+		id: PANEL_ID,
+		order: 5,
+		label: () => t("title")
+	}, (props) => /* @__PURE__ */ react.createElement(StockPushGlyph, {
+		size: props.size,
+		active: props.active
+	}))));
+	ctx.effect(() => ctx.slots.inject(MAIN_SLOT, () => {
+		try {
+			return ctx.slots.register({
+				name: MAIN_SLOT,
+				key: PANEL_ID,
+				locale: NS
+			}, (props) => /* @__PURE__ */ react.createElement(StockPushMainPage, { t: translateOf(props) }));
+		} catch {
+			return () => void 0;
+		}
+	}));
 	ctx.effect(() => {
 		const notifier = new NotificationCenter({
 			permission: notificationPermission,
