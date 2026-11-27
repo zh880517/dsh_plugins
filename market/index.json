@@ -38,11 +38,11 @@
       "versions": [
         {
           "version": "0.1.5",
-          "publishTimestamp": 1795774827,
+          "publishTimestamp": 1795778229,
           "source": {
             "type": "git",
             "url": "https://github.com/zh880517/dsh_plugins",
-            "commit": "88c998425a6b4b33844d34af36d9ec341568322d",
+            "commit": "c5218c290002b4b1ee6be38d0be9ffdcdf06f8e5",
             "path": "plugins/aiworkflow"
           }
         },
@@ -87,11 +87,11 @@
       "versions": [
         {
           "version": "0.1.2",
-          "publishTimestamp": 1795774827,
+          "publishTimestamp": 1795778229,
           "source": {
             "type": "git",
             "url": "https://github.com/zh880517/dsh_plugins",
-            "commit": "88c998425a6b4b33844d34af36d9ec341568322d",
+            "commit": "c5218c290002b4b1ee6be38d0be9ffdcdf06f8e5",
             "path": "plugins/handoff"
           }
         },
@@ -151,11 +151,11 @@
       "versions": [
         {
           "version": "0.10.5",
-          "publishTimestamp": 1795774827,
+          "publishTimestamp": 1795778229,
           "source": {
             "type": "git",
             "url": "https://github.com/zh880517/dsh_plugins",
-            "commit": "88c998425a6b4b33844d34af36d9ec341568322d",
+            "commit": "c5218c290002b4b1ee6be38d0be9ffdcdf06f8e5",
             "path": "plugins/kinemesh"
           }
         },
@@ -249,6 +249,16 @@
         ]
       },
       "versions": [
+        {
+          "version": "0.3.2",
+          "publishTimestamp": 1795778229,
+          "source": {
+            "type": "git",
+            "url": "https://github.com/zh880517/dsh_plugins",
+            "commit": "c5218c290002b4b1ee6be38d0be9ffdcdf06f8e5",
+            "path": "plugins/stock-push"
+          }
+        },
         {
           "version": "0.3.1",
           "publishTimestamp": 1795774827,
