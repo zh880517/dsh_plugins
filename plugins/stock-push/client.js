@@ -31,154 +31,6 @@ var __toESM = (mod, isNodeMode, target) => (target = mod != null ? __create(__ge
 let react = require("react");
 react = __toESM(react, 1);
 //#region
-/** 插件在 Client locale 服务里的命名空间。 */
-var NS = "stock-push";
-var ZH = {
-	title: "股票推送",
-	guideDescription: "接收 AI 持仓（选股）与卖出推送，并翻查历史推荐/卖出记录。",
-	"entry.label": "股票推送",
-	"entry.tooltip": "打开股票推送面板",
-	"panel.refresh": "刷新",
-	"panel.loading": "正在连接股票推送…",
-	"panel.error": "读取推送失败",
-	"panel.invalid": "推送返回体无法识别",
-	"panel.networkError": "连不上宿主推送路由，请确认 DSH 正在运行。",
-	"panel.upstreamError": "服务器暂不可用，请稍后重试。",
-	"panel.retry": "重试",
-	"section.label": "面板分段",
-	"section.realtime": "实时推送",
-	"section.history": "历史记录",
-	"conn.connecting": "连接中",
-	"conn.connected": "已连接",
-	"conn.reconnecting": "重连中",
-	"conn.offline": "离线",
-	"conn.lastEvent": "最近推送",
-	"conn.lastHeartbeat": "最近心跳",
-	"conn.stale": "连接断开，数据可能过期（最后更新 {time}）",
-	"conn.serverTime": "服务器时间",
-	"conn.lastError": "最近错误",
-	"summary.title": "实盘（不含回填）",
-	"summary.totalReturn": "累计收益",
-	"summary.averageReturn": "平均收益",
-	"summary.winRate": "胜率",
-	"summary.pending": "待卖",
-	"summary.pendingAction": "查看待卖明细",
-	"summary.records": "{count} 条",
-	"summary.backfillLine": "回填 {count} 条 · 胜率 {winRate}",
-	"realtime.emptyTitle": "还没有实时推送",
-	"realtime.emptyHint": "新推荐与卖出确认到达后会出现在这里。",
-	"realtime.viewHistory": "查看历史 {count} 条",
-	"realtime.badge.pick": "新推荐",
-	"realtime.badge.sell": "卖出",
-	"realtime.count": "{count} 条推送",
-	"status.pending": "待卖",
-	"status.sold": "已卖",
-	"source.backfill": "回填",
-	"metric.sellPrice": "卖出价",
-	"metric.sellTime": "卖出时间",
-	"metric.returnRate": "收益率",
-	"metric.task": "任务",
-	"metric.sellDate": "卖出日",
-	"metric.screeningDate": "选股日",
-	"history.taskAll": "全部任务",
-	"history.statusLabel": "状态过滤",
-	"history.status.all": "全部",
-	"history.status.pending": "待卖",
-	"history.status.sold": "已卖",
-	"history.filterNote": "服务端不支持状态参数，状态过滤只作用于当前页。",
-	"history.emptyTitle": "暂无历史记录",
-	"history.emptyHint": "服务器还没有可翻查的推荐/卖出记录。",
-	"history.emptyFiltered": "当前页没有符合状态过滤的记录。",
-	"history.loading": "正在加载历史…",
-	"history.error": "加载历史失败",
-	"history.range": "第 {from}-{to} 条 / 共 {total} 条",
-	"history.page": "第 {page} / {pages} 页",
-	"history.prev": "上一页",
-	"history.next": "下一页"
-};
-var EN = {
-	title: "Stock push",
-	guideDescription: "Receive live AI pick and sell pushes, and browse historical pick and sell records.",
-	"entry.label": "Stock push",
-	"entry.tooltip": "Open the stock push panel",
-	"panel.refresh": "Refresh",
-	"panel.loading": "Connecting to stock push…",
-	"panel.error": "Could not read pushes",
-	"panel.invalid": "Unrecognized push response",
-	"panel.networkError": "Cannot reach the host push route. Make sure DSH is running.",
-	"panel.upstreamError": "The server is unavailable. Try again later.",
-	"panel.retry": "Retry",
-	"section.label": "Panel sections",
-	"section.realtime": "Live pushes",
-	"section.history": "History",
-	"conn.connecting": "Connecting",
-	"conn.connected": "Connected",
-	"conn.reconnecting": "Reconnecting",
-	"conn.offline": "Offline",
-	"conn.lastEvent": "Last push",
-	"conn.lastHeartbeat": "Last heartbeat",
-	"conn.stale": "Connection lost; data may be stale (last update {time})",
-	"conn.serverTime": "Server time",
-	"conn.lastError": "Last error",
-	"summary.title": "Live (excl. backfill)",
-	"summary.totalReturn": "Total return",
-	"summary.averageReturn": "Average return",
-	"summary.winRate": "Win rate",
-	"summary.pending": "Pending",
-	"summary.pendingAction": "View pending records",
-	"summary.records": "{count} records",
-	"summary.backfillLine": "Backfill {count} records · win rate {winRate}",
-	"realtime.emptyTitle": "No live pushes yet",
-	"realtime.emptyHint": "New picks and sell confirmations appear here as they arrive.",
-	"realtime.viewHistory": "View {count} records",
-	"realtime.badge.pick": "New pick",
-	"realtime.badge.sell": "Sell",
-	"realtime.count": "{count} pushes",
-	"status.pending": "Pending",
-	"status.sold": "Sold",
-	"source.backfill": "Backfill",
-	"metric.sellPrice": "Sell price",
-	"metric.sellTime": "Sold at",
-	"metric.returnRate": "Return",
-	"metric.task": "Task",
-	"metric.sellDate": "Sell date",
-	"metric.screeningDate": "Screening date",
-	"history.taskAll": "All tasks",
-	"history.statusLabel": "Status filter",
-	"history.status.all": "All",
-	"history.status.pending": "Pending",
-	"history.status.sold": "Sold",
-	"history.filterNote": "The server has no status parameter, so the status filter applies to this page only.",
-	"history.emptyTitle": "No history yet",
-	"history.emptyHint": "The server has no pick or sell records to browse.",
-	"history.emptyFiltered": "No records on this page match the status filter.",
-	"history.loading": "Loading history…",
-	"history.error": "Could not load history",
-	"history.range": "{from}-{to} of {total}",
-	"history.page": "Page {page} of {pages}",
-	"history.prev": "Previous",
-	"history.next": "Next"
-};
-/**
-* 把字典注册到客户端 locale 服务；返回释放函数（重复注册的标签直接跳过）。
-* @param ctx - Client 上下文（`locale` 已注入）。
-* @returns 一次性释放函数。
-*/
-function registerTexts(ctx) {
-	const disposers = [];
-	const packs = [["en", EN], ["zh", ZH]];
-	for (const [locale, dict] of packs) try {
-		const dispose = ctx.locale.register(NS, locale, dict);
-		if (typeof dispose === "function") disposers.push(dispose);
-	} catch {}
-	return () => {
-		for (const dispose of disposers) try {
-			dispose();
-		} catch {}
-	};
-}
-//#endregion
-//#region
 function resolveEndpoint(relativePath) {
 	const protocol = globalThis.location?.protocol;
 	if (protocol === "http:" || protocol === "https:") return new URL(relativePath, document.baseURI);
@@ -191,6 +43,135 @@ function resolveEndpoint(relativePath) {
 	} catch {}
 	return new URL(relativePath, document.baseURI);
 }
+//#endregion
+//#region
+/** 轮询间隔（spec 2.3：每 2s 一次，与面板一致）。 */
+var FEED_WATCH_INTERVAL_MS = 2e3;
+/**
+* seq 升序去重（同一批里重复上报的 seq 只留一条）。
+* @param events - 原始事件。
+* @returns 升序且 seq 唯一的事件数组。
+*/
+function dedupeBySeq(events) {
+	const seen = /* @__PURE__ */ new Set();
+	const list = [];
+	for (const event of events) {
+		if (seen.has(event.seq)) continue;
+		seen.add(event.seq);
+		list.push(event);
+	}
+	list.sort((left, right) => left.seq - right.seq);
+	return list;
+}
+/**
+* 纯函数：把一份 feed 响应并入游标状态。
+*
+* 规则：
+* - 首轮响应（`initialized=false`）或 `reset=true` → 视为基线：`replace` 给全量、`fresh` 为空；
+* - 增量响应 → `fresh` 只保留 `seq > 旧游标` 的事件（同 seq 重复上报天然被过滤），`replace` 为 null；
+* - 游标取 `max(旧游标, 响应 cursor, 事件最大 seq)`；reset（Host 重启）时以响应 cursor 为准，
+*   允许游标回退，否则会永远拉不到新进程的事件。
+*
+* @param previous - 上一轮状态。
+* @param batch - 本轮归一化后的响应。
+* @returns 下一轮状态与本轮动作。
+*/
+function applyFeedBatch(previous, batch) {
+	const events = dedupeBySeq(batch.events);
+	const maxSeq = events.length === 0 ? 0 : events[events.length - 1]?.seq ?? 0;
+	if (batch.reset || !previous.initialized) return {
+		state: {
+			cursor: Math.max(batch.cursor, maxSeq),
+			initialized: true
+		},
+		fresh: [],
+		replace: events
+	};
+	const cursor = Math.max(previous.cursor, batch.cursor, maxSeq);
+	const fresh = events.filter((event) => event.seq > previous.cursor);
+	return {
+		state: {
+			cursor,
+			initialized: true
+		},
+		fresh,
+		replace: null
+	};
+}
+/**
+* 常驻 feed watcher：串行轮询（上一轮结束才排下一轮，慢请求不会叠成并发风暴），
+* 停止时清定时器并 abort 在飞请求。
+*/
+var FeedWatcher = class {
+	deps;
+	intervalMs;
+	state = {
+		cursor: 0,
+		initialized: false
+	};
+	stopped = false;
+	inFlight = false;
+	timer = void 0;
+	abort = null;
+	/**
+	* @param deps - 注入依赖。
+	* @param intervalMs - 轮询间隔（缺省 2s；测试可缩短）。
+	*/
+	constructor(deps, intervalMs = FEED_WATCH_INTERVAL_MS) {
+		this.deps = deps;
+		this.intervalMs = intervalMs;
+	}
+	/** 启动：立即拉一轮，之后串行排下一轮。 */
+	start() {
+		if (this.stopped || this.inFlight || this.timer !== void 0) return;
+		this.pollOnce();
+	}
+	/**
+	* 拉一轮 feed 并把结果交给 `onStep`。公开给冒烟测试直接 await；
+	* 插件运行路径只经 `start()` 的定时循环调用。
+	* @returns 本轮结束（含失败）时 resolve。
+	*/
+	async pollOnce() {
+		if (this.stopped || this.inFlight) return;
+		this.inFlight = true;
+		const controller = new AbortController();
+		this.abort = controller;
+		try {
+			const raw = await this.deps.fetchFeed(this.state.cursor, controller.signal);
+			if (this.stopped) return;
+			const batch = this.deps.normalize(raw);
+			if (batch === void 0) return;
+			const step = applyFeedBatch(this.state, batch);
+			this.state = step.state;
+			this.deps.onStep(step);
+		} catch (error) {
+			if (!controller.signal.aborted && !this.stopped) this.deps.onError?.(error);
+		} finally {
+			this.inFlight = false;
+			if (this.abort === controller) this.abort = null;
+			if (!this.stopped) this.schedule();
+		}
+	}
+	/** 排下一轮（已有定时器或已停止时不重复排）。 */
+	schedule() {
+		if (this.stopped || this.timer !== void 0) return;
+		this.timer = this.deps.setTimer(() => {
+			this.timer = void 0;
+			this.pollOnce();
+		}, this.intervalMs);
+	}
+	/** 停止：清定时器 + abort 在飞请求；停止后即使 in-flight 响应回来也不再回调。 */
+	stop() {
+		if (this.stopped) return;
+		this.stopped = true;
+		if (this.timer !== void 0) {
+			this.deps.clearTimer(this.timer);
+			this.timer = void 0;
+		}
+		this.abort?.abort();
+		this.abort = null;
+	}
+};
 //#endregion
 //#region
 /**
@@ -567,6 +548,387 @@ function returnTone(value) {
 }
 //#endregion
 //#region
+/** 插件在 Client locale 服务里的命名空间。 */
+var NS = "stock-push";
+var ZH = {
+	title: "股票推送",
+	guideDescription: "接收 AI 持仓（选股）与卖出推送，并翻查历史推荐/卖出记录。",
+	"entry.label": "股票推送",
+	"entry.tooltip": "打开股票推送面板",
+	"entry.unreadAria": "{label}（{count} 条未读）",
+	"panel.refresh": "刷新",
+	"panel.loading": "正在连接股票推送…",
+	"panel.error": "读取推送失败",
+	"panel.invalid": "推送返回体无法识别",
+	"panel.networkError": "连不上宿主推送路由，请确认 DSH 正在运行。",
+	"panel.upstreamError": "服务器暂不可用，请稍后重试。",
+	"panel.retry": "重试",
+	"section.label": "面板分段",
+	"section.realtime": "实时推送",
+	"section.history": "历史记录",
+	"conn.connecting": "连接中",
+	"conn.connected": "已连接",
+	"conn.reconnecting": "重连中",
+	"conn.offline": "离线",
+	"conn.lastEvent": "最近推送",
+	"conn.lastHeartbeat": "最近心跳",
+	"conn.stale": "连接断开，数据可能过期（最后更新 {time}）",
+	"conn.serverTime": "服务器时间",
+	"conn.lastError": "最近错误",
+	"summary.title": "实盘（不含回填）",
+	"summary.totalReturn": "累计收益",
+	"summary.averageReturn": "平均收益",
+	"summary.winRate": "胜率",
+	"summary.pending": "待卖",
+	"summary.pendingAction": "查看待卖明细",
+	"summary.records": "{count} 条",
+	"summary.backfillLine": "回填 {count} 条 · 胜率 {winRate}",
+	"realtime.emptyTitle": "还没有实时推送",
+	"realtime.emptyHint": "新推荐与卖出确认到达后会出现在这里。",
+	"realtime.viewHistory": "查看历史 {count} 条",
+	"realtime.badge.pick": "新推荐",
+	"realtime.badge.sell": "卖出",
+	"realtime.count": "{count} 条推送",
+	"notify.title.pick": "股票推送 · 新推荐",
+	"notify.title.sell": "股票推送 · 卖出确认",
+	"notify.title.batch": "股票推送 · {count} 条新推送",
+	"notify.body.pending": "{head} · 选股日 {date}",
+	"notify.body.sold": "{head} · 卖出价 {price} · {change}",
+	"notify.listSeparator": "、",
+	"notify.body.more": " 等 {rest} 条",
+	"status.pending": "待卖",
+	"status.sold": "已卖",
+	"source.backfill": "回填",
+	"metric.sellPrice": "卖出价",
+	"metric.sellTime": "卖出时间",
+	"metric.returnRate": "收益率",
+	"metric.task": "任务",
+	"metric.sellDate": "卖出日",
+	"metric.screeningDate": "选股日",
+	"history.taskAll": "全部任务",
+	"history.statusLabel": "状态过滤",
+	"history.status.all": "全部",
+	"history.status.pending": "待卖",
+	"history.status.sold": "已卖",
+	"history.filterNote": "服务端不支持状态参数，状态过滤只作用于当前页。",
+	"history.emptyTitle": "暂无历史记录",
+	"history.emptyHint": "服务器还没有可翻查的推荐/卖出记录。",
+	"history.emptyFiltered": "当前页没有符合状态过滤的记录。",
+	"history.loading": "正在加载历史…",
+	"history.error": "加载历史失败",
+	"history.range": "第 {from}-{to} 条 / 共 {total} 条",
+	"history.page": "第 {page} / {pages} 页",
+	"history.prev": "上一页",
+	"history.next": "下一页"
+};
+var EN = {
+	title: "Stock push",
+	guideDescription: "Receive live AI pick and sell pushes, and browse historical pick and sell records.",
+	"entry.label": "Stock push",
+	"entry.tooltip": "Open the stock push panel",
+	"entry.unreadAria": "{label} ({count} unread)",
+	"panel.refresh": "Refresh",
+	"panel.loading": "Connecting to stock push…",
+	"panel.error": "Could not read pushes",
+	"panel.invalid": "Unrecognized push response",
+	"panel.networkError": "Cannot reach the host push route. Make sure DSH is running.",
+	"panel.upstreamError": "The server is unavailable. Try again later.",
+	"panel.retry": "Retry",
+	"section.label": "Panel sections",
+	"section.realtime": "Live pushes",
+	"section.history": "History",
+	"conn.connecting": "Connecting",
+	"conn.connected": "Connected",
+	"conn.reconnecting": "Reconnecting",
+	"conn.offline": "Offline",
+	"conn.lastEvent": "Last push",
+	"conn.lastHeartbeat": "Last heartbeat",
+	"conn.stale": "Connection lost; data may be stale (last update {time})",
+	"conn.serverTime": "Server time",
+	"conn.lastError": "Last error",
+	"summary.title": "Live (excl. backfill)",
+	"summary.totalReturn": "Total return",
+	"summary.averageReturn": "Average return",
+	"summary.winRate": "Win rate",
+	"summary.pending": "Pending",
+	"summary.pendingAction": "View pending records",
+	"summary.records": "{count} records",
+	"summary.backfillLine": "Backfill {count} records · win rate {winRate}",
+	"realtime.emptyTitle": "No live pushes yet",
+	"realtime.emptyHint": "New picks and sell confirmations appear here as they arrive.",
+	"realtime.viewHistory": "View {count} records",
+	"realtime.badge.pick": "New pick",
+	"realtime.badge.sell": "Sell",
+	"realtime.count": "{count} pushes",
+	"notify.title.pick": "Stock push · New pick",
+	"notify.title.sell": "Stock push · Sell confirmed",
+	"notify.title.batch": "Stock push · {count} new pushes",
+	"notify.body.pending": "{head} · screened {date}",
+	"notify.body.sold": "{head} · sold at {price} · {change}",
+	"notify.listSeparator": ", ",
+	"notify.body.more": " and {rest} more",
+	"status.pending": "Pending",
+	"status.sold": "Sold",
+	"source.backfill": "Backfill",
+	"metric.sellPrice": "Sell price",
+	"metric.sellTime": "Sold at",
+	"metric.returnRate": "Return",
+	"metric.task": "Task",
+	"metric.sellDate": "Sell date",
+	"metric.screeningDate": "Screening date",
+	"history.taskAll": "All tasks",
+	"history.statusLabel": "Status filter",
+	"history.status.all": "All",
+	"history.status.pending": "Pending",
+	"history.status.sold": "Sold",
+	"history.filterNote": "The server has no status parameter, so the status filter applies to this page only.",
+	"history.emptyTitle": "No history yet",
+	"history.emptyHint": "The server has no pick or sell records to browse.",
+	"history.emptyFiltered": "No records on this page match the status filter.",
+	"history.loading": "Loading history…",
+	"history.error": "Could not load history",
+	"history.range": "{from}-{to} of {total}",
+	"history.page": "Page {page} of {pages}",
+	"history.prev": "Previous",
+	"history.next": "Next"
+};
+/**
+* 把字典注册到客户端 locale 服务；返回释放函数（重复注册的标签直接跳过）。
+* @param ctx - Client 上下文（`locale` 已注入）。
+* @returns 一次性释放函数。
+*/
+function registerTexts(ctx) {
+	const disposers = [];
+	const packs = [["en", EN], ["zh", ZH]];
+	for (const [locale, dict] of packs) try {
+		const dispose = ctx.locale.register(NS, locale, dict);
+		if (typeof dispose === "function") disposers.push(dispose);
+	} catch {}
+	return () => {
+		for (const dispose of disposers) try {
+			dispose();
+		} catch {}
+	};
+}
+//#endregion
+//#region
+/** 合并窗口：3s 内的多条事件合成一条通知。 */
+var NOTIFY_WINDOW_MS = 3e3;
+/**
+* 权限是否为 granted。只有 granted 才允许创建系统通知（default 未授权、denied 已拒绝）。
+* @param permission - 当前通知权限。
+* @returns 可弹系统通知时为 true。
+*/
+function canNotify(permission) {
+	return permission === "granted";
+}
+/**
+* 事件对应的通知标题 key：新推荐 / 卖出确认。
+* @param type - 事件类型。
+* @returns i18n key。
+*/
+function notificationTitleKey(type) {
+	return type === "sell" ? "notify.title.sell" : "notify.title.pick";
+}
+/**
+* 名称 + 代码的展示头部（名称缺失时用代码当名称，与面板 NameRow 同口径）。
+* @param event - 推送事件。
+* @returns 形如 `贵州茅台 (600519)`。
+*/
+function notificationHead(event) {
+	const item = event.item;
+	return `${item.name === "" ? item.code : item.name} (${item.code})`;
+}
+/**
+* 单条事件正文：pending 用选股日，sold 用卖出价 + 收益率（需求 3 的正文口径）。
+* @param event - 推送事件。
+* @param t - 本地化翻译函数。
+* @param formats - 价格/收益率格式化函数。
+* @returns 形如 `贵州茅台 (600519) · 选股日 2026-11-26`。
+*/
+function describeEvent(event, t, formats) {
+	const head = notificationHead(event);
+	const item = event.item;
+	if (item.status === "sold") return t("notify.body.sold", {
+		head,
+		price: formats.price(item.aiSellPrice),
+		change: formats.signedPercent(item.returnRatePercent)
+	});
+	return t("notify.body.pending", {
+		head,
+		date: item.sourceScreeningDate === "" ? "—" : item.sourceScreeningDate
+	});
+}
+/**
+* 生成一条通知计划：单条给具体事件；多条合并成「N 条新推送」+ 名称列表。
+* @param events - 同一合并窗口内的事件（按到达顺序，调用方保证非空）。
+* @param t - 本地化翻译函数。
+* @param formats - 价格/收益率格式化函数。
+* @returns 通知计划；空数组返回 null。
+*/
+function planNotification(events, t, formats) {
+	const first = events[0];
+	if (first === void 0) return null;
+	if (events.length === 1) return {
+		title: t(notificationTitleKey(first.type)),
+		body: describeEvent(first, t, formats),
+		tag: `stock-push:${first.seq}`
+	};
+	const last = events[events.length - 1] ?? first;
+	const heads = events.slice(0, 3).map((event) => notificationHead(event));
+	const separator = t("notify.listSeparator");
+	const rest = events.length - heads.length;
+	const body = rest > 0 ? `${heads.join(separator)}${t("notify.body.more", { rest })}` : heads.join(separator);
+	return {
+		title: t("notify.title.batch", { count: events.length }),
+		body,
+		tag: `stock-push:batch:${first.seq}-${last.seq}`
+	};
+}
+/**
+* 系统通知中心：负责「面板不可见 + granted」的闸门与 3s 合并窗口。
+*
+* 调用顺序约定：watcher 先把新事件交给 unread store（计数），再调 `push`（通知）；
+* 两处都读同一个面板开关，但判定互不依赖，任一处失败不影响另一处。
+*/
+var NotificationCenter = class {
+	deps;
+	windowMs;
+	pending = [];
+	timer = void 0;
+	disposed = false;
+	/**
+	* @param deps - 注入依赖。
+	* @param windowMs - 合并窗口毫秒数（缺省 3s；测试可缩短）。
+	*/
+	constructor(deps, windowMs = NOTIFY_WINDOW_MS) {
+		this.deps = deps;
+		this.windowMs = windowMs;
+	}
+	/**
+	* 接收一批新事件：面板可见或权限不足时直接丢弃（只留红点），否则进入合并窗口。
+	* @param events - 新事件（watcher 已按 seq 去重）。
+	* @returns 是否进入窗口等待投递（测试与诊断用）。
+	*/
+	push(events) {
+		if (this.disposed || events.length === 0) return false;
+		if (this.deps.isPanelOpen()) return false;
+		if (!canNotify(this.deps.permission())) return false;
+		for (const event of events) this.pending.push(event);
+		if (this.timer === void 0) this.timer = this.deps.setTimer(() => {
+			this.timer = void 0;
+			this.flush();
+		}, this.windowMs);
+		return true;
+	}
+	/**
+	* 立即投递窗口内的事件（窗口定时器到期时调用；测试里可直接调用）。
+	* 投递前再检查一次面板/权限：3s 窗口里面板可能刚被打开或权限被撤销。
+	*/
+	flush() {
+		if (this.timer !== void 0) {
+			this.deps.clearTimer(this.timer);
+			this.timer = void 0;
+		}
+		if (this.disposed) {
+			this.pending = [];
+			return;
+		}
+		if (this.pending.length === 0) return;
+		if (this.deps.isPanelOpen() || !canNotify(this.deps.permission())) {
+			this.pending = [];
+			return;
+		}
+		const batch = this.pending;
+		this.pending = [];
+		const plan = this.deps.plan(batch);
+		if (plan !== null) this.deps.deliver(plan);
+	}
+	/** 插件卸载：清定时器、丢弃待投递事件（不在卸载后弹通知）。 */
+	dispose() {
+		this.disposed = true;
+		if (this.timer !== void 0) {
+			this.deps.clearTimer(this.timer);
+			this.timer = void 0;
+		}
+		this.pending = [];
+	}
+};
+/** F3：权限请求是否在飞（模块级去重，避免首次连点入口并发弹两次授权框）。 */
+var permissionRequestInFlight = false;
+/**
+* 取宿主环境（浏览器 / 桌面壳）的 `globalThis.Notification`；不支持时 undefined。
+* 权限探测与构造通知都走这一个入口，避免「权限读全局、构造读模块作用域」的不一致（F4）。
+* @returns Notification 构造器或 undefined。
+*/
+function notificationApi() {
+	return globalThis.Notification;
+}
+/**
+* 读当前浏览器通知权限（没有 Notification API 时归为 unsupported）。
+* @returns 归一化后的权限状态。
+*/
+function notificationPermission() {
+	const api = notificationApi();
+	if (typeof api !== "function") return "unsupported";
+	const permission = api.permission;
+	if (permission === "granted" || permission === "denied" || permission === "default") return permission;
+	return "unsupported";
+}
+/**
+* 请求通知权限：只在 `default` 时请求一次（granted / denied / 不支持都不再请求）。
+*
+* - 调用点只有入口按钮 onClick（用户手势）；打开面板本身不再自动请求——刷新后右栏自动恢复挂载时
+*   没有用户手势，浏览器会直接判 denied，且之后无法恢复（F2）；
+* - 模块级在飞去重（F3）：首次连点入口时只发一次 `requestPermission()`。
+*/
+function requestNotificationPermission() {
+	if (notificationPermission() !== "default") return;
+	if (permissionRequestInFlight) return;
+	const api = notificationApi();
+	if (typeof api !== "function") return;
+	const request = api.requestPermission;
+	if (typeof request !== "function") return;
+	permissionRequestInFlight = true;
+	try {
+		const result = request.call(api);
+		Promise.resolve(result).catch(() => void 0).finally(() => {
+			permissionRequestInFlight = false;
+		});
+	} catch {
+		permissionRequestInFlight = false;
+	}
+}
+/**
+* 创建一条系统通知；返回是否成功创建（权限被撤销/环境不支持时 false，调用方无需处理）。
+* @param plan - 通知标题、正文与 tag。
+* @param onClick - 用户点击通知时的动作（回焦页面并打开面板）。
+* @returns 已创建通知为 true。
+*/
+function showSystemNotification(plan, onClick) {
+	const api = notificationApi();
+	if (typeof api !== "function") return false;
+	try {
+		const notice = new api(plan.title, {
+			body: plan.body,
+			tag: plan.tag
+		});
+		notice.onclick = () => {
+			try {
+				onClick();
+			} finally {
+				try {
+					notice.close?.();
+				} catch {}
+			}
+		};
+		return true;
+	} catch {
+		return false;
+	}
+}
+//#endregion
+//#region
 var css = `
 /* ---- 侧栏底部的入口按钮（宽栏图标+文字，窄栏只有图标） ---- */
 .dsp-entry{display:flex;align-items:center;gap:8px;width:100%;height:34px;flex:none;
@@ -577,9 +939,15 @@ var css = `
 .dsp-entry:hover{background:var(--dsw-alias-bg-layer-2);border-color:var(--dsw-alias-border-l1)}
 .dsp-entry:focus-visible{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:-2px}
 .dsp-entry[data-wide="false"]{width:34px;height:34px;justify-content:center;padding:0;margin:0 auto;border-radius:50%}
-.dsp-entry-icon{display:grid;place-items:center;flex:none;width:18px;height:18px;color:var(--dsw-alias-label-secondary)}
+.dsp-entry-icon{position:relative;display:grid;place-items:center;flex:none;width:18px;height:18px;color:var(--dsw-alias-label-secondary)}
 .dsp-entry:hover .dsp-entry-icon{color:var(--dsw-alias-brand-primary)}
 .dsp-entry-label{min-width:0;overflow:hidden;text-overflow:ellipsis}
+/* 未读红点：定位在图标右上角，宽/窄栏都可见；pointer-events:none 保证不挡按钮点击 */
+.dsp-entry-badge{position:absolute;top:-4px;right:-7px;min-width:14px;height:14px;padding:0 3px;
+  display:grid;place-items:center;border-radius:999px;
+  background:var(--dsw-alias-state-error-primary);color:var(--dsw-alias-label-on-color);
+  font-size:9.5px;font-weight:700;line-height:1;letter-spacing:0;
+  font-variant-numeric:tabular-nums;pointer-events:none}
 
 /* ---- 右侧面板根：占满分栏高度，头部固定、正文滚动 ---- */
 .dsp-panel{display:flex;flex:1 1 auto;flex-direction:column;height:100%;min-width:0;min-height:0;overflow:hidden;
@@ -735,20 +1103,203 @@ var css = `
 function Styles() {
 	return /* @__PURE__ */ react.createElement("style", null, css);
 }
+/** watcher 事件日志上限：与 `feed.ts` 的 `EVENTS_LIMIT`（200，Host 事件环同口径）一致。 */
+var JOURNAL_LIMIT = 200;
+/** 未读上限：只是防止数十年不点导致数字溢出，红点本身最多显示 9+。 */
+var UNREAD_CAP = 9999;
+var snapshot = Object.freeze({
+	unread: 0,
+	panelOpen: false,
+	events: Object.freeze([])
+});
+var listeners = /* @__PURE__ */ new Set();
+/**
+* 当前「可见」的面板实例集合（dock + float 两个实例会同时存在）。
+*
+* 为什么不是 mount/unmount 近似：DSH 收起右侧边栏时 docked 正文**不会卸载**（只是 translateX 收起），
+* 所以面板挂载 ≠ 用户看得见。实例可见性由 `sidebar.right.pane.tab` 的 `useTabInfo().tab.visible`
+* 驱动（宿主已算好 active && (float || (expanded && ...))），隐藏时仍保留实例、仍然可以轮询，
+* 只是不再清零/遮挡未读。
+*/
+var visiblePanels = /* @__PURE__ */ new Set();
+/** 通知所有订阅者（单个监听器抛错不影响其它监听器）。 */
+function emit() {
+	for (const listener of listeners) try {
+		listener();
+	} catch {}
+}
+/** 换快照并通知订阅者；快照冻结，`useSyncExternalStore` 依赖引用变化判断是否重渲染。 */
+function publish(next) {
+	snapshot = Object.freeze(next);
+	emit();
+}
+/**
+* 订阅共享快照（`useSyncExternalStore` 用）。
+* @param listener - 快照变化时调用。
+* @returns 取消订阅函数。
+*/
+function subscribePushPresence(listener) {
+	listeners.add(listener);
+	return () => {
+		listeners.delete(listener);
+	};
+}
+/**
+* 读当前共享快照；未变化时返回同一引用（`useSyncExternalStore` 的约定）。
+* @returns 不可变快照。
+*/
+function getPushPresence() {
+	return snapshot;
+}
+/**
+* 纯函数：算下一未读数。面板可见时恒为 0（用户正在看，不需要红点），否则累加新增条数。
+* @param current - 当前未读数。
+* @param added - 本次新增（去重后）的事件条数。
+* @param panelOpen - 面板是否打开。
+* @returns 下一未读数（非负整数，带上限）。
+*/
+function nextUnread(current, added, panelOpen) {
+	if (panelOpen) return 0;
+	return Math.min(UNREAD_CAP, (Number.isFinite(current) && current > 0 ? Math.trunc(current) : 0) + (Number.isFinite(added) && added > 0 ? Math.trunc(added) : 0));
+}
+/**
+* 红点上的文字：0 隐藏，1-9 原样，>9 显示 `9+`。
+* @param count - 未读数。
+* @returns 红点文本；0 或非法值返回空串（调用方据此不渲染红点）。
+*/
+function unreadBadgeText(count) {
+	if (!Number.isFinite(count) || count <= 0) return "";
+	const whole = Math.trunc(count);
+	return whole > 9 ? `9+` : String(whole);
+}
+/**
+* 设置某个面板实例是否「真的可见」（`sidebar.right.pane.tab` 的 `useTabInfo().tab.visible` 驱动）。
+*
+* 收起右侧边栏时 docked 正文仍然挂载，所以必须由宿主可见性驱动、不能用 mount/unmount 近似：
+* - `visible=true`：记入可见集合；只要有一个实例可见，未读就清零（用户正在看）；
+* - `visible=false`：移出可见集合；全部实例都不可见后才恢复累计未读 / 允许通知；
+* - 同一实例重复调用幂等；dock + float 两个实例互不影响。
+* @param instanceId - 面板实例 id（`React.useId()`，每个实例唯一）。
+* @param visible - 宿主算出的可见性。
+*/
+function setPanelVisibility(instanceId, visible) {
+	if (visible) visiblePanels.add(instanceId);
+	else visiblePanels.delete(instanceId);
+	const panelOpen = visiblePanels.size > 0;
+	const unread = visible ? 0 : snapshot.unread;
+	if (snapshot.panelOpen === panelOpen && snapshot.unread === unread) return;
+	publish({
+		...snapshot,
+		panelOpen,
+		unread
+	});
+}
+/**
+* 是否有任一面板实例可见（后台 watcher 的未读/通知判定都读它）。
+* @returns 任一实例可见时为 true。
+*/
+function isPanelOpen() {
+	return visiblePanels.size > 0;
+}
+/**
+* 把 seq 升序去重后截到上限；不看原数组顺序（Host 给的是升序，但这里防御上游漂移）。
+* @param events - 待整理事件。
+* @param limit - 保留条数上限。
+* @returns 新的、升序且 seq 唯一的事件数组。
+*/
+function ordered(events, limit) {
+	const seen = /* @__PURE__ */ new Set();
+	const list = [];
+	for (const event of events) {
+		if (seen.has(event.seq)) continue;
+		seen.add(event.seq);
+		list.push(event);
+	}
+	list.sort((left, right) => left.seq - right.seq);
+	return list.slice(-limit);
+}
+/**
+* 合并事件日志：只接收 seq 没见过的事件，返回合并结果与真正新增条数。
+* 「真正新增」按 seq 去重，保证同一事件即使被重复喂进来也只计一次未读、只进一次日志。
+* @param previous - 已保留的事件（升序）。
+* @param incoming - 新到事件。
+* @returns 合并后事件数组与新增条数。
+*/
+function mergeJournal(previous, incoming) {
+	const seen = new Set(previous.map((event) => event.seq));
+	const added = [];
+	for (const event of incoming) {
+		if (seen.has(event.seq)) continue;
+		seen.add(event.seq);
+		added.push(event);
+	}
+	if (added.length === 0) return {
+		events: previous,
+		added: 0
+	};
+	return {
+		events: [...previous, ...added].sort((left, right) => left.seq - right.seq).slice(-200),
+		added: added.length
+	};
+}
+/**
+* 判断两组事件是否内容相同（同长度且同 seq、同引用）：相同则不发布，避免无谓重渲染。
+* @param left - 一组事件。
+* @param right - 另一组事件。
+* @returns 可视为同一份列表时为 true。
+*/
+function sameEvents(left, right) {
+	if (left === right) return true;
+	if (left.length !== right.length) return false;
+	for (let index = 0; index < left.length; index += 1) if (left[index] !== right[index]) return false;
+	return true;
+}
+/**
+* 后台 watcher 收到「必为新事件」的增量：并入事件日志；面板不可见时累加未读。
+* 面板可见时只更新日志（列表仍会刷新），未读保持 0——这是需求 2 的核心判定。
+* @param fresh - watcher 按游标筛出的新事件（seq 升序）。
+*/
+function pushFreshEvents(fresh) {
+	if (fresh.length === 0) return;
+	const merged = mergeJournal(snapshot.events, fresh);
+	if (merged.added === 0) return;
+	const unread = nextUnread(snapshot.unread, merged.added, isPanelOpen());
+	if (unread === snapshot.unread && merged.events === snapshot.events) return;
+	publish({
+		...snapshot,
+		events: merged.events,
+		unread
+	});
+}
+/**
+* watcher 的 reset / 首轮基线：整体替换事件日志（不累加未读、不通知）。
+* 首次加载与 Host 重启时事件环可能是旧的，用全量替换让列表自愈即可。
+* @param events - feed 返回的全量事件（Host 事件环）。
+*/
+function replaceEvents(events) {
+	const next = ordered(events, JOURNAL_LIMIT);
+	if (sameEvents(snapshot.events, next)) return;
+	publish({
+		...snapshot,
+		events: next
+	});
+}
 //#endregion
 //#region
 /** feed 路由（同源，Host 半注册）。 */
-var FEED_PATH = "/stock-push/feed";
+var FEED_PATH$1 = "/stock-push/feed";
 /** 历史代转路由（同源，Host 半注册）。 */
 var HISTORY_PATH = "/stock-push/history";
 /** 轮询间隔（spec 2.3：每 2s 一次）。 */
 var POLL_MS = 2e3;
+/** 缺失 `useTabInfo` 时的占位：普通函数、不含 hook，调用安全，返回「不知道可见性」。 */
+var NO_TAB_INFO = () => ({ tab: void 0 });
 /**
 * 面板正文：订阅 feed、维护增量事件、按需翻历史。
 * @param props - 本地化翻译函数。
 * @returns 右侧面板根节点。
 */
-function StockPushPanel({ t }) {
+function StockPushPanel({ t, useTabInfo }) {
 	const [feed, setFeed] = react.useState(null);
 	const [events, setEvents] = react.useState([]);
 	const [feedError, setFeedError] = react.useState("");
@@ -773,6 +1324,24 @@ function StockPushPanel({ t }) {
 	const feedAbort = react.useRef(null);
 	const realtimeTabRef = react.useRef(null);
 	const historyTabRef = react.useRef(null);
+	const tabInfo = (useTabInfo ?? NO_TAB_INFO)();
+	const hasTabInfo = tabInfo?.tab !== void 0;
+	const tabVisible = tabInfo?.tab?.visible === true;
+	const instanceId = tabIdBase;
+	const presence = react.useSyncExternalStore(subscribePushPresence, getPushPresence, getPushPresence);
+	react.useEffect(() => {
+		setPanelVisibility(instanceId, hasTabInfo ? tabVisible : true);
+	}, [
+		instanceId,
+		hasTabInfo,
+		tabVisible
+	]);
+	react.useEffect(() => () => setPanelVisibility(instanceId, false), [instanceId]);
+	react.useEffect(() => {
+		const incoming = presence.events;
+		if (incoming.length === 0) return;
+		setEvents((previous) => mergeEvents(previous, incoming, false));
+	}, [presence.events]);
 	react.useEffect(() => {
 		alive.current = true;
 		return () => {
@@ -793,7 +1362,7 @@ function StockPushPanel({ t }) {
 		feedAbort.current?.abort();
 		feedAbort.current = controller;
 		try {
-			const response = await fetch(resolveEndpoint(`${FEED_PATH}?since=${cursor.current}`), {
+			const response = await fetch(resolveEndpoint(`${FEED_PATH$1}?since=${cursor.current}`), {
 				headers: { accept: "application/json" },
 				cache: "no-store",
 				signal: controller.signal
@@ -1296,11 +1865,24 @@ var ENTRY_ID = "stock-push";
 var BODY_SLOT = "sidebar.right.pane.tab";
 /** 侧栏底部动作注册的槽位。 */
 var ENTRY_SLOT = "sidebar.footer.action";
+/** feed 路由（同源，Host 半注册；watcher 与面板轮询共用）。 */
+var FEED_PATH = "/stock-push/feed";
 /** 从槽位 props 里取翻译函数；没有时退回「显示 key」的兜底。 */
 function translateOf(props) {
 	const candidate = props["t"];
 	if (typeof candidate === "function") return candidate;
 	return (key) => key;
+}
+/**
+* 从 `sidebar.right.pane.tab` 的槽位 props 里取宿主下发的 `useTabInfo`。
+* 面板用它拿 `tab.visible`：收起右侧边栏时 docked 正文不会卸载（只是 translateX），
+* 只能靠宿主算好的可见性判断「用户是不是真的在看」。
+* @param props - 正文槽位下发的 props。
+* @returns 宿主 hook；旧宿主没有该 props 时 undefined（面板回退到挂载即可见）。
+*/
+function tabInfoHookOf(props) {
+	const candidate = props["useTabInfo"];
+	return typeof candidate === "function" ? candidate : void 0;
 }
 /**
 * 在右侧栏打开股票推送页签。
@@ -1320,6 +1902,22 @@ function openStockPanel(ctx) {
 	} catch {
 		return;
 	}
+}
+/**
+* 投递一条系统通知：点击时回焦页面并打开本插件页签。
+*
+* 权限/环境不满足时 `showSystemNotification` 返回 false，调用方无需处理——
+* 未读红点已经承担了「有新推送」的提示，通知只是增强。
+* @param plan - 通知标题、正文与去重 tag。
+* @param ctx - Client 上下文（`sidebarRight` 已注入）。
+*/
+function deliverNotification(plan, ctx) {
+	showSystemNotification(plan, () => {
+		try {
+			window.focus();
+		} catch {}
+		openStockPanel(ctx);
+	});
 }
 /** 入口 / guide 胶囊共用图标：折线 + 信号点（描边 currentColor，尺寸随宿主传入）。 */
 function StockPushGlyph({ size = 16 }) {
@@ -1343,18 +1941,33 @@ function StockPushGlyph({ size = 16 }) {
 }
 /**
 * 侧栏底部入口按钮：宽栏（图标 + 文字）与窄栏（只有图标，带 aria-label）。
+*
+* 图标右上角的未读红点来自共享 store（`unread.ts`），因此面板关着时也会随 watcher 实时变化；
+* 红点是 `pointer-events:none` 的纯展示层，不挡按钮点击。0 条时完全不渲染。
 * @param props - 侧栏下发的宽窄状态、翻译与点击回调。
 * @returns 入口按钮。
 */
 function FooterEntry({ wide, t, onOpen }) {
+	const presence = react.useSyncExternalStore(subscribePushPresence, getPushPresence, getPushPresence);
+	const badge = unreadBadgeText(presence.unread);
+	const label = presence.unread > 0 ? t("entry.unreadAria", {
+		label: t("entry.label"),
+		count: presence.unread
+	}) : t("entry.label");
 	return /* @__PURE__ */ react.createElement(react.Fragment, null, /* @__PURE__ */ react.createElement(Styles, null), /* @__PURE__ */ react.createElement("button", {
 		type: "button",
 		className: "dsp-entry",
 		"data-wide": wide ? "true" : "false",
-		"aria-label": t("entry.label"),
-		title: t("entry.tooltip"),
-		onClick: onOpen
-	}, /* @__PURE__ */ react.createElement("span", { className: "dsp-entry-icon" }, /* @__PURE__ */ react.createElement(StockPushGlyph, { size: 18 })), wide && /* @__PURE__ */ react.createElement("span", { className: "dsp-entry-label" }, t("entry.label"))));
+		"aria-label": label,
+		title: presence.unread > 0 ? label : t("entry.tooltip"),
+		onClick: () => {
+			requestNotificationPermission();
+			onOpen();
+		}
+	}, /* @__PURE__ */ react.createElement("span", { className: "dsp-entry-icon" }, /* @__PURE__ */ react.createElement(StockPushGlyph, { size: 18 }), badge !== "" && /* @__PURE__ */ react.createElement("span", {
+		className: "dsp-entry-badge",
+		"aria-hidden": "true"
+	}, badge)), wide && /* @__PURE__ */ react.createElement("span", { className: "dsp-entry-label" }, t("entry.label"))));
 }
 /**
 * 插件入口：注册文案、页签类型、面板正文与侧栏入口按钮。
@@ -1379,7 +1992,10 @@ function apply(ctx) {
 		name: BODY_SLOT,
 		key: TAB_ID,
 		locale: NS
-	}, (props) => /* @__PURE__ */ react.createElement(StockPushPanel, { t: translateOf(props) }))));
+	}, (props) => /* @__PURE__ */ react.createElement(StockPushPanel, {
+		t: translateOf(props),
+		useTabInfo: tabInfoHookOf(props)
+	}))));
 	ctx.effect(() => ctx.slots.inject(ENTRY_SLOT, () => ctx.slots.register({
 		name: ENTRY_SLOT,
 		id: ENTRY_ID,
@@ -1390,6 +2006,45 @@ function apply(ctx) {
 		t: translateOf(props),
 		onOpen: () => openStockPanel(ctx)
 	}))));
+	ctx.effect(() => {
+		const notifier = new NotificationCenter({
+			permission: notificationPermission,
+			isPanelOpen,
+			plan: (events) => planNotification(events, t, {
+				price: formatPrice,
+				signedPercent: formatSignedPercent
+			}),
+			deliver: (plan) => deliverNotification(plan, ctx),
+			setTimer: (callback, ms) => window.setTimeout(callback, ms),
+			clearTimer: (handle) => window.clearTimeout(handle)
+		});
+		const watcher = new FeedWatcher({
+			fetchFeed: async (since, signal) => {
+				const response = await fetch(resolveEndpoint(`${FEED_PATH}?since=${since}`), {
+					headers: { accept: "application/json" },
+					cache: "no-store",
+					signal
+				});
+				if (!response.ok) throw new Error(`HTTP ${response.status}`);
+				return response.json().catch(() => void 0);
+			},
+			normalize: normalizeFeed,
+			onStep: (step) => {
+				if (step.replace !== null) replaceEvents(step.replace);
+				if (step.fresh.length === 0) return;
+				pushFreshEvents(step.fresh);
+				notifier.push(step.fresh);
+			},
+			onError: () => {},
+			setTimer: (callback, ms) => window.setTimeout(callback, ms),
+			clearTimer: (handle) => window.clearTimeout(handle)
+		});
+		watcher.start();
+		return () => {
+			watcher.stop();
+			notifier.dispose();
+		};
+	}, "stock-push: feed watcher");
 }
 //#endregion
 exports.apply = apply;

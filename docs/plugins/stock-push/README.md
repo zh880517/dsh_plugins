@@ -7,7 +7,8 @@
 本插件不碰业务数据，只做两件事：**Host 半**在 Node 侧常驻订阅 `GET /realtime/ai-selection`，
 把 `snapshot` / `pick` / `sell` 事件收进内存 store，并以同源路由 + Agent 工具的形式暴露给页面与模型；
 **Client 半**在右侧栏提供「股票推送」页签：实盘摘要卡、实时推送事件流、分页历史与连接状态；
-侧栏底部的入口按钮一键打开面板（窄栏只显示图标）。
+侧栏底部的入口按钮一键打开面板（窄栏只显示图标）；面板关着时入口图标右上角带未读数红点，
+新推荐/卖出确认到达时弹系统通知（0.3.0）。
 
 > 为什么要插件直连：测试站没有开 CORS，浏览器的 `fetch` 读不到 `/api/*`/SSE，只能由 Host 半在 Node 里取回再转发。
 
@@ -59,6 +60,29 @@ Host 半依赖 DSH 的 `webServer` 与 `tools` 服务；缺任一服务的组合
 原始错误串保留在 `title` 里供诊断。窄面板（≤420px）摘要卡自动改 2×2 布局；guide 胶囊使用插件自己的股票图标。
 样式只用宿主主题 token（`--dsw-alias-*`），类名前缀 `dsp-`，随组件渲染 `<style>`。
 
+### 未读红点与系统通知（0.3.0，0.3.1 修正可见性）
+
+- **后台常驻监听**：插件激活后在 Client 根启动一个 feed watcher，每 2s 拉
+  `/stock-push/feed?since=<cursor>`（与面板自己的轮询并存，独立游标、按 seq 去重）。
+  面板**可见**时新事件只更新列表；面板不可见（收起右侧栏 / 关闭页签）时新事件才累加未读、才允许弹通知
+  ——两处不会重复计数。
+- **可见性判定（0.3.1）**：收起右侧边栏时 docked 正文**不会卸载**（只是 translateX），所以不能用
+  mount/unmount 近似「面板打开」。面板正文从宿主 props 的 `useTabInfo()` 读 `tab.visible`
+  （宿主已算好 `active && (float || (expanded && ...))`），用实例 id 维护可见集合：
+  任一实例可见即视为「用户在看」并清零未读，全部不可见后才恢复累计/通知；dock 与 float 两个实例互不影响。
+  宿主未下发 `useTabInfo` 时回退到「挂载即可见」的近似行为。
+- **未读红点**：侧栏底部入口图标右上角显示红点 + 未读数，`1-9` 原样、`>9` 显示 `9+`，`0` 隐藏；
+  宽栏与窄栏都可见，且 `pointer-events: none` 不挡点击。`aria-label` 在有未读时读作
+  「股票推送（N 条未读）」。未读数只在内存，刷新页面/重启 DSH 后从 0 开始，不落盘。
+- **系统通知**：首次**点击入口**（用户手势）时，若 `Notification.permission === 'default'` 就请求一次权限
+  （并发点击只发一次请求；打开面板本身不再自动请求，避免刷新后右栏自动恢复挂载时无手势被浏览器判 `denied`）；
+  `denied` 后静默降级为只亮红点，不反复请求。面板不可见且权限 `granted` 时：
+  - 标题：`股票推送 · 新推荐` / `股票推送 · 卖出确认`；
+  - 正文：`名称 (代码) · 选股日`（待卖）或 `名称 (代码) · 卖出价 · 收益率`（已卖）；
+  - `tag` 用事件 seq（合并批次用首末 seq）在系统层去重；点击通知回焦页面并打开股票推送页签；
+  - 3s 窗口内的多条事件合并成一条「股票推送 · N 条新推送」，避免通知轰炸；
+  - 插件刚激活/Host 重启后的首轮全量（`reset`）只替换列表、推进游标，**不通知**。
+
 ### HTTP 路由（Host 半）
 
 | 路由 | 说明 |
@@ -92,6 +116,11 @@ totalCount, seeded, seededAt, snapshotAt, serverTime }`。两个路由都是 `ap
   `pick`、新增或 pending→sold 的记录补成 `sell`，并刷新摘要/任务/`seeded`；失败只记状态、不阻塞 SSE。
   **sold 粘性**：本地已确认卖出的记录不会被旧 `pending` 历史冲回待卖。
 - **事件去重**：同 key 同类型的事件只记一次（补播种与推流对同一条记录各报一次时不会双记）。
+- **后台未读与系统通知**：Client 根常驻 feed watcher（与面板轮询并存、独立游标）在面板不可见时把新事件
+  累加成未读红点（`1-9`，`>9` 显示 `9+`），并按 3s 窗口合并成系统通知；面板可见时只更新列表、不计数、
+  不弹通知。可见性由宿主 `useTabInfo().tab.visible` 驱动（0.3.1），收起右侧边栏（docked 正文不卸载）
+  也能正确恢复累计/通知。通知权限只在入口点击（`default` 时）请求一次（并发去重），`denied` 静默降级为红点。
+  首轮响应与 `reset` 只替换列表并推进游标，不通知（避免启动时把事件环旧事件弹成一屏）。
 - **自愈**：断线按 1s→2s→4s→…→30s 指数退避重连；连续失败 6 次（约 61s）后连接态标 `offline` 但继续按 30s 重试；
   握手 20s 没响应头也按失败处理，避免挂在 `connecting` 里不再重试。
 - **增量快照**：事件环 200 条 + 单调游标；游标过旧自动 `reset` 成全量，页面不需要自己做补偿。
@@ -106,6 +135,11 @@ totalCount, seeded, seededAt, snapshotAt, serverTime }`。两个路由都是 `ap
 - **不改业务数据**：只读服务器接口，不写任何东西；也不改 Python / node-server。
 - **不替代页面**：Host 半不渲染 UI；右侧面板由 Client 半渲染，但不接管主栏、不改宿主的会话/输入框布局。
 - **不做本地持久化**：面板状态（事件列表、当前页、过滤条件）只在内存，关掉页签/重启 DSH 后由 feed 快照重新补齐。
+- **不做未读/通知持久化**：未读数只在内存（刷新页面从 0 开始）；系统通知不落盘、不排队补发，
+  权限被拒后不再反复请求。
+- **不重复通知/计数**：只有 Client 根的 feed watcher 累计未读、投递通知；面板轮询只负责列表展示，
+  且 watcher 按 seq 游标去重；可见性用实例集合判定（dock/float 双实例），收起侧栏不会误判为「用户在看」，
+  两处同时跑也不会重复计数或弹两遍。
 
 ---
 
@@ -128,8 +162,10 @@ npm run build -- --only stock-push   # 生成 plugins/stock-push/index.js 与 cl
 npm run check:docs                   # 文档目录与链接完整性
 ```
 
-Client 半源码：`plugins/stock-push/src/`（`client.tsx` 页签类型 / 正文 / 入口按钮注册、`panel.tsx` 面板组件、
-`feed.ts` 数据契约与格式化、`endpoint.ts` 同源端点解析、`i18n.ts` 中英字典、`styles.tsx` 主题 token 样式）。
+Client 半源码：`plugins/stock-push/src/`（`client.tsx` 页签类型 / 正文 / 入口按钮注册与常驻 watcher 装配、
+`panel.tsx` 面板组件、`feed.ts` 数据契约与格式化、`feed-watch.ts` 后台 feed watcher（游标/去重）、
+`unread.ts` 未读与面板可见性共享 store、`notify.ts` 系统通知判定与 3s 合并、`endpoint.ts` 同源端点解析、
+`i18n.ts` 中英字典、`styles.tsx` 主题 token 样式）。
 
 Host 半源码：`plugins/stock-push/src/`（`host.ts` 路由与生命周期、`sse.ts` 长连接、`store.ts` 内存 store、
 `contract.ts` 数据契约、`source.ts` 上游访问、`tools.ts` Agent 工具）。

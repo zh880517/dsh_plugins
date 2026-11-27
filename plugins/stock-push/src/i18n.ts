@@ -25,6 +25,7 @@ const ZH: Record<string, string> = {
   guideDescription: '接收 AI 持仓（选股）与卖出推送，并翻查历史推荐/卖出记录。',
   'entry.label': '股票推送',
   'entry.tooltip': '打开股票推送面板',
+  'entry.unreadAria': '{label}（{count} 条未读）',
 
   'panel.refresh': '刷新',
   'panel.loading': '正在连接股票推送…',
@@ -64,6 +65,14 @@ const ZH: Record<string, string> = {
   'realtime.badge.sell': '卖出',
   'realtime.count': '{count} 条推送',
 
+  'notify.title.pick': '股票推送 · 新推荐',
+  'notify.title.sell': '股票推送 · 卖出确认',
+  'notify.title.batch': '股票推送 · {count} 条新推送',
+  'notify.body.pending': '{head} · 选股日 {date}',
+  'notify.body.sold': '{head} · 卖出价 {price} · {change}',
+  'notify.listSeparator': '、',
+  'notify.body.more': ' 等 {rest} 条',
+
   'status.pending': '待卖',
   'status.sold': '已卖',
   'source.backfill': '回填',
@@ -97,6 +106,7 @@ const EN: Record<string, string> = {
   guideDescription: 'Receive live AI pick and sell pushes, and browse historical pick and sell records.',
   'entry.label': 'Stock push',
   'entry.tooltip': 'Open the stock push panel',
+  'entry.unreadAria': '{label} ({count} unread)',
 
   'panel.refresh': 'Refresh',
   'panel.loading': 'Connecting to stock push…',
@@ -135,6 +145,14 @@ const EN: Record<string, string> = {
   'realtime.badge.pick': 'New pick',
   'realtime.badge.sell': 'Sell',
   'realtime.count': '{count} pushes',
+
+  'notify.title.pick': 'Stock push · New pick',
+  'notify.title.sell': 'Stock push · Sell confirmed',
+  'notify.title.batch': 'Stock push · {count} new pushes',
+  'notify.body.pending': '{head} · screened {date}',
+  'notify.body.sold': '{head} · sold at {price} · {change}',
+  'notify.listSeparator': ', ',
+  'notify.body.more': ' and {rest} more',
 
   'status.pending': 'Pending',
   'status.sold': 'Sold',

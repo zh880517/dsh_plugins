@@ -1,7 +1,9 @@
 # 股票推送（Stock push）— 插件设计文档
 
 日期：2026-11-27
-状态：Host 半（0.1.0）与 Client 半右侧面板（0.2.0）已实现；等待安装后的真机视觉验收
+状态：Host 半（0.1.0）与 Client 半右侧面板（0.2.0）已实现；0.3.0 增加未读红点与系统通知（Client 半）；
+0.3.1 用宿主 `useTabInfo().tab.visible` 修正「收起右侧栏时 docked 正文不卸载」的可见性判定；
+等待安装后的真机视觉 / 通知权限验收
 适用范围：`plugins/stock-push/`
 上游依赖：node-server 的 `GET /api/ai-selection/history` 与 `GET /realtime/ai-selection`（SSE）
 
@@ -204,6 +206,9 @@
 | `sidebar.right.pane.tab` | `key` 必须等于页签类型 id、`locale: NS` | 面板正文；`t` 由槽位下发 |
 | `sidebar.footer.action` | `id='stock-push'`、order 20、`locale: NS` | 侧栏底部入口按钮；宽栏图标+文字，窄栏仅图标并保留 `aria-label` |
 
+除三个注册点外，`apply` 里还有第四个 effect：常驻 feed watcher（`feed-watch.ts`），它不注册槽位，
+只做「新事件 → 未读/通知」的数据源，随插件卸载停止（见 §6.4）。
+
 ### 6.2 打开流程
 
 点击入口只调右侧栏的公开导航命令 `ctx.sidebarRight.openTab('stock-push')`：页签打开后右侧栏展开，
@@ -223,8 +228,90 @@ frame 的「报告」接口，不是外部控制命令：首次打开会被席�
   pending/sold/all 只在前端过滤当前页（服务端没有 status 参数，与 `stock_push_history` 工具同语义），
   面板上用一行小字写明。翻页/切任务各自带 AbortController，切换即取消上一页请求。
 - 刷新按钮：立即拉一次 feed（不等定时器）+ 重取当前历史页。
+- **另有一条后台通道**：Client 根的常驻 watcher 同样每 2s 拉 `/feed`（独立游标），负责未读与系统通知；
+  面板轮询只负责列表展示。两处同时跑不会重复计数/通知，详见 §6.4。
 
-### 6.4 UI 与文案
+### 6.4 常驻 feed watcher（未读 / 通知的数据源）
+
+`client.tsx` 的 `apply` 在注册槽位之外再挂一个 `ctx.effect`：`new FeedWatcher(...)` + `NotificationCenter`，
+插件激活即 `start()`，卸载时 `stop()` + `dispose()`（清定时器、abort 在飞请求、丢弃待投递通知）。
+它与面板轮询并存，但职责严格分开：
+
+| 职责 | 面板轮询（`panel.tsx`） | 常驻 watcher（`client.tsx` + `feed-watch.ts`） |
+|---|---|---|
+| 拉 `/stock-push/feed?since=` | 每 2s，串行 | 每 2s，串行（独立游标） |
+| 连接态 / 摘要 / 历史 / 错误展示 | ✅ | ❌（单轮失败静默，下一轮自动重试） |
+| 未读红点、系统通知 | ❌ | ✅（唯一来源） |
+| 事件去重 | 按 seq 合并本地列表 | 按 seq + 游标筛选 `fresh` |
+| 面板可见时的新事件 | 更新列表 | 只更新共享日志，不计数、不通知 |
+
+游标与基线（`applyFeedBatch` 是纯函数，可单测）：
+
+- `initialized=false`（首轮）或 `reset=true` → 基线：`replace` 给全量事件、`fresh` 为空，
+  游标取 `max(响应 cursor, 事件最大 seq)`（允许 Host 重启后游标回退）；
+- 增量 → `fresh` 只保留 `seq > 旧游标` 的事件（同 seq 重复上报天然被过滤），游标取三者最大；
+- 首轮 / reset 不通知，是防止「插件刚激活就把 Host 事件环里已有历史弹成一屏通知」的硬规则。
+
+### 6.5 未读红点
+
+`unread.ts` 是模块级单例 store（`subscribePushPresence` / `getPushPresence` + React `useSyncExternalStore`），
+快照 `{ unread, panelOpen, events }`：
+
+- **只有 watcher 调 `pushFreshEvents` / `replaceEvents`**；面板轮询不写未读（需求「不重复通知/计数」的根）；
+- **可见性不是 mount/unmount（0.3.1 修正）**：DSH 收起右侧边栏时 docked 正文只是 `translateX` **不卸载**，
+  用挂载近似会让「收起后新推送不涨红点、不弹通知」。现在维护 `Set<instanceId>` 可见实例：
+  - 面板正文从槽位 props 的 `useTabInfo()` 读 `tab.visible`（宿主已算好
+    `active && (float || (expanded && (title || activeTabId === tab.id)))`），
+    `useEffect` 里 `setPanelVisibility(instanceId, tab.visible)`，卸载 cleanup 置 false；
+  - `panelOpen = visiblePanels.size > 0`：dock + float 两个实例一个可见一个隐藏时仍算「用户在看」；
+    任一实例可见 → 未读清零；全部不可见 → 后续新事件才累计/通知；
+  - 宿主未下发 `useTabInfo` 时回退到「挂载即可见」的近似行为（normal 路径不用它）；
+- `pushFreshEvents` 按 seq 去重后的「真正新增条数」累加未读（无实例可见时）；有实例可见时恒为 0；
+- 页面刷新 / 重启后从 0 开始，不持久化（未读是「这一次会话里错过多少」的语义）；
+- 入口红点：`unreadBadgeText` 输出 `1-9` / `9+` / 空串；`.dsp-entry-badge` 绝对定位在图标右上角
+  （宽窄栏都可见），`pointer-events:none` 不挡点击；有未读时 `aria-label` 走 `entry.unreadAria`
+  （「股票推送（N 条未读）」），窄栏只有图标也能被读屏读出条数。
+
+### 6.6 系统通知
+
+`notify.ts` 分三层：
+
+1. **纯函数**：`canNotify(permission)`、`planNotification(events, t, formats)`（单条标题/正文、多条合并文案、
+   去重 `tag`）——只做判定与文案，不碰浏览器 API；
+2. **`NotificationCenter`**：注入 `permission` / `isPanelOpen` / `plan` / `deliver` / 定时器；
+   `push` 在「面板可见或权限不是 granted」时直接丢弃，否则进入 3s 合并窗口；窗口到期 `flush` 时
+   再检查一次可见性与权限（窗口里面板可能刚变为可见）；`dispose` 清定时器并丢弃待投递；
+3. **浏览器薄封装**：`notificationPermission()` / `requestNotificationPermission()` /
+   `showSystemNotification()`（`onclick` 由 Client 注入：`window.focus()` + `openStockPanel`）。
+   三者统一取 `globalThis.Notification`（0.3.1：避免权限探测读全局、构造通知读模块作用域的不一致）；
+   `requestNotificationPermission` 有模块级 in-flight 去重（首次连点入口只发一次授权请求）。
+
+文案与行为：
+
+| 项 | 口径 |
+|---|---|
+| 标题 | 单条 `notify.title.pick` / `notify.title.sell`（「股票推送 · 新推荐 / 卖出确认」）；多条 `notify.title.batch`（「股票推送 · N 条新推送」） |
+| 正文 | pending：`名称 (代码) · 选股日`；sold：`名称 (代码) · 卖出价 · 收益率`（格式函数与面板卡片同源） |
+| 合并 | 3s 窗口内最多列 3 个名称，其余「等 N 条」 |
+| 去重 | `tag = stock-push:<seq>`（单条）/ `stock-push:batch:<首seq>-<末seq>`（合并），系统层同 tag 只留一条 |
+| 权限 | 仅 `default` 时在**入口点击（用户手势）**请求一次（并发去重）；打开面板不再自动请求（避免刷新后右栏自动恢复挂载时无手势被浏览器判 `denied`）；`denied` 静默降级为只亮红点 |
+| 点击 | `window.focus()` + `ctx.sidebarRight.openTab('stock-push')`（无会话时静默失败） |
+
+### 6.7 可测试性
+
+未读 / 通知判定全部落在无运行时依赖的模块里（只有 type-only import），`fetch`、归一化、定时器、
+权限、投递、面板可见性全部注入：
+
+- `unread.ts`：store 与纯函数（`nextUnread` / `unreadBadgeText`），可见实例集合用 `setPanelVisibility` 驱动；
+- `notify.ts`：`planNotification` / `NotificationCenter`（假定时器驱动 3s 窗口）、
+  `requestNotificationPermission` 的 in-flight 去重与 `showSystemNotification`（可替换 `globalThis.Notification`）；
+- `feed-watch.ts`：`applyFeedBatch` 纯函数 + `FeedWatcher`（假 fetch / 假定时器）。
+
+开发期用一个不进仓库的 node 冒烟脚本直接 import 这些 `.ts`（Node 类型剥离可执行）验证：
+面板不可见 + 新事件 → 未读 +1、面板可见 → 清零且不通知、收起（不卸载）/ dock+float 双实例的可见性、
+reset 不通知、同 seq 去重、权限 denied 不弹、并发权限请求去重。
+
+### 6.8 UI 与文案
 
 - 连接状态条（状态圆点、最近推送时间、服务器时间、最近错误）、摘要卡（实盘（不含回填）累计/平均收益、
   胜率、可点的待卖 + 回填口径小字）、分段「实时推送 / 历史记录」、空态 / 加载态 / 错误态齐全。
@@ -246,13 +333,19 @@ frame 的「报告」接口，不是外部控制命令：首次打开会被席�
 - 文案在 `src/i18n.ts` 注册到 locale 命名空间 `stock-push`（只注册 en / zh 两个基线，细分标签走 locale 回退链）；
   `locale/zh.json`、`locale/en.json` 是同一批 key 的镜像（保留 `meta` 段）。
 
-### 6.5 卸载
+### 6.9 卸载
 
 轮询定时器、在飞 feed 请求、历史请求都在 effect 的 disposer 里清理 / abort；页签关闭即卸载组件，
-不残留定时器与监听器。
+不残留定时器与监听器。常驻 watcher 与通知中心挂在插件级 effect 上：卸载时 `stop()` 清定时器并 abort
+在飞请求、`dispose()` 丢弃待投递通知，不会在插件卸载后弹通知。面板正文卸载时还会把实例从可见集合移除
+（`setPanelVisibility(instanceId, false)`），避免残留的可见实例把未读永远清成 0。
 
 ## 7. 后续
 
 - 安装后真机验收：`sidebar.footer.action` 出现入口、页签能打开、面板视觉与交互由用户确认；
-- 服务端 SSE 频道上线后补一次真机验收（`snapshot` → `pick`/`sell` 实际到达并驱动面板）；
+- 0.3.0 真机待确认：浏览器通知权限弹窗（入口点击）、系统通知实际弹出与点击回焦、
+  红点在窄栏下的位置与对比度（明暗主题各看一次）、3s 合并窗口在多事件下的观感；
+- 0.3.1 真机待确认：收起右侧边栏（docked 正文不卸载）后到达新推送 → 红点/通知恢复；重新展开 → 未读清零；
+  dock + float 双实例的可见性组合；
+- 服务端 SSE 频道上线后补一次真机验收（`snapshot` → `pick`/`sell` 实际到达并驱动面板与红点）；
 - 生产化前的鉴权与多环境地址管理。

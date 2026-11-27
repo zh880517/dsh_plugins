@@ -32,6 +32,7 @@ import {
 import type { Translate } from './i18n.js';
 import { describeError } from './runtime.js';
 import { Styles } from './styles.js';
+import { getPushPresence, setPanelVisibility, subscribePushPresence } from './unread.js';
 
 /** feed 路由（同源，Host 半注册）。 */
 const FEED_PATH = '/stock-push/feed';
@@ -52,9 +53,29 @@ interface HistoryState {
   readonly error: string;
 }
 
+/** `sidebar.right.pane.tab` 宿主下发的页签信息 selector hook 的返回形状。 */
+export interface TabVisibleInfo {
+  readonly tab?: {
+    /** 宿主已算好：active && (float || (expanded && (title || activeTabId === tab.id)))。 */
+    readonly visible?: boolean;
+  };
+}
+
+/** 宿主下发的 `useTabInfo`；缺失时走「挂载即可见」的回退分支。 */
+export type TabInfoHook = () => TabVisibleInfo | undefined;
+
+/** 缺失 `useTabInfo` 时的占位：普通函数、不含 hook，调用安全，返回「不知道可见性」。 */
+const NO_TAB_INFO: TabInfoHook = () => ({ tab: undefined });
+
 /** 面板 props：`t` 由槽位按 `locale: NS` 下发。 */
 export interface StockPushPanelProps {
   readonly t: Translate;
+  /**
+   * 宿主 `sidebar.right.pane.tab` 下发的 `useTabInfo`：用 `tab.visible` 判断面板是否真的可见。
+   * 收起右侧边栏时 docked 正文不会卸载（只是 translateX），所以不能拿 mount/unmount 当可见性；
+   * 缺失时（旧宿主）回退为「挂载即可见」的近似行为。
+   */
+  readonly useTabInfo?: TabInfoHook;
 }
 
 /**
@@ -62,7 +83,7 @@ export interface StockPushPanelProps {
  * @param props - 本地化翻译函数。
  * @returns 右侧面板根节点。
  */
-export function StockPushPanel({ t }: StockPushPanelProps): React.ReactElement {
+export function StockPushPanel({ t, useTabInfo }: StockPushPanelProps): React.ReactElement {
   const [feed, setFeed] = React.useState<FeedBody | null>(null);
   const [events, setEvents] = React.useState<FeedEvent[]>([]);
   const [feedError, setFeedError] = React.useState('');
@@ -95,6 +116,37 @@ export function StockPushPanel({ t }: StockPushPanelProps): React.ReactElement {
   // 分段按钮的 roving tabindex：只有当前选中的 tab 在 Tab 序列里，左右方向键切换并移动焦点。
   const realtimeTabRef = React.useRef<HTMLButtonElement | null>(null);
   const historyTabRef = React.useRef<HTMLButtonElement | null>(null);
+
+  // 宿主下发的 useTabInfo 是正常路径（hook 调用位置固定；缺失时用不含 hook 的普通函数占位）。
+  const tabInfo = (useTabInfo ?? NO_TAB_INFO)();
+  const hasTabInfo = tabInfo?.tab !== undefined;
+  const tabVisible = tabInfo?.tab?.visible === true;
+  // 面板实例 id：同一页签可能同时开在 dock 与 float 两个 pane；复用 ARIA 用的 useId 前缀即可。
+  const instanceId = tabIdBase;
+
+  // 共享 store：watcher 收到的新事件在这里，与面板自己的轮询互为补充（按 seq 合并，不重复）。
+  const presence = React.useSyncExternalStore(
+    subscribePushPresence,
+    getPushPresence,
+    getPushPresence,
+  );
+
+  // 可见性驱动的未读清零/恢复（F1）：收起右侧边栏时 docked 正文**不会卸载**（只是 translateX），
+  // 因此必须用宿主算好的 `tab.visible`，不能用 mount/unmount 近似。任一实例可见 → 清未读；
+  // 全部实例都不可见 → watcher 后续的新事件才重新累计未读、才允许弹系统通知。
+  React.useEffect(() => {
+    setPanelVisibility(instanceId, hasTabInfo ? tabVisible : true);
+  }, [instanceId, hasTabInfo, tabVisible]);
+  // 卸载 = 这个实例彻底没了（不是收起），必须从可见集合移除，否则未读会永远被清成 0。
+  React.useEffect(() => () => setPanelVisibility(instanceId, false), [instanceId]);
+
+  // 后台 watcher 拿到的新事件并入列表：面板不可见时列表不刷新也没关系，重新可见会从 feed 快照补齐；
+  // 面板可见时这条路径让列表在 watcher 拉到的下一帧就更新（面板自己的 2s 轮询仍继续兜底）。
+  React.useEffect(() => {
+    const incoming = presence.events;
+    if (incoming.length === 0) return;
+    setEvents((previous) => mergeEvents(previous, incoming, false));
+  }, [presence.events]);
 
   // 卸载标记：轮询/历史请求的异步回调据此放弃 setState。
   React.useEffect(() => {

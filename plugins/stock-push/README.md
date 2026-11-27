@@ -4,6 +4,9 @@ DeepSeek Harness 插件：股票推送。把股票量化服务（node-server）�
 Host 半常驻订阅 `GET /realtime/ai-selection`，以同源路由（`/stock-push/feed`、`/stock-push/history`）
 与三个 Agent 工具（`stock_push_status` / `stock_push_recent` / `stock_push_history`）暴露数据；
 Client 半在右侧栏提供「股票推送」页签（摘要卡 + 实时推送 + 分页历史）与侧栏底部入口按钮。
+0.3.0 起侧栏入口带**未读红点**（1-9，>9 显示 `9+`），面板不可见时新推荐/卖出确认还会弹**系统通知**
+（3s 合并、点击打开面板、权限 denied 时静默降级为红点）；0.3.1 起用宿主 `useTabInfo().tab.visible`
+判断面板是否真的可见（收起右侧栏时 docked 正文不卸载，也能正确累计未读/通知）。
 
 包目录 `plugins/stock-push/`。上游缺省 `https://quant.kylestudio.xin`，可用 `DSH_STOCK_PUSH_BASE_URL` 覆盖。
 
@@ -13,6 +16,10 @@ Client 半在右侧栏提供「股票推送」页签（摘要卡 + 实时推送 
   `/stock-push/feed`，顶部是连接状态与刷新，摘要卡标注「实盘（不含回填）」并显示累计/平均收益、胜率、可点的待卖数，
   下面是「实时推送」（pick/sell 倒序卡片）与「历史记录」（30 条/页，可按任务与状态过滤；首屏默认落在历史，
   时间统一上海时区，涨红跌绿，价格最多 3 位小数）。
+- **未读红点与系统通知**：插件激活即常驻监听 `/stock-push/feed`（与面板轮询并存、独立游标、按 seq 去重），
+  面板不可见（收起侧栏 / 关闭页签）时新事件累加未读并弹系统通知；面板可见时只更新列表、不计数、不弹通知。
+  可见性由宿主 `useTabInfo().tab.visible` 与实例集合判定（dock/float 双实例）。首次点击入口（用户手势）
+  请求一次通知权限，`denied` 后只保留红点。
 - **Agent 工具**：`stock_push_status` / `stock_push_recent` / `stock_push_history`，语义见完整文档。
 
 ## 文档
@@ -29,5 +36,7 @@ npm run typecheck                    # shared + 所有插件
 npm run build -- --only stock-push   # 生成 index.js / client.js（产物要提交）
 ```
 
-Client 半源码：`src/client.tsx`（三个注册点）、`src/panel.tsx`（面板）、`src/feed.ts`（数据契约与格式化）、
+Client 半源码：`src/client.tsx`（三个注册点 + 常驻 watcher 装配）、`src/panel.tsx`（面板）、
+`src/feed.ts`（数据契约与格式化）、`src/feed-watch.ts`（后台 feed watcher：游标 / reset / 去重）、
+`src/unread.ts`（未读与面板可见性共享 store）、`src/notify.ts`（系统通知判定与 3s 合并）、
 `src/endpoint.ts`（同源端点）、`src/i18n.ts`（中英字典）、`src/styles.tsx`（主题 token 样式）。

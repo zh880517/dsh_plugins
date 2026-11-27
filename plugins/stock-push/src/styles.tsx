@@ -13,9 +13,15 @@ export const css = `
 .dsp-entry:hover{background:var(--dsw-alias-bg-layer-2);border-color:var(--dsw-alias-border-l1)}
 .dsp-entry:focus-visible{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:-2px}
 .dsp-entry[data-wide="false"]{width:34px;height:34px;justify-content:center;padding:0;margin:0 auto;border-radius:50%}
-.dsp-entry-icon{display:grid;place-items:center;flex:none;width:18px;height:18px;color:var(--dsw-alias-label-secondary)}
+.dsp-entry-icon{position:relative;display:grid;place-items:center;flex:none;width:18px;height:18px;color:var(--dsw-alias-label-secondary)}
 .dsp-entry:hover .dsp-entry-icon{color:var(--dsw-alias-brand-primary)}
 .dsp-entry-label{min-width:0;overflow:hidden;text-overflow:ellipsis}
+/* 未读红点：定位在图标右上角，宽/窄栏都可见；pointer-events:none 保证不挡按钮点击 */
+.dsp-entry-badge{position:absolute;top:-4px;right:-7px;min-width:14px;height:14px;padding:0 3px;
+  display:grid;place-items:center;border-radius:999px;
+  background:var(--dsw-alias-state-error-primary);color:var(--dsw-alias-label-on-color);
+  font-size:9.5px;font-weight:700;line-height:1;letter-spacing:0;
+  font-variant-numeric:tabular-nums;pointer-events:none}
 
 /* ---- 右侧面板根：占满分栏高度，头部固定、正文滚动 ---- */
 .dsp-panel{display:flex;flex:1 1 auto;flex-direction:column;height:100%;min-width:0;min-height:0;overflow:hidden;
