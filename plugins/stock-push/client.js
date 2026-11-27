@@ -701,6 +701,10 @@ function StockPushPanel({ t }) {
 		payload: null,
 		error: ""
 	});
+	const tabIdBase = react.useId();
+	const realtimeTabId = `${tabIdBase}-tab-realtime`;
+	const historyTabId = `${tabIdBase}-tab-history`;
+	const tabpanelId = `${tabIdBase}-tabpanel`;
 	const alive = react.useRef(true);
 	const cursor = react.useRef(0);
 	const pollInFlight = react.useRef(false);
@@ -863,30 +867,30 @@ function StockPushPanel({ t }) {
 	}, /* @__PURE__ */ react.createElement("button", {
 		ref: realtimeTabRef,
 		type: "button",
-		id: "dsp-tab-realtime",
+		id: realtimeTabId,
 		className: "dsp-tab",
 		role: "tab",
 		"aria-selected": section === "realtime",
-		"aria-controls": "dsp-tabpanel",
+		"aria-controls": tabpanelId,
 		tabIndex: section === "realtime" ? 0 : -1,
 		onClick: () => setSection("realtime"),
 		onKeyDown: onTabKeyDown
 	}, t("section.realtime"), events.length > 0 ? ` (${events.length})` : ""), /* @__PURE__ */ react.createElement("button", {
 		ref: historyTabRef,
 		type: "button",
-		id: "dsp-tab-history",
+		id: historyTabId,
 		className: "dsp-tab",
 		role: "tab",
 		"aria-selected": section === "history",
-		"aria-controls": "dsp-tabpanel",
+		"aria-controls": tabpanelId,
 		tabIndex: section === "history" ? 0 : -1,
 		onClick: () => setSection("history"),
 		onKeyDown: onTabKeyDown
 	}, t("section.history"))), /* @__PURE__ */ react.createElement("div", {
 		className: "dsp-body",
 		role: "tabpanel",
-		id: "dsp-tabpanel",
-		"aria-labelledby": section === "realtime" ? "dsp-tab-realtime" : "dsp-tab-history"
+		id: tabpanelId,
+		"aria-labelledby": section === "realtime" ? realtimeTabId : historyTabId
 	}, section === "realtime" ? /* @__PURE__ */ react.createElement(RealtimePane, {
 		t,
 		feed,

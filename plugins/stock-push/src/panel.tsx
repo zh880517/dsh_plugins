@@ -78,6 +78,13 @@ export function StockPushPanel({ t }: StockPushPanelProps): React.ReactElement {
     error: '',
   });
 
+  // 分段 ARIA 的 id 必须按面板实例唯一：同一页签可能同时出现在两个 pane、dock 与 float 里，
+  // 静态 id 会重复。useId 每个组件实例稳定且唯一，aria-controls / aria-labelledby 仍成对。
+  const tabIdBase = React.useId();
+  const realtimeTabId = `${tabIdBase}-tab-realtime`;
+  const historyTabId = `${tabIdBase}-tab-history`;
+  const tabpanelId = `${tabIdBase}-tabpanel`;
+
   const alive = React.useRef(true);
   const cursor = React.useRef(0);
   const pollInFlight = React.useRef(false);
@@ -265,11 +272,11 @@ export function StockPushPanel({ t }: StockPushPanelProps): React.ReactElement {
         <button
           ref={realtimeTabRef}
           type="button"
-          id="dsp-tab-realtime"
+          id={realtimeTabId}
           className="dsp-tab"
           role="tab"
           aria-selected={section === 'realtime'}
-          aria-controls="dsp-tabpanel"
+          aria-controls={tabpanelId}
           tabIndex={section === 'realtime' ? 0 : -1}
           onClick={() => setSection('realtime')}
           onKeyDown={onTabKeyDown}
@@ -280,11 +287,11 @@ export function StockPushPanel({ t }: StockPushPanelProps): React.ReactElement {
         <button
           ref={historyTabRef}
           type="button"
-          id="dsp-tab-history"
+          id={historyTabId}
           className="dsp-tab"
           role="tab"
           aria-selected={section === 'history'}
-          aria-controls="dsp-tabpanel"
+          aria-controls={tabpanelId}
           tabIndex={section === 'history' ? 0 : -1}
           onClick={() => setSection('history')}
           onKeyDown={onTabKeyDown}
@@ -296,8 +303,8 @@ export function StockPushPanel({ t }: StockPushPanelProps): React.ReactElement {
       <div
         className="dsp-body"
         role="tabpanel"
-        id="dsp-tabpanel"
-        aria-labelledby={section === 'realtime' ? 'dsp-tab-realtime' : 'dsp-tab-history'}
+        id={tabpanelId}
+        aria-labelledby={section === 'realtime' ? realtimeTabId : historyTabId}
       >
         {section === 'realtime' ? (
           <RealtimePane t={t} feed={feed} events={events} error={feedError} onRetry={() => void pollFeed()} />
