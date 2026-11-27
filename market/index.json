@@ -38,11 +38,11 @@
       "versions": [
         {
           "version": "0.1.5",
-          "publishTimestamp": 1795590310,
+          "publishTimestamp": 1795764413,
           "source": {
             "type": "git",
             "url": "https://github.com/zh880517/dsh_plugins",
-            "commit": "23dc3300f4791aee5f442f18e74ae4642639f961",
+            "commit": "50b518d1a1dcc2859c37431c74a9c38b5ead766f",
             "path": "plugins/aiworkflow"
           }
         },
@@ -87,11 +87,11 @@
       "versions": [
         {
           "version": "0.1.2",
-          "publishTimestamp": 1795590310,
+          "publishTimestamp": 1795764413,
           "source": {
             "type": "git",
             "url": "https://github.com/zh880517/dsh_plugins",
-            "commit": "23dc3300f4791aee5f442f18e74ae4642639f961",
+            "commit": "50b518d1a1dcc2859c37431c74a9c38b5ead766f",
             "path": "plugins/handoff"
           }
         },
@@ -151,11 +151,11 @@
       "versions": [
         {
           "version": "0.10.5",
-          "publishTimestamp": 1795590310,
+          "publishTimestamp": 1795764413,
           "source": {
             "type": "git",
             "url": "https://github.com/zh880517/dsh_plugins",
-            "commit": "23dc3300f4791aee5f442f18e74ae4642639f961",
+            "commit": "50b518d1a1dcc2859c37431c74a9c38b5ead766f",
             "path": "plugins/kinemesh"
           }
         },
@@ -217,6 +217,46 @@
             "url": "https://github.com/zh880517/dsh_plugins",
             "commit": "23b68f58dbc13a50afaa0dc7521a06f3a6beb660",
             "path": "plugins/kinemesh"
+          }
+        }
+      ]
+    },
+    {
+      "name": "@stock-push/dsh-plugin",
+      "title": {
+        "en": "Stock push",
+        "zh": "股票推送"
+      },
+      "description": {
+        "en": "Receive live AI pick and sell pushes from the quant server, and let the Agent read push status, recent events, and history.",
+        "zh": "接收服务器推送的 AI 持仓（选股）与卖出记录，右侧面板看实时推送与历史，Agent 可查推送状态、最近事件与历史记录。"
+      },
+      "icon": "../plugins/stock-push/icon.svg",
+      "author": "zh880517",
+      "homepage": "https://github.com/zh880517/dsh_plugins",
+      "repository": {
+        "url": "https://github.com/zh880517/dsh_plugins",
+        "directory": "plugins/stock-push"
+      },
+      "metadata": {
+        "keywords": [
+          "stock",
+          "quant",
+          "push",
+          "sse",
+          "ai-selection",
+          "dsh"
+        ]
+      },
+      "versions": [
+        {
+          "version": "0.2.1",
+          "publishTimestamp": 1795764413,
+          "source": {
+            "type": "git",
+            "url": "https://github.com/zh880517/dsh_plugins",
+            "commit": "50b518d1a1dcc2859c37431c74a9c38b5ead766f",
+            "path": "plugins/stock-push"
           }
         }
       ]
