@@ -1,0 +1,176 @@
+// Client 半入口：把「股票推送」接进 DSH 的右侧栏。
+//
+// 三件事，全部挂在 ctx.effect 上、随插件卸载撤销：
+// 1. 页签类型：ctx.sidebarRightTabs.register（id = 包名、kind = `stock-push`，含引导页入口）；
+// 2. 面板正文：sidebar.right.pane.tab，key 必须是页签类型的 id，`locale: NS` 拿绑定到本插件命名空间的 t；
+// 3. 入口按钮：sidebar.footer.action（宽栏图标+文字，窄栏只有图标）。点击只在右侧栏
+//    openTab 打开本插件的页签（面板自带展示模式按钮切全屏）；没有会话时右侧栏不存在，
+//    点击直接返回、不抛错。
+//
+// 为什么入口放在侧栏底部而不是输入框：这是「常驻看板」，用户希望在任意页面都能打开，
+// 不依赖当前会话的输入框；右侧栏本身只在有会话时才存在（无会话时点击无副作用）。
+import * as React from 'react';
+
+import { NS, registerTexts, type Translate } from './i18n.js';
+import { StockPushPanel } from './panel.js';
+import { Styles } from './styles.js';
+
+/** 需要的 Client 服务；缺任一服务时插件根不激活（DSH 约定）。 */
+export const inject = ['slots', 'locale', 'sidebarRightTabs', 'sidebarRight'];
+
+/** 页签类型在 tab 系统里的唯一标识（也是正文注册的 key），用包名。 */
+const TAB_ID = '@stock-push/dsh-plugin';
+
+/** 页签的 kind，`ctx.sidebarRight.openTab` 用它定位类型。 */
+const TAB_KIND = 'stock-push';
+
+/** 侧栏底部入口按钮的 id。 */
+const ENTRY_ID = 'stock-push';
+
+/** 面板正文注册的槽位。 */
+const BODY_SLOT = 'sidebar.right.pane.tab';
+
+/** 侧栏底部动作注册的槽位。 */
+const ENTRY_SLOT = 'sidebar.footer.action';
+
+/** 从槽位 props 里取翻译函数；没有时退回「显示 key」的兜底。 */
+function translateOf(props: Record<string, unknown>): Translate {
+  const candidate = props['t'];
+  if (typeof candidate === 'function') return candidate as Translate;
+  return (key: string): string => key;
+}
+
+/**
+ * 在右侧栏打开股票推送页签。
+ *
+ * 只调 sidebar-right 的公开导航命令：页签打开后右侧栏会展开；全屏是面板自带的展示模式按钮
+ * 负责的事，插件不去改 frame 的呈现状态（`ctx.layout.openRightbar` 是 sidebar-right 席位向
+ * frame 的「报告」接口，不是外部控制命令——首次打开会被席位自身在同一 commit 覆盖，
+ * 面板已展开时调用还会写坏 track/fullscreen 状态）。
+ *
+ * 没有会话时右侧栏没有 dock surface，`openTab` 会抛；直接 return，不做任何其它调用，
+ * 按钮点击不冒泡成未捕获错误。
+ * @param ctx - Client 上下文（`sidebarRight` 已注入）。
+ */
+function openStockPanel(ctx: any): void {
+  try {
+    ctx.sidebarRight.openTab(TAB_KIND);
+  } catch {
+    // 无会话（右侧栏不存在）：点击无副作用
+    return;
+  }
+}
+
+/** 入口图标：折线 + 信号点（18px，描边走 currentColor）。 */
+function StockPushIcon(): React.ReactElement {
+  return (
+    <svg
+      width="18"
+      height="18"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.8"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      {/* 底部基准线 */}
+      <path d="M3.5 20h17" />
+      {/* 股票折线 */}
+      <path d="M5 15.8 9.3 11l3.1 2.7L18.2 7" />
+      {/* 末尾的信号点 */}
+      <circle cx="18.6" cy="6.4" r="2" fill="currentColor" stroke="none" />
+    </svg>
+  );
+}
+
+/**
+ * 侧栏底部入口按钮：宽栏（图标 + 文字）与窄栏（只有图标，带 aria-label）。
+ * @param props - 侧栏下发的宽窄状态、翻译与点击回调。
+ * @returns 入口按钮。
+ */
+function FooterEntry({
+  wide,
+  t,
+  onOpen,
+}: {
+  wide: boolean;
+  t: Translate;
+  onOpen: () => void;
+}): React.ReactElement {
+  return (
+    <React.Fragment>
+      {/* 按钮自带一份样式：面板没打开时入口也不会裸样式 */}
+      <Styles />
+      <button
+        type="button"
+        className="dsp-entry"
+        data-wide={wide ? 'true' : 'false'}
+        aria-label={t('entry.label')}
+        title={t('entry.tooltip')}
+        onClick={onOpen}
+      >
+        <span className="dsp-entry-icon">
+          <StockPushIcon />
+        </span>
+        {wide && <span className="dsp-entry-label">{t('entry.label')}</span>}
+      </button>
+    </React.Fragment>
+  );
+}
+
+/**
+ * 插件入口：注册文案、页签类型、面板正文与侧栏入口按钮。
+ * @param ctx - Client 上下文（依赖的服务已注入）。
+ */
+export function apply(ctx: any): void {
+  // 先注册字典，再 bind：标题/引导页文案都从这里取，切换语言时 thunk 会重新读。
+  ctx.effect(() => registerTexts(ctx), 'stock-push: dictionaries');
+  const t = ctx.locale.bind(NS);
+
+  // 页签类型：静态声明，仅当这个插件注册着时才在右侧栏出现该 kind。
+  ctx.effect(
+    () =>
+      ctx.sidebarRightTabs.register({
+        id: TAB_ID,
+        kind: TAB_KIND,
+        title: () => t('title'),
+        guide: [
+          {
+            id: 'feed',
+            order: 20,
+            title: () => t('title'),
+            description: () => t('guideDescription'),
+          },
+        ],
+      }),
+    'stock-push: tab type',
+  );
+
+  // 面板正文：key 必须等于页签类型 id；locale 让宿主下发 t（切语言时槽位重渲染）。
+  ctx.effect(() =>
+    ctx.slots.inject(BODY_SLOT, () =>
+      ctx.slots.register(
+        { name: BODY_SLOT, key: TAB_ID, locale: NS },
+        (props: Record<string, unknown>) => <StockPushPanel t={translateOf(props)} />,
+      ),
+    ),
+  );
+
+  // 侧栏底部入口：宽栏图标+文字；窄栏只画图标（aria-label 保留可访问名）。
+  ctx.effect(() =>
+    ctx.slots.inject(ENTRY_SLOT, () =>
+      ctx.slots.register(
+        { name: ENTRY_SLOT, id: ENTRY_ID, order: 20, locale: NS },
+        (props: Record<string, unknown>) => (
+          <FooterEntry
+            wide={props['wide'] !== false}
+            t={translateOf(props)}
+            onOpen={() => openStockPanel(ctx)}
+          />
+        ),
+      ),
+    ),
+  );
+}

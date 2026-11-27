@@ -1,0 +1,3 @@
+- insert:
+    - id: stock-push
+      name: '@stock-push/dsh-plugin'

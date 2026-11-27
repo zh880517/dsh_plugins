@@ -1,0 +1,25 @@
+{
+  "name": "@stock-push/dsh-plugin",
+  "version": "0.2.1",
+  "private": true,
+  "type": "module",
+  "description": "在 DSH 右侧面板接收 AI 持仓（选股）与卖出实时推送，并让 Agent 读取推送状态、最近事件与历史记录",
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "files": ["index.js", "client.js", "cordis.patch.yml", "market.json", "locale/*.json", "icon.svg"],
+  "dsh": {
+    "bundle": { "patch": "./cordis.patch.yml" },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-sidebar",
+        "@deepseek-ai/dsh-client-ui-sidebar-right"
+      ]
+    }
+  }
+}

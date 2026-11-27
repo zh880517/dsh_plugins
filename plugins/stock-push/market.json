@@ -1,0 +1,11 @@
+{
+  "title": {
+    "en": "Stock push",
+    "zh": "股票推送"
+  },
+  "description": {
+    "en": "Receive live AI pick and sell pushes from the quant server, and let the Agent read push status, recent events, and history.",
+    "zh": "接收服务器推送的 AI 持仓（选股）与卖出记录，右侧面板看实时推送与历史，Agent 可查推送状态、最近事件与历史记录。"
+  },
+  "keywords": ["stock", "quant", "push", "sse", "ai-selection", "dsh"]
+}
