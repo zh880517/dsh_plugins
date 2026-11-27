@@ -15,15 +15,16 @@ import { resolveEndpoint } from './endpoint.js';
 import {
   HISTORY_PAGE_SIZE,
   formatCount,
-  formatNumber,
   formatPercent,
+  formatPrice,
+  formatShanghaiClock,
+  formatShanghaiTime,
   formatSignedPercent,
   mergeEvents,
   mergeTasks,
   normalizeFeed,
   parseHistoryResponse,
   returnTone,
-  shortStamp,
   type FeedBody,
   type FeedEvent,
   type HistoryFilterStatus,
@@ -66,7 +67,9 @@ export function StockPushPanel({ t }: StockPushPanelProps): React.ReactElement {
   const [events, setEvents] = React.useState<FeedEvent[]>([]);
   const [feedError, setFeedError] = React.useState('');
   const [syncing, setSyncing] = React.useState(false);
-  const [section, setSection] = React.useState<Section>('realtime');
+  // 首屏默认落在历史记录：实测装好插件时事件环是空的（新 pick/sell 才会产生事件），
+  // 而历史里通常已有推荐/卖出记录；落在空的事件流会让人误判“插件坏了”。
+  const [section, setSection] = React.useState<Section>('history');
 
   const [historyOffset, setHistoryOffset] = React.useState(0);
   const [taskId, setTaskId] = React.useState('');
@@ -205,6 +208,20 @@ export function StockPushPanel({ t }: StockPushPanelProps): React.ReactElement {
     setHistoryOffset(0);
   };
 
+  /** 切到历史分段并重新取一页（实时空态的「查看历史」与摘要「待卖」明细共用）。 */
+  const showHistory = (): void => {
+    setSection('history');
+    setHistoryTick((value) => value + 1);
+  };
+
+  /** 摘要卡「待卖」一键明细：切到历史、只看 pending、回到第一页并重取。 */
+  const showPending = (): void => {
+    setStatusFilter('pending');
+    setHistoryOffset(0);
+    setSection('history');
+    setHistoryTick((value) => value + 1);
+  };
+
   /** 分段按钮上的左右方向键：切换分段并把焦点移到新选中的 tab。 */
   const onTabKeyDown = (event: React.KeyboardEvent<HTMLButtonElement>): void => {
     if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
@@ -216,6 +233,13 @@ export function StockPushPanel({ t }: StockPushPanelProps): React.ReactElement {
 
   const tasks = mergeTasks(feed?.tasks ?? [], history.payload?.tasks ?? []);
   const connection = feed?.connection ?? null;
+  // 「最近推送」只在真有事件时指事件时间；没有事件就明确标成心跳，避免 0 条事件却报最近推送。
+  const lastEvent = events.length > 0 ? events[events.length - 1] : undefined;
+  // 离线提示里的“最后更新”：优先快照 / 播种时间，再退事件时间；不再用 serverTime（那是 Host 当前时间）。
+  const lastDataAt = feed?.snapshotAt ?? feed?.seededAt ?? lastEvent?.at ?? null;
+  const stale = feed !== null && connection !== null && connection.state !== 'connected';
+  const feedErrorInfo = feedError === '' ? null : friendlyError(t, feedError);
+  const historyTotal = history.payload?.totalCount ?? feed?.totalCount ?? 0;
 
   return (
     <div className="dsp-panel">
@@ -230,8 +254,11 @@ export function StockPushPanel({ t }: StockPushPanelProps): React.ReactElement {
             </span>
           </div>
           <div className="dsp-sub">
-            {t('conn.lastEvent')} {shortStamp(connection?.lastEventAt ?? null)} · {t('conn.serverTime')}{' '}
-            {shortStamp(feed?.serverTime ?? null)}
+            {lastEvent !== undefined
+              ? `${t('conn.lastEvent')} ${formatShanghaiTime(lastEvent.at)}`
+              : `${t('conn.lastHeartbeat')} ${formatShanghaiTime(connection?.lastEventAt ?? null)}`}
+            {' · '}
+            {t('conn.serverTime')} {formatShanghaiTime(feed?.serverTime ?? null)}
           </div>
           {connection !== null && connection.lastError !== null && (
             <div className="dsp-sub" data-tone="error" title={connection.lastError}>
@@ -251,9 +278,17 @@ export function StockPushPanel({ t }: StockPushPanelProps): React.ReactElement {
         </button>
       </header>
 
-      {feedError !== '' && (
-        <div className="dsp-inline-error" role="alert">
-          <span className="dsp-inline-error-text">{feedError}</span>
+      {/* 有数据但实时通道断了：显式提醒“可能过期”，恢复 connected 后自动消失 */}
+      {stale && (
+        <div className="dsp-inline-warn" role="status">
+          {t('conn.stale', { time: formatShanghaiClock(lastDataAt) })}
+        </div>
+      )}
+
+      {/* 错误只保留这一条（本地化 + 重试）；正文不再重复渲染错误块 */}
+      {feedErrorInfo !== null && (
+        <div className="dsp-inline-error" role="alert" title={feedErrorInfo.detail}>
+          <span className="dsp-inline-error-text">{feedErrorInfo.text}</span>
           <button
             type="button"
             className="dsp-btn"
@@ -266,7 +301,7 @@ export function StockPushPanel({ t }: StockPushPanelProps): React.ReactElement {
         </div>
       )}
 
-      <SummaryCard t={t} feed={feed} />
+      <SummaryCard t={t} feed={feed} onShowPending={showPending} />
 
       <div className="dsp-tabs" role="tablist" aria-label={t('section.label')}>
         <button
@@ -307,7 +342,14 @@ export function StockPushPanel({ t }: StockPushPanelProps): React.ReactElement {
         aria-labelledby={section === 'realtime' ? realtimeTabId : historyTabId}
       >
         {section === 'realtime' ? (
-          <RealtimePane t={t} feed={feed} events={events} error={feedError} onRetry={() => void pollFeed()} />
+          <RealtimePane
+            t={t}
+            feed={feed}
+            events={events}
+            error={feedErrorInfo?.text ?? ''}
+            historyCount={historyTotal}
+            onShowHistory={showHistory}
+          />
         ) : (
           <HistoryPane
             t={t}
@@ -326,6 +368,33 @@ export function StockPushPanel({ t }: StockPushPanelProps): React.ReactElement {
   );
 }
 
+/** 本地化后的错误：`text` 给用户看，`detail` 保留原始 message 供 title 诊断。 */
+interface FriendlyError {
+  readonly text: string;
+  readonly detail: string;
+}
+
+/**
+ * 把技术错误串映射成可读中文：网络失败 / 上游 5xx / 返回体异常各有专门文案，
+ * 原文保留在 `title` 里，方便用户反馈“到底哪一步失败”。
+ * @param t - 本地化翻译函数。
+ * @param raw - `describeError` 产出的原始错误串。
+ * @returns 本地化文案 + 原始细节。
+ */
+function friendlyError(t: Translate, raw: string): FriendlyError {
+  const detail = raw.trim();
+  if (/failed to fetch|networkerror|network error|load failed|fetch failed|econnrefused|enotfound/i.test(detail)) {
+    return { text: t('panel.networkError'), detail };
+  }
+  if (/http\s*5\d\d|上游返回 HTTP 5|upstream-unavailable/i.test(detail)) {
+    return { text: t('panel.upstreamError'), detail };
+  }
+  if (/无法解析|无法识别|缺少 items/i.test(detail)) {
+    return { text: t('panel.invalid'), detail };
+  }
+  return { text: t('panel.error'), detail };
+}
+
 // ---- 头部摘要 --------------------------------------------------------------
 
 /** 连接态 → 文案 key（未知状态按 connecting 展示）。 */
@@ -336,16 +405,30 @@ function connectionKey(state: FeedBody['connection']['state'] | undefined): stri
   return 'conn.connecting';
 }
 
-/** 顶部摘要卡：实盘口径四个指标 + 回填口径一行小字。 */
-function SummaryCard({ t, feed }: { t: Translate; feed: FeedBody | null }): React.ReactElement {
+/** 顶部摘要卡：实盘口径（不含回填）四个指标 + 回填口径一行小字。 */
+function SummaryCard({
+  t,
+  feed,
+  onShowPending,
+}: {
+  t: Translate;
+  feed: FeedBody | null;
+  onShowPending: () => void;
+}): React.ReactElement {
   const summary = feed?.summary ?? null;
   const total = summary?.totalReturnPercent ?? null;
   const average = summary?.averageReturnPercent ?? null;
   const pending = summary === null ? null : summary.pendingCount;
   const backfill = feed?.backfillSummary ?? null;
+  const liveCount = summary === null ? null : summary.totalCount;
   return (
     <section className="dsp-summary" aria-label={t('summary.title')}>
-      <div className="dsp-summary-head">{t('summary.title')}</div>
+      <div className="dsp-summary-head">
+        <span>{t('summary.title')}</span>
+        {liveCount !== null && (
+          <span className="dsp-summary-total">{t('summary.records', { count: liveCount })}</span>
+        )}
+      </div>
       <div className="dsp-summary-grid">
         <div className="dsp-cell">
           <span className="dsp-cell-label">{t('summary.totalReturn')}</span>
@@ -363,17 +446,24 @@ function SummaryCard({ t, feed }: { t: Translate; feed: FeedBody | null }): Reac
           <span className="dsp-cell-label">{t('summary.winRate')}</span>
           <span className="dsp-cell-value">{formatPercent(summary?.winRatePercent ?? null)}</span>
         </div>
-        <div className="dsp-cell">
-          <span className="dsp-cell-label">{t('summary.pending')}</span>
+        {/* 待卖可点：一键切到历史并只看 pending，摘要数字与明细不再断链 */}
+        <button
+          type="button"
+          className="dsp-cell dsp-cell-button"
+          onClick={onShowPending}
+          aria-label={t('summary.pendingAction')}
+          title={t('summary.pendingAction')}
+        >
+          <span className="dsp-cell-label">{`${t('summary.pending')} ›`}</span>
           <span className="dsp-cell-value">{formatCount(pending)}</span>
-        </div>
+        </button>
       </div>
       {backfill !== null && (
         <div className="dsp-backfill">
-          {t('summary.backfill')} · {t('summary.totalReturn')} {formatSignedPercent(backfill.totalReturnPercent)} ·{' '}
-          {t('summary.averageReturn')} {formatSignedPercent(backfill.averageReturnPercent)} ·{' '}
-          {t('summary.winRate')} {formatPercent(backfill.winRatePercent)} · {t('summary.pending')}{' '}
-          {formatCount(backfill.pendingCount)}
+          {t('summary.backfillLine', {
+            count: backfill.totalCount,
+            winRate: formatPercent(backfill.winRatePercent),
+          })}
         </div>
       )}
     </section>
@@ -382,28 +472,38 @@ function SummaryCard({ t, feed }: { t: Translate; feed: FeedBody | null }): Reac
 
 // ---- 实时推送 --------------------------------------------------------------
 
-/** 实时推送分段：事件倒序卡片；加载 / 错误 / 空态齐全。 */
+/** 实时推送分段：事件倒序卡片；加载 / 空态齐全（错误只由顶部错误条承担）。 */
 function RealtimePane({
   t,
   feed,
   events,
   error,
-  onRetry,
+  historyCount,
+  onShowHistory,
 }: {
   t: Translate;
   feed: FeedBody | null;
   events: readonly FeedEvent[];
   error: string;
-  onRetry: () => void;
-}): React.ReactElement {
+  historyCount: number;
+  onShowHistory: () => void;
+}): React.ReactElement | null {
   if (feed === null) {
-    if (error !== '') {
-      return <StateBox kind="error" title={t('panel.error')} hint={error} actionLabel={t('panel.retry')} onAction={onRetry} />;
-    }
+    // 首屏失败已经有顶部错误条（含重试），这里不再重复渲染第二个错误块。
+    if (error !== '') return null;
     return <StateBox kind="loading" title={t('panel.loading')} hint="" />;
   }
   if (events.length === 0) {
-    return <StateBox kind="empty" title={t('realtime.emptyTitle')} hint={t('realtime.emptyHint')} />;
+    // 空态给出真实数据入口：历史里通常已有推荐/卖出记录，别让用户以为“插件没数据”。
+    return (
+      <StateBox
+        kind="empty"
+        title={t('realtime.emptyTitle')}
+        hint={t('realtime.emptyHint')}
+        actionLabel={historyCount > 0 ? t('realtime.viewHistory', { count: historyCount }) : undefined}
+        onAction={historyCount > 0 ? onShowHistory : undefined}
+      />
+    );
   }
   // 接口按 seq 升序给事件；页面最新在前。
   const ordered = [...events].reverse();
@@ -439,7 +539,7 @@ function EventCard({ t, event }: { t: Translate; event: FeedEvent }): React.Reac
           </span>
         )}
         <span className="dsp-stamp" title={event.at}>
-          {shortStamp(event.at)}
+          {formatShanghaiTime(event.at)}
         </span>
       </div>
       <NameRow item={item} />
@@ -453,12 +553,15 @@ function EventCard({ t, event }: { t: Translate; event: FeedEvent }): React.Reac
           />
         ) : (
           <>
-            <Metric label={t('metric.sellPrice')} value={formatNumber(item.aiSellPrice)} />
+            <Metric label={t('metric.sellPrice')} value={formatPrice(item.aiSellPrice)} />
             <Metric
               label={t('metric.returnRate')}
               value={formatSignedPercent(item.returnRatePercent)}
               tone={returnTone(item.returnRatePercent)}
             />
+            {item.sellTriggeredAt !== null && (
+              <Metric label={t('metric.sellTime')} value={formatShanghaiTime(item.sellTriggeredAt)} />
+            )}
             {item.sellTradingDate !== null && <Metric label={t('metric.sellDate')} value={item.sellTradingDate} />}
           </>
         )}
@@ -506,6 +609,7 @@ function HistoryPane({
 
   // 任务下拉：feed 与历史各自可能先到，合并去重；已选任务不在列表里时补一项兜底。
   const options = mergeTasks(tasks, taskId === '' ? [] : [{ taskId, taskName: taskId }]);
+  const historyErrorInfo = history.error === '' ? null : friendlyError(t, history.error);
 
   return (
     <>
@@ -542,13 +646,22 @@ function HistoryPane({
       </div>
       {statusFilter !== 'all' && <p className="dsp-note">{t('history.filterNote')}</p>}
       {/* payload 为空时错误由下面的 StateBox 承担，这里只报告「旧数据仍在、本次刷新失败」 */}
-      {history.status === 'error' && payload !== null && (
-        <p className="dsp-note" data-kind="error">{`${t('history.error')} · ${history.error}`}</p>
+      {history.status === 'error' && payload !== null && historyErrorInfo !== null && (
+        <p className="dsp-note" data-kind="error" title={historyErrorInfo.detail}>
+          {`${t('history.error')} · ${historyErrorInfo.text}`}
+        </p>
       )}
 
       {payload === null ? (
-        history.status === 'error' ? (
-          <StateBox kind="error" title={t('history.error')} hint={history.error} actionLabel={t('panel.retry')} onAction={onRetry} />
+        history.status === 'error' && historyErrorInfo !== null ? (
+          <StateBox
+            kind="error"
+            title={t('history.error')}
+            hint={historyErrorInfo.text}
+            detail={historyErrorInfo.detail}
+            actionLabel={t('panel.retry')}
+            onAction={onRetry}
+          />
         ) : (
           <StateBox kind="loading" title={t('history.loading')} hint="" />
         )
@@ -605,19 +718,22 @@ function HistoryCard({ t, item }: { t: Translate; item: AiSelectionItem }): Reac
           </span>
         )}
         <span className="dsp-stamp" title={item.recordedAt ?? ''}>
-          {shortStamp(item.recordedAt)}
+          {formatShanghaiTime(item.recordedAt)}
         </span>
       </div>
       <NameRow item={item} />
       <div className="dsp-metrics">
         {sold ? (
           <>
-            <Metric label={t('metric.sellPrice')} value={formatNumber(item.aiSellPrice)} />
+            <Metric label={t('metric.sellPrice')} value={formatPrice(item.aiSellPrice)} />
             <Metric
               label={t('metric.returnRate')}
               value={formatSignedPercent(item.returnRatePercent)}
               tone={returnTone(item.returnRatePercent)}
             />
+            {item.sellTriggeredAt !== null && (
+              <Metric label={t('metric.sellTime')} value={formatShanghaiTime(item.sellTriggeredAt)} />
+            )}
             {item.sellTradingDate !== null && <Metric label={t('metric.sellDate')} value={item.sellTradingDate} />}
           </>
         ) : (
@@ -677,18 +793,20 @@ function StateBox({
   hint,
   actionLabel,
   onAction,
+  detail,
 }: {
   kind: 'loading' | 'empty' | 'error';
   title: string;
   hint: string;
   actionLabel?: string;
   onAction?: () => void;
+  detail?: string;
 }): React.ReactElement {
   return (
     <div className="dsp-state" data-kind={kind}>
       {kind === 'loading' && <span className="dsp-spinner" aria-hidden="true" />}
       {title !== '' && <span className="dsp-state-title">{title}</span>}
-      {hint !== '' && <span>{hint}</span>}
+      {hint !== '' && <span title={detail}>{hint}</span>}
       {actionLabel !== undefined && onAction !== undefined && (
         <button type="button" className="dsp-btn" onClick={onAction}>
           {actionLabel}

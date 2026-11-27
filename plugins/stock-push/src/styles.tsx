@@ -40,6 +40,10 @@ export const css = `
   padding:8px 14px;border-bottom:1px solid var(--dsw-alias-border-l1);
   font-size:11.5px;line-height:1.45;color:var(--dsw-alias-state-error-primary);word-break:break-word}
 .dsp-inline-error-text{flex:1;min-width:0;white-space:pre-wrap}
+/* 连接断开/数据可能过期的提示：警告色，和红色错误条区分开 */
+.dsp-inline-warn{flex:none;display:flex;align-items:flex-start;gap:8px;
+  padding:7px 14px;border-bottom:1px solid var(--dsw-alias-border-l1);
+  font-size:11.5px;line-height:1.45;color:var(--dsw-alias-state-warn-primary);word-break:break-word}
 
 /* ---- 通用控件 ---- */
 .dsp-icon-btn{display:grid;place-items:center;flex:none;width:26px;height:26px;padding:0;
@@ -57,19 +61,29 @@ export const css = `
 .dsp-btn:focus-visible{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:1px}
 
 /* ---- 摘要卡 ---- */
+/* 容器查询：右侧栏可拖到 ~300px，4 列会把数值挤成两行；摘要容器 <=420px 时改 2×2。
+   同时保留一条 viewport media query，兼容不支持 container query 的环境。 */
 .dsp-summary{flex:none;display:flex;flex-direction:column;gap:6px;
-  padding:10px 14px;border-bottom:1px solid var(--dsw-alias-border-l1)}
-.dsp-summary-head{display:flex;align-items:baseline;gap:6px;font-size:11px;
-  font-weight:600;color:var(--dsw-alias-label-secondary)}
+  padding:10px 14px;border-bottom:1px solid var(--dsw-alias-border-l1);container-type:inline-size}
+.dsp-summary-head{display:flex;align-items:baseline;justify-content:space-between;gap:6px;
+  font-size:11px;font-weight:600;color:var(--dsw-alias-label-secondary)}
+.dsp-summary-total{font-weight:500;font-variant-numeric:tabular-nums}
 .dsp-summary-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px}
+@container (max-width: 420px){.dsp-summary-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media (max-width: 420px){.dsp-summary-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
 .dsp-cell{display:flex;flex-direction:column;gap:3px;min-width:0;padding:7px 8px;
   border:1px solid var(--dsw-alias-border-l1);border-radius:8px;background:var(--dsw-alias-bg-layer-1)}
+/* 可点的摘要格（当前是「待卖」）：外观仍是一张格子，hover/focus 才提示可点 */
+.dsp-cell-button{font-family:inherit;font-size:inherit;text-align:left;color:inherit;cursor:pointer}
+.dsp-cell-button:hover{border-color:var(--dsw-alias-brand-primary)}
+.dsp-cell-button:focus-visible{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:1px}
 .dsp-cell-label{font-size:10.5px;color:var(--dsw-alias-label-secondary);
   overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .dsp-cell-value{font-size:14px;font-weight:600;line-height:1.2;
   font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
-.dsp-cell-value[data-tone="up"]{color:var(--dsw-alias-state-success-primary)}
-.dsp-cell-value[data-tone="down"]{color:var(--dsw-alias-state-error-primary)}
+/* A 股习惯：红涨绿跌。up 用 error token（红），down 用 success token（绿），并在标签旁保留 +/- 号。 */
+.dsp-cell-value[data-tone="up"]{color:var(--dsw-alias-state-error-primary)}
+.dsp-cell-value[data-tone="down"]{color:var(--dsw-alias-state-success-primary)}
 .dsp-cell-value[data-tone="flat"]{color:var(--dsw-alias-label-primary)}
 .dsp-backfill{font-size:11px;color:var(--dsw-alias-label-secondary);word-break:break-word}
 
@@ -112,7 +126,8 @@ export const css = `
   border-radius:999px;font-size:10.5px;line-height:1.1;white-space:nowrap;
   color:var(--dsw-alias-label-secondary)}
 .dsp-badge[data-kind="pick"]{color:var(--dsw-alias-brand-primary);border-color:var(--dsw-alias-brand-primary)}
-.dsp-badge[data-kind="sell"]{color:var(--dsw-alias-state-success-primary);border-color:var(--dsw-alias-state-success-primary)}
+/* 卖出/已卖是「状态」不是涨跌，用中性品牌色，避免被读成红涨绿跌 */
+.dsp-badge[data-kind="sell"]{color:var(--dsw-alias-brand-primary);border-color:var(--dsw-alias-brand-primary)}
 .dsp-badge[data-kind="backfill"]{color:var(--dsw-alias-label-secondary);border-color:var(--dsw-alias-border-l2)}
 .dsp-badge[data-status="pending"]{color:var(--dsw-alias-state-warn-primary);border-color:var(--dsw-alias-state-warn-primary)}
 .dsp-badge[data-status="sold"]{color:var(--dsw-alias-state-success-primary);border-color:var(--dsw-alias-state-success-primary)}
@@ -125,8 +140,9 @@ export const css = `
   line-height:1.45;color:var(--dsw-alias-label-secondary)}
 .dsp-metric{display:inline-flex;align-items:baseline;gap:4px;min-width:0}
 .dsp-metric-value{color:var(--dsw-alias-label-primary);font-weight:600;font-variant-numeric:tabular-nums}
-.dsp-metric-value[data-tone="up"]{color:var(--dsw-alias-state-success-primary)}
-.dsp-metric-value[data-tone="down"]{color:var(--dsw-alias-state-error-primary)}
+/* A 股习惯：正收益红、负收益绿（与摘要卡一致；保留 +/- 号供色盲用户辨识）。 */
+.dsp-metric-value[data-tone="up"]{color:var(--dsw-alias-state-error-primary)}
+.dsp-metric-value[data-tone="down"]{color:var(--dsw-alias-state-success-primary)}
 .dsp-card-foot{display:flex;align-items:baseline;gap:6px;min-width:0;
   font-size:10.5px;color:var(--dsw-alias-label-secondary)}
 .dsp-card-foot-text{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}

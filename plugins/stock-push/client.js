@@ -42,6 +42,8 @@ var ZH = {
 	"panel.loading": "正在连接股票推送…",
 	"panel.error": "读取推送失败",
 	"panel.invalid": "推送返回体无法识别",
+	"panel.networkError": "连不上宿主推送路由，请确认 DSH 正在运行。",
+	"panel.upstreamError": "服务器暂不可用，请稍后重试。",
 	"panel.retry": "重试",
 	"section.label": "面板分段",
 	"section.realtime": "实时推送",
@@ -51,16 +53,21 @@ var ZH = {
 	"conn.reconnecting": "重连中",
 	"conn.offline": "离线",
 	"conn.lastEvent": "最近推送",
+	"conn.lastHeartbeat": "最近心跳",
+	"conn.stale": "连接断开，数据可能过期（最后更新 {time}）",
 	"conn.serverTime": "服务器时间",
 	"conn.lastError": "最近错误",
-	"summary.title": "实盘收益",
+	"summary.title": "实盘（不含回填）",
 	"summary.totalReturn": "累计收益",
 	"summary.averageReturn": "平均收益",
 	"summary.winRate": "胜率",
 	"summary.pending": "待卖",
-	"summary.backfill": "回填口径",
+	"summary.pendingAction": "查看待卖明细",
+	"summary.records": "{count} 条",
+	"summary.backfillLine": "回填 {count} 条 · 胜率 {winRate}",
 	"realtime.emptyTitle": "还没有实时推送",
 	"realtime.emptyHint": "新推荐与卖出确认到达后会出现在这里。",
+	"realtime.viewHistory": "查看历史 {count} 条",
 	"realtime.badge.pick": "新推荐",
 	"realtime.badge.sell": "卖出",
 	"realtime.count": "{count} 条推送",
@@ -68,6 +75,7 @@ var ZH = {
 	"status.sold": "已卖",
 	"source.backfill": "回填",
 	"metric.sellPrice": "卖出价",
+	"metric.sellTime": "卖出时间",
 	"metric.returnRate": "收益率",
 	"metric.task": "任务",
 	"metric.sellDate": "卖出日",
@@ -97,6 +105,8 @@ var EN = {
 	"panel.loading": "Connecting to stock push…",
 	"panel.error": "Could not read pushes",
 	"panel.invalid": "Unrecognized push response",
+	"panel.networkError": "Cannot reach the host push route. Make sure DSH is running.",
+	"panel.upstreamError": "The server is unavailable. Try again later.",
 	"panel.retry": "Retry",
 	"section.label": "Panel sections",
 	"section.realtime": "Live pushes",
@@ -106,23 +116,29 @@ var EN = {
 	"conn.reconnecting": "Reconnecting",
 	"conn.offline": "Offline",
 	"conn.lastEvent": "Last push",
+	"conn.lastHeartbeat": "Last heartbeat",
+	"conn.stale": "Connection lost; data may be stale (last update {time})",
 	"conn.serverTime": "Server time",
 	"conn.lastError": "Last error",
-	"summary.title": "Live returns",
+	"summary.title": "Live (excl. backfill)",
 	"summary.totalReturn": "Total return",
 	"summary.averageReturn": "Average return",
 	"summary.winRate": "Win rate",
 	"summary.pending": "Pending",
-	"summary.backfill": "Backfill basis",
+	"summary.pendingAction": "View pending records",
+	"summary.records": "{count} records",
+	"summary.backfillLine": "Backfill {count} records · win rate {winRate}",
 	"realtime.emptyTitle": "No live pushes yet",
 	"realtime.emptyHint": "New picks and sell confirmations appear here as they arrive.",
+	"realtime.viewHistory": "View {count} records",
 	"realtime.badge.pick": "New pick",
-	"realtime.badge.sell": "Sold",
+	"realtime.badge.sell": "Sell",
 	"realtime.count": "{count} pushes",
 	"status.pending": "Pending",
 	"status.sold": "Sold",
 	"source.backfill": "Backfill",
 	"metric.sellPrice": "Sell price",
+	"metric.sellTime": "Sold at",
 	"metric.returnRate": "Return",
 	"metric.task": "Task",
 	"metric.sellDate": "Sell date",
@@ -461,18 +477,59 @@ function mergeTasks(left, right) {
 	}
 	return merged;
 }
+/** 上海时区格式化器；`hourCycle: h23` 避免 zh-CN 把午夜格式化成 24 点。 */
+var SHANGHAI_FORMATTER = new Intl.DateTimeFormat("zh-CN", {
+	timeZone: "Asia/Shanghai",
+	year: "numeric",
+	month: "2-digit",
+	day: "2-digit",
+	hour: "2-digit",
+	minute: "2-digit",
+	second: "2-digit",
+	hourCycle: "h23"
+});
 /**
-* 数字保留固定小数位。
-* @param value - 数字或 null。
-* @param digits - 小数位，缺省 2。
-* @returns 格式化文本，缺失时 '—'。
+* 取格式化结果里的一段。
+* @param parts - `formatToParts` 结果。
+* @param type - 段类型。
+* @returns 段文本，缺失时空串。
 */
-function formatNumber(value, digits = 2) {
-	if (typeof value !== "number" || !Number.isFinite(value)) return "—";
-	return value.toFixed(digits);
+function partOf(parts, type) {
+	return parts.find((part) => part.type === type)?.value ?? "";
 }
 /**
-* 收益率（带正负号）。
+* ISO 时间 → 上海时区 `YYYY-MM-DD HH:mm:ss`。
+* 接受 `Z`（UTC）与 `+08:00`（上海）两种串，都换算到同一时区显示。
+* @param value - ISO 时间字符串或 null。
+* @returns 形如 `2026-11-27 15:34:20`；缺失或无法解析时 '—'。
+*/
+function formatShanghaiTime(value) {
+	if (typeof value !== "string" || value.trim() === "") return "—";
+	const date = new Date(value);
+	if (Number.isNaN(date.getTime())) return "—";
+	const parts = SHANGHAI_FORMATTER.formatToParts(date);
+	return `${partOf(parts, "year")}-${partOf(parts, "month")}-${partOf(parts, "day")} ${partOf(parts, "hour")}:${partOf(parts, "minute")}:${partOf(parts, "second")}`;
+}
+/**
+* ISO 时间 → 上海时区 `HH:mm`（离线/过期提示里的“最后更新”用）。
+* @param value - ISO 时间字符串或 null。
+* @returns 形如 `15:34`；缺失或无法解析时 '—'。
+*/
+function formatShanghaiClock(value) {
+	const text = formatShanghaiTime(value);
+	return text === "—" ? "—" : text.slice(11, 16);
+}
+/**
+* 价格：最多 3 位小数，去掉尾随 0（低价 ETF 的 1.941 不会被截成 1.94）。
+* @param value - 价格或 null。
+* @returns 格式化文本，缺失时 '—'。
+*/
+function formatPrice(value) {
+	if (typeof value !== "number" || !Number.isFinite(value)) return "—";
+	return value.toFixed(3).replace(/0+$/, "").replace(/\.$/, "");
+}
+/**
+* 收益率（带正负号，保留 2 位）。
 * @param value - 收益率百分数，或 null。
 * @returns 形如 `+1.23%` / `-0.45%`，缺失时 '—'。
 */
@@ -482,7 +539,7 @@ function formatSignedPercent(value) {
 	return value > 0 ? `+${fixed}%` : `${fixed}%`;
 }
 /**
-* 百分比（不带正负号，胜率用）。
+* 百分比（不带正负号，胜率用，保留 2 位）。
 * @param value - 百分数，或 null。
 * @returns 形如 `55.00%`，缺失时 '—'。
 */
@@ -498,17 +555,6 @@ function formatPercent(value) {
 function formatCount(value) {
 	if (typeof value !== "number" || !Number.isFinite(value)) return "—";
 	return String(Math.trunc(value));
-}
-/**
-* 紧凑时间串：接口本来给的就是字符串，这里只把 `T` 换成空格并截到秒，
-* 不做时区转换；原串放在 title 里仍可见。
-* @param text - ISO 时间字符串或 null。
-* @returns 形如 `2026-11-27 14:32:49`，缺失时 '—'。
-*/
-function shortStamp(text) {
-	if (typeof text !== "string" || text === "") return "—";
-	const compact = text.replace("T", " ");
-	return compact.length > 19 ? compact.slice(0, 19) : compact;
 }
 /**
 * 数值色调。
@@ -558,6 +604,10 @@ var css = `
   padding:8px 14px;border-bottom:1px solid var(--dsw-alias-border-l1);
   font-size:11.5px;line-height:1.45;color:var(--dsw-alias-state-error-primary);word-break:break-word}
 .dsp-inline-error-text{flex:1;min-width:0;white-space:pre-wrap}
+/* 连接断开/数据可能过期的提示：警告色，和红色错误条区分开 */
+.dsp-inline-warn{flex:none;display:flex;align-items:flex-start;gap:8px;
+  padding:7px 14px;border-bottom:1px solid var(--dsw-alias-border-l1);
+  font-size:11.5px;line-height:1.45;color:var(--dsw-alias-state-warn-primary);word-break:break-word}
 
 /* ---- 通用控件 ---- */
 .dsp-icon-btn{display:grid;place-items:center;flex:none;width:26px;height:26px;padding:0;
@@ -575,19 +625,29 @@ var css = `
 .dsp-btn:focus-visible{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:1px}
 
 /* ---- 摘要卡 ---- */
+/* 容器查询：右侧栏可拖到 ~300px，4 列会把数值挤成两行；摘要容器 <=420px 时改 2×2。
+   同时保留一条 viewport media query，兼容不支持 container query 的环境。 */
 .dsp-summary{flex:none;display:flex;flex-direction:column;gap:6px;
-  padding:10px 14px;border-bottom:1px solid var(--dsw-alias-border-l1)}
-.dsp-summary-head{display:flex;align-items:baseline;gap:6px;font-size:11px;
-  font-weight:600;color:var(--dsw-alias-label-secondary)}
+  padding:10px 14px;border-bottom:1px solid var(--dsw-alias-border-l1);container-type:inline-size}
+.dsp-summary-head{display:flex;align-items:baseline;justify-content:space-between;gap:6px;
+  font-size:11px;font-weight:600;color:var(--dsw-alias-label-secondary)}
+.dsp-summary-total{font-weight:500;font-variant-numeric:tabular-nums}
 .dsp-summary-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px}
+@container (max-width: 420px){.dsp-summary-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media (max-width: 420px){.dsp-summary-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
 .dsp-cell{display:flex;flex-direction:column;gap:3px;min-width:0;padding:7px 8px;
   border:1px solid var(--dsw-alias-border-l1);border-radius:8px;background:var(--dsw-alias-bg-layer-1)}
+/* 可点的摘要格（当前是「待卖」）：外观仍是一张格子，hover/focus 才提示可点 */
+.dsp-cell-button{font-family:inherit;font-size:inherit;text-align:left;color:inherit;cursor:pointer}
+.dsp-cell-button:hover{border-color:var(--dsw-alias-brand-primary)}
+.dsp-cell-button:focus-visible{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:1px}
 .dsp-cell-label{font-size:10.5px;color:var(--dsw-alias-label-secondary);
   overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .dsp-cell-value{font-size:14px;font-weight:600;line-height:1.2;
   font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
-.dsp-cell-value[data-tone="up"]{color:var(--dsw-alias-state-success-primary)}
-.dsp-cell-value[data-tone="down"]{color:var(--dsw-alias-state-error-primary)}
+/* A 股习惯：红涨绿跌。up 用 error token（红），down 用 success token（绿），并在标签旁保留 +/- 号。 */
+.dsp-cell-value[data-tone="up"]{color:var(--dsw-alias-state-error-primary)}
+.dsp-cell-value[data-tone="down"]{color:var(--dsw-alias-state-success-primary)}
 .dsp-cell-value[data-tone="flat"]{color:var(--dsw-alias-label-primary)}
 .dsp-backfill{font-size:11px;color:var(--dsw-alias-label-secondary);word-break:break-word}
 
@@ -630,7 +690,8 @@ var css = `
   border-radius:999px;font-size:10.5px;line-height:1.1;white-space:nowrap;
   color:var(--dsw-alias-label-secondary)}
 .dsp-badge[data-kind="pick"]{color:var(--dsw-alias-brand-primary);border-color:var(--dsw-alias-brand-primary)}
-.dsp-badge[data-kind="sell"]{color:var(--dsw-alias-state-success-primary);border-color:var(--dsw-alias-state-success-primary)}
+/* 卖出/已卖是「状态」不是涨跌，用中性品牌色，避免被读成红涨绿跌 */
+.dsp-badge[data-kind="sell"]{color:var(--dsw-alias-brand-primary);border-color:var(--dsw-alias-brand-primary)}
 .dsp-badge[data-kind="backfill"]{color:var(--dsw-alias-label-secondary);border-color:var(--dsw-alias-border-l2)}
 .dsp-badge[data-status="pending"]{color:var(--dsw-alias-state-warn-primary);border-color:var(--dsw-alias-state-warn-primary)}
 .dsp-badge[data-status="sold"]{color:var(--dsw-alias-state-success-primary);border-color:var(--dsw-alias-state-success-primary)}
@@ -643,8 +704,9 @@ var css = `
   line-height:1.45;color:var(--dsw-alias-label-secondary)}
 .dsp-metric{display:inline-flex;align-items:baseline;gap:4px;min-width:0}
 .dsp-metric-value{color:var(--dsw-alias-label-primary);font-weight:600;font-variant-numeric:tabular-nums}
-.dsp-metric-value[data-tone="up"]{color:var(--dsw-alias-state-success-primary)}
-.dsp-metric-value[data-tone="down"]{color:var(--dsw-alias-state-error-primary)}
+/* A 股习惯：正收益红、负收益绿（与摘要卡一致；保留 +/- 号供色盲用户辨识）。 */
+.dsp-metric-value[data-tone="up"]{color:var(--dsw-alias-state-error-primary)}
+.dsp-metric-value[data-tone="down"]{color:var(--dsw-alias-state-success-primary)}
 .dsp-card-foot{display:flex;align-items:baseline;gap:6px;min-width:0;
   font-size:10.5px;color:var(--dsw-alias-label-secondary)}
 .dsp-card-foot-text{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -691,7 +753,7 @@ function StockPushPanel({ t }) {
 	const [events, setEvents] = react.useState([]);
 	const [feedError, setFeedError] = react.useState("");
 	const [syncing, setSyncing] = react.useState(false);
-	const [section, setSection] = react.useState("realtime");
+	const [section, setSection] = react.useState("history");
 	const [historyOffset, setHistoryOffset] = react.useState(0);
 	const [taskId, setTaskId] = react.useState("");
 	const [statusFilter, setStatusFilter] = react.useState("all");
@@ -823,6 +885,18 @@ function StockPushPanel({ t }) {
 		setTaskId(nextTaskId);
 		setHistoryOffset(0);
 	};
+	/** 切到历史分段并重新取一页（实时空态的「查看历史」与摘要「待卖」明细共用）。 */
+	const showHistory = () => {
+		setSection("history");
+		setHistoryTick((value) => value + 1);
+	};
+	/** 摘要卡「待卖」一键明细：切到历史、只看 pending、回到第一页并重取。 */
+	const showPending = () => {
+		setStatusFilter("pending");
+		setHistoryOffset(0);
+		setSection("history");
+		setHistoryTick((value) => value + 1);
+	};
 	/** 分段按钮上的左右方向键：切换分段并把焦点移到新选中的 tab。 */
 	const onTabKeyDown = (event) => {
 		if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
@@ -833,11 +907,16 @@ function StockPushPanel({ t }) {
 	};
 	const tasks = mergeTasks(feed?.tasks ?? [], history.payload?.tasks ?? []);
 	const connection = feed?.connection ?? null;
+	const lastEvent = events.length > 0 ? events[events.length - 1] : void 0;
+	const lastDataAt = feed?.snapshotAt ?? feed?.seededAt ?? lastEvent?.at ?? null;
+	const stale = feed !== null && connection !== null && connection.state !== "connected";
+	const feedErrorInfo = feedError === "" ? null : friendlyError(t, feedError);
+	const historyTotal = history.payload?.totalCount ?? feed?.totalCount ?? 0;
 	return /* @__PURE__ */ react.createElement("div", { className: "dsp-panel" }, /* @__PURE__ */ react.createElement(Styles, null), /* @__PURE__ */ react.createElement("header", { className: "dsp-head" }, /* @__PURE__ */ react.createElement("div", { className: "dsp-head-main" }, /* @__PURE__ */ react.createElement("div", { className: "dsp-title-row" }, /* @__PURE__ */ react.createElement("span", { className: "dsp-title" }, t("title")), /* @__PURE__ */ react.createElement("span", { className: "dsp-conn" }, /* @__PURE__ */ react.createElement("span", {
 		className: "dsp-dot",
 		"data-state": connection?.state ?? "connecting",
 		"aria-hidden": "true"
-	}), t(connectionKey(connection?.state)))), /* @__PURE__ */ react.createElement("div", { className: "dsp-sub" }, t("conn.lastEvent"), " ", shortStamp(connection?.lastEventAt ?? null), " · ", t("conn.serverTime"), " ", shortStamp(feed?.serverTime ?? null)), connection !== null && connection.lastError !== null && /* @__PURE__ */ react.createElement("div", {
+	}), t(connectionKey(connection?.state)))), /* @__PURE__ */ react.createElement("div", { className: "dsp-sub" }, lastEvent !== void 0 ? `${t("conn.lastEvent")} ${formatShanghaiTime(lastEvent.at)}` : `${t("conn.lastHeartbeat")} ${formatShanghaiTime(connection?.lastEventAt ?? null)}`, " · ", t("conn.serverTime"), " ", formatShanghaiTime(feed?.serverTime ?? null)), connection !== null && connection.lastError !== null && /* @__PURE__ */ react.createElement("div", {
 		className: "dsp-sub",
 		"data-tone": "error",
 		title: connection.lastError
@@ -848,10 +927,14 @@ function StockPushPanel({ t }) {
 		"aria-label": t("panel.refresh"),
 		disabled: syncing,
 		onClick: refresh
-	}, /* @__PURE__ */ react.createElement(RefreshIcon, null))), feedError !== "" && /* @__PURE__ */ react.createElement("div", {
+	}, /* @__PURE__ */ react.createElement(RefreshIcon, null))), stale && /* @__PURE__ */ react.createElement("div", {
+		className: "dsp-inline-warn",
+		role: "status"
+	}, t("conn.stale", { time: formatShanghaiClock(lastDataAt) })), feedErrorInfo !== null && /* @__PURE__ */ react.createElement("div", {
 		className: "dsp-inline-error",
-		role: "alert"
-	}, /* @__PURE__ */ react.createElement("span", { className: "dsp-inline-error-text" }, feedError), /* @__PURE__ */ react.createElement("button", {
+		role: "alert",
+		title: feedErrorInfo.detail
+	}, /* @__PURE__ */ react.createElement("span", { className: "dsp-inline-error-text" }, feedErrorInfo.text), /* @__PURE__ */ react.createElement("button", {
 		type: "button",
 		className: "dsp-btn",
 		onClick: () => {
@@ -859,7 +942,8 @@ function StockPushPanel({ t }) {
 		}
 	}, t("panel.retry"))), /* @__PURE__ */ react.createElement(SummaryCard, {
 		t,
-		feed
+		feed,
+		onShowPending: showPending
 	}), /* @__PURE__ */ react.createElement("div", {
 		className: "dsp-tabs",
 		role: "tablist",
@@ -895,8 +979,9 @@ function StockPushPanel({ t }) {
 		t,
 		feed,
 		events,
-		error: feedError,
-		onRetry: () => void pollFeed()
+		error: feedErrorInfo?.text ?? "",
+		historyCount: historyTotal,
+		onShowHistory: showHistory
 	}) : /* @__PURE__ */ react.createElement(HistoryPane, {
 		t,
 		history,
@@ -909,39 +994,69 @@ function StockPushPanel({ t }) {
 		onRetry: refresh
 	})));
 }
+/**
+* 把技术错误串映射成可读中文：网络失败 / 上游 5xx / 返回体异常各有专门文案，
+* 原文保留在 `title` 里，方便用户反馈“到底哪一步失败”。
+* @param t - 本地化翻译函数。
+* @param raw - `describeError` 产出的原始错误串。
+* @returns 本地化文案 + 原始细节。
+*/
+function friendlyError(t, raw) {
+	const detail = raw.trim();
+	if (/failed to fetch|networkerror|network error|load failed|fetch failed|econnrefused|enotfound/i.test(detail)) return {
+		text: t("panel.networkError"),
+		detail
+	};
+	if (/http\s*5\d\d|上游返回 HTTP 5|upstream-unavailable/i.test(detail)) return {
+		text: t("panel.upstreamError"),
+		detail
+	};
+	if (/无法解析|无法识别|缺少 items/i.test(detail)) return {
+		text: t("panel.invalid"),
+		detail
+	};
+	return {
+		text: t("panel.error"),
+		detail
+	};
+}
 /** 连接态 → 文案 key（未知状态按 connecting 展示）。 */
 function connectionKey(state) {
 	if (state === "connected" || state === "reconnecting" || state === "offline" || state === "connecting") return `conn.${state}`;
 	return "conn.connecting";
 }
-/** 顶部摘要卡：实盘口径四个指标 + 回填口径一行小字。 */
-function SummaryCard({ t, feed }) {
+/** 顶部摘要卡：实盘口径（不含回填）四个指标 + 回填口径一行小字。 */
+function SummaryCard({ t, feed, onShowPending }) {
 	const summary = feed?.summary ?? null;
 	const total = summary?.totalReturnPercent ?? null;
 	const average = summary?.averageReturnPercent ?? null;
 	const pending = summary === null ? null : summary.pendingCount;
 	const backfill = feed?.backfillSummary ?? null;
+	const liveCount = summary === null ? null : summary.totalCount;
 	return /* @__PURE__ */ react.createElement("section", {
 		className: "dsp-summary",
 		"aria-label": t("summary.title")
-	}, /* @__PURE__ */ react.createElement("div", { className: "dsp-summary-head" }, t("summary.title")), /* @__PURE__ */ react.createElement("div", { className: "dsp-summary-grid" }, /* @__PURE__ */ react.createElement("div", { className: "dsp-cell" }, /* @__PURE__ */ react.createElement("span", { className: "dsp-cell-label" }, t("summary.totalReturn")), /* @__PURE__ */ react.createElement("span", {
+	}, /* @__PURE__ */ react.createElement("div", { className: "dsp-summary-head" }, /* @__PURE__ */ react.createElement("span", null, t("summary.title")), liveCount !== null && /* @__PURE__ */ react.createElement("span", { className: "dsp-summary-total" }, t("summary.records", { count: liveCount }))), /* @__PURE__ */ react.createElement("div", { className: "dsp-summary-grid" }, /* @__PURE__ */ react.createElement("div", { className: "dsp-cell" }, /* @__PURE__ */ react.createElement("span", { className: "dsp-cell-label" }, t("summary.totalReturn")), /* @__PURE__ */ react.createElement("span", {
 		className: "dsp-cell-value",
 		"data-tone": returnTone(total)
 	}, formatSignedPercent(total))), /* @__PURE__ */ react.createElement("div", { className: "dsp-cell" }, /* @__PURE__ */ react.createElement("span", { className: "dsp-cell-label" }, t("summary.averageReturn")), /* @__PURE__ */ react.createElement("span", {
 		className: "dsp-cell-value",
 		"data-tone": returnTone(average)
-	}, formatSignedPercent(average))), /* @__PURE__ */ react.createElement("div", { className: "dsp-cell" }, /* @__PURE__ */ react.createElement("span", { className: "dsp-cell-label" }, t("summary.winRate")), /* @__PURE__ */ react.createElement("span", { className: "dsp-cell-value" }, formatPercent(summary?.winRatePercent ?? null))), /* @__PURE__ */ react.createElement("div", { className: "dsp-cell" }, /* @__PURE__ */ react.createElement("span", { className: "dsp-cell-label" }, t("summary.pending")), /* @__PURE__ */ react.createElement("span", { className: "dsp-cell-value" }, formatCount(pending)))), backfill !== null && /* @__PURE__ */ react.createElement("div", { className: "dsp-backfill" }, t("summary.backfill"), " · ", t("summary.totalReturn"), " ", formatSignedPercent(backfill.totalReturnPercent), " ·", " ", t("summary.averageReturn"), " ", formatSignedPercent(backfill.averageReturnPercent), " ·", " ", t("summary.winRate"), " ", formatPercent(backfill.winRatePercent), " · ", t("summary.pending"), " ", formatCount(backfill.pendingCount)));
+	}, formatSignedPercent(average))), /* @__PURE__ */ react.createElement("div", { className: "dsp-cell" }, /* @__PURE__ */ react.createElement("span", { className: "dsp-cell-label" }, t("summary.winRate")), /* @__PURE__ */ react.createElement("span", { className: "dsp-cell-value" }, formatPercent(summary?.winRatePercent ?? null))), /* @__PURE__ */ react.createElement("button", {
+		type: "button",
+		className: "dsp-cell dsp-cell-button",
+		onClick: onShowPending,
+		"aria-label": t("summary.pendingAction"),
+		title: t("summary.pendingAction")
+	}, /* @__PURE__ */ react.createElement("span", { className: "dsp-cell-label" }, `${t("summary.pending")} ›`), /* @__PURE__ */ react.createElement("span", { className: "dsp-cell-value" }, formatCount(pending)))), backfill !== null && /* @__PURE__ */ react.createElement("div", { className: "dsp-backfill" }, t("summary.backfillLine", {
+		count: backfill.totalCount,
+		winRate: formatPercent(backfill.winRatePercent)
+	})));
 }
-/** 实时推送分段：事件倒序卡片；加载 / 错误 / 空态齐全。 */
-function RealtimePane({ t, feed, events, error, onRetry }) {
+/** 实时推送分段：事件倒序卡片；加载 / 空态齐全（错误只由顶部错误条承担）。 */
+function RealtimePane({ t, feed, events, error, historyCount, onShowHistory }) {
 	if (feed === null) {
-		if (error !== "") return /* @__PURE__ */ react.createElement(StateBox, {
-			kind: "error",
-			title: t("panel.error"),
-			hint: error,
-			actionLabel: t("panel.retry"),
-			onAction: onRetry
-		});
+		if (error !== "") return null;
 		return /* @__PURE__ */ react.createElement(StateBox, {
 			kind: "loading",
 			title: t("panel.loading"),
@@ -951,7 +1066,9 @@ function RealtimePane({ t, feed, events, error, onRetry }) {
 	if (events.length === 0) return /* @__PURE__ */ react.createElement(StateBox, {
 		kind: "empty",
 		title: t("realtime.emptyTitle"),
-		hint: t("realtime.emptyHint")
+		hint: t("realtime.emptyHint"),
+		actionLabel: historyCount > 0 ? t("realtime.viewHistory", { count: historyCount }) : void 0,
+		onAction: historyCount > 0 ? onShowHistory : void 0
 	});
 	const ordered = [...events].reverse();
 	return /* @__PURE__ */ react.createElement(react.Fragment, null, /* @__PURE__ */ react.createElement("div", { className: "dsp-section-label" }, /* @__PURE__ */ react.createElement("span", null, t("section.realtime")), /* @__PURE__ */ react.createElement("span", null, t("realtime.count", { count: ordered.length }))), ordered.map((event) => /* @__PURE__ */ react.createElement(EventCard, {
@@ -976,16 +1093,19 @@ function EventCard({ t, event }) {
 	}, t("source.backfill")), /* @__PURE__ */ react.createElement("span", {
 		className: "dsp-stamp",
 		title: event.at
-	}, shortStamp(event.at))), /* @__PURE__ */ react.createElement(NameRow, { item }), /* @__PURE__ */ react.createElement("div", { className: "dsp-metrics" }, isPick ? /* @__PURE__ */ react.createElement(Metric, {
+	}, formatShanghaiTime(event.at))), /* @__PURE__ */ react.createElement(NameRow, { item }), /* @__PURE__ */ react.createElement("div", { className: "dsp-metrics" }, isPick ? /* @__PURE__ */ react.createElement(Metric, {
 		label: t("metric.screeningDate"),
 		value: item.sourceScreeningDate === "" ? "—" : item.sourceScreeningDate
 	}) : /* @__PURE__ */ react.createElement(react.Fragment, null, /* @__PURE__ */ react.createElement(Metric, {
 		label: t("metric.sellPrice"),
-		value: formatNumber(item.aiSellPrice)
+		value: formatPrice(item.aiSellPrice)
 	}), /* @__PURE__ */ react.createElement(Metric, {
 		label: t("metric.returnRate"),
 		value: formatSignedPercent(item.returnRatePercent),
 		tone: returnTone(item.returnRatePercent)
+	}), item.sellTriggeredAt !== null && /* @__PURE__ */ react.createElement(Metric, {
+		label: t("metric.sellTime"),
+		value: formatShanghaiTime(item.sellTriggeredAt)
 	}), item.sellTradingDate !== null && /* @__PURE__ */ react.createElement(Metric, {
 		label: t("metric.sellDate"),
 		value: item.sellTradingDate
@@ -1009,6 +1129,7 @@ function HistoryPane({ t, history, tasks, taskId, statusFilter, onTaskChange, on
 		taskId,
 		taskName: taskId
 	}]);
+	const historyErrorInfo = history.error === "" ? null : friendlyError(t, history.error);
 	return /* @__PURE__ */ react.createElement(react.Fragment, null, /* @__PURE__ */ react.createElement("div", { className: "dsp-toolbar" }, /* @__PURE__ */ react.createElement("label", { className: "dsp-field" }, /* @__PURE__ */ react.createElement("span", { className: "dsp-field-label" }, t("metric.task")), /* @__PURE__ */ react.createElement("select", {
 		className: "dsp-select",
 		value: taskId,
@@ -1031,13 +1152,15 @@ function HistoryPane({ t, history, tasks, taskId, statusFilter, onTaskChange, on
 		className: "dsp-filter",
 		"aria-pressed": statusFilter === value,
 		onClick: () => onStatusChange(value)
-	}, t(`history.status.${value}`))))), statusFilter !== "all" && /* @__PURE__ */ react.createElement("p", { className: "dsp-note" }, t("history.filterNote")), history.status === "error" && payload !== null && /* @__PURE__ */ react.createElement("p", {
+	}, t(`history.status.${value}`))))), statusFilter !== "all" && /* @__PURE__ */ react.createElement("p", { className: "dsp-note" }, t("history.filterNote")), history.status === "error" && payload !== null && historyErrorInfo !== null && /* @__PURE__ */ react.createElement("p", {
 		className: "dsp-note",
-		"data-kind": "error"
-	}, `${t("history.error")} · ${history.error}`), payload === null ? history.status === "error" ? /* @__PURE__ */ react.createElement(StateBox, {
+		"data-kind": "error",
+		title: historyErrorInfo.detail
+	}, `${t("history.error")} · ${historyErrorInfo.text}`), payload === null ? history.status === "error" && historyErrorInfo !== null ? /* @__PURE__ */ react.createElement(StateBox, {
 		kind: "error",
 		title: t("history.error"),
-		hint: history.error,
+		hint: historyErrorInfo.text,
+		detail: historyErrorInfo.detail,
 		actionLabel: t("panel.retry"),
 		onAction: onRetry
 	}) : /* @__PURE__ */ react.createElement(StateBox, {
@@ -1087,13 +1210,16 @@ function HistoryCard({ t, item }) {
 	}, t("source.backfill")), /* @__PURE__ */ react.createElement("span", {
 		className: "dsp-stamp",
 		title: item.recordedAt ?? ""
-	}, shortStamp(item.recordedAt))), /* @__PURE__ */ react.createElement(NameRow, { item }), /* @__PURE__ */ react.createElement("div", { className: "dsp-metrics" }, sold ? /* @__PURE__ */ react.createElement(react.Fragment, null, /* @__PURE__ */ react.createElement(Metric, {
+	}, formatShanghaiTime(item.recordedAt))), /* @__PURE__ */ react.createElement(NameRow, { item }), /* @__PURE__ */ react.createElement("div", { className: "dsp-metrics" }, sold ? /* @__PURE__ */ react.createElement(react.Fragment, null, /* @__PURE__ */ react.createElement(Metric, {
 		label: t("metric.sellPrice"),
-		value: formatNumber(item.aiSellPrice)
+		value: formatPrice(item.aiSellPrice)
 	}), /* @__PURE__ */ react.createElement(Metric, {
 		label: t("metric.returnRate"),
 		value: formatSignedPercent(item.returnRatePercent),
 		tone: returnTone(item.returnRatePercent)
+	}), item.sellTriggeredAt !== null && /* @__PURE__ */ react.createElement(Metric, {
+		label: t("metric.sellTime"),
+		value: formatShanghaiTime(item.sellTriggeredAt)
 	}), item.sellTradingDate !== null && /* @__PURE__ */ react.createElement(Metric, {
 		label: t("metric.sellDate"),
 		value: item.sellTradingDate
@@ -1124,14 +1250,14 @@ function CardFoot({ label, text }) {
 	}, /* @__PURE__ */ react.createElement("span", { className: "dsp-card-foot-text" }, `${label} · ${text}`));
 }
 /** 居中状态块：加载（spinner）/ 空态 / 错误（可带重试按钮）。 */
-function StateBox({ kind, title, hint, actionLabel, onAction }) {
+function StateBox({ kind, title, hint, actionLabel, onAction, detail }) {
 	return /* @__PURE__ */ react.createElement("div", {
 		className: "dsp-state",
 		"data-kind": kind
 	}, kind === "loading" && /* @__PURE__ */ react.createElement("span", {
 		className: "dsp-spinner",
 		"aria-hidden": "true"
-	}), title !== "" && /* @__PURE__ */ react.createElement("span", { className: "dsp-state-title" }, title), hint !== "" && /* @__PURE__ */ react.createElement("span", null, hint), actionLabel !== void 0 && onAction !== void 0 && /* @__PURE__ */ react.createElement("button", {
+	}), title !== "" && /* @__PURE__ */ react.createElement("span", { className: "dsp-state-title" }, title), hint !== "" && /* @__PURE__ */ react.createElement("span", { title: detail }, hint), actionLabel !== void 0 && onAction !== void 0 && /* @__PURE__ */ react.createElement("button", {
 		type: "button",
 		className: "dsp-btn",
 		onClick: onAction
@@ -1195,11 +1321,11 @@ function openStockPanel(ctx) {
 		return;
 	}
 }
-/** 入口图标：折线 + 信号点（18px，描边走 currentColor）。 */
-function StockPushIcon() {
+/** 入口 / guide 胶囊共用图标：折线 + 信号点（描边 currentColor，尺寸随宿主传入）。 */
+function StockPushGlyph({ size = 16 }) {
 	return /* @__PURE__ */ react.createElement("svg", {
-		width: "18",
-		height: "18",
+		width: size,
+		height: size,
 		viewBox: "0 0 24 24",
 		fill: "none",
 		stroke: "currentColor",
@@ -1228,7 +1354,7 @@ function FooterEntry({ wide, t, onOpen }) {
 		"aria-label": t("entry.label"),
 		title: t("entry.tooltip"),
 		onClick: onOpen
-	}, /* @__PURE__ */ react.createElement("span", { className: "dsp-entry-icon" }, /* @__PURE__ */ react.createElement(StockPushIcon, null)), wide && /* @__PURE__ */ react.createElement("span", { className: "dsp-entry-label" }, t("entry.label"))));
+	}, /* @__PURE__ */ react.createElement("span", { className: "dsp-entry-icon" }, /* @__PURE__ */ react.createElement(StockPushGlyph, { size: 18 })), wide && /* @__PURE__ */ react.createElement("span", { className: "dsp-entry-label" }, t("entry.label"))));
 }
 /**
 * 插件入口：注册文案、页签类型、面板正文与侧栏入口按钮。
@@ -1245,7 +1371,8 @@ function apply(ctx) {
 			id: "feed",
 			order: 20,
 			title: () => t("title"),
-			description: () => t("guideDescription")
+			description: () => t("guideDescription"),
+			icon: StockPushGlyph
 		}]
 	}), "stock-push: tab type");
 	ctx.effect(() => ctx.slots.inject(BODY_SLOT, () => ctx.slots.register({

@@ -222,22 +222,70 @@ export function mergeTasks(left: readonly AiSelectionTask[], right: readonly AiS
 }
 
 // ---- 展示格式化 ------------------------------------------------------------
-// 日期一律直接展示接口给的字符串（不解析成 Date，避免时区二次转换）；
-// 数值保留 2 位小数；缺失值统一显示占位符。
+// 时间一律按上海时区显示：上游 / Host 混用 `Z`（UTC）与 `+08:00` 的 ISO 串，
+// 直接切片会在同一面板里出现 UTC 07:34 与 +08:00 14:32 两个时钟；这里统一
+// `new Date(...)` + `Intl.DateTimeFormat('Asia/Shanghai')` 格式化，无效/缺失显示 '—'。
+// 价格最多 3 位小数并去掉尾随 0（ETF 1.941 不能被截成 1.94）；收益率保留 2 位。
+
+/** 上海时区格式化器；`hourCycle: h23` 避免 zh-CN 把午夜格式化成 24 点。 */
+const SHANGHAI_FORMATTER = new Intl.DateTimeFormat('zh-CN', {
+  timeZone: 'Asia/Shanghai',
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+  hour: '2-digit',
+  minute: '2-digit',
+  second: '2-digit',
+  hourCycle: 'h23',
+});
 
 /**
- * 数字保留固定小数位。
- * @param value - 数字或 null。
- * @param digits - 小数位，缺省 2。
- * @returns 格式化文本，缺失时 '—'。
+ * 取格式化结果里的一段。
+ * @param parts - `formatToParts` 结果。
+ * @param type - 段类型。
+ * @returns 段文本，缺失时空串。
  */
-export function formatNumber(value: number | null | undefined, digits = 2): string {
-  if (typeof value !== 'number' || !Number.isFinite(value)) return '—';
-  return value.toFixed(digits);
+function partOf(parts: Intl.DateTimeFormatPart[], type: Intl.DateTimeFormatPartTypes): string {
+  return parts.find((part) => part.type === type)?.value ?? '';
 }
 
 /**
- * 收益率（带正负号）。
+ * ISO 时间 → 上海时区 `YYYY-MM-DD HH:mm:ss`。
+ * 接受 `Z`（UTC）与 `+08:00`（上海）两种串，都换算到同一时区显示。
+ * @param value - ISO 时间字符串或 null。
+ * @returns 形如 `2026-11-27 15:34:20`；缺失或无法解析时 '—'。
+ */
+export function formatShanghaiTime(value: string | null | undefined): string {
+  if (typeof value !== 'string' || value.trim() === '') return '—';
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return '—';
+  const parts = SHANGHAI_FORMATTER.formatToParts(date);
+  return `${partOf(parts, 'year')}-${partOf(parts, 'month')}-${partOf(parts, 'day')} ${partOf(parts, 'hour')}:${partOf(parts, 'minute')}:${partOf(parts, 'second')}`;
+}
+
+/**
+ * ISO 时间 → 上海时区 `HH:mm`（离线/过期提示里的“最后更新”用）。
+ * @param value - ISO 时间字符串或 null。
+ * @returns 形如 `15:34`；缺失或无法解析时 '—'。
+ */
+export function formatShanghaiClock(value: string | null | undefined): string {
+  const text = formatShanghaiTime(value);
+  return text === '—' ? '—' : text.slice(11, 16);
+}
+
+/**
+ * 价格：最多 3 位小数，去掉尾随 0（低价 ETF 的 1.941 不会被截成 1.94）。
+ * @param value - 价格或 null。
+ * @returns 格式化文本，缺失时 '—'。
+ */
+export function formatPrice(value: number | null | undefined): string {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return '—';
+  const fixed = value.toFixed(3);
+  return fixed.replace(/0+$/, '').replace(/\.$/, '');
+}
+
+/**
+ * 收益率（带正负号，保留 2 位）。
  * @param value - 收益率百分数，或 null。
  * @returns 形如 `+1.23%` / `-0.45%`，缺失时 '—'。
  */
@@ -248,7 +296,7 @@ export function formatSignedPercent(value: number | null | undefined): string {
 }
 
 /**
- * 百分比（不带正负号，胜率用）。
+ * 百分比（不带正负号，胜率用，保留 2 位）。
  * @param value - 百分数，或 null。
  * @returns 形如 `55.00%`，缺失时 '—'。
  */
@@ -268,18 +316,9 @@ export function formatCount(value: number | null | undefined): string {
 }
 
 /**
- * 紧凑时间串：接口本来给的就是字符串，这里只把 `T` 换成空格并截到秒，
- * 不做时区转换；原串放在 title 里仍可见。
- * @param text - ISO 时间字符串或 null。
- * @returns 形如 `2026-11-27 14:32:49`，缺失时 '—'。
+ * 收益率色调：up = 涨（A 股习惯渲染为红）、down = 跌（渲染为绿）、flat = 平。
+ * 具体颜色映射在 styles.tsx：`--dsw-alias-state-error-primary`（红）/`state-success-primary`（绿）互换。
  */
-export function shortStamp(text: string | null | undefined): string {
-  if (typeof text !== 'string' || text === '') return '—';
-  const compact = text.replace('T', ' ');
-  return compact.length > 19 ? compact.slice(0, 19) : compact;
-}
-
-/** 收益率色调：涨绿（成功色）/ 跌红（错误色）/ 平灰。 */
 export type ReturnTone = 'up' | 'down' | 'flat';
 
 /**

@@ -61,12 +61,12 @@ function openStockPanel(ctx: any): void {
   }
 }
 
-/** 入口图标：折线 + 信号点（18px，描边走 currentColor）。 */
-function StockPushIcon(): React.ReactElement {
+/** 入口 / guide 胶囊共用图标：折线 + 信号点（描边 currentColor，尺寸随宿主传入）。 */
+function StockPushGlyph({ size = 16 }: { size?: number }): React.ReactElement {
   return (
     <svg
-      width="18"
-      height="18"
+      width={size}
+      height={size}
       viewBox="0 0 24 24"
       fill="none"
       stroke="currentColor"
@@ -112,7 +112,7 @@ function FooterEntry({
         onClick={onOpen}
       >
         <span className="dsp-entry-icon">
-          <StockPushIcon />
+          <StockPushGlyph size={18} />
         </span>
         {wide && <span className="dsp-entry-label">{t('entry.label')}</span>}
       </button>
@@ -142,6 +142,8 @@ export function apply(ctx: any): void {
             order: 20,
             title: () => t('title'),
             description: () => t('guideDescription'),
+            // 不给 icon 时宿主会用通用 CubeGlyph 占位，视觉上像没做完；这里给本插件的股票折线图标
+            icon: StockPushGlyph,
           },
         ],
       }),

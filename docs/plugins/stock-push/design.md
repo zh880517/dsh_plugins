@@ -200,7 +200,7 @@
 
 | 注册点 | 关键参数 | 作用 |
 |---|---|---|
-| `ctx.sidebarRightTabs.register` | `id='@stock-push/dsh-plugin'`（也是正文 key）、`kind='stock-push'`、`title`、`guide` | 页签类型；引导页入口 id `feed`、order 20、`title`/`description` 都是 thunk，切语言即变 |
+| `ctx.sidebarRightTabs.register` | `id='@stock-push/dsh-plugin'`（也是正文 key）、`kind='stock-push'`、`title`、`guide` | 页签类型；引导页入口 id `feed`、order 20、`title`/`description` 是 thunk，`icon` 用本插件股票图标（不给会落宿主的 CubeGlyph 占位） |
 | `sidebar.right.pane.tab` | `key` 必须等于页签类型 id、`locale: NS` | 面板正文；`t` 由槽位下发 |
 | `sidebar.footer.action` | `id='stock-push'`、order 20、`locale: NS` | 侧栏底部入口按钮；宽栏图标+文字，窄栏仅图标并保留 `aria-label` |
 
@@ -226,14 +226,25 @@ frame 的「报告」接口，不是外部控制命令：首次打开会被席�
 
 ### 6.4 UI 与文案
 
-- 连接状态条（状态圆点、最近推送时间、服务器时间、最近错误）、摘要卡（实盘累计/平均收益、胜率、待卖数量 +
-  回填口径小字）、分段「实时推送 / 历史记录」、空态 / 加载态 / 错误态齐全。
+- 连接状态条（状态圆点、最近推送时间、服务器时间、最近错误）、摘要卡（实盘（不含回填）累计/平均收益、
+  胜率、可点的待卖 + 回填口径小字）、分段「实时推送 / 历史记录」、空态 / 加载态 / 错误态齐全。
+- **首屏默认落在「历史记录」**：实测装好插件时事件环通常为空（pick/sell 只在有新推荐/卖出时产生），
+  落空的事件流会被误判成“插件坏了”；实时分段为空时用「查看历史 N 条」按钮给真实数据入口。
+- **时间口径统一上海时区**：Host / 上游混用 `Z`（UTC）与 `+08:00` 的 ISO 串，面板一律
+  `new Date(...)` + `Intl.DateTimeFormat('zh-CN', { timeZone: 'Asia/Shanghai' })` 输出
+  `YYYY-MM-DD HH:mm:ss`（无效/缺失显示 `—`）；不再出现同一面板两个时钟。
+- **A 股配色**：正收益红（`state-error`）/ 负收益绿（`state-success`），`+`/`-` 号保留；卖出/已卖徽标用品牌色，
+  避免被读成涨跌。
+- **数字**：价格最多 3 位小数并去掉尾随 0（ETF 1.941 不被截成 1.94）；收益率 / 胜率保留 2 位。
+- **过期与错误**：`connection.state !== 'connected'` 且已有数据时显示「连接断开，数据可能过期（最后更新 HH:mm）」，
+  恢复后消失；请求错误只保留顶部一条本地化文案（网络失败 / 服务器暂不可用 / 返回体异常），原文进 `title`。
+- **窄面板**：摘要卡用容器查询（`@container (max-width: 420px)`，另附 viewport media query 兜底）在
+  ≤420px 时改 2×2，避免 4 列挤压换行。
 - 样式只用主题 token（`--dsw-alias-bg-base` / `bg-layer-1/2` / `border-l1/l2` / `label-primary/secondary` /
   `brand-primary` / `state-success|warn|error-primary`），类名 `dsp-` 前缀，组件内 `<style>` 渲染；
   不 append body、不写全局选择器。
-- 文案在 `src/i18n.ts` 注册到 locale 命名空间 `stock-push`（en / zh / zh-CN / zh-Hans）；
+- 文案在 `src/i18n.ts` 注册到 locale 命名空间 `stock-push`（只注册 en / zh 两个基线，细分标签走 locale 回退链）；
   `locale/zh.json`、`locale/en.json` 是同一批 key 的镜像（保留 `meta` 段）。
-- 日期直接展示接口字符串（只做 `T`→空格并截到秒，不解析 Date，避免时区二次转换）；数值保留 2 位小数。
 
 ### 6.5 卸载
 
