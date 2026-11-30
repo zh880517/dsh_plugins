@@ -1,7 +1,7 @@
 // 系统通知：把推送事件变成通知文案（纯函数）+ 浏览器 `Notification` API 的薄封装 + 3s 合并窗口。
 //
 // 设计口径：
-// - 只有「面板不可见 + 权限 granted」才真的弹；权限 default 只在入口点击（用户手势）时请求一次，
+// - 只有「面板不可见 + 权限 granted」才真的弹；权限 default 只在点击左侧导航行（用户手势）时请求一次，
 //   denied 静默降级为只亮红点、不再反复请求（需求 3）；
 // - 单条事件立即进入窗口，3s 内的多条合并成一条「N 条新推送」，避免推送轰炸；
 //   tag 用事件 seq（单条）或批次首末 seq（合并），同一 tag 的系统通知在操作系统层面自动去重；
@@ -254,9 +254,9 @@ export function notificationPermission(): NotifyPermission {
 /**
  * 请求通知权限：只在 `default` 时请求一次（granted / denied / 不支持都不再请求）。
  *
- * - 调用点只有入口按钮 onClick（用户手势）；打开面板本身不再自动请求——刷新后右栏自动恢复挂载时
+ * - 调用点只有左侧导航行图标的 onClick（用户手势）；打开面板本身不再自动请求——刷新后右栏自动恢复挂载时
  *   没有用户手势，浏览器会直接判 denied，且之后无法恢复（F2）；
- * - 模块级在飞去重（F3）：首次连点入口时只发一次 `requestPermission()`。
+ * - 模块级在飞去重（F3）：首次连点左侧导航行时只发一次 `requestPermission()`。
  */
 export function requestNotificationPermission(): void {
   if (notificationPermission() !== 'default') return;

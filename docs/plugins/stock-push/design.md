@@ -205,27 +205,29 @@
 ### 6.1 注册点
 
 入口 `src/client.tsx`，`export const inject = ['slots', 'locale', 'sidebarRightTabs', 'sidebarRight']`
-（缺任一服务插件不激活）。五个注册全部包在 `ctx.effect` 里，插件卸载即撤销：
+（缺任一服务插件不激活）。四个注册全部包在 `ctx.effect` 里，插件卸载即撤销（0.3.5 移除了
+`sidebar.footer.action` 左下角入口）：
 
 | 注册点 | 关键参数 | 作用 |
 |---|---|---|
-| `ctx.sidebarRightTabs.register` | `id='@stock-push/dsh-plugin'`（也是正文 key）、`kind='stock-push'`、`title`、`guide` | 页签类型；引导页入口 id `feed`、order 20、`title`/`description` 是 thunk，`icon` 用本插件股票图标（不给会落宿主的 CubeGlyph 占位） |
+| `ctx.sidebarRightTabs.register` | `id='@stock-push/dsh-plugin'`（也是正文 key）、`kind='stock-push'`、`title`、`guide` | 页签类型（可选入口）；引导页入口 id `feed`、order 20、`title`/`description` 是 thunk，`icon` 用本插件股票图标（不给会落宿主的 CubeGlyph 占位） |
 | `sidebar.right.pane.tab` | `key` 必须等于页签类型 id、`locale: NS` | 面板正文；`t` 由槽位下发 |
-| `sidebar.footer.action` | `id='stock-push'`、order 20、`locale: NS` | 侧栏底部入口按钮；宽栏图标+文字，窄栏仅图标并保留 `aria-label` |
-| `sidebar.panellist` | `id='stock-push'`、order 5、`label: () => t('title')` | 左侧主导航「插件」下方的一行入口；图标组件收 `{ size, active }`，选中态用品牌色 |
+| `sidebar.panellist` | `id='stock-push'`、order 5、`label: () => t('title')` | 左侧主导航「插件」下方的主入口行；图标组件收 `{ size, active }`，选中态用品牌色，右上角带未读红点（0.3.5 迁入），点击行请求一次通知权限 |
 | `main` | `key` 必须与 `sidebar.panellist` 的 id 完全一致、`locale: NS` | 主区域整页面板（`StockPushMainPage` 复用 `StockPushPanel`）；root 作用域，不需要会话 |
 
-除五个注册点外，`apply` 里还有第六个 effect：常驻 feed watcher（`feed-watch.ts`），它不注册槽位，
+除四个注册点外，`apply` 里还有第五个 effect：常驻 feed watcher（`feed-watch.ts`），它不注册槽位，
 只做「新事件 → 未读/通知」的数据源，随插件卸载停止（见 §6.4）。
 
 ### 6.2 打开流程
 
-点击入口只调右侧栏的公开导航命令 `ctx.sidebarRight.openTab('stock-push')`：页签打开后右侧栏展开，
-全屏由面板自带的展示模式按钮切换。**不调 `ctx.layout.openRightbar`**——它是 sidebar-right 席位向
-frame 的「报告」接口，不是外部控制命令：首次打开会被席位自身在同一 commit 覆盖（不会自动全屏），
-面板已展开时调用还会写坏 track/fullscreen 状态（悬挂覆盖会话）。
-无会话时右侧栏没有 dock surface，`openTab` 会抛；入口直接 return，不做任何其它调用，点击无副作用。
-放侧栏底部而不是输入框：这是常驻看板，任意页面都该能打开，不该依赖当前会话的输入框。
+**主入口是左侧导航行**：点击由宿主 sidebar 自己 `selectPanel('stock-push')`，插件不用调 `ctx.layout`；
+同一行的图标组件挂 `onClick` 只请求一次通知权限（用户手势），不 `preventDefault` / `stopPropagation`。
+
+**右侧栏页签是可选入口**：仍保留 `ctx.sidebarRight.openTab('stock-push')`（由 guide 页卡 / 系统通知点击调用），
+页签打开后右侧栏展开，全屏由面板自带的展示模式按钮切换。**不调 `ctx.layout.openRightbar`**——它是
+sidebar-right 席位向 frame 的「报告」接口，不是外部控制命令：首次打开会被席位自身在同一 commit 覆盖
+（不会自动全屏），面板已展开时调用还会写坏 track/fullscreen 状态（悬挂覆盖会话）。
+无会话时右侧栏没有 dock surface，`openTab` 会抛；通知点击路径直接 return，不做任何其它调用。
 
 ### 6.3 数据流
 
@@ -277,9 +279,8 @@ frame 的「报告」接口，不是外部控制命令：首次打开会被席�
   - 宿主未下发 `useTabInfo` 时回退到「挂载即可见」的近似行为（normal 路径不用它）；
 - `pushFreshEvents` 按 seq 去重后的「真正新增条数」累加未读（无实例可见时）；有实例可见时恒为 0；
 - 页面刷新 / 重启后从 0 开始，不持久化（未读是「这一次会话里错过多少」的语义）；
-- 入口红点：`unreadBadgeText` 输出 `1-9` / `9+` / 空串；`.dsp-entry-badge` 绝对定位在图标右上角
-  （宽窄栏都可见），`pointer-events:none` 不挡点击；有未读时 `aria-label` 走 `entry.unreadAria`
-  （「股票推送（N 条未读）」），窄栏只有图标也能被读屏读出条数。
+- 左侧导航行红点（0.3.5 从 footer 迁来）：`unreadBadgeText` 输出 `1-9` / `9+` / 空串；
+  `.dsp-nav-badge` 绝对定位在图标右上角，`pointer-events:none` 不挡宿主行点击；`0` 时不渲染。
 
 ### 6.6 系统通知
 
@@ -293,7 +294,7 @@ frame 的「报告」接口，不是外部控制命令：首次打开会被席�
 3. **浏览器薄封装**：`notificationPermission()` / `requestNotificationPermission()` /
    `showSystemNotification()`（`onclick` 由 Client 注入：`window.focus()` + `openStockPanel`）。
    三者统一取 `globalThis.Notification`（0.3.1：避免权限探测读全局、构造通知读模块作用域的不一致）；
-   `requestNotificationPermission` 有模块级 in-flight 去重（首次连点入口只发一次授权请求）。
+   `requestNotificationPermission` 有模块级 in-flight 去重（首次连点左侧导航行只发一次授权请求）。
 
 文案与行为：
 
@@ -303,7 +304,7 @@ frame 的「报告」接口，不是外部控制命令：首次打开会被席�
 | 正文 | pending：`名称 (代码) · 选股日`；sold：`名称 (代码) · 卖出价 · 收益率`（格式函数与面板卡片同源） |
 | 合并 | 3s 窗口内最多列 3 个名称，其余「等 N 条」 |
 | 去重 | `tag = stock-push:<seq>`（单条）/ `stock-push:batch:<首seq>-<末seq>`（合并），系统层同 tag 只留一条 |
-| 权限 | 仅 `default` 时在**入口点击（用户手势）**请求一次（并发去重）；打开面板不再自动请求（避免刷新后右栏自动恢复挂载时无手势被浏览器判 `denied`）；`denied` 静默降级为只亮红点 |
+| 权限 | 仅 `default` 时在**点击左侧导航行（用户手势）**请求一次（并发去重）；打开面板不再自动请求（避免刷新后右栏自动恢复挂载时无手势被浏览器判 `denied`）；`denied` 静默降级为只亮红点 |
 | 点击 | `window.focus()` + `ctx.sidebarRight.openTab('stock-push')`（无会话时静默失败） |
 
 ### 6.7 可测试性
@@ -383,9 +384,9 @@ reset 不通知、同 seq 去重、权限 denied 不弹、并发权限请求去�
 ## 7. 后续
 
 - 安装后真机验收：左侧「插件」下方出现「股票推送」行、点开在中间主区域显示整页面板（无会话也可用）；
-  `sidebar.footer.action` 入口仍能打开右侧栏页签；面板视觉与交互由用户确认；
-- 0.3.0 真机待确认：浏览器通知权限弹窗（入口点击）、系统通知实际弹出与点击回焦、
-  红点在窄栏下的位置与对比度（明暗主题各看一次）、3s 合并窗口在多事件下的观感；
+  左侧导航图标右上角未读红点位置/大小；右侧栏页签仍可从 guide 页卡或系统通知进入；面板视觉与交互由用户确认；
+- 0.3.0 真机待确认：浏览器通知权限弹窗（点击左侧导航行）、系统通知实际弹出与点击回焦、
+  3s 合并窗口在多事件下的观感；
 - 0.3.1 真机待确认：收起右侧边栏（docked 正文不卸载）后到达新推送 → 红点/通知恢复；重新展开 → 未读清零；
   dock + float 双实例的可见性组合；
 - 服务端 SSE 频道上线后补一次真机验收（`snapshot` → `pick`/`sell` 实际到达并驱动面板与红点）；

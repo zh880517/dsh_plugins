@@ -23,9 +23,6 @@ export interface Translate {
 const ZH: Record<string, string> = {
   title: '股票推送',
   guideDescription: '接收 AI 持仓（选股）与卖出推送，并翻查历史推荐/卖出记录。',
-  'entry.label': '股票推送',
-  'entry.tooltip': '打开股票推送面板',
-  'entry.unreadAria': '{label}（{count} 条未读）',
 
   'panel.refresh': '刷新',
   'panel.loading': '正在连接股票推送…',
@@ -105,9 +102,6 @@ const ZH: Record<string, string> = {
 const EN: Record<string, string> = {
   title: 'Stock push',
   guideDescription: 'Receive live AI pick and sell pushes, and browse historical pick and sell records.',
-  'entry.label': 'Stock push',
-  'entry.tooltip': 'Open the stock push panel',
-  'entry.unreadAria': '{label} ({count} unread)',
 
   'panel.refresh': 'Refresh',
   'panel.loading': 'Connecting to stock push…',

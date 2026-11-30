@@ -620,9 +620,6 @@ var NS = "stock-push";
 var ZH = {
 	title: "股票推送",
 	guideDescription: "接收 AI 持仓（选股）与卖出推送，并翻查历史推荐/卖出记录。",
-	"entry.label": "股票推送",
-	"entry.tooltip": "打开股票推送面板",
-	"entry.unreadAria": "{label}（{count} 条未读）",
 	"panel.refresh": "刷新",
 	"panel.loading": "正在连接股票推送…",
 	"panel.error": "读取推送失败",
@@ -693,9 +690,6 @@ var ZH = {
 var EN = {
 	title: "Stock push",
 	guideDescription: "Receive live AI pick and sell pushes, and browse historical pick and sell records.",
-	"entry.label": "Stock push",
-	"entry.tooltip": "Open the stock push panel",
-	"entry.unreadAria": "{label} ({count} unread)",
 	"panel.refresh": "Refresh",
 	"panel.loading": "Connecting to stock push…",
 	"panel.error": "Could not read pushes",
@@ -784,23 +778,13 @@ function registerTexts(ctx) {
 //#endregion
 //#region
 var css = `
-/* ---- 侧栏底部的入口按钮（宽栏图标+文字，窄栏只有图标） ---- */
-.dsp-entry{display:flex;align-items:center;gap:8px;width:100%;height:34px;flex:none;
-  margin:2px 0;padding:0 10px;border:1px solid transparent;border-radius:10px;
-  background:transparent;color:var(--dsw-alias-label-primary);
-  font-family:inherit;font-size:12.5px;font-weight:500;line-height:1;
-  text-align:left;white-space:nowrap;cursor:pointer;overflow:hidden}
-.dsp-entry:hover{background:var(--dsw-alias-bg-layer-2);border-color:var(--dsw-alias-border-l1)}
-.dsp-entry:focus-visible{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:-2px}
-.dsp-entry[data-wide="false"]{width:34px;height:34px;justify-content:center;padding:0;margin:0 auto;border-radius:50%}
-.dsp-entry-icon{position:relative;display:grid;place-items:center;flex:none;width:18px;height:18px;color:var(--dsw-alias-label-secondary)}
-.dsp-entry:hover .dsp-entry-icon{color:var(--dsw-alias-brand-primary)}
-.dsp-entry-label{min-width:0;overflow:hidden;text-overflow:ellipsis}
-/* 未读红点：定位在图标右上角，宽/窄栏都可见；pointer-events:none 保证不挡按钮点击 */
-.dsp-entry-badge{position:absolute;top:-4px;right:-7px;min-width:14px;height:14px;padding:0 3px;
+/* ---- 左侧导航行图标 + 未读红点（0.3.5：红点从 footer 迁到这里） ---- */
+.dsp-nav-icon{position:relative;display:inline-grid;place-items:center;line-height:0}
+/* 红点比旧 footer 版更小，定位在图标右上角；pointer-events:none 不挡宿主行的点击/选中 */
+.dsp-nav-badge{position:absolute;top:-3px;right:-5px;min-width:12px;height:12px;padding:0 2px;
   display:grid;place-items:center;border-radius:999px;
   background:var(--dsw-alias-state-error-primary);color:var(--dsw-alias-label-on-color);
-  font-size:9.5px;font-weight:700;line-height:1;letter-spacing:0;
+  font-size:8.5px;font-weight:700;line-height:1;letter-spacing:0;
   font-variant-numeric:tabular-nums;pointer-events:none}
 
 /* ---- 右侧面板根：占满分栏高度，头部固定、正文滚动 ---- */
@@ -1905,9 +1889,9 @@ function notificationPermission() {
 /**
 * 请求通知权限：只在 `default` 时请求一次（granted / denied / 不支持都不再请求）。
 *
-* - 调用点只有入口按钮 onClick（用户手势）；打开面板本身不再自动请求——刷新后右栏自动恢复挂载时
+* - 调用点只有左侧导航行图标的 onClick（用户手势）；打开面板本身不再自动请求——刷新后右栏自动恢复挂载时
 *   没有用户手势，浏览器会直接判 denied，且之后无法恢复（F2）；
-* - 模块级在飞去重（F3）：首次连点入口时只发一次 `requestPermission()`。
+* - 模块级在飞去重（F3）：首次连点左侧导航行时只发一次 `requestPermission()`。
 */
 function requestNotificationPermission() {
 	if (notificationPermission() !== "default") return;
@@ -1956,6 +1940,70 @@ function showSystemNotification(plan, onClick) {
 }
 //#endregion
 //#region
+/**
+* 点击左侧导航行（用户手势）时的通知权限请求。
+*
+* **明确不 `preventDefault` / `stopPropagation`**：宿主 sidebar 的行点击要继续执行
+* `selectPanel('stock-push')`，插件只借用这次用户手势请求一次通知权限（`notify.ts` 内部
+* 已按权限状态 + in-flight 去重，非 default 不会重复弹）。
+* @param event - 宿主行点击事件（这里不消费，仅用于表达“不阻止默认行为”）。
+*/
+function requestNotificationOnNavClick(event) {
+	requestNotificationPermission();
+}
+/**
+* 左侧导航行图标：折线 + 信号点，右上角未读红点。
+*
+* 红点来自共享 store（watcher 更新），0 条完全不渲染；`pointer-events:none` 不挡宿主行点击。
+* @param props - 宿主下发的图标尺寸与选中态。
+* @returns 图标 + 未读红点（包在定位容器里）。
+*/
+function StockPushNavIcon({ size = 18, active = false }) {
+	const badge = unreadBadgeText(react.useSyncExternalStore(subscribePushPresence, getPushPresence, getPushPresence).unread);
+	return /* @__PURE__ */ react.createElement("span", {
+		className: "dsp-nav-icon",
+		onClick: (event) => requestNotificationOnNavClick(event)
+	}, /* @__PURE__ */ react.createElement(StockPushGlyph, {
+		size,
+		active
+	}), badge !== "" && /* @__PURE__ */ react.createElement("span", {
+		className: "dsp-nav-badge",
+		"aria-hidden": "true"
+	}, badge));
+}
+/**
+* 插件图标：折线 + 信号点（描边 currentColor，尺寸随宿主传入）。
+*
+* 左侧导航行按选中态传 `active`：选中用品牌色、未选中用次级文字色（与宿主其它面板图标一致）；
+* guide 胶囊不传 active，按未选中色画。
+* @param props - 尺寸与选中态。
+* @returns SVG 图标。
+*/
+function StockPushGlyph({ size = 18, active = false }) {
+	return /* @__PURE__ */ react.createElement("svg", {
+		width: size,
+		height: size,
+		viewBox: "0 0 24 24",
+		fill: "none",
+		stroke: "currentColor",
+		strokeWidth: "1.8",
+		strokeLinecap: "round",
+		strokeLinejoin: "round",
+		"aria-hidden": "true",
+		style: {
+			display: "block",
+			color: active ? "var(--dsw-alias-brand-primary)" : "var(--dsw-alias-label-secondary)"
+		}
+	}, /* @__PURE__ */ react.createElement("path", { d: "M3.5 20h17" }), /* @__PURE__ */ react.createElement("path", { d: "M5 15.8 9.3 11l3.1 2.7L18.2 7" }), /* @__PURE__ */ react.createElement("circle", {
+		cx: "18.6",
+		cy: "6.4",
+		r: "2",
+		fill: "currentColor",
+		stroke: "none"
+	}));
+}
+//#endregion
+//#region
 /** 需要的 Client 服务；缺任一服务时插件根不激活（DSH 约定）。 */
 var inject = [
 	"slots",
@@ -1967,12 +2015,8 @@ var inject = [
 var TAB_ID = "@stock-push/dsh-plugin";
 /** 页签的 kind，`ctx.sidebarRight.openTab` 用它定位类型。 */
 var TAB_KIND = "stock-push";
-/** 侧栏底部入口按钮的 id。 */
-var ENTRY_ID = "stock-push";
 /** 面板正文注册的槽位。 */
 var BODY_SLOT = "sidebar.right.pane.tab";
-/** 侧栏底部动作注册的槽位。 */
-var ENTRY_SLOT = "sidebar.footer.action";
 /** 左侧主导航的面板图标列表槽位。 */
 var SIDEBAR_LIST_SLOT = "sidebar.panellist";
 /** 主区域的面板槽位（keyed by 面板 id）。 */
@@ -2007,7 +2051,7 @@ function tabInfoHookOf(props) {
 * 面板已展开时调用还会写坏 track/fullscreen 状态）。
 *
 * 没有会话时右侧栏没有 dock surface，`openTab` 会抛；直接 return，不做任何其它调用，
-* 按钮点击不冒泡成未捕获错误。
+* 通知点击路径不冒泡成未捕获错误。
 * @param ctx - Client 上下文（`sidebarRight` 已注入）。
 */
 function openStockPanel(ctx) {
@@ -2034,68 +2078,7 @@ function deliverNotification(plan, ctx) {
 	});
 }
 /**
-* 入口 / guide / 左侧导航共用图标：折线 + 信号点（描边 currentColor，尺寸随宿主传入）。
-*
-* 左侧导航行会按选中态传 `active`：选中用品牌色、未选中用次级文字色（与宿主其它面板图标一致）；
-* footer 与 guide 不传 active，按未选中色画。
-* @param props - 尺寸与选中态。
-* @returns SVG 图标。
-*/
-function StockPushGlyph({ size = 18, active = false }) {
-	return /* @__PURE__ */ react.createElement("svg", {
-		width: size,
-		height: size,
-		viewBox: "0 0 24 24",
-		fill: "none",
-		stroke: "currentColor",
-		strokeWidth: "1.8",
-		strokeLinecap: "round",
-		strokeLinejoin: "round",
-		"aria-hidden": "true",
-		style: {
-			display: "block",
-			color: active ? "var(--dsw-alias-brand-primary)" : "var(--dsw-alias-label-secondary)"
-		}
-	}, /* @__PURE__ */ react.createElement("path", { d: "M3.5 20h17" }), /* @__PURE__ */ react.createElement("path", { d: "M5 15.8 9.3 11l3.1 2.7L18.2 7" }), /* @__PURE__ */ react.createElement("circle", {
-		cx: "18.6",
-		cy: "6.4",
-		r: "2",
-		fill: "currentColor",
-		stroke: "none"
-	}));
-}
-/**
-* 侧栏底部入口按钮：宽栏（图标 + 文字）与窄栏（只有图标，带 aria-label）。
-*
-* 图标右上角的未读红点来自共享 store（`unread.ts`），因此面板关着时也会随 watcher 实时变化；
-* 红点是 `pointer-events:none` 的纯展示层，不挡按钮点击。0 条时完全不渲染。
-* @param props - 侧栏下发的宽窄状态、翻译与点击回调。
-* @returns 入口按钮。
-*/
-function FooterEntry({ wide, t, onOpen }) {
-	const presence = react.useSyncExternalStore(subscribePushPresence, getPushPresence, getPushPresence);
-	const badge = unreadBadgeText(presence.unread);
-	const label = presence.unread > 0 ? t("entry.unreadAria", {
-		label: t("entry.label"),
-		count: presence.unread
-	}) : t("entry.label");
-	return /* @__PURE__ */ react.createElement(react.Fragment, null, /* @__PURE__ */ react.createElement(Styles, null), /* @__PURE__ */ react.createElement("button", {
-		type: "button",
-		className: "dsp-entry",
-		"data-wide": wide ? "true" : "false",
-		"aria-label": label,
-		title: presence.unread > 0 ? label : t("entry.tooltip"),
-		onClick: () => {
-			requestNotificationPermission();
-			onOpen();
-		}
-	}, /* @__PURE__ */ react.createElement("span", { className: "dsp-entry-icon" }, /* @__PURE__ */ react.createElement(StockPushGlyph, { size: 18 }), badge !== "" && /* @__PURE__ */ react.createElement("span", {
-		className: "dsp-entry-badge",
-		"aria-hidden": "true"
-	}, badge)), wide && /* @__PURE__ */ react.createElement("span", { className: "dsp-entry-label" }, t("entry.label"))));
-}
-/**
-* 插件入口：注册文案、页签类型、面板正文与侧栏入口按钮。
+* 插件入口：注册文案、页签类型、面板正文、左侧导航行与主区域面板。
 * @param ctx - Client 上下文（依赖的服务已注入）。
 */
 function apply(ctx) {
@@ -2121,22 +2104,12 @@ function apply(ctx) {
 		t: translateOf(props),
 		useTabInfo: tabInfoHookOf(props)
 	}))));
-	ctx.effect(() => ctx.slots.inject(ENTRY_SLOT, () => ctx.slots.register({
-		name: ENTRY_SLOT,
-		id: ENTRY_ID,
-		order: 20,
-		locale: NS
-	}, (props) => /* @__PURE__ */ react.createElement(FooterEntry, {
-		wide: props["wide"] !== false,
-		t: translateOf(props),
-		onOpen: () => openStockPanel(ctx)
-	}))));
 	ctx.effect(() => ctx.slots.inject(SIDEBAR_LIST_SLOT, () => ctx.slots.register({
 		name: SIDEBAR_LIST_SLOT,
 		id: PANEL_ID,
 		order: 5,
 		label: () => t("title")
-	}, (props) => /* @__PURE__ */ react.createElement(StockPushGlyph, {
+	}, (props) => /* @__PURE__ */ react.createElement(StockPushNavIcon, {
 		size: props.size,
 		active: props.active
 	}))));

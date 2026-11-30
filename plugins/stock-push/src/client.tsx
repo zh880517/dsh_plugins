@@ -1,20 +1,17 @@
-// Client 半入口：把「股票推送」接进 DSH 的右侧栏与左侧主导航。
+// Client 半入口：把「股票推送」接进 DSH 的左侧主导航（主入口）与右侧栏（可选入口）。
 //
 // 注册项全部挂在 ctx.effect 上、随插件卸载撤销：
-// 1. 页签类型：ctx.sidebarRightTabs.register（id = 包名、kind = `stock-push`，含引导页入口）；
-// 2. 面板正文：sidebar.right.pane.tab，key 必须是页签类型的 id，`locale: NS` 拿绑定到本插件命名空间的 t；
-// 3. 侧栏底部入口：sidebar.footer.action（宽栏图标+文字，窄栏只有图标）。点击只在右侧栏
-//    openTab 打开本插件的页签（面板自带展示模式按钮切全屏）；没有会话时右侧栏不存在，
-//    点击直接返回、不抛错。
-// 4. 左侧主导航入口（0.3.2）：sidebar.panellist 出「股票推送」行（Plugins 之后），main 槽按同一 id
+// 1. 左侧主导航（0.3.2，主入口）：sidebar.panellist 出「股票推送」行（Plugins 之后），main 槽按同一 id
 //    在主区域渲染独立整页面板——不依赖会话、不依赖右侧栏是否展开；点击行由宿主自己 selectPanel。
+//    导航图标右上角带未读红点；首次点击行（用户手势）请求一次通知权限，不阻止默认行为。
+// 2. 页签类型（可选入口）：ctx.sidebarRightTabs.register（id = 包名、kind = `stock-push`，含引导页入口）；
+// 3. 面板正文：sidebar.right.pane.tab，key 必须是页签类型的 id，`locale: NS` 拿绑定到本插件命名空间的 t。
 //
-// 为什么多给一个主区域入口：右侧栏只在有会话时存在、且宽度有限；常驻看板需要一个「任何页面都能从
-// 左侧导航点开的大视图」，和「定时任务」「动析」的交互一致。两个入口共用同一套面板与数据源。
+// 0.3.5 起不再注册 `sidebar.footer.action`（左下角入口按用户要求去掉），未读红点迁到左侧导航图标。
 //
 // 0.3.0 起还负责两件后台能力（都不依赖面板是否挂载）：
 // - 常驻 feed watcher（`feed-watch.ts`）：每 2s 拉 `/stock-push/feed?since=`，把新事件推进共享 store；
-// - 未读红点 + 系统通知：入口图标上的未读数来自 `unread.ts`，通知由 `notify.ts` 的 3s 合并窗口投递。
+// - 未读红点 + 系统通知：左侧导航图标上的未读数来自 `unread.ts`，通知由 `notify.ts` 的 3s 合并窗口投递。
 // 面板自己的轮询继续存在，但它只负责列表展示，不写未读、不弹通知——两处不会重复计数。
 import * as React from 'react';
 
@@ -23,23 +20,19 @@ import { FeedWatcher } from './feed-watch.js';
 import { formatPrice, formatSignedPercent, normalizeFeed } from './feed.js';
 import { NS, registerTexts, type Translate } from './i18n.js';
 import { StockPushMainPage } from './main-page.js';
+import { StockPushGlyph, StockPushNavIcon } from './nav-icon.js';
 import {
   NotificationCenter,
   notificationPermission,
   planNotification,
-  requestNotificationPermission,
   showSystemNotification,
   type NotificationPlan,
 } from './notify.js';
 import { StockPushPanel, type TabInfoHook } from './panel.js';
-import { Styles } from './styles.js';
 import {
-  getPushPresence,
   isPanelOpen,
   pushFreshEvents,
   replaceEvents,
-  subscribePushPresence,
-  unreadBadgeText,
 } from './unread.js';
 
 /** 需要的 Client 服务；缺任一服务时插件根不激活（DSH 约定）。 */
@@ -51,14 +44,8 @@ const TAB_ID = '@stock-push/dsh-plugin';
 /** 页签的 kind，`ctx.sidebarRight.openTab` 用它定位类型。 */
 const TAB_KIND = 'stock-push';
 
-/** 侧栏底部入口按钮的 id。 */
-const ENTRY_ID = 'stock-push';
-
 /** 面板正文注册的槽位。 */
 const BODY_SLOT = 'sidebar.right.pane.tab';
-
-/** 侧栏底部动作注册的槽位。 */
-const ENTRY_SLOT = 'sidebar.footer.action';
 
 /** 左侧主导航的面板图标列表槽位。 */
 const SIDEBAR_LIST_SLOT = 'sidebar.panellist';
@@ -100,7 +87,7 @@ function tabInfoHookOf(props: Record<string, unknown>): TabInfoHook | undefined 
  * 面板已展开时调用还会写坏 track/fullscreen 状态）。
  *
  * 没有会话时右侧栏没有 dock surface，`openTab` 会抛；直接 return，不做任何其它调用，
- * 按钮点击不冒泡成未捕获错误。
+ * 通知点击路径不冒泡成未捕获错误。
  * @param ctx - Client 上下文（`sidebarRight` 已注入）。
  */
 function openStockPanel(ctx: any): void {
@@ -132,100 +119,7 @@ function deliverNotification(plan: NotificationPlan, ctx: any): void {
 }
 
 /**
- * 入口 / guide / 左侧导航共用图标：折线 + 信号点（描边 currentColor，尺寸随宿主传入）。
- *
- * 左侧导航行会按选中态传 `active`：选中用品牌色、未选中用次级文字色（与宿主其它面板图标一致）；
- * footer 与 guide 不传 active，按未选中色画。
- * @param props - 尺寸与选中态。
- * @returns SVG 图标。
- */
-function StockPushGlyph({ size = 18, active = false }: { size?: number; active?: boolean }): React.ReactElement {
-  return (
-    <svg
-      width={size}
-      height={size}
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.8"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-      style={{
-        display: 'block',
-        color: active ? 'var(--dsw-alias-brand-primary)' : 'var(--dsw-alias-label-secondary)',
-      }}
-    >
-      {/* 底部基准线 */}
-      <path d="M3.5 20h17" />
-      {/* 股票折线 */}
-      <path d="M5 15.8 9.3 11l3.1 2.7L18.2 7" />
-      {/* 末尾的信号点 */}
-      <circle cx="18.6" cy="6.4" r="2" fill="currentColor" stroke="none" />
-    </svg>
-  );
-}
-
-/**
- * 侧栏底部入口按钮：宽栏（图标 + 文字）与窄栏（只有图标，带 aria-label）。
- *
- * 图标右上角的未读红点来自共享 store（`unread.ts`），因此面板关着时也会随 watcher 实时变化；
- * 红点是 `pointer-events:none` 的纯展示层，不挡按钮点击。0 条时完全不渲染。
- * @param props - 侧栏下发的宽窄状态、翻译与点击回调。
- * @returns 入口按钮。
- */
-function FooterEntry({
-  wide,
-  t,
-  onOpen,
-}: {
-  wide: boolean;
-  t: Translate;
-  onOpen: () => void;
-}): React.ReactElement {
-  const presence = React.useSyncExternalStore(
-    subscribePushPresence,
-    getPushPresence,
-    getPushPresence,
-  );
-  const badge = unreadBadgeText(presence.unread);
-  // 有未读时把条数并进可访问名，读屏用户在窄栏（只有图标）也能听到「N 条未读」。
-  const label =
-    presence.unread > 0
-      ? t('entry.unreadAria', { label: t('entry.label'), count: presence.unread })
-      : t('entry.label');
-  return (
-    <React.Fragment>
-      {/* 按钮自带一份样式：面板没打开时入口也不会裸样式 */}
-      <Styles />
-      <button
-        type="button"
-        className="dsp-entry"
-        data-wide={wide ? 'true' : 'false'}
-        aria-label={label}
-        title={presence.unread > 0 ? label : t('entry.tooltip')}
-        onClick={() => {
-          // 首次点击入口就是用户手势：在这里请求通知权限（granted/denied 后不会再请求）
-          requestNotificationPermission();
-          onOpen();
-        }}
-      >
-        <span className="dsp-entry-icon">
-          <StockPushGlyph size={18} />
-          {badge !== '' && (
-            <span className="dsp-entry-badge" aria-hidden="true">
-              {badge}
-            </span>
-          )}
-        </span>
-        {wide && <span className="dsp-entry-label">{t('entry.label')}</span>}
-      </button>
-    </React.Fragment>
-  );
-}
-
-/**
- * 插件入口：注册文案、页签类型、面板正文与侧栏入口按钮。
+ * 插件入口：注册文案、页签类型、面板正文、左侧导航行与主区域面板。
  * @param ctx - Client 上下文（依赖的服务已注入）。
  */
 export function apply(ctx: any): void {
@@ -266,30 +160,14 @@ export function apply(ctx: any): void {
     ),
   );
 
-  // 侧栏底部入口：宽栏图标+文字；窄栏只画图标（aria-label 保留可访问名）。
-  ctx.effect(() =>
-    ctx.slots.inject(ENTRY_SLOT, () =>
-      ctx.slots.register(
-        { name: ENTRY_SLOT, id: ENTRY_ID, order: 20, locale: NS },
-        (props: Record<string, unknown>) => (
-          <FooterEntry
-            wide={props['wide'] !== false}
-            t={translateOf(props)}
-            onOpen={() => openStockPanel(ctx)}
-          />
-        ),
-      ),
-    ),
-  );
-
   // 左侧主导航入口：Plugins 之后（order 5）、定时任务（10）之前的一行「股票推送」。
-  // 行的点击由宿主 sidebar 自己 selectPanel(id)，插件不调 ctx.layout；这里只提供图标。
+  // 行的点击由宿主 sidebar 自己 selectPanel(id)，插件不调 ctx.layout；这里只提供图标（带未读红点）。
   ctx.effect(() =>
     ctx.slots.inject(SIDEBAR_LIST_SLOT, () =>
       ctx.slots.register(
         { name: SIDEBAR_LIST_SLOT, id: PANEL_ID, order: 5, label: () => t('title') },
         (props: { size?: number; active?: boolean }) => (
-          <StockPushGlyph size={props.size} active={props.active} />
+          <StockPushNavIcon size={props.size} active={props.active} />
         ),
       ),
     ),

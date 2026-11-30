@@ -1,7 +1,7 @@
 // 未读红点与「面板是否可见」的共享 store（模块级单例，不持久化，页面刷新即从 0 开始）。
 //
-// 为什么需要它：侧栏底部入口（`sidebar.footer.action`）与右侧面板正文（`sidebar.right.pane.tab`）
-// 是两个互不相邻的插槽，未读数是它们之间唯一需要共享的数据。这里用模块级 store +
+// 为什么需要它：左侧导航图标（`sidebar.panellist`，0.3.5 起）与右侧面板正文（`sidebar.right.pane.tab`）
+// 是互不相邻的插槽，未读数是它们之间唯一需要共享的数据。这里用模块级 store +
 // `useSyncExternalStore` 的轻量写法（与 handoff 的 panelTarget 同款），不引状态库、不挂全局事件。
 //
 // 红线：**只有 Client 根里的常驻 feed watcher 调 `pushFreshEvents` / `replaceEvents`。**
