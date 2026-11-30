@@ -245,7 +245,9 @@ function sendJson(req: IncomingMessage, res: ServerResponse, status: number, bod
  * 跨源放行，规则照抄 handoff / aiworkflow（只读接口，按 Origin 分层）：
  *
  * - 没有 `Origin`（同源请求 / 非浏览器）→ 不设 ACAO（同源本来不受 CORS 限制）；
- * - `Origin: null`（桌面壳 `file://` 渲染器）→ `ACAO: null`；
+ * - `Origin: null`（旧桌面壳 `file://` 渲染器）→ `ACAO: null`；
+ * - `Origin: dsh-app://…`（Desktop 壳页面源）→ 回显该 origin。客户端半已改为走 `dsh-app:` 协议转发的
+ *   相对路径（见 endpoint.ts），正常不再需要这条；留作防御，避免别处仍有绝对 URL 调用；
  * - `Origin` 的 host 与 `req.headers.host` 相同 → 回显该 origin；
  * - 其它（陌生网页）→ 不设 ACAO，浏览器读不到响应体。
  *
@@ -261,6 +263,8 @@ function setCorsHeaders(req: IncomingMessage, res: ServerResponse): void {
   let allow: string | undefined;
   if (origin === 'null') {
     allow = 'null';
+  } else if (origin.startsWith('dsh-app://')) {
+    allow = origin;
   } else {
     let originHost: string | undefined;
     try {

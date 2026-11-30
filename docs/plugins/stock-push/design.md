@@ -45,7 +45,7 @@
 │  ctx.tools.register(stock_push_status|recent|history)                  ──┤    │
 └────────────────────────────────────────────────────────────────────────┼────┘
                                                                          │
-                                          浏览器（同源 / 桌面壳 file://）──┘
+                                          浏览器（Web 同源 / Desktop 壳 dsh-app: 协议转发 / 旧 file:// 壳）──┘
 ```
 
 全部状态在内存，**不落盘**：推送是「当下这一刻」的信息，DSH 重启后由播种 + 快照重新补齐；
@@ -174,8 +174,15 @@
 
 ### 4.6 CORS 按 Origin 分层，而不是 `*`
 
-照抄 handoff / aiworkflow：无 `Origin`（同源/非浏览器）不设 ACAO；`Origin: null`（桌面壳 `file://`）
-回 `null`；`Origin` 的 host 与请求 host 相同则回显；其它陌生网页不设 ACAO。
+照抄 handoff / aiworkflow：无 `Origin`（同源/非浏览器）不设 ACAO；`Origin: null`（旧桌面壳 `file://`）
+回 `null`；`Origin: dsh-app://…`（Desktop 壳页面源）回显该 origin；`Origin` 的 host 与请求 host 相同则回显；
+其它陌生网页不设 ACAO。
+
+桌面壳另有更干净的一条路：`dsh-app://app/*` 的协议处理器把所有非静态路径转发给 Host，所以客户端
+`resolveEndpoint` 把 `dsh-app:` 也当同源协议，直接用相对路径（`dsh-app://app/stock-push/feed`），
+根本不产生跨源请求。只按 `file://` 回退 `__DSH_TRANSPORT__.streamBaseUrl` 拼绝对 http URL 时，
+请求会带 `Origin: dsh-app://app` 成为跨源请求——线上那次「摘要全 —、连不上宿主推送路由」就是这条路径挂的，
+所以两条都留着：正常走协议转发，兜底靠放行 `dsh-app://`。
 只读推送数据虽然敏感度低，但没必要向任意网页开放。
 
 ---

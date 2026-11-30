@@ -102,7 +102,7 @@ Host 半依赖 DSH 的 `webServer` 与 `tools` 服务；缺任一服务的组合
 
 `feed` 返回体：`{ ok, connection, cursor, reset, events, items, tasks, summary, backfillSummary, counts,
 totalCount, seeded, seededAt, snapshotAt, serverTime }`。两个路由都是 `application/json; charset=utf-8` +
-`cache-control: no-store`，并对桌面壳 `file://` 页面的 `Origin: null` 放行 CORS。
+`cache-control: no-store`，并对桌面壳页面的跨源请求放行 CORS（`Origin: null` 与 `Origin: dsh-app://…` 都回显）。
 
 ### Agent 工具
 

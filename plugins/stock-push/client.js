@@ -33,7 +33,7 @@ react = __toESM(react, 1);
 //#region
 function resolveEndpoint(relativePath) {
 	const protocol = globalThis.location?.protocol;
-	if (protocol === "http:" || protocol === "https:") return new URL(relativePath, document.baseURI);
+	if (protocol === "http:" || protocol === "https:" || protocol === "dsh-app:") return new URL(relativePath, document.baseURI);
 	const raw = globalThis.__DSH_TRANSPORT__?.streamBaseUrl;
 	if (typeof raw === "string" && raw !== "") try {
 		const base = new URL(raw);
