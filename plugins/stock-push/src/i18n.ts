@@ -36,8 +36,15 @@ const ZH: Record<string, string> = {
   'panel.retry': '重试',
 
   'section.label': '面板分段',
-  'section.realtime': '实时推送',
   'section.history': '历史记录',
+  'tabs.today': '今日推送',
+  'today.tabCount': '今日推送 {count}',
+  'today.count': '{count} 条',
+  'today.emptyTitle': '今天还没有推送',
+  'today.emptyHint': '今天还没有新的选股或卖出记录。',
+  'today.viewHistory': '查看历史 {count} 条',
+  'today.badge.pick': '新推荐',
+  'today.badge.sell': '卖出确认',
 
   'conn.connecting': '连接中',
   'conn.connected': '已连接',
@@ -58,13 +65,6 @@ const ZH: Record<string, string> = {
   'summary.records': '{count} 条',
   'summary.backfillLine': '回填 {count} 条 · 胜率 {winRate}',
 
-  'realtime.emptyTitle': '还没有实时推送',
-  'realtime.emptyHint': '新推荐与卖出确认到达后会出现在这里。',
-  'realtime.viewHistory': '查看历史 {count} 条',
-  'realtime.badge.pick': '新推荐',
-  'realtime.badge.sell': '卖出',
-  'realtime.count': '{count} 条推送',
-
   'notify.title.pick': '股票推送 · 新推荐',
   'notify.title.sell': '股票推送 · 卖出确认',
   'notify.title.batch': '股票推送 · {count} 条新推送',
@@ -75,6 +75,7 @@ const ZH: Record<string, string> = {
 
   'status.pending': '待卖',
   'status.sold': '已卖',
+  'source.live': '实盘',
   'source.backfill': '回填',
 
   'metric.sellPrice': '卖出价',
@@ -117,8 +118,15 @@ const EN: Record<string, string> = {
   'panel.retry': 'Retry',
 
   'section.label': 'Panel sections',
-  'section.realtime': 'Live pushes',
   'section.history': 'History',
+  'tabs.today': "Today's pushes",
+  'today.tabCount': "Today's pushes {count}",
+  'today.count': '{count} items',
+  'today.emptyTitle': 'No pushes today yet',
+  'today.emptyHint': 'No new picks or sell records today.',
+  'today.viewHistory': 'View {count} records',
+  'today.badge.pick': 'New pick',
+  'today.badge.sell': 'Sell confirmed',
 
   'conn.connecting': 'Connecting',
   'conn.connected': 'Connected',
@@ -139,13 +147,6 @@ const EN: Record<string, string> = {
   'summary.records': '{count} records',
   'summary.backfillLine': 'Backfill {count} records · win rate {winRate}',
 
-  'realtime.emptyTitle': 'No live pushes yet',
-  'realtime.emptyHint': 'New picks and sell confirmations appear here as they arrive.',
-  'realtime.viewHistory': 'View {count} records',
-  'realtime.badge.pick': 'New pick',
-  'realtime.badge.sell': 'Sell',
-  'realtime.count': '{count} pushes',
-
   'notify.title.pick': 'Stock push · New pick',
   'notify.title.sell': 'Stock push · Sell confirmed',
   'notify.title.batch': 'Stock push · {count} new pushes',
@@ -156,6 +157,7 @@ const EN: Record<string, string> = {
 
   'status.pending': 'Pending',
   'status.sold': 'Sold',
+  'source.live': 'Live',
   'source.backfill': 'Backfill',
 
   'metric.sellPrice': 'Sell price',

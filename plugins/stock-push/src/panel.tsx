@@ -25,9 +25,12 @@ import {
   normalizeFeed,
   parseHistoryResponse,
   returnTone,
+  shanghaiToday,
+  todayPushCards,
   type FeedBody,
   type FeedEvent,
   type HistoryFilterStatus,
+  type TodayPushCard,
 } from './feed.js';
 import type { Translate } from './i18n.js';
 import { describeError } from './runtime.js';
@@ -43,8 +46,11 @@ const HISTORY_PATH = '/stock-push/history';
 /** 轮询间隔（spec 2.3：每 2s 一次）。 */
 const POLL_MS = 2_000;
 
-/** 面板分段。 */
-type Section = 'realtime' | 'history';
+/** feed 尚未加载时的今日卡片占位（保持引用稳定，避免每次渲染新建数组）。 */
+const EMPTY_TODAY_CARDS: readonly TodayPushCard[] = [];
+
+/** 面板分段：今日推送（默认）/ 历史记录（全量分页）。 */
+type Section = 'today' | 'history';
 
 /** 历史列表的加载态。 */
 interface HistoryState {
@@ -88,9 +94,8 @@ export function StockPushPanel({ t, useTabInfo }: StockPushPanelProps): React.Re
   const [events, setEvents] = React.useState<FeedEvent[]>([]);
   const [feedError, setFeedError] = React.useState('');
   const [syncing, setSyncing] = React.useState(false);
-  // 首屏默认落在历史记录：实测装好插件时事件环是空的（新 pick/sell 才会产生事件），
-  // 而历史里通常已有推荐/卖出记录；落在空的事件流会让人误判“插件坏了”。
-  const [section, setSection] = React.useState<Section>('history');
+  // 首屏默认落在「今日推送」：用户最关心今天有没有新选股/卖出；没有今日数据时空态再指到历史。
+  const [section, setSection] = React.useState<Section>('today');
 
   const [historyOffset, setHistoryOffset] = React.useState(0);
   const [taskId, setTaskId] = React.useState('');
@@ -105,7 +110,7 @@ export function StockPushPanel({ t, useTabInfo }: StockPushPanelProps): React.Re
   // 分段 ARIA 的 id 必须按面板实例唯一：同一页签可能同时出现在两个 pane、dock 与 float 里，
   // 静态 id 会重复。useId 每个组件实例稳定且唯一，aria-controls / aria-labelledby 仍成对。
   const tabIdBase = React.useId();
-  const realtimeTabId = `${tabIdBase}-tab-realtime`;
+  const todayTabId = `${tabIdBase}-tab-today`;
   const historyTabId = `${tabIdBase}-tab-history`;
   const tabpanelId = `${tabIdBase}-tabpanel`;
 
@@ -114,7 +119,7 @@ export function StockPushPanel({ t, useTabInfo }: StockPushPanelProps): React.Re
   const pollInFlight = React.useRef(false);
   const feedAbort = React.useRef<AbortController | null>(null);
   // 分段按钮的 roving tabindex：只有当前选中的 tab 在 Tab 序列里，左右方向键切换并移动焦点。
-  const realtimeTabRef = React.useRef<HTMLButtonElement | null>(null);
+  const todayTabRef = React.useRef<HTMLButtonElement | null>(null);
   const historyTabRef = React.useRef<HTMLButtonElement | null>(null);
 
   // 宿主下发的 useTabInfo 是正常路径（hook 调用位置固定；缺失时用不含 hook 的普通函数占位）。
@@ -260,7 +265,7 @@ export function StockPushPanel({ t, useTabInfo }: StockPushPanelProps): React.Re
     setHistoryOffset(0);
   };
 
-  /** 切到历史分段并重新取一页（实时空态的「查看历史」与摘要「待卖」明细共用）。 */
+  /** 切到历史分段并重新取一页（今日空态的「查看历史」与摘要「待卖」明细共用）。 */
   const showHistory = (): void => {
     setSection('history');
     setHistoryTick((value) => value + 1);
@@ -278,9 +283,9 @@ export function StockPushPanel({ t, useTabInfo }: StockPushPanelProps): React.Re
   const onTabKeyDown = (event: React.KeyboardEvent<HTMLButtonElement>): void => {
     if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
     event.preventDefault();
-    const next: Section = section === 'realtime' ? 'history' : 'realtime';
+    const next: Section = section === 'today' ? 'history' : 'today';
     setSection(next);
-    (next === 'realtime' ? realtimeTabRef : historyTabRef).current?.focus();
+    (next === 'today' ? todayTabRef : historyTabRef).current?.focus();
   };
 
   const tasks = mergeTasks(feed?.tasks ?? [], history.payload?.tasks ?? []);
@@ -292,6 +297,10 @@ export function StockPushPanel({ t, useTabInfo }: StockPushPanelProps): React.Re
   const stale = feed !== null && connection !== null && connection.state !== 'connected';
   const feedErrorInfo = feedError === '' ? null : friendlyError(t, feedError);
   const historyTotal = history.payload?.totalCount ?? feed?.totalCount ?? 0;
+  // 今日口径按上海时区的“今天”从 feed.items 过滤；事件环只补事件时间（见 feed.ts todayPushCards）。
+  // 每次渲染都重新取“今天”，面板跨午夜仍会切到新的一天。
+  const today = shanghaiToday();
+  const todayCards = feed === null ? EMPTY_TODAY_CARDS : todayPushCards(feed.items, events, today);
 
   return (
     <div className="dsp-panel">
@@ -357,19 +366,20 @@ export function StockPushPanel({ t, useTabInfo }: StockPushPanelProps): React.Re
 
       <div className="dsp-tabs" role="tablist" aria-label={t('section.label')}>
         <button
-          ref={realtimeTabRef}
+          ref={todayTabRef}
           type="button"
-          id={realtimeTabId}
+          id={todayTabId}
           className="dsp-tab"
           role="tab"
-          aria-selected={section === 'realtime'}
+          aria-selected={section === 'today'}
           aria-controls={tabpanelId}
-          tabIndex={section === 'realtime' ? 0 : -1}
-          onClick={() => setSection('realtime')}
+          tabIndex={section === 'today' ? 0 : -1}
+          onClick={() => setSection('today')}
           onKeyDown={onTabKeyDown}
         >
-          {t('section.realtime')}
-          {events.length > 0 ? ` (${events.length})` : ''}
+          {todayCards.length > 0
+            ? t('today.tabCount', { count: todayCards.length })
+            : t('tabs.today')}
         </button>
         <button
           ref={historyTabRef}
@@ -380,7 +390,7 @@ export function StockPushPanel({ t, useTabInfo }: StockPushPanelProps): React.Re
           aria-selected={section === 'history'}
           aria-controls={tabpanelId}
           tabIndex={section === 'history' ? 0 : -1}
-          onClick={() => setSection('history')}
+          onClick={showHistory}
           onKeyDown={onTabKeyDown}
         >
           {t('section.history')}
@@ -391,10 +401,10 @@ export function StockPushPanel({ t, useTabInfo }: StockPushPanelProps): React.Re
         className="dsp-body"
         role="tabpanel"
         id={tabpanelId}
-        aria-labelledby={section === 'realtime' ? realtimeTabId : historyTabId}
+        aria-labelledby={section === 'today' ? todayTabId : historyTabId}
       >
-        {section === 'realtime' ? (
-          <RealtimePane
+        {section === 'today' ? (
+          <TodayPane
             t={t}
             feed={feed}
             events={events}
@@ -522,83 +532,95 @@ function SummaryCard({
   );
 }
 
-// ---- 实时推送 --------------------------------------------------------------
+// ---- 今日推送 --------------------------------------------------------------
 
-/** 实时推送分段：事件倒序卡片；加载 / 空态齐全（错误只由顶部错误条承担）。 */
-function RealtimePane({
+/** 今日推送分段的 props（导出供冒烟脚本直接渲染，面板内部同样用它）。 */
+export interface TodayPaneProps {
+  readonly t: Translate;
+  readonly feed: FeedBody | null;
+  readonly events: readonly FeedEvent[];
+  readonly error: string;
+  readonly historyCount: number;
+  readonly onShowHistory: () => void;
+  /** 测试注入的“今天”（上海时区 `YYYY-MM-DD`）；缺省按当前时刻计算。 */
+  readonly today?: string;
+}
+
+/**
+ * 今日推送分段：从 `feed.items` 过滤出上海时区今天的新推荐/卖出，按时间倒序展示。
+ * 事件环只用于补事件时间（`todayPushCards` 内部匹配），不决定有没有推送。
+ * @param props - 本地化、feed、事件环、历史条数与切换回调。
+ * @returns 今日卡片列表；无数据时为空态（可带“查看历史”）。
+ */
+export function TodayPane({
   t,
   feed,
   events,
   error,
   historyCount,
   onShowHistory,
-}: {
-  t: Translate;
-  feed: FeedBody | null;
-  events: readonly FeedEvent[];
-  error: string;
-  historyCount: number;
-  onShowHistory: () => void;
-}): React.ReactElement | null {
+  today: todayOverride,
+}: TodayPaneProps): React.ReactElement | null {
   if (feed === null) {
     // 首屏失败已经有顶部错误条（含重试），这里不再重复渲染第二个错误块。
     if (error !== '') return null;
     return <StateBox kind="loading" title={t('panel.loading')} hint="" />;
   }
-  if (events.length === 0) {
-    // 空态给出真实数据入口：历史里通常已有推荐/卖出记录，别让用户以为“插件没数据”。
+  const today = todayOverride ?? shanghaiToday();
+  const cards = todayPushCards(feed.items, events, today);
+  if (cards.length === 0) {
+    // 今天没有推送时给真实数据入口：历史里通常已有推荐/卖出记录，别让用户以为“插件没数据”。
     return (
       <StateBox
         kind="empty"
-        title={t('realtime.emptyTitle')}
-        hint={t('realtime.emptyHint')}
-        actionLabel={historyCount > 0 ? t('realtime.viewHistory', { count: historyCount }) : undefined}
+        title={t('today.emptyTitle')}
+        hint={t('today.emptyHint')}
+        actionLabel={historyCount > 0 ? t('today.viewHistory', { count: historyCount }) : undefined}
         onAction={historyCount > 0 ? onShowHistory : undefined}
       />
     );
   }
-  // 接口按 seq 升序给事件；页面最新在前。
-  const ordered = [...events].reverse();
   return (
     <>
       <div className="dsp-section-label">
-        <span>{t('section.realtime')}</span>
-        <span>{t('realtime.count', { count: ordered.length })}</span>
+        <span>{t('tabs.today')}</span>
+        <span>{t('today.count', { count: cards.length })}</span>
       </div>
-      {ordered.map((event) => (
-        <EventCard key={event.seq} t={t} event={event} />
+      {cards.map((card) => (
+        <TodayCard key={card.key} t={t} card={card} />
       ))}
     </>
   );
 }
 
-/** 一条推送事件卡片：类型/状态徽标、名称代码、价格/收益率（卖出）或选股日（推荐）、任务名。 */
-function EventCard({ t, event }: { t: Translate; event: FeedEvent }): React.ReactElement {
-  const item = event.item;
-  const isPick = event.type === 'pick';
+/**
+ * 一条今天的推送卡片：
+ * - pick：新推荐徽标、名称+代码、选股日、来源口径（live/回填）、任务名；
+ * - sell：卖出确认徽标、名称+代码、卖出价、收益率（红涨绿跌）、卖出日、选股日。
+ * 右上角时间优先用事件环 `at`，否则 `sellTriggeredAt` / `recordedAt`，显示 `HH:mm`（title 带完整时刻）。
+ */
+function TodayCard({ t, card }: { t: Translate; card: TodayPushCard }): React.ReactElement {
+  const item = card.item;
+  const isPick = card.type === 'pick';
+  const timeText = card.timeAt === null ? '—' : formatShanghaiClock(card.timeAt);
+  const timeFull = card.timeAt === null ? '' : formatShanghaiTime(card.timeAt);
   return (
     <article className="dsp-card">
       <div className="dsp-card-top">
-        <span className="dsp-badge" data-kind={event.type}>
-          {isPick ? t('realtime.badge.pick') : t('realtime.badge.sell')}
+        <span className="dsp-badge" data-kind={card.type}>
+          {isPick ? t('today.badge.pick') : t('today.badge.sell')}
         </span>
-        <span className="dsp-badge" data-status={item.status}>
-          {item.status === 'sold' ? t('status.sold') : t('status.pending')}
+        <span className="dsp-badge" data-kind={item.sourceKind}>
+          {item.sourceKind === 'backfill' ? t('source.backfill') : t('source.live')}
         </span>
-        {item.sourceKind === 'backfill' && (
-          <span className="dsp-badge" data-kind="backfill">
-            {t('source.backfill')}
-          </span>
-        )}
-        <span className="dsp-stamp" title={event.at}>
-          {formatShanghaiTime(event.at)}
+        <span className="dsp-stamp" title={timeFull}>
+          {timeText}
         </span>
       </div>
       <NameRow item={item} />
       <div className="dsp-metrics">
         {isPick ? (
-          // 待卖行的 entryClosePrice / returnRatePercent 契约上恒 null，不展示恒空字段；
-          // 改给来源口径（选股日），卖出事件的字段在下面按真实值展示。
+          // pending 行的 entryClosePrice / returnRatePercent 契约上恒 null，不展示恒空字段。
           <Metric
             label={t('metric.screeningDate')}
             value={item.sourceScreeningDate === '' ? '—' : item.sourceScreeningDate}
@@ -611,10 +633,11 @@ function EventCard({ t, event }: { t: Translate; event: FeedEvent }): React.Reac
               value={formatSignedPercent(item.returnRatePercent)}
               tone={returnTone(item.returnRatePercent)}
             />
-            {item.sellTriggeredAt !== null && (
-              <Metric label={t('metric.sellTime')} value={formatShanghaiTime(item.sellTriggeredAt)} />
-            )}
-            {item.sellTradingDate !== null && <Metric label={t('metric.sellDate')} value={item.sellTradingDate} />}
+            <Metric label={t('metric.sellDate')} value={item.sellTradingDate ?? '—'} />
+            <Metric
+              label={t('metric.screeningDate')}
+              value={item.sourceScreeningDate === '' ? '—' : item.sourceScreeningDate}
+            />
           </>
         )}
       </div>

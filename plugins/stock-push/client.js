@@ -458,6 +458,73 @@ function mergeTasks(left, right) {
 	}
 	return merged;
 }
+/** 上海时区“今天”的日期格式化器：en-CA 的日期部分正好是 `YYYY-MM-DD`。 */
+var SHANGHAI_TODAY = new Intl.DateTimeFormat("en-CA", {
+	timeZone: "Asia/Shanghai",
+	year: "numeric",
+	month: "2-digit",
+	day: "2-digit"
+});
+/**
+* 计算上海时区的今天（`YYYY-MM-DD`），不依赖本地时区裸 `Date`。
+* @param now - 当前时刻（测试可注入）；缺省取系统当前时间。
+* @returns 形如 `2026-11-30`。
+*/
+function shanghaiToday(now = /* @__PURE__ */ new Date()) {
+	return SHANGHAI_TODAY.format(now);
+}
+/**
+* 判断一条记录属于今天的哪类推送。
+* @param item - 一条推荐/卖出记录。
+* @param today - 上海时区的 `YYYY-MM-DD`。
+* @returns `pick` / `sell` / null（不属于今天）。
+*/
+function todayPushTypeOf(item, today) {
+	if (item.status === "pending") return item.sourceScreeningDate === today ? "pick" : null;
+	if (item.status === "sold") return item.sellTradingDate === today ? "sell" : null;
+	return null;
+}
+/**
+* 事件匹配键：同 taskId + sourceScreeningDate + code + type 才算同一条。
+* @param type - pick / sell。
+* @param item - 记录。
+* @returns 字符串键。
+*/
+function todayEventKey(type, item) {
+	return `${type}|${item.taskId}|${item.sourceScreeningDate}|${item.code}`;
+}
+/**
+* 生成「今日推送」卡片列表：过滤今天、补充事件时间、按时间倒序（同时间按代码稳定排序）。
+* @param items - `/stock-push/feed` 的 items（当前快照）。
+* @param events - 事件环（feed.events 与 watcher journal 合并后的列表）。
+* @param today - 上海时区 `YYYY-MM-DD`（测试可注入）。
+* @returns 今日卡片数组。
+*/
+function todayPushCards(items, events, today) {
+	const eventAt = /* @__PURE__ */ new Map();
+	for (const event of events) {
+		if (event.at === "") continue;
+		eventAt.set(todayEventKey(event.type, event.item), event.at);
+	}
+	const cards = [];
+	for (const item of items) {
+		const type = todayPushTypeOf(item, today);
+		if (type === null) continue;
+		const key = todayEventKey(type, item);
+		const fallback = type === "sell" ? item.sellTriggeredAt ?? item.recordedAt : item.recordedAt;
+		const timeAt = eventAt.get(key) ?? fallback ?? null;
+		const epoch = timeAt === null ? NaN : Date.parse(timeAt);
+		cards.push({
+			key,
+			type,
+			item,
+			timeAt,
+			sortAt: Number.isFinite(epoch) ? epoch : 0
+		});
+	}
+	cards.sort((left, right) => right.sortAt - left.sortAt || left.item.code.localeCompare(right.item.code) || left.key.localeCompare(right.key));
+	return cards;
+}
 /** 上海时区格式化器；`hourCycle: h23` 避免 zh-CN 把午夜格式化成 24 点。 */
 var SHANGHAI_FORMATTER = new Intl.DateTimeFormat("zh-CN", {
 	timeZone: "Asia/Shanghai",
@@ -564,8 +631,15 @@ var ZH = {
 	"panel.upstreamError": "服务器暂不可用，请稍后重试。",
 	"panel.retry": "重试",
 	"section.label": "面板分段",
-	"section.realtime": "实时推送",
 	"section.history": "历史记录",
+	"tabs.today": "今日推送",
+	"today.tabCount": "今日推送 {count}",
+	"today.count": "{count} 条",
+	"today.emptyTitle": "今天还没有推送",
+	"today.emptyHint": "今天还没有新的选股或卖出记录。",
+	"today.viewHistory": "查看历史 {count} 条",
+	"today.badge.pick": "新推荐",
+	"today.badge.sell": "卖出确认",
 	"conn.connecting": "连接中",
 	"conn.connected": "已连接",
 	"conn.reconnecting": "重连中",
@@ -583,12 +657,6 @@ var ZH = {
 	"summary.pendingAction": "查看待卖明细",
 	"summary.records": "{count} 条",
 	"summary.backfillLine": "回填 {count} 条 · 胜率 {winRate}",
-	"realtime.emptyTitle": "还没有实时推送",
-	"realtime.emptyHint": "新推荐与卖出确认到达后会出现在这里。",
-	"realtime.viewHistory": "查看历史 {count} 条",
-	"realtime.badge.pick": "新推荐",
-	"realtime.badge.sell": "卖出",
-	"realtime.count": "{count} 条推送",
 	"notify.title.pick": "股票推送 · 新推荐",
 	"notify.title.sell": "股票推送 · 卖出确认",
 	"notify.title.batch": "股票推送 · {count} 条新推送",
@@ -598,6 +666,7 @@ var ZH = {
 	"notify.body.more": " 等 {rest} 条",
 	"status.pending": "待卖",
 	"status.sold": "已卖",
+	"source.live": "实盘",
 	"source.backfill": "回填",
 	"metric.sellPrice": "卖出价",
 	"metric.sellTime": "卖出时间",
@@ -635,8 +704,15 @@ var EN = {
 	"panel.upstreamError": "The server is unavailable. Try again later.",
 	"panel.retry": "Retry",
 	"section.label": "Panel sections",
-	"section.realtime": "Live pushes",
 	"section.history": "History",
+	"tabs.today": "Today's pushes",
+	"today.tabCount": "Today's pushes {count}",
+	"today.count": "{count} items",
+	"today.emptyTitle": "No pushes today yet",
+	"today.emptyHint": "No new picks or sell records today.",
+	"today.viewHistory": "View {count} records",
+	"today.badge.pick": "New pick",
+	"today.badge.sell": "Sell confirmed",
 	"conn.connecting": "Connecting",
 	"conn.connected": "Connected",
 	"conn.reconnecting": "Reconnecting",
@@ -654,12 +730,6 @@ var EN = {
 	"summary.pendingAction": "View pending records",
 	"summary.records": "{count} records",
 	"summary.backfillLine": "Backfill {count} records · win rate {winRate}",
-	"realtime.emptyTitle": "No live pushes yet",
-	"realtime.emptyHint": "New picks and sell confirmations appear here as they arrive.",
-	"realtime.viewHistory": "View {count} records",
-	"realtime.badge.pick": "New pick",
-	"realtime.badge.sell": "Sell",
-	"realtime.count": "{count} pushes",
 	"notify.title.pick": "Stock push · New pick",
 	"notify.title.sell": "Stock push · Sell confirmed",
 	"notify.title.batch": "Stock push · {count} new pushes",
@@ -669,6 +739,7 @@ var EN = {
 	"notify.body.more": " and {rest} more",
 	"status.pending": "Pending",
 	"status.sold": "Sold",
+	"source.live": "Live",
 	"source.backfill": "Backfill",
 	"metric.sellPrice": "Sell price",
 	"metric.sellTime": "Sold at",
@@ -1084,6 +1155,8 @@ var FEED_PATH$1 = "/stock-push/feed";
 var HISTORY_PATH = "/stock-push/history";
 /** 轮询间隔（spec 2.3：每 2s 一次）。 */
 var POLL_MS = 2e3;
+/** feed 尚未加载时的今日卡片占位（保持引用稳定，避免每次渲染新建数组）。 */
+var EMPTY_TODAY_CARDS = [];
 /** 缺失 `useTabInfo` 时的占位：普通函数、不含 hook，调用安全，返回「不知道可见性」。 */
 var NO_TAB_INFO = () => ({ tab: void 0 });
 /**
@@ -1096,7 +1169,7 @@ function StockPushPanel({ t, useTabInfo }) {
 	const [events, setEvents] = react.useState([]);
 	const [feedError, setFeedError] = react.useState("");
 	const [syncing, setSyncing] = react.useState(false);
-	const [section, setSection] = react.useState("history");
+	const [section, setSection] = react.useState("today");
 	const [historyOffset, setHistoryOffset] = react.useState(0);
 	const [taskId, setTaskId] = react.useState("");
 	const [statusFilter, setStatusFilter] = react.useState("all");
@@ -1107,14 +1180,14 @@ function StockPushPanel({ t, useTabInfo }) {
 		error: ""
 	});
 	const tabIdBase = react.useId();
-	const realtimeTabId = `${tabIdBase}-tab-realtime`;
+	const todayTabId = `${tabIdBase}-tab-today`;
 	const historyTabId = `${tabIdBase}-tab-history`;
 	const tabpanelId = `${tabIdBase}-tabpanel`;
 	const alive = react.useRef(true);
 	const cursor = react.useRef(0);
 	const pollInFlight = react.useRef(false);
 	const feedAbort = react.useRef(null);
-	const realtimeTabRef = react.useRef(null);
+	const todayTabRef = react.useRef(null);
 	const historyTabRef = react.useRef(null);
 	const tabInfo = (useTabInfo ?? NO_TAB_INFO)();
 	const hasTabInfo = tabInfo?.tab !== void 0;
@@ -1246,7 +1319,7 @@ function StockPushPanel({ t, useTabInfo }) {
 		setTaskId(nextTaskId);
 		setHistoryOffset(0);
 	};
-	/** 切到历史分段并重新取一页（实时空态的「查看历史」与摘要「待卖」明细共用）。 */
+	/** 切到历史分段并重新取一页（今日空态的「查看历史」与摘要「待卖」明细共用）。 */
 	const showHistory = () => {
 		setSection("history");
 		setHistoryTick((value) => value + 1);
@@ -1262,9 +1335,9 @@ function StockPushPanel({ t, useTabInfo }) {
 	const onTabKeyDown = (event) => {
 		if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
 		event.preventDefault();
-		const next = section === "realtime" ? "history" : "realtime";
+		const next = section === "today" ? "history" : "today";
 		setSection(next);
-		(next === "realtime" ? realtimeTabRef : historyTabRef).current?.focus();
+		(next === "today" ? todayTabRef : historyTabRef).current?.focus();
 	};
 	const tasks = mergeTasks(feed?.tasks ?? [], history.payload?.tasks ?? []);
 	const connection = feed?.connection ?? null;
@@ -1273,6 +1346,8 @@ function StockPushPanel({ t, useTabInfo }) {
 	const stale = feed !== null && connection !== null && connection.state !== "connected";
 	const feedErrorInfo = feedError === "" ? null : friendlyError(t, feedError);
 	const historyTotal = history.payload?.totalCount ?? feed?.totalCount ?? 0;
+	const today = shanghaiToday();
+	const todayCards = feed === null ? EMPTY_TODAY_CARDS : todayPushCards(feed.items, events, today);
 	return /* @__PURE__ */ react.createElement("div", { className: "dsp-panel" }, /* @__PURE__ */ react.createElement(Styles, null), /* @__PURE__ */ react.createElement("header", { className: "dsp-head" }, /* @__PURE__ */ react.createElement("div", { className: "dsp-head-main" }, /* @__PURE__ */ react.createElement("div", { className: "dsp-title-row" }, /* @__PURE__ */ react.createElement("span", { className: "dsp-title" }, t("title")), /* @__PURE__ */ react.createElement("span", { className: "dsp-conn" }, /* @__PURE__ */ react.createElement("span", {
 		className: "dsp-dot",
 		"data-state": connection?.state ?? "connecting",
@@ -1310,17 +1385,17 @@ function StockPushPanel({ t, useTabInfo }) {
 		role: "tablist",
 		"aria-label": t("section.label")
 	}, /* @__PURE__ */ react.createElement("button", {
-		ref: realtimeTabRef,
+		ref: todayTabRef,
 		type: "button",
-		id: realtimeTabId,
+		id: todayTabId,
 		className: "dsp-tab",
 		role: "tab",
-		"aria-selected": section === "realtime",
+		"aria-selected": section === "today",
 		"aria-controls": tabpanelId,
-		tabIndex: section === "realtime" ? 0 : -1,
-		onClick: () => setSection("realtime"),
+		tabIndex: section === "today" ? 0 : -1,
+		onClick: () => setSection("today"),
 		onKeyDown: onTabKeyDown
-	}, t("section.realtime"), events.length > 0 ? ` (${events.length})` : ""), /* @__PURE__ */ react.createElement("button", {
+	}, todayCards.length > 0 ? t("today.tabCount", { count: todayCards.length }) : t("tabs.today")), /* @__PURE__ */ react.createElement("button", {
 		ref: historyTabRef,
 		type: "button",
 		id: historyTabId,
@@ -1329,14 +1404,14 @@ function StockPushPanel({ t, useTabInfo }) {
 		"aria-selected": section === "history",
 		"aria-controls": tabpanelId,
 		tabIndex: section === "history" ? 0 : -1,
-		onClick: () => setSection("history"),
+		onClick: showHistory,
 		onKeyDown: onTabKeyDown
 	}, t("section.history"))), /* @__PURE__ */ react.createElement("div", {
 		className: "dsp-body",
 		role: "tabpanel",
 		id: tabpanelId,
-		"aria-labelledby": section === "realtime" ? realtimeTabId : historyTabId
-	}, section === "realtime" ? /* @__PURE__ */ react.createElement(RealtimePane, {
+		"aria-labelledby": section === "today" ? todayTabId : historyTabId
+	}, section === "today" ? /* @__PURE__ */ react.createElement(TodayPane, {
 		t,
 		feed,
 		events,
@@ -1414,8 +1489,13 @@ function SummaryCard({ t, feed, onShowPending }) {
 		winRate: formatPercent(backfill.winRatePercent)
 	})));
 }
-/** 实时推送分段：事件倒序卡片；加载 / 空态齐全（错误只由顶部错误条承担）。 */
-function RealtimePane({ t, feed, events, error, historyCount, onShowHistory }) {
+/**
+* 今日推送分段：从 `feed.items` 过滤出上海时区今天的新推荐/卖出，按时间倒序展示。
+* 事件环只用于补事件时间（`todayPushCards` 内部匹配），不决定有没有推送。
+* @param props - 本地化、feed、事件环、历史条数与切换回调。
+* @returns 今日卡片列表；无数据时为空态（可带“查看历史”）。
+*/
+function TodayPane({ t, feed, events, error, historyCount, onShowHistory, today: todayOverride }) {
 	if (feed === null) {
 		if (error !== "") return null;
 		return /* @__PURE__ */ react.createElement(StateBox, {
@@ -1424,37 +1504,42 @@ function RealtimePane({ t, feed, events, error, historyCount, onShowHistory }) {
 			hint: ""
 		});
 	}
-	if (events.length === 0) return /* @__PURE__ */ react.createElement(StateBox, {
+	const today = todayOverride ?? shanghaiToday();
+	const cards = todayPushCards(feed.items, events, today);
+	if (cards.length === 0) return /* @__PURE__ */ react.createElement(StateBox, {
 		kind: "empty",
-		title: t("realtime.emptyTitle"),
-		hint: t("realtime.emptyHint"),
-		actionLabel: historyCount > 0 ? t("realtime.viewHistory", { count: historyCount }) : void 0,
+		title: t("today.emptyTitle"),
+		hint: t("today.emptyHint"),
+		actionLabel: historyCount > 0 ? t("today.viewHistory", { count: historyCount }) : void 0,
 		onAction: historyCount > 0 ? onShowHistory : void 0
 	});
-	const ordered = [...events].reverse();
-	return /* @__PURE__ */ react.createElement(react.Fragment, null, /* @__PURE__ */ react.createElement("div", { className: "dsp-section-label" }, /* @__PURE__ */ react.createElement("span", null, t("section.realtime")), /* @__PURE__ */ react.createElement("span", null, t("realtime.count", { count: ordered.length }))), ordered.map((event) => /* @__PURE__ */ react.createElement(EventCard, {
-		key: event.seq,
+	return /* @__PURE__ */ react.createElement(react.Fragment, null, /* @__PURE__ */ react.createElement("div", { className: "dsp-section-label" }, /* @__PURE__ */ react.createElement("span", null, t("tabs.today")), /* @__PURE__ */ react.createElement("span", null, t("today.count", { count: cards.length }))), cards.map((card) => /* @__PURE__ */ react.createElement(TodayCard, {
+		key: card.key,
 		t,
-		event
+		card
 	})));
 }
-/** 一条推送事件卡片：类型/状态徽标、名称代码、价格/收益率（卖出）或选股日（推荐）、任务名。 */
-function EventCard({ t, event }) {
-	const item = event.item;
-	const isPick = event.type === "pick";
+/**
+* 一条今天的推送卡片：
+* - pick：新推荐徽标、名称+代码、选股日、来源口径（live/回填）、任务名；
+* - sell：卖出确认徽标、名称+代码、卖出价、收益率（红涨绿跌）、卖出日、选股日。
+* 右上角时间优先用事件环 `at`，否则 `sellTriggeredAt` / `recordedAt`，显示 `HH:mm`（title 带完整时刻）。
+*/
+function TodayCard({ t, card }) {
+	const item = card.item;
+	const isPick = card.type === "pick";
+	const timeText = card.timeAt === null ? "—" : formatShanghaiClock(card.timeAt);
+	const timeFull = card.timeAt === null ? "" : formatShanghaiTime(card.timeAt);
 	return /* @__PURE__ */ react.createElement("article", { className: "dsp-card" }, /* @__PURE__ */ react.createElement("div", { className: "dsp-card-top" }, /* @__PURE__ */ react.createElement("span", {
 		className: "dsp-badge",
-		"data-kind": event.type
-	}, isPick ? t("realtime.badge.pick") : t("realtime.badge.sell")), /* @__PURE__ */ react.createElement("span", {
+		"data-kind": card.type
+	}, isPick ? t("today.badge.pick") : t("today.badge.sell")), /* @__PURE__ */ react.createElement("span", {
 		className: "dsp-badge",
-		"data-status": item.status
-	}, item.status === "sold" ? t("status.sold") : t("status.pending")), item.sourceKind === "backfill" && /* @__PURE__ */ react.createElement("span", {
-		className: "dsp-badge",
-		"data-kind": "backfill"
-	}, t("source.backfill")), /* @__PURE__ */ react.createElement("span", {
+		"data-kind": item.sourceKind
+	}, item.sourceKind === "backfill" ? t("source.backfill") : t("source.live")), /* @__PURE__ */ react.createElement("span", {
 		className: "dsp-stamp",
-		title: event.at
-	}, formatShanghaiTime(event.at))), /* @__PURE__ */ react.createElement(NameRow, { item }), /* @__PURE__ */ react.createElement("div", { className: "dsp-metrics" }, isPick ? /* @__PURE__ */ react.createElement(Metric, {
+		title: timeFull
+	}, timeText)), /* @__PURE__ */ react.createElement(NameRow, { item }), /* @__PURE__ */ react.createElement("div", { className: "dsp-metrics" }, isPick ? /* @__PURE__ */ react.createElement(Metric, {
 		label: t("metric.screeningDate"),
 		value: item.sourceScreeningDate === "" ? "—" : item.sourceScreeningDate
 	}) : /* @__PURE__ */ react.createElement(react.Fragment, null, /* @__PURE__ */ react.createElement(Metric, {
@@ -1464,12 +1549,12 @@ function EventCard({ t, event }) {
 		label: t("metric.returnRate"),
 		value: formatSignedPercent(item.returnRatePercent),
 		tone: returnTone(item.returnRatePercent)
-	}), item.sellTriggeredAt !== null && /* @__PURE__ */ react.createElement(Metric, {
-		label: t("metric.sellTime"),
-		value: formatShanghaiTime(item.sellTriggeredAt)
-	}), item.sellTradingDate !== null && /* @__PURE__ */ react.createElement(Metric, {
+	}), /* @__PURE__ */ react.createElement(Metric, {
 		label: t("metric.sellDate"),
-		value: item.sellTradingDate
+		value: item.sellTradingDate ?? "—"
+	}), /* @__PURE__ */ react.createElement(Metric, {
+		label: t("metric.screeningDate"),
+		value: item.sourceScreeningDate === "" ? "—" : item.sourceScreeningDate
 	}))), /* @__PURE__ */ react.createElement(CardFoot, {
 		label: t("metric.task"),
 		text: item.taskName === "" ? item.taskId : item.taskName

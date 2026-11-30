@@ -323,9 +323,9 @@ reset 不通知、同 seq 去重、权限 denied 不弹、并发权限请求去�
 ### 6.8 UI 与文案
 
 - 连接状态条（状态圆点、最近推送时间、服务器时间、最近错误）、摘要卡（实盘（不含回填）累计/平均收益、
-  胜率、可点的待卖 + 回填口径小字）、分段「实时推送 / 历史记录」、空态 / 加载态 / 错误态齐全。
-- **首屏默认落在「历史记录」**：实测装好插件时事件环通常为空（pick/sell 只在有新推荐/卖出时产生），
-  落空的事件流会被误判成“插件坏了”；实时分段为空时用「查看历史 N 条」按钮给真实数据入口。
+  胜率、可点的待卖 + 回填口径小字）、分段「今日推送 / 历史记录」、空态 / 加载态 / 错误态齐全。
+- **首屏默认落在「今日推送」**（0.3.4）：用户最关心今天有没有新选股/卖出；今日为空且历史有数据时，
+  空态用「查看历史 N 条」按钮给真实数据入口（历史分段仍是全量口径）。
 - **时间口径统一上海时区**：Host / 上游混用 `Z`（UTC）与 `+08:00` 的 ISO 串，面板一律
   `new Date(...)` + `Intl.DateTimeFormat('zh-CN', { timeZone: 'Asia/Shanghai' })` 输出
   `YYYY-MM-DD HH:mm:ss`（无效/缺失显示 `—`）；不再出现同一面板两个时钟。
@@ -342,7 +342,23 @@ reset 不通知、同 seq 去重、权限 denied 不弹、并发权限请求去�
 - 文案在 `src/i18n.ts` 注册到 locale 命名空间 `stock-push`（只注册 en / zh 两个基线，细分标签走 locale 回退链）；
   `locale/zh.json`、`locale/en.json` 是同一批 key 的镜像（保留 `meta` 段）。
 
-### 6.9 左侧主导航主面板（0.3.2）
+### 6.9 今日推送口径（0.3.4）
+
+- **数据源**：不再看 SSE 事件环，而是从 `/stock-push/feed` 的 `items`（当前快照）过滤：
+  - 新推荐：`status = 'pending'` 且 `sourceScreeningDate === 今天`；
+  - 卖出确认：`status = 'sold'` 且 `sellTradingDate === 今天`。
+- **今天**：`shanghaiToday()`（`Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Shanghai' })` 输出 `YYYY-MM-DD`），
+  不依赖本地时区裸 `Date`；面板每次渲染重算，跨午夜自动切到新一天。
+- **事件环只补时间**：同 `taskId + sourceScreeningDate + code + type` 命中事件时用事件 `at`，否则用
+  `sellTriggeredAt` / `recordedAt`；卡片时间显示 `HH:mm`（title 带完整时刻），按时间倒序、同时间按代码稳定排序。
+- **卡片内容**：pick 显示「新推荐」徽标、名称+代码、选股日、来源口径（实盘/回填）、任务名，不显示恒空的价格收益；
+  sell 显示「卖出确认」徽标、名称+代码、卖出价（最多 3 位小数）、收益率（红涨绿跌）、卖出日、选股日。
+- **计数与空态**：今日条数显示在分段标签（`今日推送 {count}`）；空态「今天还没有推送」+「查看历史 N 条」
+  （历史有数据时），历史分段保持全量分页。
+- **纯函数**：`feed.ts` 的 `shanghaiToday` / `todayPushCards` 负责过滤、事件时间与排序，冒烟可直接断言；
+  未读/通知仍由 watcher 与事件环驱动（`unread.ts` / `notify.ts` 本版未改）。
+
+### 6.10 左侧主导航主面板（0.3.2）
 
 - **入口行**：`sidebar.panellist` 注册 `{ id: 'stock-push', order: 5, label: () => t('title') }`，渲染
   `StockPushGlyph`（收 `{ size, active }`：选中用 `--dsw-alias-brand-primary`、未选中用
@@ -357,7 +373,7 @@ reset 不通知、同 seq 去重、权限 denied 不弹、并发权限请求去�
   （`hasTabInfo=false` → `setPanelVisibility(instanceId, true)` → 未读清零）；主面板卸载时 cleanup
   置 false，未读恢复累计。两个入口（左侧整页 / 右侧页签）各自是独立面板实例，共用同一套 watcher 与未读 store。
 
-### 6.10 卸载
+### 6.11 卸载
 
 轮询定时器、在飞 feed 请求、历史请求都在 effect 的 disposer 里清理 / abort；页签关闭即卸载组件，
 不残留定时器与监听器。常驻 watcher 与通知中心挂在插件级 effect 上：卸载时 `stop()` 清定时器并 abort

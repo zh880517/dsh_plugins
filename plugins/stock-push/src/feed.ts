@@ -221,6 +221,104 @@ export function mergeTasks(left: readonly AiSelectionTask[], right: readonly AiS
   return merged;
 }
 
+// ---- 今日推送（0.3.4） ------------------------------------------------------
+// 「今日推送」不再看 SSE 事件环，而是从 feed.items 里按上海时区的“今天”筛：
+// - 选股：pending 且 sourceScreeningDate === 今天；
+// - 卖出：sold 且 sellTradingDate === 今天。
+// 事件环（feed.events / watcher 的 journal）只用来补卡片上的事件时间（同 taskId+日期+code+type 命中时
+// 用事件 at，否则退 sellTriggeredAt / recordedAt），以及未读/通知；不再决定“有没有推送”。
+
+/** 上海时区“今天”的日期格式化器：en-CA 的日期部分正好是 `YYYY-MM-DD`。 */
+const SHANGHAI_TODAY = new Intl.DateTimeFormat('en-CA', {
+  timeZone: 'Asia/Shanghai',
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+});
+
+/**
+ * 计算上海时区的今天（`YYYY-MM-DD`），不依赖本地时区裸 `Date`。
+ * @param now - 当前时刻（测试可注入）；缺省取系统当前时间。
+ * @returns 形如 `2026-11-30`。
+ */
+export function shanghaiToday(now: Date = new Date()): string {
+  return SHANGHAI_TODAY.format(now);
+}
+
+/** 今日推送卡片类型：新推荐（pending）/ 卖出确认（sold）。 */
+export type TodayPushType = 'pick' | 'sell';
+
+/** 一条「今日推送」卡片：由 feed.items 里今天的记录 + 事件环里的时间合成。 */
+export interface TodayPushCard {
+  /** 去重键：`type|taskId|sourceScreeningDate|code`。 */
+  readonly key: string;
+  readonly type: TodayPushType;
+  readonly item: AiSelectionItem;
+  /** 卡片时间：优先事件 `at`，否则 `sellTriggeredAt` / `recordedAt`。 */
+  readonly timeAt: string | null;
+  /** 排序用 epoch 毫秒；时间缺失/无法解析时为 0（排最后）。 */
+  readonly sortAt: number;
+}
+
+/**
+ * 判断一条记录属于今天的哪类推送。
+ * @param item - 一条推荐/卖出记录。
+ * @param today - 上海时区的 `YYYY-MM-DD`。
+ * @returns `pick` / `sell` / null（不属于今天）。
+ */
+export function todayPushTypeOf(item: AiSelectionItem, today: string): TodayPushType | null {
+  if (item.status === 'pending') return item.sourceScreeningDate === today ? 'pick' : null;
+  if (item.status === 'sold') return item.sellTradingDate === today ? 'sell' : null;
+  return null;
+}
+
+/**
+ * 事件匹配键：同 taskId + sourceScreeningDate + code + type 才算同一条。
+ * @param type - pick / sell。
+ * @param item - 记录。
+ * @returns 字符串键。
+ */
+function todayEventKey(type: TodayPushType, item: AiSelectionItem): string {
+  return `${type}|${item.taskId}|${item.sourceScreeningDate}|${item.code}`;
+}
+
+/**
+ * 生成「今日推送」卡片列表：过滤今天、补充事件时间、按时间倒序（同时间按代码稳定排序）。
+ * @param items - `/stock-push/feed` 的 items（当前快照）。
+ * @param events - 事件环（feed.events 与 watcher journal 合并后的列表）。
+ * @param today - 上海时区 `YYYY-MM-DD`（测试可注入）。
+ * @returns 今日卡片数组。
+ */
+export function todayPushCards(
+  items: readonly AiSelectionItem[],
+  events: readonly FeedEvent[],
+  today: string,
+): TodayPushCard[] {
+  // 事件环里同键可能有多条（重置/重放），升序覆盖后保留最新一条 at。
+  const eventAt = new Map<string, string>();
+  for (const event of events) {
+    if (event.at === '') continue;
+    eventAt.set(todayEventKey(event.type, event.item), event.at);
+  }
+  const cards: TodayPushCard[] = [];
+  for (const item of items) {
+    const type = todayPushTypeOf(item, today);
+    if (type === null) continue;
+    const key = todayEventKey(type, item);
+    const fallback = type === 'sell' ? (item.sellTriggeredAt ?? item.recordedAt) : item.recordedAt;
+    const timeAt = eventAt.get(key) ?? fallback ?? null;
+    const epoch = timeAt === null ? Number.NaN : Date.parse(timeAt);
+    cards.push({ key, type, item, timeAt, sortAt: Number.isFinite(epoch) ? epoch : 0 });
+  }
+  cards.sort(
+    (left, right) =>
+      right.sortAt - left.sortAt ||
+      left.item.code.localeCompare(right.item.code) ||
+      left.key.localeCompare(right.key),
+  );
+  return cards;
+}
+
 // ---- 展示格式化 ------------------------------------------------------------
 // 时间一律按上海时区显示：上游 / Host 混用 `Z`（UTC）与 `+08:00` 的 ISO 串，
 // 直接切片会在同一面板里出现 UTC 07:34 与 +08:00 14:32 两个时钟；这里统一
