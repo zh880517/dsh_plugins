@@ -55,6 +55,8 @@ export type RoomErrorCode =
   | 'already-enabled'
   | 'team-not-found'
   | 'team-empty'
+  | 'roles-empty'
+  | 'roles-duplicate'
   | 'room-not-enabled'
   | 'room-locked';
 
@@ -177,6 +179,16 @@ export function loadLeadRoom(db: SqlDatabase, sessionId: string): LeadRoom | und
   };
 }
 
+/** 已开启过的统一拒绝文案（外层检查与事务内并发复查共用，避免两份漂移） */
+function raiseAlreadyEnabled(sessionId: string): never {
+  throw new RoomError(
+    'already-enabled',
+    sessionId,
+    `会话 ${sessionId} 已开启过 TeamAgents 群聊`,
+    '先 POST /teamagents/sessions/' + sessionId + '/disable 取消当前房间（仅首条用户消息前可取消），再重新开启。',
+  );
+}
+
 /**
  * 开启房间（校验链全 400 三段式，顺序固定：会话存在 → 空白 → 未开启过 → 分组/角色有效）。
  * 动作（单事务）：插 rooms 行 + room_members 快照（全员 not_started，**不拉起任何子代理**，
@@ -204,14 +216,7 @@ export async function enableRoom(
       'TeamAgents 只能在新建的空白会话上开启；请换一个新建会话操作。',
     );
   }
-  if (getRoomRow(db, sessionId) !== undefined) {
-    throw new RoomError(
-      'already-enabled',
-      sessionId,
-      `会话 ${sessionId} 已开启过 TeamAgents 群聊`,
-      '先 POST /teamagents/sessions/' + sessionId + '/disable 取消当前房间（仅首条用户消息前可取消），再重新开启。',
-    );
-  }
+  if (getRoomRow(db, sessionId) !== undefined) raiseAlreadyEnabled(sessionId);
 
   let teamId: string | null;
   let teamName: string | null;
@@ -241,11 +246,37 @@ export async function enableRoom(
     teamId = null;
     teamName = null;
     roleIds = input.roleIds ?? [];
+    // 服务层防线：REST 层的 readRoomEnableInput 只挡得住走路由的请求；直调本函数
+    // （M3 工具/内部装配）也得满足校验链的「roleIds 非空且全部存在」——空名单会建出
+    // 0 成员房间，重复项会撞 PK(room_id, role_id) 裸 500。
+    if (roleIds.length === 0) {
+      throw new RoomError(
+        'roles-empty',
+        sessionId,
+        '手选角色清单（roleIds）为空',
+        '开启房间至少要选一个角色；GET /teamagents/roles 查看有效 id 后按期望顺序提交。',
+      );
+    }
+    const seen = new Set<string>();
+    for (const roleId of roleIds) {
+      if (seen.has(roleId)) {
+        throw new RoomError(
+          'roles-duplicate',
+          sessionId,
+          `roleIds 含重复项：${roleId}`,
+          '同一角色在一个房间里只能出现一次；去掉重复 id 后按期望顺序重排提交。',
+        );
+      }
+      seen.add(roleId);
+    }
     assertRolesExist(db, roleIds); // 无效 id → UnknownRoleIdsError（路由已有 400 映射）
   }
 
   const now = deps.gen.now();
   return db.transaction(() => {
+    // 并发兜底复查：两个 enable 在 await 边界交错、都通过外层检查时（未来在检查与
+    // 事务之间插入 await 即可出现），输家在这里得到 400 三段式，而不是撞 PRIMARY KEY。
+    if (getRoomRow(db, sessionId) !== undefined) raiseAlreadyEnabled(sessionId);
     db.prepare('INSERT INTO rooms (id, team_id, team_name, status, enabled_at, last_activity) VALUES (?, ?, ?, ?, ?, ?)').run(
       sessionId,
       teamId,
@@ -520,6 +551,9 @@ export function roomErrorState(code: RoomErrorCode, sessionId: string): string {
     case 'team-not-found':
     case 'team-empty':
       return '请求未被处理，数据未改动；分组校验未通过。';
+    case 'roles-empty':
+    case 'roles-duplicate':
+      return '请求未被处理，数据未改动；手选角色清单校验未通过。';
     case 'room-not-enabled':
       return `该会话尚未开启 TeamAgents 群聊（GET /teamagents/sessions/${sessionId} 返回 enabled:false）。`;
     case 'room-locked':

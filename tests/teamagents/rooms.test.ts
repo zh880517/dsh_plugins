@@ -12,6 +12,7 @@ import {
   migrateSchema,
   updateRole,
   type IdGen,
+  type SqlWriter,
 } from '../../plugins/teamagents/src/db.js';
 import { FieldValidationError, readRoomEnableInput } from '../../plugins/teamagents/src/validation.js';
 import {
@@ -144,10 +145,66 @@ describe('enable 校验矩阵（全部 400 三段式）', () => {
     db.close();
   });
 
+  it('手选 roleIds 空数组/缺字段 → roles-empty（服务层防线，不建 0 成员房间）', async () => {
+    const db = openMemoryDb();
+    const error = await enableRoom(db, { sessionId: 's-1', roleIds: [] }, ALWAYS).catch((e: unknown) => e);
+    expectRoomError(error, 'roles-empty');
+    expect(roomExists(db, 's-1')).toBe(false);
+    // 直调不带 roleIds 字段（REST 层不会发生，但 M3 工具/内部装配可能）同样拒绝
+    expectRoomError(await enableRoom(db, { sessionId: 's-1' }, ALWAYS).catch((e: unknown) => e), 'roles-empty');
+    db.close();
+  });
+
+  it('手选 roleIds 重复 → roles-duplicate（显式拒绝而非静默去重，避免撞 PK 裸 500）', async () => {
+    const db = openMemoryDb();
+    const gen = makeIdGen();
+    const role = createRole(db, { name: 'Dev' }, gen);
+    const error = await enableRoom(db, { sessionId: 's-1', roleIds: [role.id, role.id] }, ALWAYS).catch((e: unknown) => e);
+    expectRoomError(error, 'roles-duplicate');
+    expect((error as RoomError).summary).toContain(role.id);
+    expect(roomExists(db, 's-1')).toBe(false);
+    db.close();
+  });
+
   it('校验顺序：会话不存在优先于分组无效（先查会话再查分组）', async () => {
     const db = openMemoryDb();
     const error = await enableRoom(db, { sessionId: 's-unknown', teamId: 'team-missing' }, makeSessionChecks([], [])).catch((e: unknown) => e);
     expectRoomError(error, 'session-not-found');
+    db.close();
+  });
+});
+
+describe('并发 enable 兜底（事务内复查）', () => {
+  it('外层检查通过后、事务内房间已出现 → already-enabled 三段式而非撞 PRIMARY KEY 裸 500', async () => {
+    const db = openMemoryDb();
+    const { teamId } = seedTeam(db);
+    // 模拟交错竞态：外层检查时房间不存在；输家进事务时「并发赢家」已落了房间行。
+    // 单线程下检查与事务在同一同步段、该窗口当前不可达；复查把不变式变成结构性的
+    // （未来在两者之间插入 await 也不会退化成约束冲突）。
+    let raced = false;
+    const racing: SqlWriter = {
+      prepare: (sql: string) => db.prepare(sql),
+      exec: (sql: string) => db.exec(sql),
+      userVersion: () => db.userVersion(),
+      setUserVersion: (version: number) => db.setUserVersion(version),
+      transaction: (fn: () => unknown) => {
+        const inner = db.transaction(fn);
+        return () => {
+          if (!raced) {
+            raced = true;
+            db.prepare(
+              "INSERT INTO rooms (id, team_id, team_name, status, enabled_at, last_activity) VALUES ('s-race', NULL, NULL, 'active', 't-race', 't-race')",
+            ).run();
+          }
+          return inner();
+        };
+      },
+    };
+    const error = await enableRoom(racing, { sessionId: 's-race', teamId }, ALWAYS).catch((e: unknown) => e);
+    expectRoomError(error, 'already-enabled');
+    // 输家事务回滚：没有成员行、没有 system 消息（库里只有赢家那条裸房间行）
+    expect(db.prepare('SELECT COUNT(*) AS n FROM room_members WHERE room_id = ?').get('s-race')).toEqual({ n: 0 });
+    expect(db.prepare('SELECT COUNT(*) AS n FROM room_messages WHERE room_id = ?').get('s-race')).toEqual({ n: 0 });
     db.close();
   });
 });
@@ -354,7 +411,17 @@ function seedTeamView(db: NodeSqliteDb): { roleIds: string[] } {
 
 describe('roomErrorState 文案（三段式 state 段）', () => {
   it('每个 code 都有非空 state 文案', () => {
-    for (const code of ['session-not-found', 'session-not-blank', 'already-enabled', 'team-not-found', 'team-empty', 'room-not-enabled', 'room-locked'] as const) {
+    for (const code of [
+      'session-not-found',
+      'session-not-blank',
+      'already-enabled',
+      'team-not-found',
+      'team-empty',
+      'roles-empty',
+      'roles-duplicate',
+      'room-not-enabled',
+      'room-locked',
+    ] as const) {
       expect(roomErrorState(code, 's-1').length).toBeGreaterThan(0);
     }
   });

@@ -23,6 +23,8 @@ interface Mounted {
   listeners: Map<string, Array<(payload: unknown) => void>>;
   /** fake sessionQuery（enable 校验的宿主只读面） */
   sessionQuery: { value: unknown };
+  /** mount 时的 fake ctx（二次 mount 覆盖模块级 pluginCtx 后用它复原） */
+  ctx: any;
 }
 
 /** fake live Agent：记录章程 section 注册与 dispose（attachLeadScope 走 agent.ctx） */
@@ -122,6 +124,7 @@ function mountHost(llmRef: { value: unknown }, initialAgents: FakeAgent[] = []):
     agents,
     listeners,
     sessionQuery,
+    ctx,
   };
 }
 
@@ -583,7 +586,21 @@ describe('Lead 工具与 agent/created 重挂（M2-1）', () => {
       fresh.dispose();
       // fresh.dispose 卸掉它自己挂的章程段；后续测试重新打开库（懒打开自愈）
       expect(agent.sections[0]!.disposed).toBe(true);
+      // 复原模块级 pluginCtx：fresh mount 时 apply 覆盖了它，后续测试对原 fixture 的
+      // sessionQuery 注入必须继续打到原 host（否则靠测试顺序运气）。重新 apply 原 ctx
+      // 恢复引用；其重复注册的句柄由原 fixture 的 disposers 统一收纳、afterAll 兜底。
+      apply(mounted.ctx);
     }
+  });
+
+  it('pluginCtx 复原回归：扫描测试之后的 enable 仍读原 fixture 的 sessionQuery（不靠顺序运气）', async () => {
+    // 若上一测试未复原 pluginCtx，这里会打到已卸载的 fresh mount（sessionQuery 为
+    // undefined）而 503——该回归测试就是复原逻辑的守门。
+    const role = await createRole('AfterSweepRole');
+    mounted.sessionQuery.value = blankSessions('sess-after-sweep');
+    const { status, json } = await call(mounted, 'POST', '/teamagents/sessions/sess-after-sweep/enable', { roleIds: [role.id] });
+    expect(status).toBe(200);
+    expect(json.room).toEqual({ sessionId: 'sess-after-sweep', teamName: null, memberCount: 1 });
   });
 });
 

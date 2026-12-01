@@ -640,6 +640,10 @@ function loadLeadRoom(db, sessionId) {
 		}))
 	};
 }
+/** 已开启过的统一拒绝文案（外层检查与事务内并发复查共用，避免两份漂移） */
+function raiseAlreadyEnabled(sessionId) {
+	throw new RoomError("already-enabled", sessionId, `会话 ${sessionId} 已开启过 TeamAgents 群聊`, "先 POST /teamagents/sessions/" + sessionId + "/disable 取消当前房间（仅首条用户消息前可取消），再重新开启。");
+}
 /**
 * 开启房间（校验链全 400 三段式，顺序固定：会话存在 → 空白 → 未开启过 → 分组/角色有效）。
 * 动作（单事务）：插 rooms 行 + room_members 快照（全员 not_started，**不拉起任何子代理**，
@@ -649,7 +653,7 @@ async function enableRoom(db, input, deps) {
 	const sessionId = input.sessionId;
 	if (!await deps.sessionLookup(sessionId)) throw new RoomError("session-not-found", sessionId, `会话 ${sessionId} 不存在`, "确认会话 id 无误（它必须是一个已存在的 DSH 会话）后再开启。");
 	if (!await deps.sessionBlankCheck(sessionId)) throw new RoomError("session-not-blank", sessionId, `会话 ${sessionId} 不是空白会话（已有用户消息）`, "TeamAgents 只能在新建的空白会话上开启；请换一个新建会话操作。");
-	if (getRoomRow(db, sessionId) !== void 0) throw new RoomError("already-enabled", sessionId, `会话 ${sessionId} 已开启过 TeamAgents 群聊`, "先 POST /teamagents/sessions/" + sessionId + "/disable 取消当前房间（仅首条用户消息前可取消），再重新开启。");
+	if (getRoomRow(db, sessionId) !== void 0) raiseAlreadyEnabled(sessionId);
 	let teamId;
 	let teamName;
 	let roleIds;
@@ -664,10 +668,17 @@ async function enableRoom(db, input, deps) {
 		teamId = null;
 		teamName = null;
 		roleIds = input.roleIds ?? [];
+		if (roleIds.length === 0) throw new RoomError("roles-empty", sessionId, "手选角色清单（roleIds）为空", "开启房间至少要选一个角色；GET /teamagents/roles 查看有效 id 后按期望顺序提交。");
+		const seen = /* @__PURE__ */ new Set();
+		for (const roleId of roleIds) {
+			if (seen.has(roleId)) throw new RoomError("roles-duplicate", sessionId, `roleIds 含重复项：${roleId}`, "同一角色在一个房间里只能出现一次；去掉重复 id 后按期望顺序重排提交。");
+			seen.add(roleId);
+		}
 		assertRolesExist(db, roleIds);
 	}
 	const now = deps.gen.now();
 	return db.transaction(() => {
+		if (getRoomRow(db, sessionId) !== void 0) raiseAlreadyEnabled(sessionId);
 		db.prepare("INSERT INTO rooms (id, team_id, team_name, status, enabled_at, last_activity) VALUES (?, ?, ?, ?, ?, ?)").run(sessionId, teamId, teamName, "active", now, now);
 		const insertMember = db.prepare("INSERT INTO room_members (room_id, role_id, snapshot, child_session_id, child_name, member_status, joined_at, last_active_at, dispatch_count) VALUES (?, ?, ?, NULL, NULL, ?, NULL, NULL, 0)");
 		for (const roleId of roleIds) insertMember.run(sessionId, roleId, snapshotOfRole(getRole(db, roleId)), "not_started");
@@ -822,6 +833,8 @@ function roomErrorState(code, sessionId) {
 		case "already-enabled": return `该会话已是 TeamAgents 房间（GET /teamagents/sessions/${sessionId} 可查看名册）。`;
 		case "team-not-found":
 		case "team-empty": return "请求未被处理，数据未改动；分组校验未通过。";
+		case "roles-empty":
+		case "roles-duplicate": return "请求未被处理，数据未改动；手选角色清单校验未通过。";
 		case "room-not-enabled": return `该会话尚未开启 TeamAgents 群聊（GET /teamagents/sessions/${sessionId} 返回 enabled:false）。`;
 		case "room-locked": return `该房间已有用户消息（锁定），无法取消；GET /teamagents/sessions/${sessionId} 可查看当前状态。`;
 	}
