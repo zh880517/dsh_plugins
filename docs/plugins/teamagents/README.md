@@ -40,8 +40,8 @@ git+https://github.com/zh880517/dsh_plugins.git#main&path:/plugins/teamagents
 - **独立配置页**（左侧导航「TeamAgents」图标 → 整页面板，页内左导航切两个视图）：
   - **角色**：卡片列表 + 新建/编辑/删除。字段：名称（必填，**禁空白字符**——@ 文本解析按空白切段，含空格的名字无法被 @）、
     身份描述、职责提示词、默认模型与推理强度（下拉来自 `GET /teamagents/models`，留空 = 跟随 Lead 当前路由）、
-    头像色、排序。删除有确认（提示：仅影响此后开启的会话）。
-  - **预分组**：名称 + 描述 + 成员编排（从角色库勾选、排序）。
+    头像色、排序、启用开关（卡片带启用/已停用徽标）。删除有确认（提示：仅影响此后开启的会话）。
+  - **预分组**：名称 + 描述 + 成员编排（从角色库下拉添加、上移/下移排序）。
   - 删除角色自动从引用它的预分组中移除（接口返回受影响的分组数）。
 - **Host REST**（与宿主同源的 `/teamagents` 前缀）：`GET /teamagents/state`（诊断）、`GET /teamagents/models`
   （模型/强度目录）、角色 CRUD（`/teamagents/roles`）、预分组 CRUD（`/teamagents/teams`）。
@@ -83,7 +83,7 @@ M1 还没有任何会话内功能：房间开启、群聊页签、派发、@路�
 - 数据目录 `~/.teamagents/`，数据库 `teamagents.db`；首次使用自动建库并跑迁移。测试用环境变量
   `TEAMAGENTS_HOME` 重定向到临时目录，不污染真实 home。
 - Host 半只注册 `ctx.webServer` 的 `/teamagents` 前缀路由，与宿主同源；不另起端口、不要 token。
-- Host 半依赖 DSH 的 `webServer` 与 `tools` 服务，缺少任一服务的组合里不激活。
+- Host 半依赖 DSH 的 `webServer` 服务（M1 仅此一项，M2 起追加 tools/agents/subagents），缺 `webServer` 的组合里不激活。
 
 ---
 
