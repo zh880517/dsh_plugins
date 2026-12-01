@@ -38,11 +38,11 @@
       "versions": [
         {
           "version": "0.1.5",
-          "publishTimestamp": 1796024024,
+          "publishTimestamp": 1796143518,
           "source": {
             "type": "git",
             "url": "https://github.com/zh880517/dsh_plugins",
-            "commit": "5315016a6cd0922d9f57d43f42a4098db54898cb",
+            "commit": "4a55f350d84d13c972ed941afebffe5c395e1b83",
             "path": "plugins/aiworkflow"
           }
         },
@@ -87,11 +87,11 @@
       "versions": [
         {
           "version": "0.1.2",
-          "publishTimestamp": 1796024024,
+          "publishTimestamp": 1796143518,
           "source": {
             "type": "git",
             "url": "https://github.com/zh880517/dsh_plugins",
-            "commit": "5315016a6cd0922d9f57d43f42a4098db54898cb",
+            "commit": "4a55f350d84d13c972ed941afebffe5c395e1b83",
             "path": "plugins/handoff"
           }
         },
@@ -151,11 +151,11 @@
       "versions": [
         {
           "version": "0.10.5",
-          "publishTimestamp": 1796024024,
+          "publishTimestamp": 1796143518,
           "source": {
             "type": "git",
             "url": "https://github.com/zh880517/dsh_plugins",
-            "commit": "5315016a6cd0922d9f57d43f42a4098db54898cb",
+            "commit": "4a55f350d84d13c972ed941afebffe5c395e1b83",
             "path": "plugins/kinemesh"
           }
         },
@@ -251,11 +251,11 @@
       "versions": [
         {
           "version": "0.3.5",
-          "publishTimestamp": 1796024024,
+          "publishTimestamp": 1796143518,
           "source": {
             "type": "git",
             "url": "https://github.com/zh880517/dsh_plugins",
-            "commit": "5315016a6cd0922d9f57d43f42a4098db54898cb",
+            "commit": "4a55f350d84d13c972ed941afebffe5c395e1b83",
             "path": "plugins/stock-push"
           }
         },
@@ -327,6 +327,47 @@
             "url": "https://github.com/zh880517/dsh_plugins",
             "commit": "50b518d1a1dcc2859c37431c74a9c38b5ead766f",
             "path": "plugins/stock-push"
+          }
+        }
+      ]
+    },
+    {
+      "name": "@teamagents/dsh-plugin",
+      "title": {
+        "en": "TeamAgents",
+        "zh": "TeamAgents"
+      },
+      "description": {
+        "en": "Role-based multi-agent group chat: define roles and pre-grouped teams, upgrade a new session into an IM chat room where the Lead dispatches tasks to role subagents and @mentions route messages to specific members. M1 ships the role/team config page.",
+        "zh": "角色化多 Agent 群聊协作：预定义角色与预分组，新建会话开启群聊房间，Lead 派发任务给角色子代理，@成员 定向路由（M1：角色/预分组配置页）。"
+      },
+      "icon": "../plugins/teamagents/icon.svg",
+      "author": "zh880517",
+      "homepage": "https://github.com/zh880517/dsh_plugins",
+      "repository": {
+        "url": "https://github.com/zh880517/dsh_plugins",
+        "directory": "plugins/teamagents"
+      },
+      "metadata": {
+        "keywords": [
+          "agents",
+          "team",
+          "chat",
+          "roles",
+          "dispatch",
+          "multi-agent",
+          "dsh"
+        ]
+      },
+      "versions": [
+        {
+          "version": "0.1.0",
+          "publishTimestamp": 1796143518,
+          "source": {
+            "type": "git",
+            "url": "https://github.com/zh880517/dsh_plugins",
+            "commit": "4a55f350d84d13c972ed941afebffe5c395e1b83",
+            "path": "plugins/teamagents"
           }
         }
       ]
