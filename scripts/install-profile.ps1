@@ -82,7 +82,7 @@ foreach ($id in $targets) {
         Write-Host "[安装] $pkgName → link:$pluginDir" -ForegroundColor Green
 
         # 确保在 bundles 里
-        if (-not $pkg.dsh.profile.bundles -contains $pkgName) {
+        if ($pkgName -notin $pkg.dsh.profile.bundles) {
             $bundles = @($pkg.dsh.profile.bundles) + $pkgName
             $pkg | Add-Member -Force -MemberType NoteProperty -Name 'dsh' -Value @{
                 profile = @{ bundles = $bundles }
