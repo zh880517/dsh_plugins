@@ -575,6 +575,42 @@ function attachAgentIfRoom(agent, deps) {
 }
 //#endregion
 //#region
+/**
+* 解析一段消息文本里的 @ 提及。
+* @param text 消息正文（空白切段：空格/Tab/换行/全角空格等 `\s` 全算分隔）
+* @param rosterNames 名册成员名（房间成员快照名或 M4 路由传的当前名册；大小写不敏感匹配）
+* @returns 去重保序的提及列表（名册规范名 + 归一后的 `all`/`lead`）；无提及时为 []
+*/
+function parseMentions(text, rosterNames) {
+	if (typeof text !== "string" || text === "") return [];
+	const roster = /* @__PURE__ */ new Map();
+	for (const name of rosterNames) {
+		if (typeof name !== "string" || name === "") continue;
+		const key = name.toLowerCase();
+		if (!roster.has(key)) roster.set(key, name);
+	}
+	const seen = /* @__PURE__ */ new Set();
+	const mentions = [];
+	for (const token of text.split(/\s+/)) {
+		if (!token.startsWith("@")) continue;
+		const candidate = token.slice(1);
+		if (candidate === "") continue;
+		const key = candidate.toLowerCase();
+		let resolved;
+		const rosterName = roster.get(key);
+		if (rosterName !== void 0) resolved = rosterName;
+		else if (key === "all" || candidate === "所有人") resolved = "all";
+		else if (key === "lead") resolved = "lead";
+		if (resolved === void 0) continue;
+		if (!seen.has(resolved)) {
+			seen.add(resolved);
+			mentions.push(resolved);
+		}
+	}
+	return mentions;
+}
+//#endregion
+//#region
 /** 房间层错误（summary/hint 在本层，state 由 describeRoomError 按 code + sessionId 补） */
 var RoomError = class extends Error {
 	code;
@@ -713,13 +749,89 @@ function disableRoom(db, sessionId) {
 		db.prepare("DELETE FROM rooms WHERE id = ?").run(sessionId);
 	})();
 }
-/** 锁定判定：存在 kind=user 的 room_messages 行（M2-2 投影落地前恒 false，本函数是唯一判定口径） */
+/** 锁定判定：存在 kind=user 的 room_messages 行（M2-2 投影落地后由用户消息置真；本函数是唯一判定口径） */
 function isRoomLocked(db, sessionId) {
 	return db.prepare("SELECT 1 AS one FROM room_messages WHERE room_id = ? AND kind = ? LIMIT 1").get(sessionId, "user") !== void 0;
 }
 /** 房间消息总数（state 路由的 counts.messages） */
 function countRoomMessages(db, sessionId) {
 	return db.prepare("SELECT COUNT(*) AS n FROM room_messages WHERE room_id = ?").get(sessionId).n;
+}
+/** 读投影房间（rooms 行 + 成员快照名册）；房间不存在返回 undefined */
+function loadProjectionRoom(db, sessionId) {
+	const row = getRoomRow(db, sessionId);
+	if (row === void 0) return void 0;
+	return {
+		sessionId: row.id,
+		members: listRoomMemberRows(db, row.id).map((member) => {
+			const snapshot = memberSnapshotOf(member);
+			return {
+				roleId: member.role_id,
+				name: snapshot.name,
+				color: snapshot.color,
+				childSessionId: member.child_session_id
+			};
+		})
+	};
+}
+/**
+* 事件来源会话 → 所属投影房间：先按 Lead 会话查（rooms 主键），再按成员子会话查
+* （room_members.child_session_id；v2 无该列索引，房间规模下全表扫描可接受，
+* 加索引属 schema 变更——本任务零 schema 变更，报告已记录）。都不是返回 undefined
+* （监听方零开销返回）。
+*/
+function resolveRoomForSession(db, sessionId) {
+	const lead = loadProjectionRoom(db, sessionId);
+	if (lead !== void 0) return lead;
+	const member = db.prepare("SELECT room_id FROM room_members WHERE child_session_id = ? LIMIT 1").get(sessionId);
+	if (member === void 0) return void 0;
+	return loadProjectionRoom(db, member.room_id);
+}
+/** 全部房间 id（重放对齐遍历用，按 id 升序稳定） */
+function listRoomIds(db) {
+	return db.prepare("SELECT id FROM rooms ORDER BY id ASC").all().map((row) => row.id);
+}
+/**
+* 增量消息读取（群聊页签轮询的数据面，设计 §13.2）：seq > after 升序，上限
+* MESSAGES_PAGE_LIMIT 条（取最旧的一段——客户端顺着 lastSeq 翻页不丢消息）；
+* 超出时附 dropped（剩余条数=拉取节奏跟不上的信号）。lastSeq = 本批最后一条的
+* seq（空批时为房内当前最大 seq）。authorColor 仅 member 消息（快照 color，按
+* author_role_id 对 room_members 取），其余 null；meta 原样透传（mentions/to_role）。
+* 调用方（路由）须先确认房间存在（未开启走 404 三段式）。
+*/
+function listRoomMessages(db, sessionId, after) {
+	const total = db.prepare("SELECT COUNT(*) AS n FROM room_messages WHERE room_id = ? AND seq > ?").get(sessionId, after).n;
+	const rows = db.prepare("SELECT room_id, seq, kind, author_role_id, author_name, content, ts, source_session, source_seq, meta FROM room_messages WHERE room_id = ? AND seq > ? ORDER BY seq ASC LIMIT ?").all(sessionId, after, 200);
+	const colors = /* @__PURE__ */ new Map();
+	for (const member of loadProjectionRoom(db, sessionId)?.members ?? []) colors.set(member.roleId, member.color);
+	const messages = rows.map((row) => ({
+		seq: row.seq,
+		kind: row.kind,
+		authorName: row.author_name,
+		authorColor: row.kind === "member" && row.author_role_id !== null ? colors.get(row.author_role_id) ?? null : null,
+		content: row.content,
+		ts: row.ts,
+		meta: parseMeta(row.meta)
+	}));
+	const lastSeq = rows.length > 0 ? rows[rows.length - 1].seq : db.prepare("SELECT COALESCE(MAX(seq), 0) AS max FROM room_messages WHERE room_id = ?").get(sessionId).max;
+	const dropped = total - rows.length;
+	return dropped > 0 ? {
+		messages,
+		lastSeq,
+		dropped
+	} : {
+		messages,
+		lastSeq
+	};
+}
+/** meta 列 JSON → 对象（坏 JSON 退 null，读路径不崩） */
+function parseMeta(raw) {
+	if (raw === null) return null;
+	try {
+		return JSON.parse(raw);
+	} catch {
+		return null;
+	}
 }
 /** 房间状态（页签 sync 与成员栏数据源，设计 §13.2） */
 function getRoomState(db, sessionId) {
@@ -743,7 +855,12 @@ function getRoomState(db, sessionId) {
 		counts: { messages: countRoomMessages(db, row.id) }
 	};
 }
-/** 插一条房间消息：seq 取房内 MAX(seq)+1（单连接 Host 半，无并发竞争） */
+/**
+* 插一条房间消息：seq 取房内 MAX(seq)+1（单连接 Host 半，无并发竞争），顺带刷
+* rooms.last_activity。enable 的 system 消息、Lead 工具发言（postLeadMessage）与
+* M2-2 的投影落库（project.ts）共用这一个入口——房内 seq 单调的唯一口径。
+* @returns 新消息的房内 seq
+*/
 function insertRoomMessage(db, message) {
 	const seq = db.prepare("SELECT COALESCE(MAX(seq), 0) AS max FROM room_messages WHERE room_id = ?").get(message.roomId).max + 1;
 	db.prepare("INSERT INTO room_messages (room_id, seq, kind, author_role_id, author_name, content, ts, source_session, source_seq, meta) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)").run(message.roomId, seq, message.kind, message.authorRoleId, message.authorName, message.content, message.ts, message.sourceSession, message.sourceSeq, message.meta);
@@ -846,6 +963,194 @@ function describeRoomError(error) {
 		hint: error.hint,
 		state: roomErrorState(error.code, error.sessionId)
 	};
+}
+//#endregion
+//#region
+/** 矩阵里会投影成 kind=user 的 user/message 来源（真实用户发言：composer/重试） */
+var USER_SOURCE_KINDS = /* @__PURE__ */ new Set([
+	"user",
+	"user-rpc",
+	"retry-rpc"
+]);
+/** 压缩 system 消息文案（Lead 会话用规范原文；成员会话换成成员名，§5.5「成员子会话同理」） */
+var COMPACTION_NOTICE_SUFFIX = "上下文已压缩（群聊记录不受影响）";
+/** relay 前缀（宿主 createAgentMessage 拼的首块：`Agent <名> sent a message: `），投影时剥掉 */
+var RELAY_PREFIX_PATTERN = /^Agent .+ sent a message: $/;
+/**
+* 折叠一条会话事件（§8.3 矩阵全表）。不抛错：库约束冲突按 duplicate 归一，事件形态
+* 异常按 skipped 归一——监听方（live/重放）只管喂事件。
+*/
+function foldEvent(db, input) {
+	const { sessionId, room } = input;
+	const event = input.event;
+	if (typeof event !== "object" || event === null) return { action: "skipped" };
+	if (typeof event.type !== "string" || event.type === "") return { action: "skipped" };
+	if (typeof event.seq !== "number" || !Number.isSafeInteger(event.seq) || event.seq < 0) return { action: "skipped" };
+	const isLead = sessionId === room.sessionId;
+	const member = isLead ? void 0 : room.members.find((entry) => entry.childSessionId === sessionId);
+	if (!isLead && member === void 0) return { action: "skipped" };
+	const subject = isLead ? "Lead" : member.name;
+	if (event.type.startsWith("compaction/")) {
+		if (event.type === "compaction/end" && event.data?.error === void 0) return insertProjection(db, room, {
+			roomId: room.sessionId,
+			kind: "system",
+			authorRoleId: null,
+			authorName: "TeamAgents",
+			content: `${subject}${COMPACTION_NOTICE_SUFFIX}`,
+			ts: eventTime(event),
+			sourceSession: sessionId,
+			sourceSeq: event.seq,
+			meta: null
+		});
+		return { action: "skipped" };
+	}
+	if (isReplaceSurfaceOp(event.surfaceOp)) return { action: "skipped" };
+	if (event.type === "turn/end") {
+		const reason = event.data?.reason;
+		if (reason?.kind === "error") {
+			const message = typeof reason.error?.message === "string" && reason.error.message !== "" ? reason.error.message : "未知错误";
+			const turn = event.data.turn;
+			const turnLabel = typeof turn === "number" ? `回合 ${turn} ` : "";
+			return insertProjection(db, room, {
+				roomId: room.sessionId,
+				kind: "system",
+				authorRoleId: null,
+				authorName: "TeamAgents",
+				content: `${subject}${turnLabel}出错：${message}`,
+				ts: eventTime(event),
+				sourceSession: sessionId,
+				sourceSeq: event.seq,
+				meta: null
+			});
+		}
+		return { action: "skipped" };
+	}
+	if (event.type === "user/message") {
+		const data = event.data;
+		const sourceKind = typeof data?.source?.kind === "string" ? data.source.kind : "";
+		const senderSessionId = typeof data?.source?.senderSessionId === "string" ? data.source.senderSessionId : void 0;
+		if (isLead) {
+			if (USER_SOURCE_KINDS.has(sourceKind)) {
+				const text = textOf(data?.content);
+				return insertProjection(db, room, {
+					roomId: room.sessionId,
+					kind: "user",
+					authorRoleId: null,
+					authorName: "用户",
+					content: text,
+					ts: eventTime(event),
+					sourceSession: sessionId,
+					sourceSeq: event.seq,
+					meta: JSON.stringify({ mentions: parseMentions(text, room.members.map((entry) => entry.name)) })
+				});
+			}
+			if (sourceKind === "subagent-settled") return { action: "skipped" };
+			if (sourceKind === "agent-message") {
+				const sender = senderSessionId === void 0 ? void 0 : room.members.find((entry) => entry.childSessionId === senderSessionId);
+				if (sender === void 0) return { action: "skipped" };
+				return insertProjection(db, room, {
+					roomId: room.sessionId,
+					kind: "member",
+					authorRoleId: sender.roleId,
+					authorName: sender.name,
+					content: textOf(data?.content, { stripRelayPrefix: true }),
+					ts: eventTime(event),
+					sourceSession: sessionId,
+					sourceSeq: event.seq,
+					meta: null
+				});
+			}
+			return { action: "skipped" };
+		}
+		if (sourceKind === "agent-message" && senderSessionId === room.sessionId) return insertProjection(db, room, {
+			roomId: room.sessionId,
+			kind: "lead",
+			authorRoleId: null,
+			authorName: "Lead",
+			content: textOf(data?.content, { stripRelayPrefix: true }),
+			ts: eventTime(event),
+			sourceSession: sessionId,
+			sourceSeq: event.seq,
+			meta: JSON.stringify({ to_role: member.roleId })
+		});
+		return { action: "skipped" };
+	}
+	if (event.type === "assistant/message") {
+		const content = textOf(event.data?.message?.content);
+		if (isLead) return insertProjection(db, room, {
+			roomId: room.sessionId,
+			kind: "lead",
+			authorRoleId: null,
+			authorName: "Lead",
+			content,
+			ts: eventTime(event),
+			sourceSession: sessionId,
+			sourceSeq: event.seq,
+			meta: null
+		});
+		return insertProjection(db, room, {
+			roomId: room.sessionId,
+			kind: "member",
+			authorRoleId: member.roleId,
+			authorName: member.name,
+			content,
+			ts: eventTime(event),
+			sourceSession: sessionId,
+			sourceSeq: event.seq,
+			meta: null
+		});
+	}
+	return { action: "skipped" };
+}
+/** 投影落库：先查去重键（单连接同步段，查后即插无窗口），冲突=已投影；约束错误兜底成 duplicate */
+function insertProjection(db, room, message) {
+	if (db.prepare("SELECT 1 AS one FROM room_messages WHERE source_session = ? AND source_seq = ?").get(message.sourceSession, message.sourceSeq) !== void 0) return { action: "duplicate" };
+	try {
+		const seq = db.transaction(() => roomExists(db, message.roomId) ? insertRoomMessage(db, message) : null)();
+		if (seq === null) return { action: "skipped" };
+		return {
+			action: "projected",
+			kind: message.kind,
+			seq,
+			sourceSession: message.sourceSession,
+			sourceSeq: message.sourceSeq
+		};
+	} catch (error) {
+		if (isUniqueViolation(error)) return { action: "duplicate" };
+		throw error;
+	}
+}
+/** node:sqlite 的 UNIQUE 约束冲突判定（去重键兜底路径，正常路径走先查后插） */
+function isUniqueViolation(error) {
+	const code = error?.code;
+	if (typeof code === "string" && code.startsWith("SQLITE_CONSTRAINT")) return true;
+	return error instanceof Error && error.message.includes("UNIQUE constraint failed");
+}
+/** 事件时间 → ISO 文本（room_messages.ts 口径）；拿不到安全整数时退回 epoch（重放/构造异常事件兜底） */
+function eventTime(event) {
+	if (typeof event.time === "number" && Number.isSafeInteger(event.time) && event.time >= 0) return new Date(event.time).toISOString();
+	return (/* @__PURE__ */ new Date(0)).toISOString();
+}
+/** 是否带 replace surfaceOp（压缩摘要/剪枝替换的表面事件；SurfaceOp 的对象分支） */
+function isReplaceSurfaceOp(surfaceOp) {
+	return typeof surfaceOp === "object" && surfaceOp !== null && surfaceOp.op === "replace";
+}
+/**
+* 从消息 content 块里抽纯文本（text 块按行拼接；reasoning/image/file/tool-call 块
+* 降噪丢弃）。relay 前缀（宿主 createAgentMessage 的首块 `Agent <名> sent a message: `）
+* 按需剥掉——群聊视图显示成员自己的话，不显示中转标记。
+*/
+function textOf(content, options = {}) {
+	if (!Array.isArray(content)) return "";
+	const blocks = [];
+	for (const block of content) {
+		const record = block;
+		if (record === null || typeof record !== "object") continue;
+		if (record.type !== "text" || typeof record.text !== "string") continue;
+		blocks.push(record.text);
+	}
+	if (options.stripRelayPrefix && blocks.length > 0 && RELAY_PREFIX_PATTERN.test(blocks[0])) blocks.shift();
+	return blocks.join("\n");
 }
 //#endregion
 //#region
@@ -1249,7 +1554,7 @@ var BadRequestError = class extends Error {
 		this.hint = hint;
 	}
 };
-/** 目标实体不存在（路由层转 404 三段式） */
+/** 目标实体不存在（路由层转 404 三段式；room = 会话未开启群聊） */
 var NotFoundError = class extends Error {
 	kind;
 	id;
@@ -1379,6 +1684,86 @@ function apply(ctx) {
 		} catch {}
 		return disposeListener;
 	});
+	ctx.effect(() => ctx.on("session/event", (session, event) => {
+		try {
+			foldLiveSessionEvent(session, event);
+		} catch {}
+	}));
+	replayAlignRooms();
+}
+/**
+* session/event 的单条折叠（live 路径）：按来源会话找房间（Lead 本尊或成员子会话），
+* 找不到零开销返回；库暂不可用时放弃本条（重放对齐兜底），绝不抛错。
+*/
+function foldLiveSessionEvent(session, event) {
+	const sessionId = session?.id;
+	if (typeof sessionId !== "string" || sessionId === "") return;
+	const record = event;
+	if (record === null || typeof record !== "object") return;
+	if (typeof record.type !== "string" || record.type === "") return;
+	if (typeof record.seq !== "number" || !Number.isSafeInteger(record.seq) || record.seq < 0) return;
+	let db;
+	try {
+		db = openDb();
+	} catch {
+		return;
+	}
+	const room = resolveRoomForSession(db, sessionId);
+	if (room === void 0) return;
+	foldEvent(db, {
+		sessionId,
+		event: record,
+		room
+	});
+}
+/**
+* 启动重放对齐（§8.3，v1 只对齐 Lead 会话=房间本身）：对每个房间用 sessionQuery
+* 回读**原始日志**全量事件走同一 foldEvent——去重键保证只补缺（live 期间已投影的
+* 不会重复，插件离线期间错过的补上）。导出给测试直调；apply 里 fire-and-forget。
+* 说明：回读用 readSession（listEvents 只给轻量记录 {sessionId,seq,type,time,
+* surface}，不含 data——折叠需要事件的 content/source；readSession 返回完整原始
+* 日志事件，正是设计「回读原始日志」的形状，源码核实结论见任务报告）。
+*/
+async function replayAlignRooms() {
+	let db;
+	try {
+		db = openDb();
+	} catch (error) {
+		warnDiagnostic("重放对齐跳过：数据库不可用", error);
+		return;
+	}
+	const sessionQuery = pluginCtx?.get?.("sessionQuery");
+	if (sessionQuery === void 0 || typeof sessionQuery.readSession !== "function") {
+		warnDiagnostic("重放对齐跳过：sessionQuery 服务不可用（缺 readSession）", void 0);
+		return;
+	}
+	for (const roomId of listRoomIds(db)) {
+		const room = loadProjectionRoom(db, roomId);
+		if (room === void 0) continue;
+		let events;
+		try {
+			const raw = (await sessionQuery.readSession(roomId))?.events;
+			events = Array.isArray(raw) ? raw : [];
+		} catch (error) {
+			warnDiagnostic(`重放对齐跳过房间 ${roomId}：原始日志读取失败`, error);
+			continue;
+		}
+		for (const event of events) try {
+			foldEvent(db, {
+				sessionId: roomId,
+				event,
+				room
+			});
+		} catch {}
+	}
+}
+/** 诊断日志（宿主 ctx.logger 可选；测试 fake ctx 没有它时静默）——失败记档不抛错 */
+function warnDiagnostic(summary, error) {
+	try {
+		const logger = pluginCtx?.logger;
+		const detail = error === void 0 ? "" : `（${errorText(error)}）`;
+		logger?.warn?.(`[teamagents] ${summary}${detail}`);
+	} catch {}
 }
 async function handleRequest(req, res) {
 	try {
@@ -1472,6 +1857,15 @@ async function handleRequest(req, res) {
 				send(res, 200, getRoomState(openDb(), decodeSegment(parts[1])));
 				return;
 			}
+			if (parts.length === 3 && parts[2] === "messages") {
+				if (method !== "GET") return methodNotAllowed(res, "GET");
+				const sessionId = decodeSegment(parts[1]);
+				const after = readAfterQuery(url);
+				const db = openDb();
+				if (!roomExists(db, sessionId)) throw new NotFoundError("room", sessionId);
+				send(res, 200, listRoomMessages(db, sessionId, after));
+				return;
+			}
 			if (parts.length === 3 && (parts[2] === "enable" || parts[2] === "disable")) {
 				if (method !== "POST") return methodNotAllowed(res, "POST");
 				const sessionId = decodeSegment(parts[1]);
@@ -1508,6 +1902,18 @@ async function handleRequest(req, res) {
 /** '/teamagents/roles/x' → ['roles','x']；'/teamagents' 与尾斜杠 → []；空段忽略 */
 function routeParts(pathname) {
 	return pathname.slice(ROUTE_PREFIX.length).split("/").filter((part) => part !== "");
+}
+/**
+* messages 轮询的 after 查询参数：缺省（或空值）= 0 从头拉取；非负整数（安全整数
+* 范围内）= 已读到的最大房内 seq。其余形态 400 三段式（自愈：怎么改）。
+*/
+function readAfterQuery(url) {
+	const raw = url.searchParams.get("after");
+	if (raw === null || raw === "") return 0;
+	if (!/^\d+$/.test(raw)) throw new BadRequestError(`查询参数 after 必须是非负整数（收到 ${JSON.stringify(raw)}）`, "after 传已读到的最大消息 seq（上一轮响应的 lastSeq）；省略或传 0 从头拉取，例如 ?after=42。");
+	const value = Number(raw);
+	if (!Number.isSafeInteger(value)) throw new BadRequestError("查询参数 after 超出安全整数范围", "after 传正常的消息 seq 数值即可（上一轮响应的 lastSeq）。");
+	return value;
 }
 function decodeSegment(raw) {
 	try {
@@ -1612,6 +2018,10 @@ function sendFailure(res, error) {
 		return;
 	}
 	if (error instanceof NotFoundError) {
+		if (error.kind === "room") {
+			sendError(res, 404, `会话 ${error.id} 未开启 TeamAgents 群聊`, `群消息只在已开启的房间会话上可读；GET /teamagents/sessions/${error.id} 确认状态，或 POST /teamagents/sessions/${error.id}/enable 开启后再拉取。`, roomErrorState("room-not-enabled", error.id));
+			return;
+		}
 		const label = error.kind === "role" ? "角色" : "预分组";
 		const list = error.kind === "role" ? "roles" : "teams";
 		sendError(res, 404, `${label} ${error.id} 不存在`, `它可能已被删除；GET /teamagents/${list} 查看当前列表后再操作。`, safeLibraryState());
@@ -1671,7 +2081,7 @@ function methodNotAllowed(res, allowed) {
 	sendError(res, 405, `不支持的方法（该端点允许：${allowed}）`, `改用 ${allowed} 里的方法访问这个端点。`, "请求未被处理，数据未改动。");
 }
 function sendNotFound(res, pathname) {
-	sendError(res, 404, `未知路由 ${pathname}`, "可用路由：/teamagents/state、/teamagents/models、/teamagents/roles[/:id]、/teamagents/teams[/:id]、/teamagents/sessions/:sessionId[/enable|/disable]。", "请求未被处理，数据未改动。");
+	sendError(res, 404, `未知路由 ${pathname}`, "可用路由：/teamagents/state、/teamagents/models、/teamagents/roles[/:id]、/teamagents/teams[/:id]、/teamagents/sessions/:sessionId[/enable|/disable|/messages]。", "请求未被处理，数据未改动。");
 }
 function sendError(res, status, summary, hint, state) {
 	send(res, status, { error: {
@@ -1698,4 +2108,4 @@ function setCorsHeaders(res) {
 	res.setHeader("access-control-max-age", "600");
 }
 //#endregion
-export { apply, inject };
+export { apply, inject, replayAlignRooms };

@@ -9,7 +9,7 @@ import path from 'node:path';
 import { Readable } from 'node:stream';
 import { DatabaseSync } from 'node:sqlite';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
-import { apply } from '../../plugins/teamagents/src/host.js';
+import { apply, replayAlignRooms } from '../../plugins/teamagents/src/host.js';
 import { closeDatabase, openDatabase } from '../../plugins/teamagents/src/sqlite.js';
 
 interface Mounted {
@@ -19,9 +19,9 @@ interface Mounted {
   tools: Array<{ name: string; when: (context: { agent?: { id?: unknown } }) => boolean }>;
   /** fake agents 服务的数据面：id → live agent */
   agents: Map<string, FakeAgent>;
-  /** ctx.on 捕获的监听器（agent/created 等） */
-  listeners: Map<string, Array<(payload: unknown) => void>>;
-  /** fake sessionQuery（enable 校验的宿主只读面） */
+  /** ctx.on 捕获的监听器（agent/created、session/event 等；session/event 是双参监听） */
+  listeners: Map<string, Array<(...args: unknown[]) => void>>;
+  /** fake sessionQuery（enable 校验与重放对齐的宿主只读面：listEvents/readSession） */
   sessionQuery: { value: unknown };
   /** mount 时的 fake ctx（二次 mount 覆盖模块级 pluginCtx 后用它复原） */
   ctx: any;
@@ -97,7 +97,7 @@ function mountHost(llmRef: { value: unknown }, initialAgents: FakeAgent[] = []):
         return [...agents.values()];
       },
     },
-    on(event: string, listener: (payload: unknown) => void) {
+    on(event: string, listener: (...args: unknown[]) => void) {
       const list = listeners.get(event) ?? [];
       list.push(listener);
       listeners.set(event, list);
@@ -364,7 +364,10 @@ describe('teams 路由与角色级联', () => {
 });
 
 /** fake sessionQuery（宿主只读面）：known 映射会话 → 事件序列；未知会话抛 NOT_FOUND */
-function fakeSessionQuery(known: Record<string, Array<{ type: string }>>): { listEvents: (id: string) => Promise<Array<{ type: string }>> } {
+function fakeSessionQuery(known: Record<string, Array<{ type: string }>>): {
+  listEvents: (id: string) => Promise<Array<{ type: string }>>;
+  readSession: (id: string) => Promise<{ session: { id: string }; events: Array<{ type: string }> }>;
+} {
   return {
     async listEvents(id: string) {
       if (!Object.hasOwn(known, id)) {
@@ -373,6 +376,14 @@ function fakeSessionQuery(known: Record<string, Array<{ type: string }>>): { lis
         throw error;
       }
       return known[id]!;
+    },
+    async readSession(id: string) {
+      if (!Object.hasOwn(known, id)) {
+        const error = new Error(`session "${id}" not found`) as Error & { code: string };
+        error.code = 'SESSION_QUERY_SESSION_NOT_FOUND';
+        throw error;
+      }
+      return { session: { id }, events: known[id]! };
     },
   };
 }
@@ -520,10 +531,10 @@ describe('sessions 房间路由（M2-1）', () => {
     expect(locked.summary).toContain('锁定');
   });
 
-  it('方法与路由形态：enable 用 GET → 405；/sessions/:id/messages → 404（M2-2 未建）', async () => {
+  it('方法与路由形态：enable 用 GET → 405；/sessions/:id 非 GET → 405；/messages 非 GET → 405', async () => {
     expectSelfHealing(await call(mounted, 'GET', '/teamagents/sessions/sess-x/enable'), 405);
     expectSelfHealing(await call(mounted, 'POST', '/teamagents/sessions/sess-x'), 405);
-    expectSelfHealing(await call(mounted, 'GET', '/teamagents/sessions/sess-x/messages'), 404);
+    expectSelfHealing(await call(mounted, 'POST', '/teamagents/sessions/sess-x/messages'), 405);
   });
 });
 
@@ -601,6 +612,247 @@ describe('Lead 工具与 agent/created 重挂（M2-1）', () => {
     const { status, json } = await call(mounted, 'POST', '/teamagents/sessions/sess-after-sweep/enable', { roleIds: [role.id] });
     expect(status).toBe(200);
     expect(json.room).toEqual({ sessionId: 'sess-after-sweep', teamName: null, memberCount: 1 });
+  });
+});
+
+// ---- M2-2：消息投影 + 轮询路由 + 重放对齐 ------------------------------------------------
+
+/** 合成完整会话事件（宿主 SessionEvent 形状：type/seq/time/data[±surfaceOp]） */
+interface FakeEvent {
+  type: string;
+  seq: number;
+  time: number;
+  data?: unknown;
+  surfaceOp?: unknown;
+}
+
+const LIVE_TIME = 1700000000000;
+
+function fev(type: string, seq: number, data: unknown, surfaceOp?: unknown): FakeEvent {
+  const event: FakeEvent = { type, seq, time: LIVE_TIME + seq, data };
+  if (surfaceOp !== undefined) event.surfaceOp = surfaceOp;
+  return event;
+}
+
+function userEventData(kind: string, text: string, extra: Record<string, unknown> = {}): unknown {
+  return { content: [{ type: 'text', text }], source: { kind, ...extra } };
+}
+
+/** 触发插件根注册的 session/event 监听器（live 投影路径） */
+function fireSessionEvent(sessionId: string, event: unknown): void {
+  const listeners = mounted.listeners.get('session/event');
+  expect(listeners).toBeDefined();
+  listeners![0]!({ id: sessionId }, event);
+}
+
+/** 经路由开一间单人房间（会话空白），返回角色 id */
+async function enableRoomViaRoutes(sessionId: string, roleName: string, extra: Record<string, unknown> = {}): Promise<string> {
+  const role = await createRole(roleName, extra);
+  mounted.sessionQuery.value = fakeSessionQuery({ [sessionId]: [] });
+  const { status } = await call(mounted, 'POST', `/teamagents/sessions/${sessionId}/enable`, { roleIds: [role.id] });
+  expect(status).toBe(200);
+  return role.id;
+}
+
+/** 全库消息行数（断言零污染/零重复用） */
+function totalMessageRows(): number {
+  return (openDatabase().prepare('SELECT COUNT(*) AS n FROM room_messages').get() as { n: number }).n;
+}
+
+describe('session/event 监听器（M2-2 投影 live 路径）', () => {
+  it('apply 注册了 session/event 监听器；房间会话的 user/assistant 事件进投影', async () => {
+    await enableRoomViaRoutes('sess-live-1', 'LiveRole');
+    fireSessionEvent('sess-live-1', fev('user/message', 0, userEventData('user', '@LiveRole 你好')));
+    fireSessionEvent('sess-live-1', fev('assistant/message', 1, { turn: 1, step: 1, message: { content: [{ type: 'text', text: '我是 Lead 的回复' }], source: { kind: 'model', provider: 'p', model: 'm' } }, stream: [] }));
+
+    const state = (await call(mounted, 'GET', '/teamagents/sessions/sess-live-1')).json;
+    expect(state.counts.messages).toBe(3); // enable system + user + lead
+    expect(state.locked).toBe(true); // 首条用户消息随投影锁定（isRoomLocked 口径不变）
+    const messages = (await call(mounted, 'GET', '/teamagents/sessions/sess-live-1/messages')).json.messages;
+    expect(messages.map((message: any) => [message.kind, message.authorName, message.content])).toEqual([
+      ['system', 'TeamAgents', '群聊已开启，共 1 名成员'],
+      ['user', '用户', '@LiveRole 你好'],
+      ['lead', 'Lead', '我是 Lead 的回复'],
+    ]);
+    expect(messages[1].meta).toEqual({ mentions: ['LiveRole'] }); // meta 原样透传（已解析对象）
+  });
+
+  it('成员子会话事件投影成 member 气泡（authorColor 取快照）；tool 事件不进群', async () => {
+    await enableRoomViaRoutes('sess-live-2', 'ColorRole', { color: 'amber' });
+    openDatabase().prepare('UPDATE room_members SET child_session_id = ? WHERE room_id = ?').run('child-live-2', 'sess-live-2');
+    fireSessionEvent('child-live-2', fev('assistant/message', 3, { turn: 1, step: 1, message: { content: [{ type: 'text', text: '成员产出' }], source: { kind: 'model', provider: 'p', model: 'm' } }, stream: [] }));
+    fireSessionEvent('sess-live-2', fev('tool/call', 4, { turn: 1, step: 1, callId: 'c1', name: 'read', arguments: '{}' }));
+
+    const messages = (await call(mounted, 'GET', '/teamagents/sessions/sess-live-2/messages')).json.messages;
+    expect(messages).toHaveLength(2); // enable system + member（tool/call 跳过）
+    expect(messages[1]).toMatchObject({ kind: 'member', authorColor: 'amber', content: '成员产出' });
+    expect(messages[0].authorColor).toBe(null); // authorColor 仅 member 消息
+  });
+
+  it('非房间会话的事件零开销：不落任何行', async () => {
+    const before = totalMessageRows();
+    fireSessionEvent('sess-stranger-9', fev('user/message', 0, userEventData('user', '路人消息')));
+    fireSessionEvent('child-stranger-9', fev('assistant/message', 1, { message: { content: [] } }));
+    expect(totalMessageRows()).toBe(before);
+  });
+
+  it('监听器绝不抛错：畸形 payload / 库不可用都被吞掉（emit 旁路纪律）', async () => {
+    await enableRoomViaRoutes('sess-live-3', 'SafeRole');
+    expect(() => fireSessionEvent('sess-live-3', null)).not.toThrow();
+    expect(() => fireSessionEvent('sess-live-3', { type: 'user/message' })).not.toThrow(); // 无 seq
+    expect(() => fireSessionEvent('sess-live-3', fev('user/message', -1, userEventData('user', 'x')))).not.toThrow();
+    expect(() => {
+      const listeners = mounted.listeners.get('session/event')!;
+      listeners[0]!(null, undefined);
+      listeners[0]!({ id: 42 }, fev('user/message', 0, userEventData('user', 'x')));
+    }).not.toThrow();
+
+    // 库打不开（高版本拒启）：openDb 抛错被监听器兜底吞掉，绝不向上传播
+    const badHome = fs.mkdtempSync(path.join(os.tmpdir(), 'teamagents-listen-bad-'));
+    const previous = process.env.TEAMAGENTS_HOME;
+    try {
+      const raw = new DatabaseSync(path.join(badHome, 'teamagents.db'));
+      raw.exec('PRAGMA user_version = 99');
+      raw.close();
+      process.env.TEAMAGENTS_HOME = badHome;
+      closeDatabase();
+      expect(() => fireSessionEvent('sess-live-3', fev('user/message', 5, userEventData('user', 'x')))).not.toThrow();
+    } finally {
+      process.env.TEAMAGENTS_HOME = previous;
+      closeDatabase();
+      fs.rmSync(badHome, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('GET /teamagents/sessions/:id/messages（M2-2 轮询路由）', () => {
+  it('未开启房间 → 404 三段式（与 state 路由的两态语义并存）', async () => {
+    const error = expectSelfHealing(await call(mounted, 'GET', '/teamagents/sessions/sess-never/messages'), 404);
+    expect(error.summary).toContain('sess-never');
+    expect(error.summary).toContain('未开启');
+    expect(error.hint).toContain('enable');
+  });
+
+  it('after 语义：缺省 0 全量升序；after=N 只取新增；meta/authorColor 透传', async () => {
+    await enableRoomViaRoutes('sess-poll-1', 'PollRole', { color: 'violet' });
+    openDatabase().prepare('UPDATE room_members SET child_session_id = ? WHERE room_id = ?').run('child-poll-1', 'sess-poll-1');
+    fireSessionEvent('sess-poll-1', fev('user/message', 0, userEventData('user', '第一条 @PollRole')));
+    fireSessionEvent('sess-poll-1', fev('assistant/message', 1, { turn: 1, step: 1, message: { content: [{ type: 'text', text: '回复一' }], source: { kind: 'model', provider: 'p', model: 'm' } }, stream: [] }));
+    fireSessionEvent('child-poll-1', fev('user/message', 2, {
+      content: [
+        { type: 'text', text: 'Agent lead sent a message: ' },
+        { type: 'text', text: '请继续' },
+      ],
+      source: { kind: 'agent-message', form: 'relay', senderSessionId: 'sess-poll-1' },
+    }));
+
+    const first = (await call(mounted, 'GET', '/teamagents/sessions/sess-poll-1/messages')).json;
+    expect(first.messages.map((message: any) => message.seq)).toEqual([1, 2, 3, 4]);
+    expect(first.lastSeq).toBe(4);
+    expect(first.dropped).toBeUndefined();
+    // 消息行字段一字不差（REST 契约）
+    expect(Object.keys(first.messages[1]!).sort()).toEqual(['authorColor', 'authorName', 'content', 'kind', 'meta', 'seq', 'ts']);
+    expect(first.messages[1].meta).toEqual({ mentions: ['PollRole'] });
+    expect(first.messages[3]).toMatchObject({ kind: 'lead', authorColor: null });
+    expect(first.messages[3].meta).toEqual({ to_role: expect.any(String) });
+
+    // after=2：只回 seq>2 的两条
+    const second = (await call(mounted, 'GET', '/teamagents/sessions/sess-poll-1/messages?after=2')).json;
+    expect(second.messages.map((message: any) => message.seq)).toEqual([3, 4]);
+    expect(second.lastSeq).toBe(4);
+    // after 超前：空批，lastSeq 回房内最大 seq
+    const empty = (await call(mounted, 'GET', '/teamagents/sessions/sess-poll-1/messages?after=99')).json;
+    expect(empty).toEqual({ messages: [], lastSeq: 4 });
+  });
+
+  it('上限 200：超出回最旧一段 + dropped 计数；翻页不丢消息', async () => {
+    await enableRoomViaRoutes('sess-cap', 'CapRole');
+    for (let seq = 0; seq < 205; seq += 1) {
+      fireSessionEvent('sess-cap', fev('user/message', seq, userEventData('user', `消息 ${seq}`)));
+    }
+    // 房内：enable system(seq=1) + 205 条 user(seq=2..206)，共 206 行
+    const page1 = (await call(mounted, 'GET', '/teamagents/sessions/sess-cap/messages')).json;
+    expect(page1.messages).toHaveLength(200);
+    expect(page1.dropped).toBe(6);
+    expect(page1.lastSeq).toBe(200); // 本批最后一条（=第 200 行，seq 200）
+    expect(page1.messages[0].seq).toBe(1);
+    expect(page1.messages[199].seq).toBe(200);
+
+    const page2 = (await call(mounted, 'GET', '/teamagents/sessions/sess-cap/messages?after=200')).json;
+    expect(page2.messages).toHaveLength(6);
+    expect(page2.dropped).toBeUndefined();
+    expect(page2.lastSeq).toBe(206);
+    // 两页拼起来 = 全量 206 条，零丢失
+    expect(page1.messages.concat(page2.messages).map((message: any) => message.seq)).toEqual(
+      Array.from({ length: 206 }, (_, index) => index + 1),
+    );
+  });
+
+  it('after 非法（非数字/负数/小数/越界）→ 400 三段式', async () => {
+    await enableRoomViaRoutes('sess-after-bad', 'AfterBadRole');
+    for (const bad of ['abc', '-1', '1.5', '1e3', '0x10', '99999999999999999999']) {
+      const error = expectSelfHealing(await call(mounted, 'GET', `/teamagents/sessions/sess-after-bad/messages?after=${bad}`), 400);
+      expect(error.summary).toContain('after');
+    }
+    // 空值按缺省 0 处理
+    const lenient = await call(mounted, 'GET', '/teamagents/sessions/sess-after-bad/messages?after=');
+    expect(lenient.status).toBe(200);
+  });
+});
+
+describe('重放对齐（M2-2：插件离线期间错过的投影补齐）', () => {
+  it('seed 日志后对齐补投影 + 首条用户消息锁定生效 + 二次重放零重复', async () => {
+    // 插件在线时房间空白开启；随后「离线」期间日志长出了内容
+    const known: Record<string, Array<{ type: string }>> = { 'sess-replay-1': [] };
+    mounted.sessionQuery.value = fakeSessionQuery(known);
+    const role = await createRole('ReplayRole');
+    const { status } = await call(mounted, 'POST', '/teamagents/sessions/sess-replay-1/enable', { roleIds: [role.id] });
+    expect(status).toBe(200);
+    expect((await call(mounted, 'GET', '/teamagents/sessions/sess-replay-1')).json.locked).toBe(false);
+
+    known['sess-replay-1'] = [
+      fev('user/message', 0, userEventData('user', '离线期间的任务 @ReplayRole')) as { type: string },
+      fev('assistant/message', 1, { turn: 1, step: 1, message: { content: [{ type: 'text', text: '离线回复' }], source: { kind: 'model', provider: 'p', model: 'm' } }, stream: [] }) as { type: string },
+    ] as Array<{ type: string }>;
+
+    await replayAlignRooms();
+    const messages = (await call(mounted, 'GET', '/teamagents/sessions/sess-replay-1/messages')).json.messages;
+    expect(messages.map((message: any) => [message.kind, message.authorName, message.content])).toEqual([
+      ['system', 'TeamAgents', '群聊已开启，共 1 名成员'],
+      ['user', '用户', '离线期间的任务 @ReplayRole'],
+      ['lead', 'Lead', '离线回复'],
+    ]);
+
+    // 锁定生效：首条用户消息已投影，disable 被 400 拒绝
+    const locked = expectSelfHealing(await call(mounted, 'POST', '/teamagents/sessions/sess-replay-1/disable'), 400);
+    expect(locked.summary).toContain('锁定');
+
+    // 二次重放零重复（去重键 (source_session, source_seq) 兜底）
+    await replayAlignRooms();
+    const state = (await call(mounted, 'GET', '/teamagents/sessions/sess-replay-1')).json;
+    expect(state.counts.messages).toBe(3);
+  });
+
+  it('live 投影与重放对齐同键：先 live 再重放不重复', async () => {
+    const known: Record<string, Array<{ type: string }>> = { 'sess-replay-2': [] };
+    mounted.sessionQuery.value = fakeSessionQuery(known);
+    const role = await createRole('Replay2Role');
+    await call(mounted, 'POST', '/teamagents/sessions/sess-replay-2/enable', { roleIds: [role.id] });
+    const event = fev('user/message', 3, userEventData('user', '同一条消息'));
+    fireSessionEvent('sess-replay-2', event); // live 先投影
+    known['sess-replay-2'] = [event, fev('user/message', 4, userEventData('user', '离线补的'))] as Array<{ type: string }>;
+    await replayAlignRooms(); // 重放对齐：seq 3 已在（跳过），只补 seq 4
+    const messages = (await call(mounted, 'GET', '/teamagents/sessions/sess-replay-2/messages')).json.messages;
+    expect(messages.map((message: any) => message.content)).toEqual(['群聊已开启，共 1 名成员', '同一条消息', '离线补的']);
+  });
+
+  it('sessionQuery 缺失 / 会话读不出来：记诊断不抛错，库不动', async () => {
+    const before = totalMessageRows();
+    mounted.sessionQuery.value = undefined;
+    await expect(replayAlignRooms()).resolves.toBeUndefined(); // 服务缺失：不抛
+    mounted.sessionQuery.value = fakeSessionQuery({}); // 里面一间房间都没有：全部 NOT_FOUND
+    await expect(replayAlignRooms()).resolves.toBeUndefined();
+    expect(totalMessageRows()).toBe(before);
   });
 });
 

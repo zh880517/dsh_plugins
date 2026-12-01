@@ -1,4 +1,6 @@
-// 房间服务（M2-1）：enable/disable 校验链、房间行 + 成员快照落库、Lead 三件工具的数据面。
+// 房间服务（M2-1 + M2-2）：enable/disable 校验链、房间行 + 成员快照落库、Lead 三件
+// 工具的数据面；M2-2 追加投影数据面（loadProjectionRoom/resolveRoomForSession 给
+// project.ts 的 foldEvent 喂房间与名册）与消息轮询读取（listRoomMessages）。
 // 纯逻辑：不 import node:；数据库访问只经 SqlWriter 接口；时钟由 IdGen 注入；
 // 会话存在/空白判定由 Host 注入回调（sessionLookup / sessionBlankCheck）——宿主的官方
 // 只读面（sessionQuery）不进本层，测试给确定性假件。三段式报错的 summary/hint 在本层产出，
@@ -334,7 +336,7 @@ export function disableRoom(db: SqlWriter, sessionId: string): void {
   })();
 }
 
-/** 锁定判定：存在 kind=user 的 room_messages 行（M2-2 投影落地前恒 false，本函数是唯一判定口径） */
+/** 锁定判定：存在 kind=user 的 room_messages 行（M2-2 投影落地后由用户消息置真；本函数是唯一判定口径） */
 export function isRoomLocked(db: SqlDatabase, sessionId: string): boolean {
   return db.prepare('SELECT 1 AS one FROM room_messages WHERE room_id = ? AND kind = ? LIMIT 1').get(sessionId, 'user') !== undefined;
 }
@@ -343,6 +345,120 @@ export function isRoomLocked(db: SqlDatabase, sessionId: string): boolean {
 export function countRoomMessages(db: SqlDatabase, sessionId: string): number {
   const row = db.prepare('SELECT COUNT(*) AS n FROM room_messages WHERE room_id = ?').get(sessionId) as { n: number };
   return row.n;
+}
+
+// ---- 投影数据面（M2-2） ---------------------------------------------------------------
+// 投影器（project.ts）需要的房间形状与查询：成员快照名册（@ 解析与 author 归属）+
+// 子会话归属（child_session_id）。REST 消息轮询（listRoomMessages）也在这里。
+
+/** 投影用的成员行：角色快照名/色 + 子会话 id（M3 拉起后非空；M2 期间恒 NULL） */
+export interface ProjectionMember {
+  roleId: string;
+  name: string;
+  color: string;
+  childSessionId: string | null;
+}
+
+/** 投影用的房间：Lead 会话 id + 成员名册（foldEvent 的 room 入参，设计 §8.3） */
+export interface ProjectionRoom {
+  sessionId: string;
+  members: readonly ProjectionMember[];
+}
+
+/** 读投影房间（rooms 行 + 成员快照名册）；房间不存在返回 undefined */
+export function loadProjectionRoom(db: SqlDatabase, sessionId: string): ProjectionRoom | undefined {
+  const row = getRoomRow(db, sessionId);
+  if (row === undefined) return undefined;
+  return {
+    sessionId: row.id,
+    members: listRoomMemberRows(db, row.id).map((member) => {
+      const snapshot = memberSnapshotOf(member);
+      return { roleId: member.role_id, name: snapshot.name, color: snapshot.color, childSessionId: member.child_session_id };
+    }),
+  };
+}
+
+/**
+ * 事件来源会话 → 所属投影房间：先按 Lead 会话查（rooms 主键），再按成员子会话查
+ * （room_members.child_session_id；v2 无该列索引，房间规模下全表扫描可接受，
+ * 加索引属 schema 变更——本任务零 schema 变更，报告已记录）。都不是返回 undefined
+ * （监听方零开销返回）。
+ */
+export function resolveRoomForSession(db: SqlDatabase, sessionId: string): ProjectionRoom | undefined {
+  const lead = loadProjectionRoom(db, sessionId);
+  if (lead !== undefined) return lead;
+  const member = db.prepare('SELECT room_id FROM room_members WHERE child_session_id = ? LIMIT 1').get(sessionId) as
+    | { room_id: string }
+    | undefined;
+  if (member === undefined) return undefined;
+  return loadProjectionRoom(db, member.room_id);
+}
+
+/** 全部房间 id（重放对齐遍历用，按 id 升序稳定） */
+export function listRoomIds(db: SqlDatabase): string[] {
+  return (db.prepare('SELECT id FROM rooms ORDER BY id ASC').all() as Array<{ id: string }>).map((row) => row.id);
+}
+
+/** 消息轮询单页上限（设计 §8.4 轮询节奏的防爆闸：超出提示拉取节奏并给 dropped 计数） */
+export const MESSAGES_PAGE_LIMIT = 200;
+
+/** GET /teamagents/sessions/:id/messages 的消息行（REST 契约字段一字不差） */
+export interface RoomMessageView {
+  seq: number;
+  kind: string;
+  authorName: string;
+  authorColor: string | null;
+  content: string;
+  ts: string;
+  meta: unknown;
+}
+
+/**
+ * 增量消息读取（群聊页签轮询的数据面，设计 §13.2）：seq > after 升序，上限
+ * MESSAGES_PAGE_LIMIT 条（取最旧的一段——客户端顺着 lastSeq 翻页不丢消息）；
+ * 超出时附 dropped（剩余条数=拉取节奏跟不上的信号）。lastSeq = 本批最后一条的
+ * seq（空批时为房内当前最大 seq）。authorColor 仅 member 消息（快照 color，按
+ * author_role_id 对 room_members 取），其余 null；meta 原样透传（mentions/to_role）。
+ * 调用方（路由）须先确认房间存在（未开启走 404 三段式）。
+ */
+export function listRoomMessages(
+  db: SqlDatabase,
+  sessionId: string,
+  after: number,
+): { messages: RoomMessageView[]; lastSeq: number; dropped?: number } {
+  const total = (db.prepare('SELECT COUNT(*) AS n FROM room_messages WHERE room_id = ? AND seq > ?').get(sessionId, after) as { n: number }).n;
+  const rows = db
+    .prepare(
+      'SELECT room_id, seq, kind, author_role_id, author_name, content, ts, source_session, source_seq, meta FROM room_messages WHERE room_id = ? AND seq > ? ORDER BY seq ASC LIMIT ?',
+    )
+    .all(sessionId, after, MESSAGES_PAGE_LIMIT) as RoomMessageRow[];
+  const colors = new Map<string, string>();
+  for (const member of loadProjectionRoom(db, sessionId)?.members ?? []) colors.set(member.roleId, member.color);
+  const messages: RoomMessageView[] = rows.map((row) => ({
+    seq: row.seq,
+    kind: row.kind,
+    authorName: row.author_name,
+    authorColor: row.kind === 'member' && row.author_role_id !== null ? (colors.get(row.author_role_id) ?? null) : null,
+    content: row.content,
+    ts: row.ts,
+    meta: parseMeta(row.meta),
+  }));
+  const lastSeq =
+    rows.length > 0
+      ? rows[rows.length - 1]!.seq
+      : (db.prepare('SELECT COALESCE(MAX(seq), 0) AS max FROM room_messages WHERE room_id = ?').get(sessionId) as { max: number }).max;
+  const dropped = total - rows.length;
+  return dropped > 0 ? { messages, lastSeq, dropped } : { messages, lastSeq };
+}
+
+/** meta 列 JSON → 对象（坏 JSON 退 null，读路径不崩） */
+function parseMeta(raw: string | null): unknown {
+  if (raw === null) return null;
+  try {
+    return JSON.parse(raw) as unknown;
+  } catch {
+    return null;
+  }
 }
 
 /** GET /teamagents/sessions/:id 的两态契约：未开启 {enabled:false}；已开启见 RoomStateEnabled */
@@ -379,9 +495,10 @@ export function getRoomState(db: SqlDatabase, sessionId: string): RoomState {
   };
 }
 
-interface RoomMessageInsert {
+/** 插入一条房间消息的入参（insertRoomMessage 的口径；project.ts 投影落库共用） */
+export interface RoomMessageInsert {
   roomId: string;
-  kind: 'user' | 'lead' | 'member' | 'system';
+  kind: RoomMessageKind;
   authorRoleId: string | null;
   authorName: string;
   content: string;
@@ -391,8 +508,16 @@ interface RoomMessageInsert {
   meta: string | null;
 }
 
-/** 插一条房间消息：seq 取房内 MAX(seq)+1（单连接 Host 半，无并发竞争） */
-function insertRoomMessage(db: SqlWriter, message: RoomMessageInsert): number {
+/** 群消息种类（设计 §4.4：user=用户、lead=Lead、member=成员、system=系统事件） */
+export type RoomMessageKind = 'user' | 'lead' | 'member' | 'system';
+
+/**
+ * 插一条房间消息：seq 取房内 MAX(seq)+1（单连接 Host 半，无并发竞争），顺带刷
+ * rooms.last_activity。enable 的 system 消息、Lead 工具发言（postLeadMessage）与
+ * M2-2 的投影落库（project.ts）共用这一个入口——房内 seq 单调的唯一口径。
+ * @returns 新消息的房内 seq
+ */
+export function insertRoomMessage(db: SqlWriter, message: RoomMessageInsert): number {
   const max = db.prepare('SELECT COALESCE(MAX(seq), 0) AS max FROM room_messages WHERE room_id = ?').get(
     message.roomId,
   ) as { max: number };

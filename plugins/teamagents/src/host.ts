@@ -1,7 +1,9 @@
 // Host 半入口：注册 REST 前缀 /teamagents 并分发（M1：state / roles / teams / models；
-// M2-1：sessions/:id 房间路由 + enable/disable + Lead 章程挂载与 teamagents_* 工具）。
-// 数据层在 sqlite.ts（懒打开 node:sqlite）与 db.ts/rooms.ts（纯 CRUD/房间服务）；打开/
-// 迁移诊断记进 GET /teamagents/state。错误一律三段式自愈：error.{summary, hint, state}。
+// M2-1：sessions/:id 房间路由 + enable/disable + Lead 章程挂载与 teamagents_* 工具；
+// M2-2：session/event 投影监听 + 启动重放对齐 + sessions/:id/messages 增量轮询）。
+// 数据层在 sqlite.ts（懒打开 node:sqlite）与 db.ts/rooms.ts/project.ts（纯 CRUD/
+// 房间服务/投影折叠）；打开/迁移诊断记进 GET /teamagents/state。错误一律三段式
+// 自愈：error.{summary, hint, state}。
 import { randomUUID } from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { ROLE_ID_PREFIX, ROUTE_PREFIX, TEAM_ID_PREFIX } from './constants.js';
@@ -19,13 +21,28 @@ import {
   updateRole,
   updateTeam,
   type IdGen,
+  type SqlWriter,
 } from './db.js';
 import {
   LeadScopeRegistry,
   attachAgentIfRoom,
   type LeadAgent,
 } from './lead-scope.js';
-import { RoomError, describeRoomError, disableRoom, enableRoom, getRoomState, loadLeadRoom } from './rooms.js';
+import { foldEvent, type FoldEvent } from './project.js';
+import {
+  RoomError,
+  describeRoomError,
+  disableRoom,
+  enableRoom,
+  getRoomState,
+  listRoomIds,
+  listRoomMessages,
+  loadLeadRoom,
+  loadProjectionRoom,
+  resolveRoomForSession,
+  roomErrorState,
+  roomExists,
+} from './rooms.js';
 import { openDatabase, closeDatabase, describeOpenError } from './sqlite.js';
 import { registerLeadTools } from './tools.js';
 import { FieldValidationError, readRoomEnableInput } from './validation.js';
@@ -54,10 +71,10 @@ class BadRequestError extends Error {
   }
 }
 
-/** 目标实体不存在（路由层转 404 三段式） */
+/** 目标实体不存在（路由层转 404 三段式；room = 会话未开启群聊） */
 class NotFoundError extends Error {
   constructor(
-    readonly kind: 'role' | 'team',
+    readonly kind: 'role' | 'team' | 'room',
     readonly id: string,
   ) {
     super(`${kind} ${id} 不存在`);
@@ -211,6 +228,103 @@ export function apply(ctx: any): void {
     }
     return disposeListener;
   });
+
+  // session/event 投影监听（M2-2，设计 §8.3）：插件根 ctx 监听收到全部会话的 append
+  // 事件（scope 过滤只限制 agent-scoped 监听；构造期种子事件不发布）。emit 模式下
+  // 宿主本就包含监听器异常，这里仍整体 try/catch 兜底（与 agent/created 同纪律）——
+  // 投影是可重建的旁路缓存，绝不能影响会话日志推进。非房间会话零开销返回。
+  ctx.effect(() =>
+    ctx.on('session/event', (session: unknown, event: unknown) => {
+      try {
+        foldLiveSessionEvent(session, event);
+      } catch {
+        // 单条折叠失败（库异常/事件形态意外）：丢弃该条，重放对齐会补齐
+      }
+    }),
+  );
+
+  // 重放对齐（§8.3 v1 只对齐 Lead 会话）：启动时对每个房间回读原始日志全量重折叠，
+  // (source_session, source_seq) 去重键保证只补缺；首条用户消息的锁定随投影自然生效。
+  // 失败（sessionQuery 缺失/会话读不出）记诊断不抛错；enable 时无需重放（前置校验
+  // 已保证空白）。fire-and-forget：apply 不等待，插件照常服务请求。
+  void replayAlignRooms();
+}
+
+/**
+ * session/event 的单条折叠（live 路径）：按来源会话找房间（Lead 本尊或成员子会话），
+ * 找不到零开销返回；库暂不可用时放弃本条（重放对齐兜底），绝不抛错。
+ */
+function foldLiveSessionEvent(session: unknown, event: unknown): void {
+  const sessionId = (session as { id?: unknown } | null | undefined)?.id;
+  if (typeof sessionId !== 'string' || sessionId === '') return;
+  const record = event as FoldEvent | null | undefined;
+  if (record === null || typeof record !== 'object') return;
+  if (typeof record.type !== 'string' || record.type === '') return;
+  if (typeof record.seq !== 'number' || !Number.isSafeInteger(record.seq) || record.seq < 0) return;
+  let db: SqlWriter;
+  try {
+    db = openDb();
+  } catch {
+    return; // 库暂不可用：本条放弃，重放对齐兜底
+  }
+  const room = resolveRoomForSession(db, sessionId);
+  if (room === undefined) return; // 非房间会话：零开销返回
+  foldEvent(db, { sessionId, event: record, room });
+}
+
+/**
+ * 启动重放对齐（§8.3，v1 只对齐 Lead 会话=房间本身）：对每个房间用 sessionQuery
+ * 回读**原始日志**全量事件走同一 foldEvent——去重键保证只补缺（live 期间已投影的
+ * 不会重复，插件离线期间错过的补上）。导出给测试直调；apply 里 fire-and-forget。
+ * 说明：回读用 readSession（listEvents 只给轻量记录 {sessionId,seq,type,time,
+ * surface}，不含 data——折叠需要事件的 content/source；readSession 返回完整原始
+ * 日志事件，正是设计「回读原始日志」的形状，源码核实结论见任务报告）。
+ */
+export async function replayAlignRooms(): Promise<void> {
+  let db: SqlWriter;
+  try {
+    db = openDb();
+  } catch (error) {
+    warnDiagnostic('重放对齐跳过：数据库不可用', error);
+    return;
+  }
+  const sessionQuery = pluginCtx?.get?.('sessionQuery') as { readSession?: (id: string) => Promise<unknown> } | undefined;
+  if (sessionQuery === undefined || typeof sessionQuery.readSession !== 'function') {
+    warnDiagnostic('重放对齐跳过：sessionQuery 服务不可用（缺 readSession）', undefined);
+    return;
+  }
+  for (const roomId of listRoomIds(db)) {
+    const room = loadProjectionRoom(db, roomId);
+    if (room === undefined) continue;
+    let events: readonly unknown[];
+    try {
+      const snapshot = await sessionQuery.readSession(roomId);
+      const raw = (snapshot as { events?: unknown } | null | undefined)?.events;
+      events = Array.isArray(raw) ? raw : [];
+    } catch (error) {
+      // 会话不存在/读失败：记诊断继续下一个房间（对齐是尽力而为，不抛错）
+      warnDiagnostic(`重放对齐跳过房间 ${roomId}：原始日志读取失败`, error);
+      continue;
+    }
+    for (const event of events) {
+      try {
+        foldEvent(db, { sessionId: roomId, event: event as FoldEvent, room });
+      } catch {
+        // 单条折叠失败不拖垮整个对齐；其余事件继续
+      }
+    }
+  }
+}
+
+/** 诊断日志（宿主 ctx.logger 可选；测试 fake ctx 没有它时静默）——失败记档不抛错 */
+function warnDiagnostic(summary: string, error: unknown): void {
+  try {
+    const logger = pluginCtx?.logger as { warn?: (message: string) => void } | undefined;
+    const detail = error === undefined ? '' : `（${errorText(error)}）`;
+    logger?.warn?.(`[teamagents] ${summary}${detail}`);
+  } catch {
+    // 诊断本身失败：静默（不能让诊断路径反过来抛错）
+  }
 }
 
 async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise<void> {
@@ -305,11 +419,20 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise
     }
 
     if (head === 'sessions') {
-      // /teamagents/sessions/:sessionId[/(enable|disable)]——按会话寻址的房间路由
-      // （messages 增量轮询是 M2-2，本任务不建）。
+      // /teamagents/sessions/:sessionId[/(enable|disable|messages)]——按会话寻址的
+      // 房间路由（messages 增量轮询是 M2-2 群聊页签的数据源）。
       if (parts.length === 2) {
         if (method !== 'GET') return methodNotAllowed(res, 'GET');
         send(res, 200, getRoomState(openDb(), decodeSegment(parts[1]!)));
+        return;
+      }
+      if (parts.length === 3 && parts[2] === 'messages') {
+        if (method !== 'GET') return methodNotAllowed(res, 'GET');
+        const sessionId = decodeSegment(parts[1]!);
+        const after = readAfterQuery(url);
+        const db = openDb();
+        if (!roomExists(db, sessionId)) throw new NotFoundError('room', sessionId); // 未开启 → 404 三段式
+        send(res, 200, listRoomMessages(db, sessionId, after));
         return;
       }
       if (parts.length === 3 && (parts[2] === 'enable' || parts[2] === 'disable')) {
@@ -343,6 +466,26 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise
 /** '/teamagents/roles/x' → ['roles','x']；'/teamagents' 与尾斜杠 → []；空段忽略 */
 function routeParts(pathname: string): string[] {
   return pathname.slice(ROUTE_PREFIX.length).split('/').filter((part) => part !== '');
+}
+
+/**
+ * messages 轮询的 after 查询参数：缺省（或空值）= 0 从头拉取；非负整数（安全整数
+ * 范围内）= 已读到的最大房内 seq。其余形态 400 三段式（自愈：怎么改）。
+ */
+function readAfterQuery(url: URL): number {
+  const raw = url.searchParams.get('after');
+  if (raw === null || raw === '') return 0;
+  if (!/^\d+$/.test(raw)) {
+    throw new BadRequestError(
+      `查询参数 after 必须是非负整数（收到 ${JSON.stringify(raw)}）`,
+      'after 传已读到的最大消息 seq（上一轮响应的 lastSeq）；省略或传 0 从头拉取，例如 ?after=42。',
+    );
+  }
+  const value = Number(raw);
+  if (!Number.isSafeInteger(value)) {
+    throw new BadRequestError('查询参数 after 超出安全整数范围', 'after 传正常的消息 seq 数值即可（上一轮响应的 lastSeq）。');
+  }
+  return value;
 }
 
 function decodeSegment(raw: string): string {
@@ -464,6 +607,17 @@ function sendFailure(res: ServerResponse, error: unknown): void {
     return;
   }
   if (error instanceof NotFoundError) {
+    if (error.kind === 'room') {
+      // 会话未开启群聊：messages 轮询口径（未开启 404 三段式，与 state 路由的两态语义并存）
+      sendError(
+        res,
+        404,
+        `会话 ${error.id} 未开启 TeamAgents 群聊`,
+        `群消息只在已开启的房间会话上可读；GET /teamagents/sessions/${error.id} 确认状态，或 POST /teamagents/sessions/${error.id}/enable 开启后再拉取。`,
+        roomErrorState('room-not-enabled', error.id),
+      );
+      return;
+    }
     const label = error.kind === 'role' ? '角色' : '预分组';
     const list = error.kind === 'role' ? 'roles' : 'teams';
     sendError(
@@ -567,7 +721,7 @@ function sendNotFound(res: ServerResponse, pathname: string): void {
     res,
     404,
     `未知路由 ${pathname}`,
-    '可用路由：/teamagents/state、/teamagents/models、/teamagents/roles[/:id]、/teamagents/teams[/:id]、/teamagents/sessions/:sessionId[/enable|/disable]。',
+    '可用路由：/teamagents/state、/teamagents/models、/teamagents/roles[/:id]、/teamagents/teams[/:id]、/teamagents/sessions/:sessionId[/enable|/disable|/messages]。',
     '请求未被处理，数据未改动。',
   );
 }
