@@ -28,6 +28,7 @@
 | handoff | [docs/plugins/handoff/README.md](./plugins/handoff/README.md) | `plugins/handoff/` | `@handoff/dsh-plugin` |
 | kinemesh | [docs/plugins/kinemesh/README.md](./plugins/kinemesh/README.md) | `plugins/kinemesh/` | `@kinemesh/dsh-plugin` |
 | stock-push | [docs/plugins/stock-push/README.md](./plugins/stock-push/README.md) | `plugins/stock-push/` | `@stock-push/dsh-plugin` |
+| teamagents | [docs/plugins/teamagents/README.md](./plugins/teamagents/README.md) | `plugins/teamagents/` | `@teamagents/dsh-plugin` |
 
 单主题深入文档：kinemesh 的**第三方 Agent 安装说明**（给 Claude Code / Codex / 其它 Agent 的
 Skill/CLI/MCP 安装，含可直接转发的链接）见
