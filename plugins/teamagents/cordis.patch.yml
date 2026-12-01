@@ -1,0 +1,3 @@
+- insert:
+    - id: teamagents
+      name: '@teamagents/dsh-plugin'

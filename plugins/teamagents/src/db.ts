@@ -1,0 +1,424 @@
+// 表结构、迁移与角色/预分组 CRUD（纯逻辑：不 import node:，数据库访问只经
+// SqlDatabase/SqlWriter 最小接口；id 与时钟由 IdGen 注入——Host 用 node:crypto/Date
+// 实现，测试给确定性假件）。三段式报错的 summary/hint 由本层与校验层产出，
+// state 段（当前库状态）由路由层补。
+import { readRoleInput, readRolePatch, readTeamInput, readTeamPatch, type RoleFields, type TeamInput } from './validation.js';
+
+/** prepare 出的语句形状（node:sqlite 的 StatementSync 结构兼容） */
+export interface SqlStatement {
+  all(...params: unknown[]): unknown[];
+  get(...params: unknown[]): unknown;
+  run(...params: unknown[]): { changes: number | bigint };
+}
+
+/** 查询所需的最小数据库能力（列表/详情/计数走它，读路径不碰事务） */
+export interface SqlDatabase {
+  prepare(sql: string): SqlStatement;
+  exec(sql: string): void;
+  userVersion(): number;
+  setUserVersion(version: number): void;
+}
+
+/** 写路径能力：复合写（建组+成员、删角色+引用清理）必须包事务 */
+export interface SqlWriter extends SqlDatabase {
+  /** 返回可直接调用的事务函数；适配层在嵌套时退化为 SAVEPOINT */
+  transaction<T>(fn: () => T): () => T;
+}
+
+/** CRUD 的外部能力注入（纯逻辑不 import node:，由 Host 与测试提供） */
+export interface IdGen {
+  roleId(): string;
+  teamId(): string;
+  now(): string;
+}
+
+/** 角色（REST 契约的 JSON 形态；provider/model/reasoningEffort 为空串 = 跟随 Lead） */
+export interface Role {
+  id: string;
+  name: string;
+  description: string;
+  prompt: string;
+  provider: string;
+  model: string;
+  reasoningEffort: string;
+  color: string;
+  sort: number;
+  enabled: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+/** 预分组名册里的一条成员投影（按 team_members.sort 排序） */
+export interface TeamRoleEntry {
+  roleId: string;
+  name: string;
+  description: string;
+  color: string;
+  sort: number;
+}
+
+/** 预分组（roles 即有序名册；不暴露 roleIds，名册就是排序本身） */
+export interface Team {
+  id: string;
+  name: string;
+  description: string;
+  roles: TeamRoleEntry[];
+}
+
+/** 重名（不区分大小写）：@ 解析 token 匹配不区分大小写，重名无法唯一定向 */
+export class DuplicateRoleNameError extends Error {
+  constructor(
+    readonly requested: string,
+    readonly existing: string,
+  ) {
+    super(`角色名「${requested}」与已有角色「${existing}」重名`);
+  }
+}
+
+/** 预分组引用了不存在的角色 id */
+export class UnknownRoleIdsError extends Error {
+  constructor(readonly ids: readonly string[]) {
+    super(`预分组引用了不存在的角色 id：${ids.join('、')}`);
+  }
+}
+
+/** 库 schema 版本高于代码支持版本：拒启，避免旧代码写坏新库 */
+export class SchemaTooNewError extends Error {
+  constructor(
+    readonly dbVersion: number,
+    readonly codeVersion: number,
+  ) {
+    super(`数据库 schema 版本 ${dbVersion} 高于当前插件支持的 ${codeVersion}：请升级 TeamAgents 插件后再打开。`);
+  }
+}
+
+/** v1：M1 全量建表（roles/teams/team_members + 迁移记录表）。只追加，不改历史。 */
+export const MIGRATIONS: readonly string[] = [
+  `
+  CREATE TABLE IF NOT EXISTS roles (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL COLLATE NOCASE UNIQUE,
+    description TEXT NOT NULL DEFAULT '',
+    prompt TEXT NOT NULL DEFAULT '',
+    provider TEXT NOT NULL DEFAULT '',
+    model TEXT NOT NULL DEFAULT '',
+    reasoning_effort TEXT NOT NULL DEFAULT '',
+    color TEXT NOT NULL DEFAULT 'blue',
+    sort INTEGER NOT NULL DEFAULT 0,
+    enabled INTEGER NOT NULL DEFAULT 1,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS teams (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    description TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS team_members (
+    team_id TEXT NOT NULL REFERENCES teams(id),
+    role_id TEXT NOT NULL REFERENCES roles(id),
+    sort INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (team_id, role_id)
+  );
+  CREATE INDEX IF NOT EXISTS idx_team_members_role ON team_members(role_id);
+  CREATE TABLE IF NOT EXISTS ta_migrations (
+    version INTEGER PRIMARY KEY,
+    applied_at TEXT NOT NULL
+  );
+  `,
+];
+
+/**
+ * 逐级迁移：PRAGMA user_version 是版本权威（事务内写入），ta_migrations 记录每次
+ * 应用的时间，供人工诊断。重开幂等：版本已到顶时不做任何事。
+ */
+export function migrateSchema(db: SqlWriter): void {
+  const version = db.userVersion();
+  if (version > MIGRATIONS.length) {
+    throw new SchemaTooNewError(version, MIGRATIONS.length);
+  }
+  for (let v = version; v < MIGRATIONS.length; v++) {
+    db.transaction(() => {
+      db.exec(MIGRATIONS[v]!);
+      db.setUserVersion(v + 1);
+      db.prepare('INSERT INTO ta_migrations (version, applied_at) VALUES (?, ?)').run(v + 1, new Date().toISOString());
+    })();
+  }
+}
+
+interface RoleRow {
+  id: string;
+  name: string;
+  description: string;
+  prompt: string;
+  provider: string;
+  model: string;
+  reasoning_effort: string;
+  color: string;
+  sort: number;
+  enabled: number;
+  created_at: string;
+  updated_at: string;
+}
+
+const ROLE_COLUMNS =
+  'id, name, description, prompt, provider, model, reasoning_effort, color, sort, enabled, created_at, updated_at';
+
+function toRole(row: RoleRow): Role {
+  return {
+    id: row.id,
+    name: row.name,
+    description: row.description,
+    prompt: row.prompt,
+    provider: row.provider,
+    model: row.model,
+    reasoningEffort: row.reasoning_effort,
+    color: row.color,
+    sort: row.sort,
+    enabled: row.enabled === 1,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+}
+
+interface MemberRow {
+  team_id: string;
+  role_id: string;
+  sort: number;
+  name: string;
+  description: string;
+  color: string;
+}
+
+function toTeam(base: { id: string; name: string; description: string }, members: MemberRow[]): Team {
+  return {
+    id: base.id,
+    name: base.name,
+    description: base.description,
+    roles: members.map((member) => ({
+      roleId: member.role_id,
+      name: member.name,
+      description: member.description,
+      color: member.color,
+      sort: member.sort,
+    })),
+  };
+}
+
+/** 校验角色名未被占用（NOCASE）；exceptId 用于更新时排除自身 */
+function assertNameAvailable(db: SqlDatabase, name: string, exceptId: string | null): void {
+  const row =
+    exceptId === null
+      ? (db.prepare('SELECT name FROM roles WHERE name = ?').get(name) as { name: string } | undefined)
+      : (db.prepare('SELECT name FROM roles WHERE name = ? AND id <> ?').get(name, exceptId) as { name: string } | undefined);
+  if (row !== undefined) throw new DuplicateRoleNameError(name, row.name);
+}
+
+function getRoleRow(db: SqlDatabase, id: string): RoleRow | undefined {
+  return db.prepare(`SELECT ${ROLE_COLUMNS} FROM roles WHERE id = ?`).get(id) as RoleRow | undefined;
+}
+
+/** 读单条角色（update/delete 的存在性判断与回读共用） */
+export function getRole(db: SqlDatabase, id: string): Role | undefined {
+  const row = getRoleRow(db, id);
+  return row === undefined ? undefined : toRole(row);
+}
+
+/** 角色列表：按 sort 升序、再 createdAt（最后 id 兜底保证稳定） */
+export function listRoles(db: SqlDatabase): Role[] {
+  const rows = db.prepare(`SELECT ${ROLE_COLUMNS} FROM roles ORDER BY sort ASC, created_at ASC, id ASC`).all() as RoleRow[];
+  return rows.map(toRole);
+}
+
+/** 角色计数（state 路由用） */
+export function countRoles(db: SqlDatabase): number {
+  const row = db.prepare('SELECT COUNT(*) AS n FROM roles').get() as { n: number };
+  return row.n;
+}
+
+/** 建角色：字段校验（validation.ts）+ NOCASE 重名检查 + 落库 */
+export function createRole(db: SqlWriter, input: unknown, gen: IdGen): Role {
+  const fields: RoleFields = readRoleInput(input);
+  assertNameAvailable(db, fields.name, null);
+  const id = gen.roleId();
+  const now = gen.now();
+  db.prepare(
+    `INSERT INTO roles (${ROLE_COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+  ).run(
+    id,
+    fields.name,
+    fields.description,
+    fields.prompt,
+    fields.provider,
+    fields.model,
+    fields.reasoningEffort,
+    fields.color,
+    fields.sort,
+    fields.enabled ? 1 : 0,
+    now,
+    now,
+  );
+  return getRole(db, id)!;
+}
+
+/**
+ * 部分更新角色：只改 patch 里出现的字段；空 patch 为合法 no-op（不动 updatedAt）。
+ * @returns 更新后的角色；id 不存在时 undefined（路由层转 404）
+ */
+export function updateRole(db: SqlWriter, id: string, input: unknown, gen: IdGen): Role | undefined {
+  const patch = readRolePatch(input);
+  const current = getRole(db, id);
+  if (current === undefined) return undefined;
+  if (Object.keys(patch).length === 0) return current;
+  if (patch.name !== undefined) assertNameAvailable(db, patch.name, id);
+  const next: Role = { ...current, ...patch };
+  const now = gen.now();
+  db.prepare(
+    `UPDATE roles SET name = ?, description = ?, prompt = ?, provider = ?, model = ?, reasoning_effort = ?, color = ?, sort = ?, enabled = ?, updated_at = ? WHERE id = ?`,
+  ).run(
+    next.name,
+    next.description,
+    next.prompt,
+    next.provider,
+    next.model,
+    next.reasoningEffort,
+    next.color,
+    next.sort,
+    next.enabled ? 1 : 0,
+    now,
+    id,
+  );
+  return { ...next, updatedAt: now };
+}
+
+/**
+ * 删角色并级联清理 team_members 引用（先查再删，事务内原子）。
+ * @returns 被移出引用的分组 id 列表（按 id 升序，供响应 removedFromTeams）；id 不存在时 undefined
+ */
+export function deleteRole(db: SqlWriter, id: string): { removedFromTeams: string[] } | undefined {
+  if (getRoleRow(db, id) === undefined) return undefined;
+  return db.transaction(() => {
+    const rows = db.prepare('SELECT team_id FROM team_members WHERE role_id = ? ORDER BY team_id ASC').all(id) as Array<{
+      team_id: string;
+    }>;
+    db.prepare('DELETE FROM team_members WHERE role_id = ?').run(id);
+    db.prepare('DELETE FROM roles WHERE id = ?').run(id);
+    return { removedFromTeams: rows.map((row) => row.team_id) };
+  })();
+}
+
+/** 分组列表（按创建顺序），roles 名册按 team_members.sort 排序 */
+export function listTeams(db: SqlDatabase): Team[] {
+  const bases = db.prepare('SELECT id, name, description FROM teams ORDER BY created_at ASC, id ASC').all() as Array<{
+    id: string;
+    name: string;
+    description: string;
+  }>;
+  if (bases.length === 0) return [];
+  const members = db
+    .prepare(
+      `SELECT m.team_id, m.role_id, m.sort, r.name, r.description, r.color
+       FROM team_members m JOIN roles r ON r.id = m.role_id
+       ORDER BY m.sort ASC, m.role_id ASC`,
+    )
+    .all() as MemberRow[];
+  return bases.map((base) =>
+    toTeam(
+      base,
+      members.filter((member) => member.team_id === base.id),
+    ),
+  );
+}
+
+/** 分组计数（state 路由用） */
+export function countTeams(db: SqlDatabase): number {
+  const row = db.prepare('SELECT COUNT(*) AS n FROM teams').get() as { n: number };
+  return row.n;
+}
+
+function insertMembers(db: SqlWriter, teamId: string, roleIds: readonly string[]): void {
+  const insert = db.prepare('INSERT INTO team_members (team_id, role_id, sort) VALUES (?, ?, ?)');
+  roleIds.forEach((roleId, index) => insert.run(teamId, roleId, index));
+}
+
+function getTeam(db: SqlDatabase, id: string): Team | undefined {
+  const base = db.prepare('SELECT id, name, description FROM teams WHERE id = ?').get(id) as
+    | { id: string; name: string; description: string }
+    | undefined;
+  if (base === undefined) return undefined;
+  const members = db
+    .prepare(
+      `SELECT m.team_id, m.role_id, m.sort, r.name, r.description, r.color
+       FROM team_members m JOIN roles r ON r.id = m.role_id
+       WHERE m.team_id = ?
+       ORDER BY m.sort ASC, m.role_id ASC`,
+    )
+    .all(id) as MemberRow[];
+  return toTeam(base, members);
+}
+
+/** 校验 roleIds 全部存在（无效 id 汇总成 UnknownRoleIdsError） */
+function assertRolesExist(db: SqlDatabase, roleIds: readonly string[]): void {
+  const unknown = roleIds.filter((roleId) => getRoleRow(db, roleId) === undefined);
+  if (unknown.length > 0) throw new UnknownRoleIdsError(unknown);
+}
+
+/**
+ * 建分组：name 必填可重名；roleIds 有序即成员顺序（重复项由校验层拒绝，
+ * 无效 id 在这里对照角色库拒绝）。建组+成员同一事务。
+ */
+export function createTeam(db: SqlWriter, input: unknown, gen: IdGen): Team {
+  const fields: TeamInput = readTeamInput(input);
+  assertRolesExist(db, fields.roleIds);
+  const id = gen.teamId();
+  const now = gen.now();
+  db.transaction(() => {
+    db.prepare('INSERT INTO teams (id, name, description, created_at, updated_at) VALUES (?, ?, ?, ?, ?)').run(
+      id,
+      fields.name,
+      fields.description,
+      now,
+      now,
+    );
+    insertMembers(db, id, fields.roleIds);
+  })();
+  return getTeam(db, id)!;
+}
+
+/**
+ * 部分更新分组：name/description 只改出现的字段；roleIds 出现即全量替换（事务内
+ * 先清后插）。空 patch 为合法 no-op。
+ * @returns 更新后的分组；id 不存在时 undefined（路由层转 404）
+ */
+export function updateTeam(db: SqlWriter, id: string, input: unknown, gen: IdGen): Team | undefined {
+  const patch = readTeamPatch(input);
+  const current = getTeam(db, id);
+  if (current === undefined) return undefined;
+  if (Object.keys(patch).length === 0) return current;
+  const name = patch.name ?? current.name;
+  const description = patch.description ?? current.description;
+  const roleIds = patch.roleIds ?? current.roles.map((entry) => entry.roleId);
+  assertRolesExist(db, roleIds);
+  const now = gen.now();
+  db.transaction(() => {
+    db.prepare('UPDATE teams SET name = ?, description = ?, updated_at = ? WHERE id = ?').run(name, description, now, id);
+    db.prepare('DELETE FROM team_members WHERE team_id = ?').run(id);
+    insertMembers(db, id, roleIds);
+  })();
+  return getTeam(db, id)!;
+}
+
+/**
+ * 删分组（连带成员行，事务内原子）。
+ * @returns 是否删除（false = id 不存在，路由层转 404）
+ */
+export function deleteTeam(db: SqlWriter, id: string): boolean {
+  if (db.prepare('SELECT id FROM teams WHERE id = ?').get(id) === undefined) return false;
+  db.transaction(() => {
+    db.prepare('DELETE FROM team_members WHERE team_id = ?').run(id);
+    db.prepare('DELETE FROM teams WHERE id = ?').run(id);
+  })();
+  return true;
+}

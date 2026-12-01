@@ -1,0 +1,231 @@
+// 角色/预分组字段校验（纯逻辑：无 db、无 node:，浏览器侧将来也能复用）。
+// 三段式自愈的前两段在这里产出：issue.summary = 错在哪、issue.hint = 正确姿势；
+// state 段（当前状态）由路由层补——只有它知道库里现在有什么。
+import { DEFAULT_ROLE_COLOR, ROLE_COLORS, isRoleColor } from './constants.js';
+
+/** POST /teamagents/roles 收敛后的角色字段（全量、已补默认值） */
+export interface RoleFields {
+  name: string;
+  description: string;
+  prompt: string;
+  provider: string;
+  model: string;
+  reasoningEffort: string;
+  color: string;
+  sort: number;
+  enabled: boolean;
+}
+
+/** POST /teamagents/teams 收敛后的预分组字段（roleIds 有序） */
+export interface TeamInput {
+  name: string;
+  description: string;
+  roleIds: string[];
+}
+
+/** 字段校验问题：summary = 错在哪，hint = 正确姿势 */
+export interface ValidationIssue {
+  field: string;
+  summary: string;
+  hint: string;
+}
+
+/** 校验失败：CRUD 抛出，路由层映射成 400 三段式 */
+export class FieldValidationError extends Error {
+  readonly issue: ValidationIssue;
+
+  constructor(issue: ValidationIssue) {
+    super(issue.summary);
+    this.issue = issue;
+  }
+}
+
+function fail(field: string, summary: string, hint: string): never {
+  throw new FieldValidationError({ field, summary, hint });
+}
+
+/** 请求体必须是 JSON 对象（空体已在上游归一成 {}） */
+function asObject(body: unknown): Record<string, unknown> {
+  if (body === null || typeof body !== 'object' || Array.isArray(body)) {
+    fail('body', '请求体不是 JSON 对象', '请求体必须是一个 JSON 对象，例如 {"name":"Reviewer"}；数组、字符串、数字都会被拒绝。');
+  }
+  return body as Record<string, unknown>;
+}
+
+/** 可选文本字段：字符串；null 视为「置空」，归一成 ''（description/prompt/provider 等） */
+function readText(object: Record<string, unknown>, field: string): string | undefined {
+  if (!Object.hasOwn(object, field)) return undefined;
+  const value = object[field];
+  if (value === null) return '';
+  if (typeof value !== 'string') {
+    fail(field, `字段 ${field} 必须是字符串`, `把 ${field} 改成字符串；可选字段传 null 或直接省略都表示置空。`);
+  }
+  return value;
+}
+
+/** 角色名：非空、不含任何空白字符（@ 文本解析按空白切段，设计 §4.1/§9.2） */
+function readRoleName(object: Record<string, unknown>): string | undefined {
+  if (!Object.hasOwn(object, 'name')) return undefined;
+  const value = object.name;
+  if (value === null || typeof value !== 'string') {
+    fail('name', '角色名（name）必须是字符串', 'name 传字符串，例如 "Reviewer"；不需要改名字就别带这个字段。');
+  }
+  if (value === '') {
+    fail('name', '角色名（name）不能为空', 'name 必须是非空字符串。');
+  }
+  if (/\s/.test(value)) {
+    fail(
+      'name',
+      `角色名「${value}」含空白字符（空格/全角空格/Tab/换行等）`,
+      '角色名用于群里 @ 提及，@ 解析按空白切段，含空白的名字无法被精确 @；请改用不含任何空白的名字（中英文、数字、连字符都可以）。',
+    );
+  }
+  return value;
+}
+
+/** 颜色 token：必须在 allowlist 内；null = 恢复缺省 */
+function readColor(object: Record<string, unknown>): string | undefined {
+  if (!Object.hasOwn(object, 'color')) return undefined;
+  const value = object.color;
+  if (value === null) return DEFAULT_ROLE_COLOR;
+  if (typeof value !== 'string') {
+    fail('color', '颜色（color）必须是字符串', `color 传 token 字符串（可用值：${ROLE_COLORS.join('、')}）。`);
+  }
+  if (!isRoleColor(value)) {
+    fail('color', `颜色 token「${value}」不在允许列表内`, `color 只能取这些 token：${ROLE_COLORS.join('、')}；省略该字段则用缺省 ${DEFAULT_ROLE_COLOR}。`);
+  }
+  return value;
+}
+
+/** 排序值：整数 */
+function readSort(object: Record<string, unknown>): number | undefined {
+  if (!Object.hasOwn(object, 'sort')) return undefined;
+  const value = object.sort;
+  if (typeof value !== 'number' || !Number.isInteger(value)) {
+    fail('sort', '排序值（sort）必须是整数', 'sort 传整数（缺省 0），例如 10；小数、字符串会被拒绝。');
+  }
+  return value;
+}
+
+/** 停用开关：布尔 */
+function readEnabled(object: Record<string, unknown>): boolean | undefined {
+  if (!Object.hasOwn(object, 'enabled')) return undefined;
+  const value = object.enabled;
+  if (typeof value !== 'boolean') {
+    fail('enabled', '开关（enabled）必须是布尔值', 'enabled 传 true/false（缺省 true）。');
+  }
+  return value;
+}
+
+/**
+ * POST /teamagents/roles 的请求体 → 全量字段（缺省补默认）。
+ * name 必填；其余可省略。
+ */
+export function readRoleInput(body: unknown): RoleFields {
+  const object = asObject(body);
+  const name = readRoleName(object);
+  if (name === undefined) {
+    fail('name', '缺少角色名（name）', 'POST /teamagents/roles 的请求体必须带非空 name 字段，例如 {"name":"Reviewer"}。');
+  }
+  return {
+    name,
+    description: readText(object, 'description') ?? '',
+    prompt: readText(object, 'prompt') ?? '',
+    provider: readText(object, 'provider') ?? '',
+    model: readText(object, 'model') ?? '',
+    reasoningEffort: readText(object, 'reasoningEffort') ?? '',
+    color: readColor(object) ?? DEFAULT_ROLE_COLOR,
+    sort: readSort(object) ?? 0,
+    enabled: readEnabled(object) ?? true,
+  };
+}
+
+/**
+ * PUT /teamagents/roles/:id 的请求体 → 只读出现的键（未出现的键由 db 层保持原值）。
+ */
+export function readRolePatch(body: unknown): Partial<RoleFields> {
+  const object = asObject(body);
+  const patch: Partial<RoleFields> = {};
+  const name = readRoleName(object);
+  if (name !== undefined) patch.name = name;
+  const description = readText(object, 'description');
+  if (description !== undefined) patch.description = description;
+  const prompt = readText(object, 'prompt');
+  if (prompt !== undefined) patch.prompt = prompt;
+  const provider = readText(object, 'provider');
+  if (provider !== undefined) patch.provider = provider;
+  const model = readText(object, 'model');
+  if (model !== undefined) patch.model = model;
+  const reasoningEffort = readText(object, 'reasoningEffort');
+  if (reasoningEffort !== undefined) patch.reasoningEffort = reasoningEffort;
+  const color = readColor(object);
+  if (color !== undefined) patch.color = color;
+  const sort = readSort(object);
+  if (sort !== undefined) patch.sort = sort;
+  const enabled = readEnabled(object);
+  if (enabled !== undefined) patch.enabled = enabled;
+  return patch;
+}
+
+/** 分组名：必填非空，但允许空白与重名（分组名不参与 @ 解析） */
+function readTeamName(object: Record<string, unknown>): string | undefined {
+  if (!Object.hasOwn(object, 'name')) return undefined;
+  const value = object.name;
+  if (value === null || typeof value !== 'string') {
+    fail('name', '分组名（name）必须是字符串', 'name 传字符串，例如 "评审组"；不需要改名字就别带这个字段。');
+  }
+  if (value.trim() === '') {
+    fail('name', '分组名（name）不能为空', 'name 必须是非空字符串（分组名可以含空格、可以重名）。');
+  }
+  return value;
+}
+
+/** 成员清单：字符串数组、有序即排序、不得重复；null = 清空成员 */
+function readRoleIds(object: Record<string, unknown>): string[] | undefined {
+  if (!Object.hasOwn(object, 'roleIds')) return undefined;
+  const value = object.roleIds;
+  if (value === null) return [];
+  if (!Array.isArray(value)) {
+    fail('roleIds', 'roleIds 必须是字符串数组', 'roleIds 传角色 id 的有序数组（数组顺序就是成员顺序），例如 ["role-a","role-b"]；不需要成员就传 [] 或省略。');
+  }
+  for (const item of value) {
+    if (typeof item !== 'string' || item === '') {
+      fail('roleIds', 'roleIds 里混入了非字符串项', '数组每一项都必须是角色 id 字符串；有效 id 先用 GET /teamagents/roles 查。');
+    }
+  }
+  const seen = new Set<string>();
+  for (const id of value as string[]) {
+    if (seen.has(id)) {
+      fail('roleIds', `roleIds 含重复项：${id}`, '同一个角色在一个分组里只能出现一次；去掉重复 id 后按期望顺序重排提交。');
+    }
+    seen.add(id);
+  }
+  return [...value];
+}
+
+/** POST /teamagents/teams 的请求体 → 全量字段（name 必填，roleIds 缺省 []） */
+export function readTeamInput(body: unknown): TeamInput {
+  const object = asObject(body);
+  const name = readTeamName(object);
+  if (name === undefined) {
+    fail('name', '缺少分组名（name）', 'POST /teamagents/teams 的请求体必须带非空 name 字段，例如 {"name":"评审组"}。');
+  }
+  return {
+    name,
+    description: readText(object, 'description') ?? '',
+    roleIds: readRoleIds(object) ?? [],
+  };
+}
+
+/** PUT /teamagents/teams/:id 的请求体 → 只读出现的键（roleIds 出现即全量替换） */
+export function readTeamPatch(body: unknown): Partial<TeamInput> {
+  const object = asObject(body);
+  const patch: Partial<TeamInput> = {};
+  const name = readTeamName(object);
+  if (name !== undefined) patch.name = name;
+  const description = readText(object, 'description');
+  if (description !== undefined) patch.description = description;
+  const roleIds = readRoleIds(object);
+  if (roleIds !== undefined) patch.roleIds = roleIds;
+  return patch;
+}

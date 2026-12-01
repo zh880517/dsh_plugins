@@ -1,0 +1,363 @@
+// 数据层守门：CRUD 全链路、角色名禁空白矩阵、NOCASE 重名、删角色级联移除引用、
+// 迁移重开幂等、高版本拒启。CRUD 是纯逻辑（收 SqlWriter 接口 + IdGen 注入），
+// 用内存 node:sqlite 直测——不碰 TEAMAGENTS_HOME，也不碰 tests/support/（那是 aiworkflow 的）。
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import {
+  MIGRATIONS,
+  DuplicateRoleNameError,
+  SchemaTooNewError,
+  UnknownRoleIdsError,
+  countRoles,
+  countTeams,
+  createRole,
+  createTeam,
+  deleteRole,
+  deleteTeam,
+  getRole,
+  listRoles,
+  listTeams,
+  migrateSchema,
+  updateRole,
+  updateTeam,
+  type IdGen,
+} from '../../plugins/teamagents/src/db.js';
+import { FieldValidationError } from '../../plugins/teamagents/src/validation.js';
+import { NodeSqliteDb } from '../../plugins/teamagents/src/sqlite.js';
+
+function openMemoryDb(): NodeSqliteDb {
+  const db = new NodeSqliteDb(':memory:');
+  db.exec('PRAGMA foreign_keys = ON');
+  migrateSchema(db);
+  return db;
+}
+
+/** 确定性 id/时钟：按调用序号生成，断言可复现 */
+function makeIdGen(): IdGen {
+  let n = 0;
+  let tick = 0;
+  return {
+    roleId: () => `role-t${(n += 1)}`,
+    teamId: () => `team-t${(n += 1)}`,
+    now: () => `2026-12-01T00:00:00.${String((tick += 1)).padStart(4, '0')}Z`,
+  };
+}
+
+let tmp: string;
+
+beforeAll(() => {
+  tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'teamagents-db-'));
+});
+
+afterAll(() => {
+  fs.rmSync(tmp, { recursive: true, force: true });
+});
+
+describe('角色 CRUD', () => {
+  it('createRole 补全默认值；getRole/listRoles 读回一致', () => {
+    const db = openMemoryDb();
+    const gen = makeIdGen();
+    const role = createRole(db, { name: 'Reviewer' }, gen);
+    expect(role).toEqual({
+      id: 'role-t1',
+      name: 'Reviewer',
+      description: '',
+      prompt: '',
+      provider: '',
+      model: '',
+      reasoningEffort: '',
+      color: 'blue',
+      sort: 0,
+      enabled: true,
+      createdAt: '2026-12-01T00:00:00.0001Z',
+      updatedAt: '2026-12-01T00:00:00.0001Z',
+    });
+    expect(getRole(db, role.id)).toEqual(role);
+    expect(listRoles(db)).toEqual([role]);
+    expect(countRoles(db)).toBe(1);
+    db.close();
+  });
+
+  it('updateRole 部分更新：只改出现的字段，空 patch 是 no-op（不动 updatedAt）', () => {
+    const db = openMemoryDb();
+    const gen = makeIdGen();
+    const role = createRole(db, { name: 'Dev', prompt: '写代码', sort: 5 }, gen);
+
+    const renamed = updateRole(db, role.id, { name: 'Dev2', prompt: '写代码并自测' }, gen);
+    expect(renamed?.name).toBe('Dev2');
+    expect(renamed?.prompt).toBe('写代码并自测');
+    expect(renamed?.sort).toBe(5); // 未提供保持原值
+    expect(renamed?.updatedAt > role.updatedAt).toBe(true);
+
+    const noop = updateRole(db, role.id, {}, gen);
+    expect(noop?.updatedAt).toBe(renamed?.updatedAt); // 没有字段变更就不碰时间戳
+
+    const disabled = updateRole(db, role.id, { enabled: false, color: 'violet' }, gen);
+    expect(disabled?.enabled).toBe(false);
+    expect(disabled?.color).toBe('violet');
+    db.close();
+  });
+
+  it('updateRole 未知 id → undefined；null 文本字段归一成空串', () => {
+    const db = openMemoryDb();
+    const gen = makeIdGen();
+    expect(updateRole(db, 'role-nope', { name: 'X' }, gen)).toBeUndefined();
+
+    const role = createRole(db, { name: 'Dev', description: '描述' }, gen);
+    const cleared = updateRole(db, role.id, { description: null }, gen);
+    expect(cleared?.description).toBe('');
+    db.close();
+  });
+
+  it('listRoles 按 sort 升序、再 createdAt（并列时创建顺序）', () => {
+    const db = openMemoryDb();
+    const gen = makeIdGen();
+    const b = createRole(db, { name: 'B', sort: 0 }, gen);
+    const a = createRole(db, { name: 'A', sort: 2 }, gen);
+    const c = createRole(db, { name: 'C', sort: 0 }, gen); // 与 B 同 sort，晚创建 → 排后面
+    expect(listRoles(db).map((role) => role.name)).toEqual(['B', 'C', 'A']);
+    expect(b.id).not.toBe(c.id);
+    db.close();
+  });
+});
+
+describe('角色名禁空白矩阵', () => {
+  const badNames = [
+    ' dev', // 前置空格
+    'dev ', // 尾随空格
+    'de v', // 中间空格
+    'dev\ttab', // Tab
+    'dev\nline', // 换行
+    'dev\r\nwin', // CRLF
+    'dev\u3000wide', // 全角空格
+    '设 计师', // 含空格的中文名
+    '\u00a0nbsp', // 不间断空格（同样是 \s）
+  ];
+
+  for (const name of badNames) {
+    it(`createRole 拒绝「${JSON.stringify(name)}」`, () => {
+      const db = openMemoryDb();
+      const gen = makeIdGen();
+      expect(() => createRole(db, { name }, gen)).toThrow(FieldValidationError);
+      expect(countRoles(db)).toBe(0); // 拒绝的请求不落库
+      db.close();
+    });
+  }
+
+  it('createRole 拒绝空名/非字符串名；updateRole 同一校验', () => {
+    const db = openMemoryDb();
+    const gen = makeIdGen();
+    for (const body of [{}, { name: '' }, { name: 42 }, { name: null }, ['x'], 'x']) {
+      expect(() => createRole(db, body, gen)).toThrow(FieldValidationError);
+    }
+    const role = createRole(db, { name: 'Dev' }, gen);
+    expect(() => updateRole(db, role.id, { name: 'De v' }, gen)).toThrow(FieldValidationError);
+    expect(getRole(db, role.id)?.name).toBe('Dev'); // 被拒的更新不落库
+    db.close();
+  });
+
+  it('校验问题带三段式前两段（summary/hint）且指明字段', () => {
+    const db = openMemoryDb();
+    const gen = makeIdGen();
+    try {
+      createRole(db, { name: 'a b' }, gen);
+      expect.unreachable('应当抛校验错误');
+    } catch (error) {
+      expect(error).toBeInstanceOf(FieldValidationError);
+      const issue = (error as FieldValidationError).issue;
+      expect(issue.field).toBe('name');
+      expect(issue.summary).toContain('空白');
+      expect(issue.hint.length).toBeGreaterThan(0);
+      expect((error as FieldValidationError).message).toBe(issue.summary);
+    }
+    db.close();
+  });
+});
+
+describe('NOCASE 重名', () => {
+  it('大小写不同也算重名；更新撞名同样拒绝；改回自身名不算撞', () => {
+    const db = openMemoryDb();
+    const gen = makeIdGen();
+    const dev = createRole(db, { name: 'Dev' }, gen);
+    for (const dup of ['DEV', 'dev', 'dEv']) {
+      expect(() => createRole(db, { name: dup }, gen)).toThrow(DuplicateRoleNameError);
+      expect(countRoles(db)).toBe(1);
+    }
+
+    const qa = createRole(db, { name: 'QA' }, gen);
+    expect(() => updateRole(db, qa.id, { name: 'dev' }, gen)).toThrow(DuplicateRoleNameError);
+    expect(getRole(db, qa.id)?.name).toBe('QA');
+
+    // 自身原名（含大小写变化）不算撞名
+    expect(updateRole(db, dev.id, { name: 'DEV' }, gen)?.name).toBe('DEV');
+    db.close();
+  });
+});
+
+describe('预分组 CRUD', () => {
+  it('roleIds 有序即成员顺序；roles 名册按 team_members.sort 投影', () => {
+    const db = openMemoryDb();
+    const gen = makeIdGen();
+    const r1 = createRole(db, { name: 'R1', description: '一号', color: 'red' }, gen);
+    const r2 = createRole(db, { name: 'R2', color: 'green' }, gen);
+    const team = createTeam(db, { name: '评审组', roleIds: [r2.id, r1.id] }, gen);
+
+    expect(team.name).toBe('评审组');
+    expect(team.roles.map((entry) => entry.roleId)).toEqual([r2.id, r1.id]);
+    expect(team.roles[0]).toEqual({ roleId: r2.id, name: 'R2', description: '', color: 'green', sort: 0 });
+    expect(team.roles[1]).toEqual({ roleId: r1.id, name: 'R1', description: '一号', color: 'red', sort: 1 });
+
+    expect(listTeams(db)).toEqual([team]);
+    expect(countTeams(db)).toBe(1);
+    db.close();
+  });
+
+  it('分组名可重复、可含空格；roleIds 缺省为空', () => {
+    const db = openMemoryDb();
+    const gen = makeIdGen();
+    const t1 = createTeam(db, { name: '评审 组' }, gen);
+    const t2 = createTeam(db, { name: '评审 组' }, gen);
+    expect(t1.id).not.toBe(t2.id);
+    expect(t1.roles).toEqual([]);
+    expect(t2.roles).toEqual([]);
+    expect(countTeams(db)).toBe(2);
+    db.close();
+  });
+
+  it('无效 roleId → UnknownRoleIdsError 汇总坏 id；重复 roleId → 校验拒绝', () => {
+    const db = openMemoryDb();
+    const gen = makeIdGen();
+    const r1 = createRole(db, { name: 'R1' }, gen);
+    try {
+      createTeam(db, { name: 'T', roleIds: [r1.id, 'role-missing-a', 'role-missing-b'] }, gen);
+      expect.unreachable('应当抛未知 id 错误');
+    } catch (error) {
+      expect(error).toBeInstanceOf(UnknownRoleIdsError);
+      expect((error as UnknownRoleIdsError).ids).toEqual(['role-missing-a', 'role-missing-b']);
+    }
+    expect(() => createTeam(db, { name: 'T', roleIds: [r1.id, r1.id] }, gen)).toThrow(FieldValidationError);
+    expect(countTeams(db)).toBe(0); // 失败的建组不落库
+    db.close();
+  });
+
+  it('updateTeam：roleIds 全量替换；name/description 部分更新；空 patch no-op', () => {
+    const db = openMemoryDb();
+    const gen = makeIdGen();
+    const r1 = createRole(db, { name: 'R1' }, gen);
+    const r2 = createRole(db, { name: 'R2' }, gen);
+    const team = createTeam(db, { name: 'T', roleIds: [r1.id, r2.id] }, gen);
+
+    const swapped = updateTeam(db, team.id, { roleIds: [r2.id] }, gen);
+    expect(swapped?.roles.map((entry) => entry.roleId)).toEqual([r2.id]);
+
+    const renamed = updateTeam(db, team.id, { name: 'T2', description: '改过' }, gen);
+    expect(renamed?.name).toBe('T2');
+    expect(renamed?.description).toBe('改过');
+    expect(renamed?.roles.map((entry) => entry.roleId)).toEqual([r2.id]); // 不带 roleIds 就不动名册
+
+    const noop = updateTeam(db, team.id, {}, gen);
+    expect(noop).toEqual(renamed);
+
+    expect(() => updateTeam(db, team.id, { roleIds: ['role-missing'] }, gen)).toThrow(UnknownRoleIdsError);
+    expect(updateTeam(db, 'team-nope', { name: 'X' }, gen)).toBeUndefined();
+    db.close();
+  });
+
+  it('deleteTeam 连带成员行；未知 id 返回 false', () => {
+    const db = openMemoryDb();
+    const gen = makeIdGen();
+    const r1 = createRole(db, { name: 'R1' }, gen);
+    const team = createTeam(db, { name: 'T', roleIds: [r1.id] }, gen);
+    expect(deleteTeam(db, team.id)).toBe(true);
+    expect(listTeams(db)).toEqual([]);
+    expect(listRoles(db).map((role) => role.id)).toEqual([r1.id]); // 角色不受影响
+    expect(deleteTeam(db, team.id)).toBe(false);
+    db.close();
+  });
+});
+
+describe('删除角色级联', () => {
+  it('删除角色级联移除 team_members 引用，并按分组列出 removedFromTeams', () => {
+    const db = openMemoryDb();
+    const gen = makeIdGen();
+    const r1 = createRole(db, { name: 'R1' }, gen);
+    const r2 = createRole(db, { name: 'R2' }, gen);
+    const t1 = createTeam(db, { name: 'T1', roleIds: [r1.id, r2.id] }, gen);
+    const t2 = createTeam(db, { name: 'T2', roleIds: [r1.id] }, gen);
+
+    const result = deleteRole(db, r1.id);
+    expect(result).toEqual({ removedFromTeams: [t1.id, t2.id].sort() });
+
+    // t1 名册只剩 r2；t2 名册被清空；角色表少一个
+    const teams = listTeams(db);
+    expect(teams.find((team) => team.id === t1.id)?.roles.map((entry) => entry.roleId)).toEqual([r2.id]);
+    expect(teams.find((team) => team.id === t2.id)?.roles).toEqual([]);
+    expect(countRoles(db)).toBe(1);
+
+    expect(deleteRole(db, r1.id)).toBeUndefined(); // 再删 → 404 语义
+    expect(deleteRole(db, 'role-nope')).toBeUndefined();
+    db.close();
+  });
+});
+
+describe('迁移', () => {
+  it('迁移重开幂等：数据保留、版本不变、迁移记录不重复', () => {
+    const file = path.join(tmp, 'reopen.db');
+    const first = new NodeSqliteDb(file);
+    migrateSchema(first);
+    const gen = makeIdGen();
+    const role = createRole(first, { name: 'Dev' }, gen);
+    first.close();
+
+    const second = new NodeSqliteDb(file);
+    migrateSchema(second); // 再跑一次：幂等
+    expect(second.userVersion()).toBe(MIGRATIONS.length);
+    expect(getRole(second, role.id)?.name).toBe('Dev');
+    const records = second.prepare('SELECT version FROM ta_migrations ORDER BY version ASC').all() as Array<{
+      version: number;
+    }>;
+    expect(records.map((row) => row.version)).toEqual([1]);
+    second.close();
+  });
+
+  it('库版本高于代码支持版本 → 拒启（SchemaTooNewError，带诊断信息）', () => {
+    const file = path.join(tmp, 'too-new.db');
+    const raw = new DatabaseSync(file);
+    raw.exec(`PRAGMA user_version = ${MIGRATIONS.length + 1}`);
+    raw.close();
+
+    const db = new NodeSqliteDb(file);
+    try {
+      migrateSchema(db);
+      expect.unreachable('应当拒绝启动');
+    } catch (error) {
+      expect(error).toBeInstanceOf(SchemaTooNewError);
+      expect((error as SchemaTooNewError).dbVersion).toBe(MIGRATIONS.length + 1);
+      expect((error as SchemaTooNewError).codeVersion).toBe(MIGRATIONS.length);
+      expect((error as Error).message).toContain('高于当前插件支持');
+    }
+    db.close();
+  });
+
+  it('事务嵌套退化为 SAVEPOINT（ta_sp_ 前缀），内层抛错只回滚内层', () => {
+    const db = openMemoryDb();
+    const gen = makeIdGen();
+    const r1 = createRole(db, { name: 'R1' }, gen);
+    db.transaction(() => {
+      db.prepare('UPDATE roles SET sort = ? WHERE id = ?').run(9, r1.id);
+      try {
+        db.transaction(() => {
+          db.prepare('UPDATE roles SET sort = ? WHERE id = ?').run(99, r1.id);
+          throw new Error('inner');
+        })();
+      } catch {
+        // 吞掉内层错误，外层继续提交
+      }
+    })();
+    expect(getRole(db, r1.id)?.sort).toBe(9); // 外层写入保留，内层被回滚
+    db.close();
+  });
+});

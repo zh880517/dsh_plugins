@@ -1,0 +1,8 @@
+{
+  // 本插件刻意不用 shared 层（设计 §12）：覆盖掉基配置的 @shared/* 映射，杜绝误引用。
+  "extends": "../../tsconfig.plugin.base.json",
+  "include": ["src"],
+  "compilerOptions": {
+    "paths": {}
+  }
+}
