@@ -128,6 +128,46 @@ export const MIGRATIONS: readonly string[] = [
     applied_at TEXT NOT NULL
   );
   `,
+  `
+  -- v2（M2-1）：房间三表。rooms.id 即 Lead 会话的 sessionId；room_members.snapshot 是
+  -- enable 时的角色配置快照（此后角色库编辑不影响房间）；room_messages 是可重建的投影
+  -- 缓存，(source_session, source_seq) 为重放去重键——插件自产消息 source 为 NULL，而
+  -- SQLite UNIQUE 里 NULL 互不相等，天然不参与去重（设计 §4.3/§4.4）。
+  CREATE TABLE IF NOT EXISTS rooms (
+    id TEXT PRIMARY KEY,
+    team_id TEXT,
+    team_name TEXT,
+    status TEXT NOT NULL DEFAULT 'active',
+    enabled_at TEXT NOT NULL,
+    last_activity TEXT NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS room_members (
+    room_id TEXT NOT NULL,
+    role_id TEXT NOT NULL,
+    snapshot TEXT NOT NULL,
+    child_session_id TEXT,
+    child_name TEXT,
+    member_status TEXT NOT NULL DEFAULT 'not_started',
+    joined_at TEXT,
+    last_active_at TEXT,
+    dispatch_count INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (room_id, role_id)
+  );
+  CREATE TABLE IF NOT EXISTS room_messages (
+    room_id TEXT NOT NULL,
+    seq INTEGER NOT NULL,
+    kind TEXT NOT NULL,
+    author_role_id TEXT,
+    author_name TEXT NOT NULL,
+    content TEXT NOT NULL,
+    ts TEXT NOT NULL,
+    source_session TEXT,
+    source_seq INTEGER,
+    meta TEXT,
+    PRIMARY KEY (room_id, seq),
+    UNIQUE (source_session, source_seq)
+  );
+  `,
 ];
 
 /**
@@ -343,7 +383,8 @@ function insertMembers(db: SqlWriter, teamId: string, roleIds: readonly string[]
   roleIds.forEach((roleId, index) => insert.run(teamId, roleId, index));
 }
 
-function getTeam(db: SqlDatabase, id: string): Team | undefined {
+/** 读单条预分组（rooms.ts 的 enable 校验也用它：分组存在性 + 名册） */
+export function getTeam(db: SqlDatabase, id: string): Team | undefined {
   const base = db.prepare('SELECT id, name, description FROM teams WHERE id = ?').get(id) as
     | { id: string; name: string; description: string }
     | undefined;
@@ -359,8 +400,8 @@ function getTeam(db: SqlDatabase, id: string): Team | undefined {
   return toTeam(base, members);
 }
 
-/** 校验 roleIds 全部存在（无效 id 汇总成 UnknownRoleIdsError） */
-function assertRolesExist(db: SqlDatabase, roleIds: readonly string[]): void {
+/** 校验 roleIds 全部存在（无效 id 汇总成 UnknownRoleIdsError；rooms.ts 手选角色模式复用） */
+export function assertRolesExist(db: SqlDatabase, roleIds: readonly string[]): void {
   const unknown = roleIds.filter((roleId) => getRoleRow(db, roleId) === undefined);
   if (unknown.length > 0) throw new UnknownRoleIdsError(unknown);
 }

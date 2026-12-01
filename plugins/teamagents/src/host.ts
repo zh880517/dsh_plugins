@@ -1,6 +1,7 @@
-// Host 半入口：注册 REST 前缀 /teamagents 并分发（M1 范围：state / roles / teams / models）。
-// 数据层在 sqlite.ts（懒打开 node:sqlite）与 db.ts（纯 CRUD）；打开/迁移诊断记进
-// GET /teamagents/state。错误一律三段式自愈：error.{summary, hint, state}。
+// Host 半入口：注册 REST 前缀 /teamagents 并分发（M1：state / roles / teams / models；
+// M2-1：sessions/:id 房间路由 + enable/disable + Lead 章程挂载与 teamagents_* 工具）。
+// 数据层在 sqlite.ts（懒打开 node:sqlite）与 db.ts/rooms.ts（纯 CRUD/房间服务）；打开/
+// 迁移诊断记进 GET /teamagents/state。错误一律三段式自愈：error.{summary, hint, state}。
 import { randomUUID } from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { ROLE_ID_PREFIX, ROUTE_PREFIX, TEAM_ID_PREFIX } from './constants.js';
@@ -19,11 +20,19 @@ import {
   updateTeam,
   type IdGen,
 } from './db.js';
-import { closeDatabase, describeOpenError, openDatabase } from './sqlite.js';
-import { FieldValidationError } from './validation.js';
+import {
+  LeadScopeRegistry,
+  attachAgentIfRoom,
+  type LeadAgent,
+} from './lead-scope.js';
+import { RoomError, describeRoomError, disableRoom, enableRoom, getRoomState, loadLeadRoom } from './rooms.js';
+import { openDatabase, closeDatabase, describeOpenError } from './sqlite.js';
+import { registerLeadTools } from './tools.js';
+import { FieldValidationError, readRoomEnableInput } from './validation.js';
 
-// M1 只需要 webServer；M2 追加 'tools' / 'agents' / 'subagents'（挂章程、pre-step 路由与 teamagents_* 工具）。
-export const inject = ['webServer'];
+// M1 只需要 webServer；M2-1 追加 'tools'（teamagents_* 工具）与 'agents'（拿 live Agent
+// 挂章程）；subagents M3 追加（成员拉起/派发）。缺任一服务的组合里 cordis 不激活本插件。
+export const inject = ['webServer', 'tools', 'agents'];
 
 /** apply 时记下的插件上下文：/models 路由用它 best-effort 取 llm 服务（服务可有可无） */
 let pluginCtx: any = null;
@@ -62,12 +71,93 @@ class DatabaseUnavailableError extends Error {
   }
 }
 
+/** 宿主会话只读面不可用（sessionQuery 服务缺失/损坏）：enable 无法核验会话，503 拒绝 */
+class SessionCheckUnavailableError extends Error {
+  constructor(readonly cause: unknown) {
+    super('会话核验服务不可用');
+  }
+}
+
 /** 打开数据库，失败归一成 DatabaseUnavailableError（503 分支） */
 function openDb() {
   try {
     return openDatabase();
   } catch (error) {
     throw new DatabaseUnavailableError(error);
+  }
+}
+
+/**
+ * 会话存在核验（注入给 enableRoom 的 sessionLookup）：宿主官方只读面 sessionQuery。
+ * listEvents 对未知会话抛 SessionQueryError(SESSION_QUERY_SESSION_NOT_FOUND)——
+ * 它就是存在性判定的权威口径（dsh-session-query/src/corpus.ts:317-319）。
+ */
+async function sessionExists(sessionId: string): Promise<boolean> {
+  const sessionQuery = pluginCtx?.get?.('sessionQuery') as { listEvents?: (id: string) => Promise<unknown> } | undefined;
+  if (sessionQuery === undefined || typeof sessionQuery.listEvents !== 'function') {
+    throw new SessionCheckUnavailableError(new Error('sessionQuery 服务不可用'));
+  }
+  try {
+    await sessionQuery.listEvents(sessionId);
+    return true;
+  } catch (error) {
+    if (isSessionNotFound(error)) return false;
+    throw new SessionCheckUnavailableError(error);
+  }
+}
+
+/**
+ * 空白会话核验（注入给 enableRoom 的 sessionBlankCheck）：该会话的完整会话日志里
+ * 没有任何 user/message 事件。用原始日志而非 surface 快照——日志 append-only，
+ * 压缩不会抹掉历史 user 消息（surface replace 会，那里判空白会误报）。
+ */
+async function sessionIsBlank(sessionId: string): Promise<boolean> {
+  const sessionQuery = pluginCtx?.get?.('sessionQuery') as
+    | { listEvents?: (id: string) => Promise<Array<{ type?: string }>> }
+    | undefined;
+  if (sessionQuery === undefined || typeof sessionQuery.listEvents !== 'function') {
+    throw new SessionCheckUnavailableError(new Error('sessionQuery 服务不可用'));
+  }
+  let events: Array<{ type?: string }>;
+  try {
+    events = await sessionQuery.listEvents(sessionId);
+  } catch (error) {
+    if (isSessionNotFound(error)) {
+      // 存在性已核过又消失（并发删除）：按「不存在」语义拒绝
+      throw new RoomError(
+        'session-not-found',
+        sessionId,
+        `会话 ${sessionId} 不存在`,
+        '确认会话 id 无误（它必须是一个已存在的 DSH 会话）后再开启。',
+      );
+    }
+    throw new SessionCheckUnavailableError(error);
+  }
+  return !events.some((event) => event?.type === 'user/message');
+}
+
+/** SessionQueryError 的 NOT_FOUND 判定（code 是封闭枚举 SESSION_QUERY_SESSION_NOT_FOUND） */
+function isSessionNotFound(error: unknown): boolean {
+  return (error as { code?: string } | null)?.code === 'SESSION_QUERY_SESSION_NOT_FOUND';
+}
+
+/** Lead 章程挂载注册表（双保险：同 sessionId 先 dispose 旧注册再挂新） */
+const leadScopes = new LeadScopeRegistry();
+
+/** 装配章程挂载需要的依赖（rooms 表派生；agent 形状按宿主源码核实） */
+function loadRoomForCharter(sessionId: string) {
+  return loadLeadRoom(openDb(), sessionId);
+}
+
+/** enable 成功后立即挂章程：拿 live Agent 直接挂；拿不到（未 live）等 agent/created 兜底 */
+function attachToLiveAgent(sessionId: string): void {
+  try {
+    const agent = pluginCtx?.agents?.get?.(sessionId) as LeadAgent | undefined;
+    if (agent !== undefined && typeof agent.id === 'string' && agent.ctx !== undefined) {
+      attachAgentIfRoom(agent, { loadRoom: loadRoomForCharter, registry: leadScopes });
+    }
+  } catch {
+    // 挂载失败不影响 enable 的结果（房间已落库）；agent/created 监听会兜底重挂
   }
 }
 
@@ -81,8 +171,45 @@ export function apply(ctx: any): void {
     });
     return () => {
       disposeRoute();
+      // 卸载顺序：先摘章程挂载（调用各自 disposer），再关库
+      leadScopes.detachAll();
       closeDatabase();
     };
+  });
+
+  // Lead 三件工具（全局注册 + when 条件可见，enable/disable 即时生效）
+  ctx.effect(() => registerLeadTools(ctx, { openDb, gen: idGen }));
+
+  // agent/created 兜底重挂：宿主重启/会话休眠后打开/上下文压缩清空（SessionStartSource
+  // 全集）都会触发；插件根 ctx 监听不受作用域过滤（dsh-scope：无作用域监听收到全部派发）。
+  // 监听器绝不抛错——它是 serial 模式，抛错会让宿主的 agent 创建公告失败。
+  ctx.effect(() => {
+    const disposeListener = ctx.on('agent/created', (payload: { agent?: LeadAgent }) => {
+      const agent = payload?.agent;
+      if (agent === undefined || typeof agent?.id !== 'string' || agent.ctx === undefined) return;
+      try {
+        attachAgentIfRoom(agent, { loadRoom: loadRoomForCharter, registry: leadScopes });
+      } catch {
+        // 单次挂载失败（库打不开/旧段同名冲突）跳过；下次 agent/created 或 enable 再挂
+      }
+    });
+    // 插件后装场景：宿主先起、房间 Lead 已 live（agent/created 已错过的），启动时扫一遍
+    try {
+      const agents = ctx.agents?.list?.() as LeadAgent[] | undefined;
+      if (Array.isArray(agents)) {
+        for (const agent of agents) {
+          if (typeof agent?.id !== 'string' || agent.ctx === undefined) continue;
+          try {
+            attachAgentIfRoom(agent, { loadRoom: loadRoomForCharter, registry: leadScopes });
+          } catch {
+            // 单个 agent 挂载失败（如插件重载后旧段仍在）跳过，不拖垮启动
+          }
+        }
+      }
+    } catch {
+      // agents.list 不可用（组合缺服务）时跳过扫描；agent/created 仍兜底
+    }
+    return disposeListener;
   });
 }
 
@@ -173,6 +300,36 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise
           return;
         }
         return methodNotAllowed(res, 'PUT, DELETE');
+      }
+      return sendNotFound(res, url.pathname);
+    }
+
+    if (head === 'sessions') {
+      // /teamagents/sessions/:sessionId[/(enable|disable)]——按会话寻址的房间路由
+      // （messages 增量轮询是 M2-2，本任务不建）。
+      if (parts.length === 2) {
+        if (method !== 'GET') return methodNotAllowed(res, 'GET');
+        send(res, 200, getRoomState(openDb(), decodeSegment(parts[1]!)));
+        return;
+      }
+      if (parts.length === 3 && (parts[2] === 'enable' || parts[2] === 'disable')) {
+        if (method !== 'POST') return methodNotAllowed(res, 'POST');
+        const sessionId = decodeSegment(parts[1]!);
+        if (parts[2] === 'enable') {
+          const input = readRoomEnableInput(await readJsonBody(req));
+          const room = await enableRoom(openDb(), { sessionId, ...input }, {
+            sessionLookup: sessionExists,
+            sessionBlankCheck: sessionIsBlank,
+            gen: idGen,
+          });
+          attachToLiveAgent(room.sessionId); // enable 成功即挂章程（拿不到 live Agent 时由 agent/created 兜底）
+          send(res, 200, { room: { sessionId: room.sessionId, teamName: room.teamName, memberCount: room.memberCount } });
+          return;
+        }
+        disableRoom(openDb(), sessionId);
+        leadScopes.detach(sessionId); // 取消成功即卸章程
+        send(res, 200, { ok: true });
+        return;
       }
       return sendNotFound(res, url.pathname);
     }
@@ -342,6 +499,23 @@ function sendFailure(res: ServerResponse, error: unknown): void {
     );
     return;
   }
+  if (error instanceof RoomError) {
+    // 房间层可预期失败：400 三段式（state 由 describeRoomError 按 code 统一产出）
+    const parts = describeRoomError(error);
+    sendError(res, 400, parts.summary, parts.hint, parts.state);
+    return;
+  }
+  if (error instanceof SessionCheckUnavailableError) {
+    // 宿主会话核验面不可用：与库故障同级的 503（不是请求姿势问题），重试可自愈
+    sendError(
+      res,
+      503,
+      'TeamAgents 无法核验会话状态',
+      '稍后重试；若持续失败，说明宿主的 sessionQuery 服务不可用，重启 DSH 后再开启群聊。',
+      `原因：${errorText(error.cause)}`,
+    );
+    return;
+  }
   if (error instanceof DatabaseUnavailableError) {
     // 打不开（版本过高/目录坏/被锁）：丢弃连接，下一次请求重新尝试打开（自愈）
     closeDatabase();
@@ -393,7 +567,7 @@ function sendNotFound(res: ServerResponse, pathname: string): void {
     res,
     404,
     `未知路由 ${pathname}`,
-    '可用路由：/teamagents/state、/teamagents/models、/teamagents/roles[/:id]、/teamagents/teams[/:id]。',
+    '可用路由：/teamagents/state、/teamagents/models、/teamagents/roles[/:id]、/teamagents/teams[/:id]、/teamagents/sessions/:sessionId[/enable|/disable]。',
     '请求未被处理，数据未改动。',
   );
 }

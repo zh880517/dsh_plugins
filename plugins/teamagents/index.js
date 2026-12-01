@@ -177,6 +177,25 @@ function readTeamPatch(body) {
 	if (roleIds !== void 0) patch.roleIds = roleIds;
 	return patch;
 }
+/**
+* POST /teamagents/sessions/:id/enable 的请求体 → 恰好一种选组方式。
+* 手选模式 roleIds 至少一个（空分组无法建群；预分组模式下的空名册由 db 层按「分组无效」拒绝）。
+*/
+function readRoomEnableInput(body) {
+	const object = asObject(body);
+	const hasTeamId = Object.hasOwn(object, "teamId");
+	const hasRoleIds = Object.hasOwn(object, "roleIds");
+	if (hasTeamId && hasRoleIds) fail("body", "teamId 与 roleIds 不能同时提供", "开启请求体二选一：{\"teamId\":\"team-…\"} 按预分组开启，或 {\"roleIds\":[\"role-…\", …]} 手选角色开启。");
+	if (!hasTeamId && !hasRoleIds) fail("body", "缺少选组方式（teamId 或 roleIds）", "开启请求体必须带 teamId（预分组 id，GET /teamagents/teams 查询）或 roleIds（角色 id 有序数组，GET /teamagents/roles 查询），两者恰好其一。");
+	if (hasTeamId) {
+		const value = object.teamId;
+		if (typeof value !== "string" || value.trim() === "") fail("teamId", "teamId 必须是非空字符串", "teamId 传预分组 id；可用 id 先用 GET /teamagents/teams 查。");
+		return { teamId: value };
+	}
+	const roleIds = readRoleIds(object);
+	if (roleIds === void 0 || roleIds.length === 0) fail("roleIds", "roleIds 必须是非空的角色 id 数组", "手选角色开启至少要选一个角色：GET /teamagents/roles 查看有效 id 后，按期望的成员顺序提交 roleIds。");
+	return { roleIds };
+}
 //#endregion
 //#region
 /** 重名（不区分大小写）：@ 解析 token 匹配不区分大小写，重名无法唯一定向 */
@@ -240,6 +259,45 @@ var MIGRATIONS = [`
   CREATE TABLE IF NOT EXISTS ta_migrations (
     version INTEGER PRIMARY KEY,
     applied_at TEXT NOT NULL
+  );
+  `, `
+  -- v2（M2-1）：房间三表。rooms.id 即 Lead 会话的 sessionId；room_members.snapshot 是
+  -- enable 时的角色配置快照（此后角色库编辑不影响房间）；room_messages 是可重建的投影
+  -- 缓存，(source_session, source_seq) 为重放去重键——插件自产消息 source 为 NULL，而
+  -- SQLite UNIQUE 里 NULL 互不相等，天然不参与去重（设计 §4.3/§4.4）。
+  CREATE TABLE IF NOT EXISTS rooms (
+    id TEXT PRIMARY KEY,
+    team_id TEXT,
+    team_name TEXT,
+    status TEXT NOT NULL DEFAULT 'active',
+    enabled_at TEXT NOT NULL,
+    last_activity TEXT NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS room_members (
+    room_id TEXT NOT NULL,
+    role_id TEXT NOT NULL,
+    snapshot TEXT NOT NULL,
+    child_session_id TEXT,
+    child_name TEXT,
+    member_status TEXT NOT NULL DEFAULT 'not_started',
+    joined_at TEXT,
+    last_active_at TEXT,
+    dispatch_count INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (room_id, role_id)
+  );
+  CREATE TABLE IF NOT EXISTS room_messages (
+    room_id TEXT NOT NULL,
+    seq INTEGER NOT NULL,
+    kind TEXT NOT NULL,
+    author_role_id TEXT,
+    author_name TEXT NOT NULL,
+    content TEXT NOT NULL,
+    ts TEXT NOT NULL,
+    source_session TEXT,
+    source_seq INTEGER,
+    meta TEXT,
+    PRIMARY KEY (room_id, seq),
+    UNIQUE (source_session, source_seq)
   );
   `];
 /**
@@ -367,6 +425,7 @@ function insertMembers(db, teamId, roleIds) {
 	const insert = db.prepare("INSERT INTO team_members (team_id, role_id, sort) VALUES (?, ?, ?)");
 	roleIds.forEach((roleId, index) => insert.run(teamId, roleId, index));
 }
+/** 读单条预分组（rooms.ts 的 enable 校验也用它：分组存在性 + 名册） */
 function getTeam(db, id) {
 	const base = db.prepare("SELECT id, name, description FROM teams WHERE id = ?").get(id);
 	if (base === void 0) return void 0;
@@ -375,7 +434,7 @@ function getTeam(db, id) {
        WHERE m.team_id = ?
        ORDER BY m.sort ASC, m.role_id ASC`).all(id));
 }
-/** 校验 roleIds 全部存在（无效 id 汇总成 UnknownRoleIdsError） */
+/** 校验 roleIds 全部存在（无效 id 汇总成 UnknownRoleIdsError；rooms.ts 手选角色模式复用） */
 function assertRolesExist(db, roleIds) {
 	const unknown = roleIds.filter((roleId) => getRoleRow(db, roleId) === void 0);
 	if (unknown.length > 0) throw new UnknownRoleIdsError(unknown);
@@ -428,6 +487,352 @@ function deleteTeam(db, id) {
 		db.prepare("DELETE FROM teams WHERE id = ?").run(id);
 	})();
 	return true;
+}
+//#endregion
+//#region
+/** 章程头（房间与角色身份声明） */
+function roomTitle(teamName) {
+	return teamName === null ? "手选角色阵容" : teamName;
+}
+/** 名册段：每成员一行「名：一行描述」（设计 §7.1 同款格式） */
+function rosterLines(members) {
+	if (members.length === 0) return ["（名册为空）"];
+	return members.map((member) => `- ${member.name}：${member.description === "" ? "（无描述）" : member.description}`);
+}
+/**
+* Lead 章程全文：身份声明 + 名册 + 派发协议 + 状态恢复通道 + 原生能力声明。
+* §6.1 要点全部落进文本：room_context/roster 是状态恢复通道、上下文被压缩后先调
+* room_context 恢复现场、你仍有全部原生能力。
+*/
+function renderLeadCharter(room, members) {
+	return [
+		"[TeamAgents Lead 章程 · Host 注入]",
+		`你是群聊「${roomTitle(room.teamName)}」的 Lead（群主）：本会话就是这间房间，用户在原生输入框发言；你既是主答，也是这支角色团队的编排者。`,
+		"",
+		"群成员名册（开启时快照，群内人格稳定；@ 提及按名匹配）：",
+		...rosterLines(members),
+		`（共 ${members.length} 名成员；成员在首次被派发或首次被 @ 时才入群——未入群前显示「未入群」，期间用户消息由你正常应答。）`,
+		"",
+		"派发协议：",
+		"- 收到用户任务先判断「自己答」还是「派成员」：直接对话的问题就自己答；需要角色专属视角、并行推进或大量独立工作时派给成员。",
+		"- 用 teamagents_dispatch({role, task, context?}) 派发或追加任务；首次派发会把该成员拉起入群（惰性创建，不占闲余量）。",
+		"- 派发后在群里用 teamagents_post({content}) 汇报进度、澄清、汇总或收尾；成员完成会以原生结算通知回到你这里，由你决定下一步。",
+		"- 用户 @成员 的消息会直接转投给该成员处理，不需要你中转；无 @ 与 @Lead 的消息由你应答。",
+		"",
+		"状态恢复通道（你的外部记忆，比你的上下文更持久）：",
+		"- teamagents_roster：名册 + 各成员状态 + 每人最近一条消息摘要。",
+		"- teamagents_room_context({limit?})：最近 N 条群消息。",
+		"- 你的上下文被压缩后，先调 teamagents_room_context 恢复现场，再继续编排。",
+		"",
+		"你仍有全部原生能力：subagent、send_message、工具调用、文件读写照旧可用；TeamAgents 的派发协议是引导不是约束。"
+	].join("\n");
+}
+//#endregion
+//#region
+/** 章程段名（agent scope 内注册；与其它段以 name 区分，同名重复注册会抛错——幂等由 registry 保证） */
+var CHARTER_SECTION_NAME = "teamagents:lead-charter";
+/**
+* 把章程挂到 live Agent（设计 §6.1 的当前形态：只挂 section；pre-step 监听 M4 追加）。
+* @returns disposer（dispose 章程段）。
+*/
+function attachLeadScope(agent, room) {
+	return agent.ctx.effect(() => agent.ctx.systemPrompt.section({
+		name: CHARTER_SECTION_NAME,
+		order: agent.ctx.systemPrompt.getSectionOrder("TEAM_POLICY"),
+		text: renderLeadCharter(room, room.members)
+	}));
+}
+/** 按 roomId 持有 disposer 的双保险注册表（Host 装配用；幂等 attach） */
+var LeadScopeRegistry = class {
+	disposers = /* @__PURE__ */ new Map();
+	/** 幂等挂载：同 sessionId 先 dispose 旧注册再挂新 */
+	attach(agent, room) {
+		this.detach(room.sessionId);
+		this.disposers.set(room.sessionId, attachLeadScope(agent, room));
+	}
+	/** dispose 并移除该房间的挂载（未挂载时是 no-op） */
+	detach(sessionId) {
+		const dispose = this.disposers.get(sessionId);
+		if (dispose === void 0) return;
+		this.disposers.delete(sessionId);
+		try {
+			dispose();
+		} catch {}
+	}
+	/** 全部卸载（插件停用） */
+	detachAll() {
+		for (const sessionId of [...this.disposers.keys()]) this.detach(sessionId);
+	}
+};
+/**
+* agent/created 的过滤逻辑：会话是房间才（幂等）重挂章程，不是房间直接放行不管。
+* 触发源覆盖 SessionStartSource 全集（'startup'|'resume'|'clear'|'compact'）。
+*/
+function attachAgentIfRoom(agent, deps) {
+	const room = deps.loadRoom(agent.id);
+	if (room === void 0) return;
+	deps.registry.attach(agent, room);
+}
+//#endregion
+//#region
+/** 房间层错误（summary/hint 在本层，state 由 describeRoomError 按 code + sessionId 补） */
+var RoomError = class extends Error {
+	code;
+	sessionId;
+	summary;
+	hint;
+	constructor(code, sessionId, summary, hint) {
+		super(summary);
+		this.code = code;
+		this.sessionId = sessionId;
+		this.summary = summary;
+		this.hint = hint;
+	}
+};
+/** 快照列的 json 键序与 Role 字段一一对应（camelCase 出接口，设计 §4.3） */
+function snapshotOfRole(role) {
+	return JSON.stringify({
+		name: role.name,
+		description: role.description,
+		prompt: role.prompt,
+		provider: role.provider,
+		model: role.model,
+		reasoningEffort: role.reasoningEffort,
+		color: role.color
+	});
+}
+/** 快照 json → 成员视图（坏 json 不抛：缺字段退回空值，名册不崩） */
+function memberSnapshotOf(row) {
+	let parsed = {};
+	try {
+		parsed = JSON.parse(row.snapshot);
+	} catch {}
+	return {
+		name: typeof parsed.name === "string" ? parsed.name : "",
+		description: typeof parsed.description === "string" ? parsed.description : "",
+		prompt: typeof parsed.prompt === "string" ? parsed.prompt : "",
+		provider: typeof parsed.provider === "string" ? parsed.provider : "",
+		model: typeof parsed.model === "string" ? parsed.model : "",
+		reasoningEffort: typeof parsed.reasoningEffort === "string" ? parsed.reasoningEffort : "",
+		color: typeof parsed.color === "string" ? parsed.color : ""
+	};
+}
+function getRoomRow(db, sessionId) {
+	return db.prepare("SELECT id, team_id, team_name, status, enabled_at, last_activity FROM rooms WHERE id = ?").get(sessionId);
+}
+function listRoomMemberRows(db, roomId) {
+	return db.prepare("SELECT room_id, role_id, snapshot, child_session_id, child_name, member_status, joined_at, last_active_at, dispatch_count FROM room_members WHERE room_id = ? ORDER BY role_id ASC").all(roomId);
+}
+/** 房间是否存在（工具 when 条件每 step 派生 Lead 集合用，设计 §6.2） */
+function roomExists(db, sessionId) {
+	return getRoomRow(db, sessionId) !== void 0;
+}
+/** 读章程所需的房间（rooms + 成员快照投影）；未开启返回 undefined */
+function loadLeadRoom(db, sessionId) {
+	const row = getRoomRow(db, sessionId);
+	if (row === void 0) return void 0;
+	return {
+		sessionId: row.id,
+		teamName: row.team_name,
+		members: listRoomMemberRows(db, row.id).map((member) => ({
+			roleId: member.role_id,
+			...memberSnapshotOf(member)
+		}))
+	};
+}
+/**
+* 开启房间（校验链全 400 三段式，顺序固定：会话存在 → 空白 → 未开启过 → 分组/角色有效）。
+* 动作（单事务）：插 rooms 行 + room_members 快照（全员 not_started，**不拉起任何子代理**，
+* D13 惰性）+ 落一条 system 消息「群聊已开启，共 N 名成员」。
+*/
+async function enableRoom(db, input, deps) {
+	const sessionId = input.sessionId;
+	if (!await deps.sessionLookup(sessionId)) throw new RoomError("session-not-found", sessionId, `会话 ${sessionId} 不存在`, "确认会话 id 无误（它必须是一个已存在的 DSH 会话）后再开启。");
+	if (!await deps.sessionBlankCheck(sessionId)) throw new RoomError("session-not-blank", sessionId, `会话 ${sessionId} 不是空白会话（已有用户消息）`, "TeamAgents 只能在新建的空白会话上开启；请换一个新建会话操作。");
+	if (getRoomRow(db, sessionId) !== void 0) throw new RoomError("already-enabled", sessionId, `会话 ${sessionId} 已开启过 TeamAgents 群聊`, "先 POST /teamagents/sessions/" + sessionId + "/disable 取消当前房间（仅首条用户消息前可取消），再重新开启。");
+	let teamId;
+	let teamName;
+	let roleIds;
+	if (input.teamId !== void 0) {
+		const team = getTeam(db, input.teamId);
+		if (team === void 0) throw new RoomError("team-not-found", sessionId, `预分组 ${input.teamId} 不存在`, "它可能已被删除；GET /teamagents/teams 查看当前列表后换一个分组。");
+		if (team.roles.length === 0) throw new RoomError("team-empty", sessionId, `预分组「${team.name}」名册为空`, "空分组无法建群；先 PUT /teamagents/teams/" + team.id + " 给它配置 roleIds，或改用手选角色方式开启。");
+		teamId = team.id;
+		teamName = team.name;
+		roleIds = team.roles.map((entry) => entry.roleId);
+	} else {
+		teamId = null;
+		teamName = null;
+		roleIds = input.roleIds ?? [];
+		assertRolesExist(db, roleIds);
+	}
+	const now = deps.gen.now();
+	return db.transaction(() => {
+		db.prepare("INSERT INTO rooms (id, team_id, team_name, status, enabled_at, last_activity) VALUES (?, ?, ?, ?, ?, ?)").run(sessionId, teamId, teamName, "active", now, now);
+		const insertMember = db.prepare("INSERT INTO room_members (room_id, role_id, snapshot, child_session_id, child_name, member_status, joined_at, last_active_at, dispatch_count) VALUES (?, ?, ?, NULL, NULL, ?, NULL, NULL, 0)");
+		for (const roleId of roleIds) insertMember.run(sessionId, roleId, snapshotOfRole(getRole(db, roleId)), "not_started");
+		insertRoomMessage(db, {
+			roomId: sessionId,
+			kind: "system",
+			authorRoleId: null,
+			authorName: "TeamAgents",
+			content: `群聊已开启，共 ${roleIds.length} 名成员`,
+			ts: now,
+			sourceSession: null,
+			sourceSeq: null,
+			meta: null
+		});
+		return {
+			sessionId,
+			teamName,
+			memberCount: roleIds.length
+		};
+	})();
+}
+/**
+* 取消房间（仅未锁定时）：删 rooms + room_members + room_messages（未锁定的房间没有
+* 有价值的投影，全删）；已锁定（存在 kind=user 的消息行）→ 400 三段式。
+*/
+function disableRoom(db, sessionId) {
+	if (getRoomRow(db, sessionId) === void 0) throw new RoomError("room-not-enabled", sessionId, `会话 ${sessionId} 未开启 TeamAgents 群聊`, "没有可取消的房间；GET /teamagents/sessions/" + sessionId + " 确认当前状态。");
+	if (isRoomLocked(db, sessionId)) throw new RoomError("room-locked", sessionId, `房间 ${sessionId} 已锁定（已有用户消息）`, "首条用户消息后名册锁定，不能再取消分组；房间会随会话自然归档。");
+	db.transaction(() => {
+		db.prepare("DELETE FROM room_messages WHERE room_id = ?").run(sessionId);
+		db.prepare("DELETE FROM room_members WHERE room_id = ?").run(sessionId);
+		db.prepare("DELETE FROM rooms WHERE id = ?").run(sessionId);
+	})();
+}
+/** 锁定判定：存在 kind=user 的 room_messages 行（M2-2 投影落地前恒 false，本函数是唯一判定口径） */
+function isRoomLocked(db, sessionId) {
+	return db.prepare("SELECT 1 AS one FROM room_messages WHERE room_id = ? AND kind = ? LIMIT 1").get(sessionId, "user") !== void 0;
+}
+/** 房间消息总数（state 路由的 counts.messages） */
+function countRoomMessages(db, sessionId) {
+	return db.prepare("SELECT COUNT(*) AS n FROM room_messages WHERE room_id = ?").get(sessionId).n;
+}
+/** 房间状态（页签 sync 与成员栏数据源，设计 §13.2） */
+function getRoomState(db, sessionId) {
+	const row = getRoomRow(db, sessionId);
+	if (row === void 0) return { enabled: false };
+	const members = listRoomMemberRows(db, row.id);
+	return {
+		enabled: true,
+		teamName: row.team_name,
+		roster: members.map((member) => {
+			const snapshot = memberSnapshotOf(member);
+			return {
+				roleId: member.role_id,
+				name: snapshot.name,
+				description: snapshot.description,
+				color: snapshot.color,
+				memberStatus: member.member_status
+			};
+		}),
+		locked: isRoomLocked(db, row.id),
+		counts: { messages: countRoomMessages(db, row.id) }
+	};
+}
+/** 插一条房间消息：seq 取房内 MAX(seq)+1（单连接 Host 半，无并发竞争） */
+function insertRoomMessage(db, message) {
+	const seq = db.prepare("SELECT COALESCE(MAX(seq), 0) AS max FROM room_messages WHERE room_id = ?").get(message.roomId).max + 1;
+	db.prepare("INSERT INTO room_messages (room_id, seq, kind, author_role_id, author_name, content, ts, source_session, source_seq, meta) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)").run(message.roomId, seq, message.kind, message.authorRoleId, message.authorName, message.content, message.ts, message.sourceSession, message.sourceSeq, message.meta);
+	db.prepare("UPDATE rooms SET last_activity = ? WHERE id = ?").run(message.ts, message.roomId);
+	return seq;
+}
+/** Lead 群内发言（teamagents_post 的数据面）：落 lead 气泡，source 空、meta 无，返回房内 seq */
+function postLeadMessage(db, sessionId, content, gen) {
+	if (getRoomRow(db, sessionId) === void 0) throw new RoomError("room-not-enabled", sessionId, `会话 ${sessionId} 未开启 TeamAgents 群聊`, "只有房间的 Lead 能调用 teamagents_post；先在该会话上开启群聊再发言。");
+	return db.transaction(() => insertRoomMessage(db, {
+		roomId: sessionId,
+		kind: "lead",
+		authorRoleId: null,
+		authorName: "Lead",
+		content,
+		ts: gen.now(),
+		sourceSession: null,
+		sourceSeq: null,
+		meta: null
+	}))();
+}
+/** teamagents_roster 的数据面：名册 + 状态 + 每人最近一条消息摘要（内容截断到摘要长度） */
+function rosterSummary(db, sessionId) {
+	const row = getRoomRow(db, sessionId);
+	if (row === void 0) throw new RoomError("room-not-enabled", sessionId, `会话 ${sessionId} 未开启 TeamAgents 群聊`, "只有房间的 Lead 能查看名册；先在该会话上开启群聊。");
+	const lastByRole = /* @__PURE__ */ new Map();
+	const messages = db.prepare("SELECT room_id, seq, kind, author_role_id, author_name, content, ts, source_session, source_seq, meta FROM room_messages WHERE room_id = ? ORDER BY seq ASC").all(sessionId);
+	for (const message of messages) if (message.author_role_id !== null) lastByRole.set(message.author_role_id, message);
+	const members = listRoomMemberRows(db, row.id);
+	return {
+		room: {
+			sessionId: row.id,
+			teamName: row.team_name,
+			memberCount: members.length
+		},
+		locked: isRoomLocked(db, row.id),
+		roster: members.map((member) => {
+			const snapshot = memberSnapshotOf(member);
+			const last = lastByRole.get(member.role_id);
+			return {
+				roleId: member.role_id,
+				name: snapshot.name,
+				description: snapshot.description,
+				color: snapshot.color,
+				memberStatus: member.member_status,
+				dispatchCount: member.dispatch_count,
+				lastMessage: last === void 0 ? null : {
+					seq: last.seq,
+					kind: last.kind,
+					ts: last.ts,
+					content: digest(last.content)
+				}
+			};
+		})
+	};
+}
+/** teamagents_room_context 的数据面：最近 N 条群消息（倒序取、正序返），带房间头 */
+function roomContext(db, sessionId, limit) {
+	const row = getRoomRow(db, sessionId);
+	if (row === void 0) throw new RoomError("room-not-enabled", sessionId, `会话 ${sessionId} 未开启 TeamAgents 群聊`, "只有房间的 Lead 能读取群上下文；先在该会话上开启群聊。");
+	const rows = db.prepare("SELECT room_id, seq, kind, author_role_id, author_name, content, ts, source_session, source_seq, meta FROM room_messages WHERE room_id = ? ORDER BY seq DESC LIMIT ?").all(sessionId, limit);
+	return {
+		room: {
+			sessionId: row.id,
+			teamName: row.team_name
+		},
+		messages: rows.reverse().map((message) => ({
+			seq: message.seq,
+			kind: message.kind,
+			authorRoleId: message.author_role_id,
+			authorName: message.author_name,
+			content: message.content,
+			ts: message.ts
+		}))
+	};
+}
+/** 名册摘要里每条消息的内容截断（摘要语义，不搬全文） */
+var ROSTER_DIGEST_CHARS = 160;
+function digest(content) {
+	return content.length <= ROSTER_DIGEST_CHARS ? content : `${content.slice(0, 159)}…`;
+}
+/** 三段式的 state 段（路由 400 与工具自愈共用同一份文案，按 code 选用） */
+function roomErrorState(code, sessionId) {
+	switch (code) {
+		case "session-not-found": return `请求未被处理，数据未改动；宿主里没有会话 ${sessionId}。`;
+		case "session-not-blank": return "请求未被处理，数据未改动；该会话已有用户消息，不再空白。";
+		case "already-enabled": return `该会话已是 TeamAgents 房间（GET /teamagents/sessions/${sessionId} 可查看名册）。`;
+		case "team-not-found":
+		case "team-empty": return "请求未被处理，数据未改动；分组校验未通过。";
+		case "room-not-enabled": return `该会话尚未开启 TeamAgents 群聊（GET /teamagents/sessions/${sessionId} 返回 enabled:false）。`;
+		case "room-locked": return `该房间已有用户消息（锁定），无法取消；GET /teamagents/sessions/${sessionId} 可查看当前状态。`;
+	}
+}
+/** RoomError → 完整三段式 {summary, hint, state}（路由错误出口与工具拒绝共用） */
+function describeRoomError(error) {
+	return {
+		summary: error.summary,
+		hint: error.hint,
+		state: roomErrorState(error.code, error.sessionId)
+	};
 }
 //#endregion
 //#region
@@ -537,7 +942,282 @@ function errorText$1(error) {
 }
 //#endregion
 //#region
-var inject = ["webServer"];
+/** 注册 Lead 三件工具（全局 + when），返回一次性释放句柄 */
+function registerLeadTools(ctx, deps) {
+	const when = ({ agent }) => isRoomLead(deps, agent?.id);
+	const disposers = [
+		postTool(deps),
+		rosterTool(deps),
+		roomContextTool(deps)
+	].map((definition) => ctx.tools.register(definition, { when }));
+	return () => {
+		for (const dispose of disposers.reverse()) try {
+			dispose();
+		} catch {}
+	};
+}
+/** Lead 身份判定（房间表派生，enable/disable 即时生效；库不可用时不可见=安全侧） */
+function isRoomLead(deps, agentId) {
+	if (typeof agentId !== "string" || agentId === "") return false;
+	try {
+		return roomExists(deps.openDb(), agentId);
+	} catch {
+		return false;
+	}
+}
+function textResult(value) {
+	return [{
+		type: "text",
+		text: typeof value === "string" ? value : JSON.stringify(value, null, 2)
+	}];
+}
+/** 三段式拼接成工具错误 message（宿主把 Error message 原样回给模型） */
+function toolError(summary, hint, state) {
+	throw new Error(`${summary}${hint}${state}`);
+}
+/** rooms 层错误 → 工具三段式；数据库故障 → 自描述错误；未知错误原样抛 */
+function adaptError(error) {
+	if (error instanceof RoomError) {
+		const parts = describeRoomError(error);
+		toolError(parts.summary, parts.hint, parts.state);
+	}
+	if (error instanceof UnknownRoleIdsError) toolError(error.message, "先 GET /teamagents/roles 查看有效角色 id 后重试。", "请求未被处理，数据未改动。");
+	throw error;
+}
+/** 取调用者会话 id（身份锚点：exec.agent.id 即 Lead 会话的 sessionId） */
+function leadSessionIdOf(exec) {
+	const id = exec.agent?.id;
+	if (typeof id !== "string" || id === "") toolError("无法识别调用者会话：teamagents_* 工具只能在 TeamAgents 房间的 Lead 会话里调用。", "这个调用没有携带会话身份；在已开启群聊的会话里由 Lead 调用。", "请求未被处理，数据未改动。");
+	return id;
+}
+function openOrExplain(deps) {
+	try {
+		return deps.openDb();
+	} catch (error) {
+		toolError("TeamAgents 数据库暂不可用。", "稍后重试；若持续失败，检查数据目录权限或升级 TeamAgents 插件后重启 DSH。", describeOpenError(error.cause ?? error));
+	}
+}
+/** 发言正文上限（防模型把整份文档灌进群消息流；超限三段式自愈） */
+var POST_CONTENT_MAX_CHARS = 8e3;
+function postTool(deps) {
+	return {
+		name: "teamagents_post",
+		description: "Lead 在 TeamAgents 群内发言（进度/澄清/汇总/收尾），以你的名义进群展示给用户。用法：content 传发言正文。",
+		parameters: {
+			type: "object",
+			properties: { content: {
+				type: "string",
+				description: "发言正文（进度/澄清/汇总/收尾），进群展示给用户"
+			} },
+			required: ["content"],
+			additionalProperties: false
+		},
+		output: {
+			schema: {
+				type: "object",
+				properties: {
+					ok: { type: "boolean" },
+					seq: { type: "integer" }
+				},
+				required: ["ok", "seq"],
+				additionalProperties: false
+			},
+			render: (_args, value) => textResult(value)
+		},
+		async execute(args, exec) {
+			const sessionId = leadSessionIdOf(exec);
+			const content = args?.content;
+			if (typeof content !== "string" || content.trim() === "") toolError("content 必须是非空字符串。", "把要发的正文放进 content，例如 {\"content\":\"第一步已完成，开始第二步\"}。", "请求未被处理，数据未改动。");
+			if (content.length > POST_CONTENT_MAX_CHARS) toolError(`发言正文过长（${content.length} 字符，上限 ${POST_CONTENT_MAX_CHARS}）。`, "群消息流是给用户看的短发言；长内容请落成文件后在群里发摘要与路径。", "请求未被处理，数据未改动。");
+			try {
+				return jsonSafe({
+					ok: true,
+					seq: postLeadMessage(openOrExplain(deps), sessionId, content, deps.gen)
+				});
+			} catch (error) {
+				adaptError(error);
+			}
+		}
+	};
+}
+function rosterTool(deps) {
+	return {
+		name: "teamagents_roster",
+		description: "查看群成员名册、各成员状态与每人最近一条消息摘要。用法：无参数。",
+		parameters: {
+			type: "object",
+			properties: {},
+			additionalProperties: false
+		},
+		output: {
+			schema: {
+				type: "object",
+				properties: {
+					ok: { type: "boolean" },
+					room: {
+						type: "object",
+						properties: {
+							sessionId: { type: "string" },
+							teamName: { oneOf: [{ type: "string" }, { type: "null" }] },
+							memberCount: { type: "integer" }
+						},
+						required: [
+							"sessionId",
+							"teamName",
+							"memberCount"
+						],
+						additionalProperties: false
+					},
+					locked: { type: "boolean" },
+					roster: {
+						type: "array",
+						items: {
+							type: "object",
+							properties: {
+								roleId: { type: "string" },
+								name: { type: "string" },
+								description: { type: "string" },
+								color: { type: "string" },
+								memberStatus: { type: "string" },
+								dispatchCount: { type: "integer" },
+								lastMessage: { oneOf: [{
+									type: "object",
+									properties: {
+										seq: { type: "integer" },
+										kind: { type: "string" },
+										ts: { type: "string" },
+										content: { type: "string" }
+									},
+									required: [
+										"seq",
+										"kind",
+										"ts",
+										"content"
+									],
+									additionalProperties: false
+								}, { type: "null" }] }
+							},
+							required: [
+								"roleId",
+								"name",
+								"description",
+								"color",
+								"memberStatus",
+								"dispatchCount",
+								"lastMessage"
+							],
+							additionalProperties: false
+						}
+					}
+				},
+				required: [
+					"ok",
+					"room",
+					"locked",
+					"roster"
+				],
+				additionalProperties: false
+			},
+			render: (_args, value) => textResult(value)
+		},
+		async execute(_args, exec) {
+			const sessionId = leadSessionIdOf(exec);
+			try {
+				return jsonSafe({
+					ok: true,
+					...rosterSummary(openOrExplain(deps), sessionId)
+				});
+			} catch (error) {
+				adaptError(error);
+			}
+		}
+	};
+}
+function roomContextTool(deps) {
+	return {
+		name: "teamagents_room_context",
+		description: "读取最近 N 条群消息恢复现场（你的上下文被压缩后先调它）。用法：limit 可选（缺省 20，上限 200）。",
+		parameters: {
+			type: "object",
+			properties: { limit: {
+				type: "integer",
+				description: "返回的最近消息条数（缺省 20，上限 200）"
+			} },
+			additionalProperties: false
+		},
+		output: {
+			schema: {
+				type: "object",
+				properties: {
+					ok: { type: "boolean" },
+					room: {
+						type: "object",
+						properties: {
+							sessionId: { type: "string" },
+							teamName: { oneOf: [{ type: "string" }, { type: "null" }] }
+						},
+						required: ["sessionId", "teamName"],
+						additionalProperties: false
+					},
+					messages: {
+						type: "array",
+						items: {
+							type: "object",
+							properties: {
+								seq: { type: "integer" },
+								kind: { type: "string" },
+								authorRoleId: { oneOf: [{ type: "string" }, { type: "null" }] },
+								authorName: { type: "string" },
+								content: { type: "string" },
+								ts: { type: "string" }
+							},
+							required: [
+								"seq",
+								"kind",
+								"authorRoleId",
+								"authorName",
+								"content",
+								"ts"
+							],
+							additionalProperties: false
+						}
+					}
+				},
+				required: [
+					"ok",
+					"room",
+					"messages"
+				],
+				additionalProperties: false
+			},
+			render: (_args, value) => textResult(value)
+		},
+		async execute(args, exec) {
+			const sessionId = leadSessionIdOf(exec);
+			const limit = args?.limit;
+			if (limit !== void 0 && (typeof limit !== "number" || !Number.isInteger(limit) || limit < 1 || limit > 200)) toolError(`limit 必须是 1–200 的整数（收到 ${JSON.stringify(limit)}）。`, "省略 limit 用缺省 20；要更多就传 1–200 的整数。", "请求未被处理，数据未改动。");
+			try {
+				return jsonSafe({
+					ok: true,
+					...roomContext(openOrExplain(deps), sessionId, limit ?? 20)
+				});
+			} catch (error) {
+				adaptError(error);
+			}
+		}
+	};
+}
+/** 工具返回值必须可无损 JSON 化（undefined 字段会被宿主序列化拒绝，统一过一遍） */
+function jsonSafe(value) {
+	return JSON.parse(JSON.stringify(value));
+}
+//#endregion
+//#region
+var inject = [
+	"webServer",
+	"tools",
+	"agents"
+];
 /** apply 时记下的插件上下文：/models 路由用它 best-effort 取 llm 服务（服务可有可无） */
 var pluginCtx = null;
 /** id 与时钟注入（db.ts 是纯逻辑，不 import node:） */
@@ -574,6 +1254,14 @@ var DatabaseUnavailableError = class extends Error {
 		this.cause = cause;
 	}
 };
+/** 宿主会话只读面不可用（sessionQuery 服务缺失/损坏）：enable 无法核验会话，503 拒绝 */
+var SessionCheckUnavailableError = class extends Error {
+	cause;
+	constructor(cause) {
+		super("会话核验服务不可用");
+		this.cause = cause;
+	}
+};
 /** 打开数据库，失败归一成 DatabaseUnavailableError（503 分支） */
 function openDb() {
 	try {
@@ -581,6 +1269,59 @@ function openDb() {
 	} catch (error) {
 		throw new DatabaseUnavailableError(error);
 	}
+}
+/**
+* 会话存在核验（注入给 enableRoom 的 sessionLookup）：宿主官方只读面 sessionQuery。
+* listEvents 对未知会话抛 SessionQueryError(SESSION_QUERY_SESSION_NOT_FOUND)——
+* 它就是存在性判定的权威口径（dsh-session-query/src/corpus.ts:317-319）。
+*/
+async function sessionExists(sessionId) {
+	const sessionQuery = pluginCtx?.get?.("sessionQuery");
+	if (sessionQuery === void 0 || typeof sessionQuery.listEvents !== "function") throw new SessionCheckUnavailableError(/* @__PURE__ */ new Error("sessionQuery 服务不可用"));
+	try {
+		await sessionQuery.listEvents(sessionId);
+		return true;
+	} catch (error) {
+		if (isSessionNotFound(error)) return false;
+		throw new SessionCheckUnavailableError(error);
+	}
+}
+/**
+* 空白会话核验（注入给 enableRoom 的 sessionBlankCheck）：该会话的完整会话日志里
+* 没有任何 user/message 事件。用原始日志而非 surface 快照——日志 append-only，
+* 压缩不会抹掉历史 user 消息（surface replace 会，那里判空白会误报）。
+*/
+async function sessionIsBlank(sessionId) {
+	const sessionQuery = pluginCtx?.get?.("sessionQuery");
+	if (sessionQuery === void 0 || typeof sessionQuery.listEvents !== "function") throw new SessionCheckUnavailableError(/* @__PURE__ */ new Error("sessionQuery 服务不可用"));
+	let events;
+	try {
+		events = await sessionQuery.listEvents(sessionId);
+	} catch (error) {
+		if (isSessionNotFound(error)) throw new RoomError("session-not-found", sessionId, `会话 ${sessionId} 不存在`, "确认会话 id 无误（它必须是一个已存在的 DSH 会话）后再开启。");
+		throw new SessionCheckUnavailableError(error);
+	}
+	return !events.some((event) => event?.type === "user/message");
+}
+/** SessionQueryError 的 NOT_FOUND 判定（code 是封闭枚举 SESSION_QUERY_SESSION_NOT_FOUND） */
+function isSessionNotFound(error) {
+	return error?.code === "SESSION_QUERY_SESSION_NOT_FOUND";
+}
+/** Lead 章程挂载注册表（双保险：同 sessionId 先 dispose 旧注册再挂新） */
+var leadScopes = new LeadScopeRegistry();
+/** 装配章程挂载需要的依赖（rooms 表派生；agent 形状按宿主源码核实） */
+function loadRoomForCharter(sessionId) {
+	return loadLeadRoom(openDb(), sessionId);
+}
+/** enable 成功后立即挂章程：拿 live Agent 直接挂；拿不到（未 live）等 agent/created 兜底 */
+function attachToLiveAgent(sessionId) {
+	try {
+		const agent = pluginCtx?.agents?.get?.(sessionId);
+		if (agent !== void 0 && typeof agent.id === "string" && agent.ctx !== void 0) attachAgentIfRoom(agent, {
+			loadRoom: loadRoomForCharter,
+			registry: leadScopes
+		});
+	} catch {}
 }
 function apply(ctx) {
 	pluginCtx = ctx;
@@ -592,8 +1333,38 @@ function apply(ctx) {
 		});
 		return () => {
 			disposeRoute();
+			leadScopes.detachAll();
 			closeDatabase();
 		};
+	});
+	ctx.effect(() => registerLeadTools(ctx, {
+		openDb,
+		gen: idGen
+	}));
+	ctx.effect(() => {
+		const disposeListener = ctx.on("agent/created", (payload) => {
+			const agent = payload?.agent;
+			if (agent === void 0 || typeof agent?.id !== "string" || agent.ctx === void 0) return;
+			try {
+				attachAgentIfRoom(agent, {
+					loadRoom: loadRoomForCharter,
+					registry: leadScopes
+				});
+			} catch {}
+		});
+		try {
+			const agents = ctx.agents?.list?.();
+			if (Array.isArray(agents)) for (const agent of agents) {
+				if (typeof agent?.id !== "string" || agent.ctx === void 0) continue;
+				try {
+					attachAgentIfRoom(agent, {
+						loadRoom: loadRoomForCharter,
+						registry: leadScopes
+					});
+				} catch {}
+			}
+		} catch {}
+		return disposeListener;
 	});
 }
 async function handleRequest(req, res) {
@@ -679,6 +1450,40 @@ async function handleRequest(req, res) {
 					return;
 				}
 				return methodNotAllowed(res, "PUT, DELETE");
+			}
+			return sendNotFound(res, url.pathname);
+		}
+		if (head === "sessions") {
+			if (parts.length === 2) {
+				if (method !== "GET") return methodNotAllowed(res, "GET");
+				send(res, 200, getRoomState(openDb(), decodeSegment(parts[1])));
+				return;
+			}
+			if (parts.length === 3 && (parts[2] === "enable" || parts[2] === "disable")) {
+				if (method !== "POST") return methodNotAllowed(res, "POST");
+				const sessionId = decodeSegment(parts[1]);
+				if (parts[2] === "enable") {
+					const input = readRoomEnableInput(await readJsonBody(req));
+					const room = await enableRoom(openDb(), {
+						sessionId,
+						...input
+					}, {
+						sessionLookup: sessionExists,
+						sessionBlankCheck: sessionIsBlank,
+						gen: idGen
+					});
+					attachToLiveAgent(room.sessionId);
+					send(res, 200, { room: {
+						sessionId: room.sessionId,
+						teamName: room.teamName,
+						memberCount: room.memberCount
+					} });
+					return;
+				}
+				disableRoom(openDb(), sessionId);
+				leadScopes.detach(sessionId);
+				send(res, 200, { ok: true });
+				return;
 			}
 			return sendNotFound(res, url.pathname);
 		}
@@ -811,6 +1616,15 @@ function sendFailure(res, error) {
 		sendError(res, 400, error.message, "先 GET /teamagents/roles 查看有效角色 id，再按期望的成员顺序提交 roleIds。", safeValidRolesState());
 		return;
 	}
+	if (error instanceof RoomError) {
+		const parts = describeRoomError(error);
+		sendError(res, 400, parts.summary, parts.hint, parts.state);
+		return;
+	}
+	if (error instanceof SessionCheckUnavailableError) {
+		sendError(res, 503, "TeamAgents 无法核验会话状态", "稍后重试；若持续失败，说明宿主的 sessionQuery 服务不可用，重启 DSH 后再开启群聊。", `原因：${errorText(error.cause)}`);
+		return;
+	}
 	if (error instanceof DatabaseUnavailableError) {
 		closeDatabase();
 		sendError(res, 503, "TeamAgents 数据库暂不可用", "稍后重试；若持续失败，检查数据目录权限或升级 TeamAgents 插件后重启 DSH。", describeOpenError(error.cause));
@@ -844,7 +1658,7 @@ function methodNotAllowed(res, allowed) {
 	sendError(res, 405, `不支持的方法（该端点允许：${allowed}）`, `改用 ${allowed} 里的方法访问这个端点。`, "请求未被处理，数据未改动。");
 }
 function sendNotFound(res, pathname) {
-	sendError(res, 404, `未知路由 ${pathname}`, "可用路由：/teamagents/state、/teamagents/models、/teamagents/roles[/:id]、/teamagents/teams[/:id]。", "请求未被处理，数据未改动。");
+	sendError(res, 404, `未知路由 ${pathname}`, "可用路由：/teamagents/state、/teamagents/models、/teamagents/roles[/:id]、/teamagents/teams[/:id]、/teamagents/sessions/:sessionId[/enable|/disable]。", "请求未被处理，数据未改动。");
 }
 function sendError(res, status, summary, hint, state) {
 	send(res, status, { error: {

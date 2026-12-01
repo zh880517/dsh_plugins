@@ -1,0 +1,214 @@
+// Lead 三件工具守门（M2-1）：when 条件可见（Lead 可见/非 Lead 不可见/库故障降级不可见）、
+// 第一步身份校验（exec.agent.id 非法时三段式）、post 落消息 + seq 单调、roster/
+// room_context 输出形状、content/limit 参数校验。真实行为直测：TEAMAGENTS_HOME 重定向
+// 到临时目录 + 真 openDatabase 连接（不走 mock theater）。
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { randomUUID } from 'node:crypto';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { createRole, createTeam, type IdGen } from '../../plugins/teamagents/src/db.js';
+import { enableRoom, type RoomEnableDeps } from '../../plugins/teamagents/src/rooms.js';
+import { closeDatabase, openDatabase } from '../../plugins/teamagents/src/sqlite.js';
+import { registerLeadTools, type LeadToolsDeps } from '../../plugins/teamagents/src/tools.js';
+
+/** 工具注册的捕获形态 */
+interface RegisteredTool {
+  name: string;
+  description: string;
+  parameters: Record<string, unknown>;
+  execute: (args: unknown, exec: unknown) => Promise<unknown>;
+  when: (context: { agent?: { id?: unknown } }) => boolean;
+}
+
+function mountTools(deps: LeadToolsDeps): { tools: RegisteredTool[]; dispose: () => void } {
+  const tools: RegisteredTool[] = [];
+  const disposers: Array<() => void> = [];
+  const ctx = {
+    tools: {
+      register(definition: { name: string; description: string; parameters: Record<string, unknown>; execute: (args: unknown, exec: unknown) => Promise<unknown> }, options: { when: (context: { agent?: { id?: unknown } }) => boolean }) {
+        tools.push({ ...definition, when: options.when });
+        disposers.push(() => {});
+        return () => {};
+      },
+    },
+  };
+  const dispose = registerLeadTools(ctx as never, deps);
+  return { tools, dispose };
+}
+
+const idGen: IdGen = {
+  roleId: () => `role-${randomUUID()}`,
+  teamId: () => `team-${randomUUID()}`,
+  now: () => new Date().toISOString(),
+};
+
+const sessionChecks: RoomEnableDeps = {
+  sessionLookup: async () => true,
+  sessionBlankCheck: async () => true,
+  gen: idGen,
+};
+
+let home: string;
+let tools: RegisteredTool[];
+let disposeTools: () => void;
+
+beforeAll(() => {
+  home = fs.mkdtempSync(path.join(os.tmpdir(), 'teamagents-tools-'));
+  process.env.TEAMAGENTS_HOME = home;
+  const db = openDatabase();
+  const r1 = createRole(db, { name: 'Architect', description: '把关技术方案' }, idGen);
+  const r2 = createRole(db, { name: 'Dev', description: '写代码' }, idGen);
+  const team = createTeam(db, { name: '评审组', roleIds: [r1.id, r2.id] }, idGen);
+  void enableRoom(db, { sessionId: 'session-lead', teamId: team.id }, sessionChecks);
+  const mounted = mountTools({ openDb: () => openDatabase(), gen: idGen });
+  tools = mounted.tools;
+  disposeTools = mounted.dispose;
+});
+
+afterAll(() => {
+  disposeTools();
+  closeDatabase();
+  delete process.env.TEAMAGENTS_HOME;
+  fs.rmSync(home, { recursive: true, force: true });
+});
+
+function toolOf(name: string): RegisteredTool {
+  const tool = tools.find((entry) => entry.name === name);
+  if (tool === undefined) throw new Error(`工具 ${name} 未注册`);
+  return tool;
+}
+
+/** 工具执行错误的断言：抛错且 message 是三段式（summary/hint/state 关键词齐备） */
+async function expectToolError(promise: Promise<unknown>, ...phrases: string[]): Promise<Error> {
+  const error = await promise.then(
+    () => new Error('应当抛错'),
+    (e: unknown) => e as Error,
+  );
+  expect(error.message).not.toBe('应当抛错');
+  for (const phrase of phrases) {
+    expect(error.message).toContain(phrase);
+  }
+  return error;
+}
+
+describe('工具注册形状', () => {
+  it('注册恰好三件 Lead 工具（post/roster/room_context），描述短句化', () => {
+    expect(tools.map((tool) => tool.name).sort()).toEqual(['teamagents_post', 'teamagents_room_context', 'teamagents_roster']);
+    for (const tool of tools) {
+      expect(tool.description.length).toBeGreaterThan(0);
+      expect(tool.description).toContain('用法');
+      expect((tool.parameters as { type?: string }).type).toBe('object');
+    }
+  });
+});
+
+describe('when 条件可见（Lead 集合由房间表派生）', () => {
+  it('房间 Lead 会话可见；普通会话/无身份不可见', () => {
+    expect(toolOf('teamagents_post').when({ agent: { id: 'session-lead' } })).toBe(true);
+    expect(toolOf('teamagents_post').when({ agent: { id: 'session-stranger' } })).toBe(false);
+    expect(toolOf('teamagents_roster').when({ agent: undefined })).toBe(false);
+    expect(toolOf('teamagents_room_context').when({})).toBe(false);
+  });
+
+  it('三件工具的 when 同源（任一件对同一 agent 结论一致）', () => {
+    for (const tool of tools) {
+      expect(tool.when({ agent: { id: 'session-lead' } })).toBe(true);
+      expect(tool.when({ agent: { id: 'other' } })).toBe(false);
+    }
+  });
+
+  it('库不可用时 when 降级为不可见（安全侧，不抛错）', () => {
+    const failing: LeadToolsDeps = {
+      openDb: () => {
+        throw new Error('db down');
+      },
+      gen: idGen,
+    };
+    const mounted = mountTools(failing);
+    expect(mounted.tools.every((tool) => tool.when({ agent: { id: 'session-lead' } }) === false)).toBe(true);
+    mounted.dispose();
+  });
+});
+
+describe('teamagents_post', () => {
+  it('Lead 发言：落 lead 气泡、seq 单调递增、返回 {ok, seq}', async () => {
+    const post = toolOf('teamagents_post');
+    const first = (await post.execute({ content: '第一步完成' }, { agent: { id: 'session-lead' } })) as { ok: boolean; seq: number };
+    expect(first.ok).toBe(true);
+    const second = (await post.execute({ content: '开始第二步' }, { agent: { id: 'session-lead' } })) as { ok: boolean; seq: number };
+    expect(second.ok).toBe(true);
+    expect(second.seq).toBe(first.seq + 1);
+  });
+
+  it('非 Lead 会话调用 → 三段式拒绝（room-not-enabled）', async () => {
+    await expectToolError(toolOf('teamagents_post').execute({ content: 'hi' }, { agent: { id: 'session-stranger' } }), '未开启', '开启群聊');
+  });
+
+  it('无会话身份（exec.agent 缺失）→ 三段式拒绝', async () => {
+    await expectToolError(toolOf('teamagents_post').execute({ content: 'hi' }, {}), '无法识别调用者会话');
+  });
+
+  it('content 校验：空/非字符串/超长 → 三段式', async () => {
+    const post = toolOf('teamagents_post');
+    await expectToolError(post.execute({}, { agent: { id: 'session-lead' } }), 'content');
+    await expectToolError(post.execute({ content: '   ' }, { agent: { id: 'session-lead' } }), '非空');
+    await expectToolError(post.execute({ content: 42 }, { agent: { id: 'session-lead' } }), 'content');
+    await expectToolError(post.execute({ content: '长'.repeat(8001) }, { agent: { id: 'session-lead' } }), '过长');
+  });
+});
+
+describe('teamagents_roster', () => {
+  it('输出形状：ok/room/locked/roster（memberStatus + dispatchCount + lastMessage）', async () => {
+    const roster = (await toolOf('teamagents_roster').execute({}, { agent: { id: 'session-lead' } })) as {
+      ok: boolean;
+      room: { sessionId: string; teamName: string | null; memberCount: number };
+      locked: boolean;
+      roster: Array<{ name: string; memberStatus: string; dispatchCount: number; lastMessage: unknown }>;
+    };
+    expect(roster.ok).toBe(true);
+    expect(roster.room).toEqual({ sessionId: 'session-lead', teamName: '评审组', memberCount: 2 });
+    expect(roster.locked).toBe(false);
+    expect(roster.roster.map((entry) => entry.name).sort()).toEqual(['Architect', 'Dev']);
+    expect(roster.roster.every((entry) => entry.memberStatus === 'not_started')).toBe(true);
+    expect(roster.roster.every((entry) => entry.dispatchCount === 0)).toBe(true);
+    expect(roster.roster.every((entry) => entry.lastMessage === null)).toBe(true);
+  });
+
+  it('非 Lead 调用 → 三段式拒绝', async () => {
+    await expectToolError(toolOf('teamagents_roster').execute({}, { agent: { id: 'session-stranger' } }), '未开启');
+  });
+});
+
+describe('teamagents_room_context', () => {
+  it('输出形状：最近消息正序返回（倒序取），带房间头；limit 生效', async () => {
+    const context = (await toolOf('teamagents_room_context').execute({}, { agent: { id: 'session-lead' } })) as {
+      ok: boolean;
+      room: { sessionId: string; teamName: string | null };
+      messages: Array<{ seq: number; kind: string; authorName: string }>;
+    };
+    expect(context.ok).toBe(true);
+    expect(context.room).toEqual({ sessionId: 'session-lead', teamName: '评审组' });
+    const seqs = context.messages.map((message) => message.seq);
+    expect(seqs).toEqual([...seqs].sort((a, b) => a - b));
+    expect(context.messages.at(-1)?.kind).toBe('lead');
+    expect(context.messages.at(-1)?.authorName).toBe('Lead');
+
+    const limited = (await toolOf('teamagents_room_context').execute({ limit: 1 }, { agent: { id: 'session-lead' } })) as {
+      messages: Array<{ seq: number }>;
+    };
+    expect(limited.messages).toHaveLength(1);
+    expect(limited.messages[0]!.seq).toBe(context.messages.at(-1)!.seq);
+  });
+
+  it('limit 校验：0/负数/超上限/非整数 → 三段式', async () => {
+    const tool = toolOf('teamagents_room_context');
+    for (const limit of [0, -1, 201, 1.5, '20']) {
+      await expectToolError(tool.execute({ limit }, { agent: { id: 'session-lead' } }), 'limit');
+    }
+  });
+
+  it('非 Lead 调用 → 三段式拒绝', async () => {
+    await expectToolError(toolOf('teamagents_room_context').execute({}, { agent: { id: 'session-stranger' } }), '未开启');
+  });
+});

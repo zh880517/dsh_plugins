@@ -1,0 +1,384 @@
+// 房间服务守门（M2-1）：enable 校验矩阵 × 三段式、快照固化、全员 not_started、enable 落
+// system 消息、disable 未锁定成功/锁定后拒绝、getRoomState 两态、三件工具的数据面
+// （post/roster/context）。纯逻辑直测：内存 node:sqlite + 注入的 sessionLookup/
+// sessionBlankCheck 假件 + IdGen 假件——不碰 TEAMAGENTS_HOME，不碰宿主。
+import { describe, expect, it } from 'vitest';
+import { NodeSqliteDb } from '../../plugins/teamagents/src/sqlite.js';
+import {
+  UnknownRoleIdsError,
+  countRoles,
+  createRole,
+  createTeam,
+  migrateSchema,
+  updateRole,
+  type IdGen,
+} from '../../plugins/teamagents/src/db.js';
+import { FieldValidationError, readRoomEnableInput } from '../../plugins/teamagents/src/validation.js';
+import {
+  RoomError,
+  describeRoomError,
+  disableRoom,
+  enableRoom,
+  getRoomState,
+  loadLeadRoom,
+  postLeadMessage,
+  roomContext,
+  roomErrorState,
+  rosterSummary,
+  roomExists,
+  type RoomEnableDeps,
+} from '../../plugins/teamagents/src/rooms.js';
+
+function openMemoryDb(): NodeSqliteDb {
+  const db = new NodeSqliteDb(':memory:');
+  db.exec('PRAGMA foreign_keys = ON');
+  migrateSchema(db);
+  return db;
+}
+
+/** 确定性 id/时钟：按调用序号生成，断言可复现 */
+function makeIdGen(): IdGen {
+  let n = 0;
+  let tick = 0;
+  return {
+    roleId: () => `role-t${(n += 1)}`,
+    teamId: () => `team-t${(n += 1)}`,
+    now: () => `2026-12-01T00:00:00.${String((tick += 1)).padStart(4, '0')}Z`,
+  };
+}
+
+/** 可控的会话存在/空白假件：known = 宿主里存在的会话；blank = 尚无用户消息的会话 */
+function makeSessionChecks(known: string[], blank: string[]): RoomEnableDeps {
+  return {
+    sessionLookup: async (sessionId) => known.includes(sessionId),
+    sessionBlankCheck: async (sessionId) => blank.includes(sessionId),
+    gen: makeIdGen(),
+  };
+}
+
+const ALWAYS: RoomEnableDeps = {
+  sessionLookup: async () => true,
+  sessionBlankCheck: async () => true,
+  gen: makeIdGen(),
+};
+
+/** 断言 RoomError 三段式齐备：code/summary/hint + describeRoomError 的 state 非空 */
+function expectRoomError(error: unknown, code: string): RoomError {
+  expect(error).toBeInstanceOf(RoomError);
+  const roomError = error as RoomError;
+  expect(roomError.code).toBe(code);
+  expect(roomError.summary.length).toBeGreaterThan(0);
+  expect(roomError.hint.length).toBeGreaterThan(0);
+  const parts = describeRoomError(roomError);
+  expect(parts.summary).toBe(roomError.summary);
+  expect(parts.hint).toBe(roomError.hint);
+  expect(parts.state.length).toBeGreaterThan(0);
+  return roomError;
+}
+
+/** 同步调用的取错助手（post/roster/context/disable 是同步函数，直接调会原地抛） */
+function catchError(fn: () => unknown): unknown {
+  try {
+    fn();
+    return new Error('应当抛错');
+  } catch (error) {
+    return error;
+  }
+}
+
+/** 造一个两角色的预分组 */
+function seedTeam(db: NodeSqliteDb): { teamId: string; roleIds: string[] } {
+  const gen = makeIdGen();
+  const r1 = createRole(db, { name: 'Architect', description: '把关技术方案', prompt: '你是架构师', color: 'violet' }, gen);
+  const r2 = createRole(db, { name: 'Dev', description: '写代码', provider: 'deepseek', model: 'deepseek-chat' }, gen);
+  const team = createTeam(db, { name: '评审组', roleIds: [r1.id, r2.id] }, gen);
+  return { teamId: team.id, roleIds: [r1.id, r2.id] };
+}
+
+describe('enable 校验矩阵（全部 400 三段式）', () => {
+  it('会话不存在 → session-not-found', async () => {
+    const db = openMemoryDb();
+    const { teamId } = seedTeam(db);
+    const error = await enableRoom(db, { sessionId: 's-nope', teamId }, makeSessionChecks(['s-other'], ['s-other'])).catch((e: unknown) => e);
+    expectRoomError(error, 'session-not-found');
+    expect(roomExists(db, 's-nope')).toBe(false);
+    db.close();
+  });
+
+  it('会话非空白（已有用户消息）→ session-not-blank', async () => {
+    const db = openMemoryDb();
+    const { teamId } = seedTeam(db);
+    const error = await enableRoom(db, { sessionId: 's-dirty', teamId }, makeSessionChecks(['s-dirty'], ['s-clean'])).catch((e: unknown) => e);
+    expectRoomError(error, 'session-not-blank');
+    expect(roomExists(db, 's-dirty')).toBe(false);
+    db.close();
+  });
+
+  it('已开启过 → already-enabled（不重复建房间）', async () => {
+    const db = openMemoryDb();
+    const { teamId } = seedTeam(db);
+    await enableRoom(db, { sessionId: 's-1', teamId }, ALWAYS);
+    const error = await enableRoom(db, { sessionId: 's-1', teamId }, ALWAYS).catch((e: unknown) => e);
+    expectRoomError(error, 'already-enabled');
+    db.close();
+  });
+
+  it('分组不存在 → team-not-found；分组名册为空 → team-empty', async () => {
+    const db = openMemoryDb();
+    expectRoomError(await enableRoom(db, { sessionId: 's-1', teamId: 'team-missing' }, ALWAYS).catch((e: unknown) => e), 'team-not-found');
+
+    const gen = makeIdGen();
+    const empty = createTeam(db, { name: '空组', roleIds: [] }, gen);
+    expectRoomError(await enableRoom(db, { sessionId: 's-1', teamId: empty.id }, ALWAYS).catch((e: unknown) => e), 'team-empty');
+    expect(roomExists(db, 's-1')).toBe(false);
+    db.close();
+  });
+
+  it('手选 roleIds 含无效 id → UnknownRoleIdsError（沿用 M1 语义）', async () => {
+    const db = openMemoryDb();
+    const { roleIds } = seedTeam(db);
+    const error = await enableRoom(db, { sessionId: 's-1', roleIds: [...roleIds, 'role-missing'] }, ALWAYS).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(UnknownRoleIdsError);
+    expect((error as UnknownRoleIdsError).ids).toEqual(['role-missing']);
+    expect(roomExists(db, 's-1')).toBe(false);
+    db.close();
+  });
+
+  it('校验顺序：会话不存在优先于分组无效（先查会话再查分组）', async () => {
+    const db = openMemoryDb();
+    const error = await enableRoom(db, { sessionId: 's-unknown', teamId: 'team-missing' }, makeSessionChecks([], [])).catch((e: unknown) => e);
+    expectRoomError(error, 'session-not-found');
+    db.close();
+  });
+});
+
+describe('enable 快照语义', () => {
+  it('enable 落 rooms 行 + 成员快照（全员 not_started）+ system 消息「共 N 名成员」', async () => {
+    const db = openMemoryDb();
+    const gen = makeIdGen();
+    const r1 = createRole(db, { name: 'A', description: '一号' }, gen);
+    const r2 = createRole(db, { name: 'B' }, gen);
+    const room = await enableRoom(db, { sessionId: 's-1', roleIds: [r2.id, r1.id] }, ALWAYS);
+
+    expect(room).toEqual({ sessionId: 's-1', teamName: null, memberCount: 2 });
+    const state = getRoomState(db, 's-1');
+    expect(state.enabled).toBe(true);
+    if (!state.enabled) throw new Error('unreachable');
+    expect(state.teamName).toBeNull(); // 手选模式：team_name 快照为空
+    expect(state.locked).toBe(false); // M2-2 投影落地前恒 false
+    expect(state.counts).toEqual({ messages: 1 }); // 只有一条 system 消息
+    expect(state.roster.map((entry) => entry.roleId)).toEqual([r1.id, r2.id]); // role_id 升序
+    expect(state.roster.every((entry) => entry.memberStatus === 'not_started')).toBe(true);
+    expect(state.roster.map((entry) => entry.name)).toEqual(['A', 'B']);
+
+    const message = db.prepare('SELECT seq, kind, author_role_id, author_name, content, source_session, meta FROM room_messages WHERE room_id = ?').get('s-1') as Record<string, unknown>;
+    expect(message).toMatchObject({
+      seq: 1,
+      kind: 'system',
+      author_role_id: null,
+      author_name: 'TeamAgents',
+      content: '群聊已开启，共 2 名成员',
+      source_session: null,
+      meta: null,
+    });
+    db.close();
+  });
+
+  it('按预分组 enable：team_id/team_name 快照进 rooms 行', async () => {
+    const db = openMemoryDb();
+    const { teamId } = seedTeam(db);
+    const room = await enableRoom(db, { sessionId: 's-1', teamId }, ALWAYS);
+    expect(room.teamName).toBe('评审组');
+    const row = db.prepare('SELECT team_id, team_name, status FROM rooms WHERE id = ?').get('s-1') as Record<string, unknown>;
+    expect(row).toEqual({ team_id: teamId, team_name: '评审组', status: 'active' });
+    db.close();
+  });
+
+  it('快照固化：enable 后改角色库，房间名册不变（角色库现值只影响此后开启的房间）', async () => {
+    const db = openMemoryDb();
+    const gen = makeIdGen();
+    const role = createRole(db, { name: 'Dev', description: '写代码', prompt: 'v1' }, gen);
+    await enableRoom(db, { sessionId: 's-1', roleIds: [role.id] }, ALWAYS);
+
+    updateRole(db, role.id, { name: 'Dev2', description: '写代码并自测', prompt: 'v2', color: 'red' }, makeIdGen());
+
+    const lead = loadLeadRoom(db, 's-1')!;
+    expect(lead.members).toHaveLength(1);
+    expect(lead.members[0]).toMatchObject({ roleId: role.id, name: 'Dev', description: '写代码', prompt: 'v1', color: 'blue' });
+    // 角色库本身已是新值（对照：快照没跟着变不是查询坏了）
+    const fresh = db.prepare('SELECT name, description, prompt, color FROM roles WHERE id = ?').get(role.id) as Record<string, string>;
+    expect(fresh).toEqual({ name: 'Dev2', description: '写代码并自测', prompt: 'v2', color: 'red' });
+    expect(countRoles(db)).toBe(1);
+    db.close();
+  });
+
+  it('快照带模型字段（provider/model/reasoningEffort 供 M3 拉起成员用）', async () => {
+    const db = openMemoryDb();
+    const gen = makeIdGen();
+    const role = createRole(db, { name: 'Dev', provider: 'deepseek', model: 'deepseek-chat', reasoningEffort: 'high' }, gen);
+    await enableRoom(db, { sessionId: 's-1', roleIds: [role.id] }, ALWAYS);
+    const lead = loadLeadRoom(db, 's-1')!;
+    expect(lead.members[0]).toMatchObject({ provider: 'deepseek', model: 'deepseek-chat', reasoningEffort: 'high' });
+    db.close();
+  });
+});
+
+describe('disable 与锁定', () => {
+  it('未锁定的房间 disable：rooms/room_members/room_messages 全删（未锁定房间没有有价值的投影）', async () => {
+    const db = openMemoryDb();
+    const { teamId } = seedTeam(db);
+    await enableRoom(db, { sessionId: 's-1', teamId }, ALWAYS);
+    postLeadMessage(db, 's-1', '先自测再交', makeIdGen());
+
+    disableRoom(db, 's-1');
+    expect(getRoomState(db, 's-1')).toEqual({ enabled: false });
+    expect(db.prepare('SELECT COUNT(*) AS n FROM room_members WHERE room_id = ?').get('s-1')).toEqual({ n: 0 });
+    expect(db.prepare('SELECT COUNT(*) AS n FROM room_messages WHERE room_id = ?').get('s-1')).toEqual({ n: 0 });
+    db.close();
+  });
+
+  it('锁定后（存在 kind=user 消息行）disable → 400 三段式 room-locked', async () => {
+    const db = openMemoryDb();
+    const { teamId } = seedTeam(db);
+    await enableRoom(db, { sessionId: 's-1', teamId }, ALWAYS);
+    // 首条用户消息（M2-2 投影落地前直接造一行 kind=user 的房间消息模拟锁定）
+    db.prepare(
+      "INSERT INTO room_messages (room_id, seq, kind, author_role_id, author_name, content, ts, source_session, source_seq, meta) VALUES ('s-1', 2, 'user', NULL, '用户', '开始吧', '2026-12-01T00:00:00.0002Z', 's-1', 5, NULL)",
+    ).run();
+
+    const error = catchError(() => disableRoom(db, 's-1'));
+    expectRoomError(error, 'room-locked');
+    expect(getRoomState(db, 's-1').enabled).toBe(true); // 房间保留
+
+    // 锁定口径同步进 state 路由形状
+    const state = getRoomState(db, 's-1');
+    expect(state.enabled && state.locked).toBe(true);
+    db.close();
+  });
+
+  it('未开启的会话 disable → room-not-enabled', () => {
+    const db = openMemoryDb();
+    expectRoomError(catchError(() => disableRoom(db, 's-nope')), 'room-not-enabled');
+    db.close();
+  });
+});
+
+describe('getRoomState 两态', () => {
+  it('未开启 → {enabled:false}（不报错，页签 sync 的轮询语义）', () => {
+    const db = openMemoryDb();
+    expect(getRoomState(db, 'anything')).toEqual({ enabled: false });
+    db.close();
+  });
+
+  it('已开启 → 契约形状（teamName/roster/locked/counts）', async () => {
+    const db = openMemoryDb();
+    const { teamId } = seedTeam(db);
+    await enableRoom(db, { sessionId: 's-1', teamId }, ALWAYS);
+    const state = getRoomState(db, 's-1');
+    expect(Object.keys(state).sort()).toEqual(['counts', 'enabled', 'locked', 'roster', 'teamName']);
+    expect(state.enabled && Object.keys(state.roster[0]!).sort()).toEqual(['color', 'description', 'memberStatus', 'name', 'roleId']);
+    db.close();
+  });
+});
+
+describe('Lead 三件工具的数据面', () => {
+  async function seeded(): Promise<NodeSqliteDb> {
+    const db = openMemoryDb();
+    const { teamId } = seedTeam(db);
+    await enableRoom(db, { sessionId: 's-1', teamId }, ALWAYS);
+    return db;
+  }
+
+  it('postLeadMessage：落 lead 气泡（source 空、meta 无、author=Lead）、seq 单调、未开启拒绝', async () => {
+    const db = await seeded();
+    const gen = makeIdGen();
+    expect(postLeadMessage(db, 's-1', '第一步完成', gen)).toBe(2); // system 消息占 1
+    expect(postLeadMessage(db, 's-1', '开始第二步', gen)).toBe(3);
+    const row = db.prepare('SELECT kind, author_role_id, author_name, content, source_session, source_seq, meta FROM room_messages WHERE room_id = ? AND seq = 2').get('s-1') as Record<string, unknown>;
+    expect(row).toMatchObject({ kind: 'lead', author_role_id: null, author_name: 'Lead', content: '第一步完成', source_session: null, source_seq: null, meta: null });
+
+    expectRoomError(catchError(() => postLeadMessage(db, 's-nope', 'x', gen)), 'room-not-enabled');
+    db.close();
+  });
+
+  it('rosterSummary：名册 + 状态 + 每人最近一条消息摘要（无消息为 null、长文截断）', async () => {
+    const db = await seeded();
+    const { roleIds } = seedTeamView(db);
+    const gen = makeIdGen();
+    // 成员 A 两条消息（取最近）
+    db.prepare(
+      "INSERT INTO room_messages (room_id, seq, kind, author_role_id, author_name, content, ts, source_session, source_seq, meta) VALUES ('s-1', 2, 'member', ?, 'A', '第一条', '2026-12-01T00:00:00.0002Z', 'child-1', 10, NULL)",
+    ).run(roleIds[0]);
+    db.prepare(
+      "INSERT INTO room_messages (room_id, seq, kind, author_role_id, author_name, content, ts, source_session, source_seq, meta) VALUES ('s-1', 3, 'member', ?, 'A', ?, '2026-12-01T00:00:00.0003Z', 'child-1', 11, NULL)",
+    ).run(roleIds[0], '长'.repeat(200));
+    const summary = rosterSummary(db, 's-1');
+    expect(summary.room).toEqual({ sessionId: 's-1', teamName: '评审组', memberCount: 2 });
+    expect(summary.locked).toBe(false);
+    const a = summary.roster.find((entry) => entry.roleId === roleIds[0])!;
+    expect(a.memberStatus).toBe('not_started');
+    expect(a.dispatchCount).toBe(0);
+    expect(a.lastMessage).toMatchObject({ seq: 3, kind: 'member', content: '长'.repeat(159) + '…' });
+    const b = summary.roster.find((entry) => entry.roleId === roleIds[1])!;
+    expect(b.lastMessage).toBeNull();
+
+    expectRoomError(catchError(() => rosterSummary(db, 's-nope')), 'room-not-enabled');
+    db.close();
+  });
+
+  it('roomContext：倒序取正序返；limit 生效；带房间头', async () => {
+    const db = await seeded();
+    const gen = makeIdGen();
+    postLeadMessage(db, 's-1', '进度一', gen);
+    postLeadMessage(db, 's-1', '进度二', gen);
+    const context = roomContext(db, 's-1', 20);
+    expect(context.room).toEqual({ sessionId: 's-1', teamName: '评审组' });
+    expect(context.messages.map((message) => message.seq)).toEqual([1, 2, 3]);
+    expect(context.messages[0]).toMatchObject({ kind: 'system', authorName: 'TeamAgents', authorRoleId: null });
+    expect(context.messages[2]).toMatchObject({ kind: 'lead', authorName: 'Lead', content: '进度二' });
+
+    const latest = roomContext(db, 's-1', 1);
+    expect(latest.messages.map((message) => message.seq)).toEqual([3]);
+
+    expectRoomError(catchError(() => roomContext(db, 's-nope', 20)), 'room-not-enabled');
+    db.close();
+  });
+});
+
+/** 读取 seedTeam 造好的角色 id（按名字对齐 seedTeam 的创建序） */
+function seedTeamView(db: NodeSqliteDb): { roleIds: string[] } {
+  const rows = db.prepare('SELECT id, name FROM roles ORDER BY created_at ASC, id ASC').all() as Array<{ id: string; name: string }>;
+  const byName = new Map(rows.map((row) => [row.name, row.id]));
+  return { roleIds: [byName.get('Architect')!, byName.get('Dev')!] };
+}
+
+describe('roomErrorState 文案（三段式 state 段）', () => {
+  it('每个 code 都有非空 state 文案', () => {
+    for (const code of ['session-not-found', 'session-not-blank', 'already-enabled', 'team-not-found', 'team-empty', 'room-not-enabled', 'room-locked'] as const) {
+      expect(roomErrorState(code, 's-1').length).toBeGreaterThan(0);
+    }
+  });
+});
+
+describe('readRoomEnableInput（enable 请求体收敛）', () => {
+  it('二选一：teamId / roleIds；缺一或同时给都拒绝', () => {
+    expect(() => readRoomEnableInput({})).toThrow(FieldValidationError);
+    expect(() => readRoomEnableInput({ teamId: 'team-1', roleIds: ['role-1'] })).toThrow(FieldValidationError);
+    expect(readRoomEnableInput({ teamId: 'team-1' })).toEqual({ teamId: 'team-1' });
+    expect(readRoomEnableInput({ roleIds: ['role-1', 'role-2'] })).toEqual({ roleIds: ['role-1', 'role-2'] });
+  });
+
+  it('teamId 必须非空字符串；roleIds 必须非空、不重复、全字符串', () => {
+    expect(() => readRoomEnableInput({ teamId: '' })).toThrow(FieldValidationError);
+    expect(() => readRoomEnableInput({ teamId: 42 })).toThrow(FieldValidationError);
+    expect(() => readRoomEnableInput({ roleIds: [] })).toThrow(FieldValidationError);
+    expect(() => readRoomEnableInput({ roleIds: null })).toThrow(FieldValidationError);
+    expect(() => readRoomEnableInput({ roleIds: ['role-1', 'role-1'] })).toThrow(FieldValidationError);
+    expect(() => readRoomEnableInput({ roleIds: ['role-1', 2] })).toThrow(FieldValidationError);
+  });
+
+  it('非对象请求体拒绝', () => {
+    expect(() => readRoomEnableInput(['role-1'])).toThrow(FieldValidationError);
+    expect(() => readRoomEnableInput('x')).toThrow(FieldValidationError);
+  });
+});

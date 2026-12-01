@@ -319,7 +319,7 @@ describe('迁移', () => {
     const records = second.prepare('SELECT version FROM ta_migrations ORDER BY version ASC').all() as Array<{
       version: number;
     }>;
-    expect(records.map((row) => row.version)).toEqual([1]);
+    expect(records.map((row) => row.version)).toEqual([1, 2]);
     second.close();
   });
 
@@ -339,6 +339,57 @@ describe('迁移', () => {
       expect((error as SchemaTooNewError).codeVersion).toBe(MIGRATIONS.length);
       expect((error as Error).message).toContain('高于当前插件支持');
     }
+    db.close();
+  });
+
+  it('v1 库升级到 v2：v1 数据不丢、v2 三表就位、只追加 v2 迁移记录', () => {
+    // 手工造一个只有 v1 表与数据的库（模拟 M1 时代升级上来的真实库）
+    const file = path.join(tmp, 'v1-upgrade.db');
+    const raw = new DatabaseSync(file);
+    raw.exec('PRAGMA foreign_keys = ON');
+    raw.exec(MIGRATIONS[0]!);
+    raw.prepare('INSERT INTO ta_migrations (version, applied_at) VALUES (1, ?)').run('2026-12-01T00:00:00.0000Z');
+    raw.prepare(
+      'INSERT INTO roles (id, name, description, prompt, provider, model, reasoning_effort, color, sort, enabled, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+    ).run('role-keep', 'Keeper', '老角色', '旧章程', '', '', '', 'green', 3, 1, '2026-12-01T00:00:00.0001Z', '2026-12-01T00:00:00.0001Z');
+    raw.exec('PRAGMA user_version = 1');
+    raw.close();
+
+    const db = new NodeSqliteDb(file);
+    migrateSchema(db);
+    expect(db.userVersion()).toBe(2);
+    // v1 数据原样保留
+    expect(getRole(db, 'role-keep')).toMatchObject({ name: 'Keeper', description: '老角色', prompt: '旧章程', color: 'green', sort: 3, enabled: true });
+    // v2 三表就位（空表可用）
+    for (const table of ['rooms', 'room_members', 'room_messages']) {
+      const row = db.prepare(`SELECT COUNT(*) AS n FROM ${table}`).get() as { n: number };
+      expect(row.n).toBe(0);
+    }
+    const records = db.prepare('SELECT version FROM ta_migrations ORDER BY version ASC').all() as Array<{ version: number }>;
+    expect(records.map((row) => row.version)).toEqual([1, 2]);
+    // v2 表写入读回可用（快照列 + 去重键形状）
+    db.prepare(
+      "INSERT INTO rooms (id, team_id, team_name, status, enabled_at, last_activity) VALUES ('s-1', NULL, NULL, 'active', 't1', 't1')",
+    ).run();
+    db.prepare(
+      "INSERT INTO room_members (room_id, role_id, snapshot, member_status, dispatch_count) VALUES ('s-1', 'role-keep', '{}', 'not_started', 0)",
+    ).run();
+    db.prepare(
+      "INSERT INTO room_messages (room_id, seq, kind, author_name, content, ts, source_session, source_seq, meta) VALUES ('s-1', 1, 'system', 'TeamAgents', '群聊已开启', 't1', NULL, NULL, NULL)",
+    ).run();
+    // 插件自产消息 source 为 NULL：两条都落得下（NULL 不参与 UNIQUE 去重）
+    db.prepare(
+      "INSERT INTO room_messages (room_id, seq, kind, author_name, content, ts, source_session, source_seq, meta) VALUES ('s-1', 2, 'system', 'TeamAgents', '再一条', 't2', NULL, NULL, NULL)",
+    ).run();
+    // 同 (source_session, source_seq) 第二条插入被拒（重放去重键）
+    db.prepare(
+      "INSERT INTO room_messages (room_id, seq, kind, author_name, content, ts, source_session, source_seq, meta) VALUES ('s-1', 3, 'user', '用户', 'x', 't3', 'src-1', 1, NULL)",
+    ).run();
+    expect(() =>
+      db.prepare(
+        "INSERT INTO room_messages (room_id, seq, kind, author_name, content, ts, source_session, source_seq, meta) VALUES ('s-1', 4, 'user', '用户', 'x', 't4', 'src-1', 1, NULL)",
+      ).run(),
+    ).toThrow();
     db.close();
   });
 

@@ -229,3 +229,49 @@ export function readTeamPatch(body: unknown): Partial<TeamInput> {
   if (roleIds !== undefined) patch.roleIds = roleIds;
   return patch;
 }
+
+/** POST /teamagents/sessions/:id/enable 收敛后的选组方式（teamId 与 roleIds 恰好其一） */
+export interface RoomEnableInput {
+  teamId?: string;
+  roleIds?: string[];
+}
+
+/**
+ * POST /teamagents/sessions/:id/enable 的请求体 → 恰好一种选组方式。
+ * 手选模式 roleIds 至少一个（空分组无法建群；预分组模式下的空名册由 db 层按「分组无效」拒绝）。
+ */
+export function readRoomEnableInput(body: unknown): RoomEnableInput {
+  const object = asObject(body);
+  const hasTeamId = Object.hasOwn(object, 'teamId');
+  const hasRoleIds = Object.hasOwn(object, 'roleIds');
+  if (hasTeamId && hasRoleIds) {
+    fail(
+      'body',
+      'teamId 与 roleIds 不能同时提供',
+      '开启请求体二选一：{"teamId":"team-…"} 按预分组开启，或 {"roleIds":["role-…", …]} 手选角色开启。',
+    );
+  }
+  if (!hasTeamId && !hasRoleIds) {
+    fail(
+      'body',
+      '缺少选组方式（teamId 或 roleIds）',
+      '开启请求体必须带 teamId（预分组 id，GET /teamagents/teams 查询）或 roleIds（角色 id 有序数组，GET /teamagents/roles 查询），两者恰好其一。',
+    );
+  }
+  if (hasTeamId) {
+    const value = object.teamId;
+    if (typeof value !== 'string' || value.trim() === '') {
+      fail('teamId', 'teamId 必须是非空字符串', 'teamId 传预分组 id；可用 id 先用 GET /teamagents/teams 查。');
+    }
+    return { teamId: value };
+  }
+  const roleIds = readRoleIds(object);
+  if (roleIds === undefined || roleIds.length === 0) {
+    fail(
+      'roleIds',
+      'roleIds 必须是非空的角色 id 数组',
+      '手选角色开启至少要选一个角色：GET /teamagents/roles 查看有效 id 后，按期望的成员顺序提交 roleIds。',
+    );
+  }
+  return { roleIds };
+}

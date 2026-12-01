@@ -1,0 +1,295 @@
+// Lead 工具（M2-1，设计 §10 的 M2 子集）：teamagents_post / roster / room_context。
+// 全局注册 + `when: ({agent}) => isRoomLead(agent.id)` 条件可见（Agent Teams 插件同款
+// 先例，dsh-tool-agent-team/src/index.ts:141）；when 每 step 解析，enable/disable 即时
+// 生效（设计 §6.2）。工具第一步校验调用者身份（exec.agent.id ∈ rooms）；返回过 jsonSafe；
+// 拒绝与失败走三段式自愈（summary/hint/state 一句话串成 Error message——宿主把工具
+// 抛错原文回给模型）。dispatch 工具与成员拉起是 M3；mention 是 M4。
+import { UnknownRoleIdsError, type IdGen, type SqlWriter } from './db.js';
+import { RoomError, describeRoomError, postLeadMessage, roomContext, rosterSummary, roomExists } from './rooms.js';
+import { describeOpenError } from './sqlite.js';
+
+/** 注册时需要的宿主能力（host.ts 装配传入 openDb 与 idGen，与 REST 共用同一条连接与时钟） */
+export interface LeadToolsDeps {
+  openDb: () => SqlWriter;
+  gen: IdGen;
+}
+
+/** 工具执行上下文的最小形状（宿主 ToolRunContext：exec.agent 即调用者 live Agent） */
+interface ToolExec {
+  readonly agent?: { readonly id?: unknown };
+  readonly signal?: AbortSignal;
+}
+
+/** 团队工具的模型可见描述（短句化：一句话 + 用法一行，设计 §10） */
+interface LeadToolDefinition {
+  readonly name: string;
+  readonly description: string;
+  readonly parameters: Record<string, unknown>;
+  readonly output: {
+    readonly schema: Record<string, unknown>;
+    readonly render: (args: unknown, value: unknown) => Array<{ type: 'text'; text: string }>;
+  };
+  execute(args: unknown, exec: ToolExec): Promise<unknown>;
+}
+
+/** 注册 Lead 三件工具（全局 + when），返回一次性释放句柄 */
+export function registerLeadTools(ctx: { tools: { register(definition: LeadToolDefinition, options: { when: (context: { agent?: { id?: unknown } }) => boolean }): () => void } }, deps: LeadToolsDeps): () => void {
+  const when = ({ agent }: { agent?: { id?: unknown } }): boolean => isRoomLead(deps, agent?.id);
+  const disposers = [postTool(deps), rosterTool(deps), roomContextTool(deps)].map((definition) =>
+    ctx.tools.register(definition, { when }),
+  );
+  return () => {
+    for (const dispose of disposers.reverse()) {
+      try {
+        dispose();
+      } catch {
+        // 重复释放忽略
+      }
+    }
+  };
+}
+
+/** Lead 身份判定（房间表派生，enable/disable 即时生效；库不可用时不可见=安全侧） */
+function isRoomLead(deps: LeadToolsDeps, agentId: unknown): boolean {
+  if (typeof agentId !== 'string' || agentId === '') return false;
+  try {
+    return roomExists(deps.openDb(), agentId);
+  } catch {
+    return false;
+  }
+}
+
+function textResult(value: unknown): Array<{ type: 'text'; text: string }> {
+  return [{ type: 'text', text: typeof value === 'string' ? value : JSON.stringify(value, null, 2) }];
+}
+
+/** 三段式拼接成工具错误 message（宿主把 Error message 原样回给模型） */
+function toolError(summary: string, hint: string, state: string): never {
+  throw new Error(`${summary}${hint}${state}`);
+}
+
+/** rooms 层错误 → 工具三段式；数据库故障 → 自描述错误；未知错误原样抛 */
+function adaptError(error: unknown): never {
+  if (error instanceof RoomError) {
+    const parts = describeRoomError(error);
+    toolError(parts.summary, parts.hint, parts.state);
+  }
+  if (error instanceof UnknownRoleIdsError) {
+    toolError(error.message, '先 GET /teamagents/roles 查看有效角色 id 后重试。', '请求未被处理，数据未改动。');
+  }
+  throw error;
+}
+
+/** 取调用者会话 id（身份锚点：exec.agent.id 即 Lead 会话的 sessionId） */
+function leadSessionIdOf(exec: ToolExec): string {
+  const id = exec.agent?.id;
+  if (typeof id !== 'string' || id === '') {
+    toolError(
+      '无法识别调用者会话：teamagents_* 工具只能在 TeamAgents 房间的 Lead 会话里调用。',
+      '这个调用没有携带会话身份；在已开启群聊的会话里由 Lead 调用。',
+      '请求未被处理，数据未改动。',
+    );
+  }
+  return id;
+}
+
+function openOrExplain(deps: LeadToolsDeps): SqlWriter {
+  try {
+    return deps.openDb();
+  } catch (error) {
+    toolError('TeamAgents 数据库暂不可用。', '稍后重试；若持续失败，检查数据目录权限或升级 TeamAgents 插件后重启 DSH。', describeOpenError((error as { cause?: unknown }).cause ?? error));
+  }
+}
+
+/** 发言正文上限（防模型把整份文档灌进群消息流；超限三段式自愈） */
+const POST_CONTENT_MAX_CHARS = 8000;
+
+function postTool(deps: LeadToolsDeps): LeadToolDefinition {
+  return {
+    name: 'teamagents_post',
+    description: 'Lead 在 TeamAgents 群内发言（进度/澄清/汇总/收尾），以你的名义进群展示给用户。用法：content 传发言正文。',
+    parameters: {
+      type: 'object',
+      properties: {
+        content: { type: 'string', description: '发言正文（进度/澄清/汇总/收尾），进群展示给用户' },
+      },
+      required: ['content'],
+      additionalProperties: false,
+    },
+    output: {
+      schema: {
+        type: 'object',
+        properties: {
+          ok: { type: 'boolean' },
+          seq: { type: 'integer' },
+        },
+        required: ['ok', 'seq'],
+        additionalProperties: false,
+      },
+      render: (_args, value) => textResult(value),
+    },
+    async execute(args, exec) {
+      const sessionId = leadSessionIdOf(exec);
+      const content = (args as { content?: unknown } | undefined)?.content;
+      if (typeof content !== 'string' || content.trim() === '') {
+        toolError('content 必须是非空字符串。', '把要发的正文放进 content，例如 {"content":"第一步已完成，开始第二步"}。', '请求未被处理，数据未改动。');
+      }
+      if (content.length > POST_CONTENT_MAX_CHARS) {
+        toolError(
+          `发言正文过长（${content.length} 字符，上限 ${POST_CONTENT_MAX_CHARS}）。`,
+          '群消息流是给用户看的短发言；长内容请落成文件后在群里发摘要与路径。',
+          '请求未被处理，数据未改动。',
+        );
+      }
+      try {
+        const seq = postLeadMessage(openOrExplain(deps), sessionId, content, deps.gen);
+        return jsonSafe({ ok: true, seq });
+      } catch (error) {
+        adaptError(error);
+      }
+    },
+  };
+}
+
+function rosterTool(deps: LeadToolsDeps): LeadToolDefinition {
+  return {
+    name: 'teamagents_roster',
+    description: '查看群成员名册、各成员状态与每人最近一条消息摘要。用法：无参数。',
+    parameters: { type: 'object', properties: {}, additionalProperties: false },
+    output: {
+      schema: {
+        type: 'object',
+        properties: {
+          ok: { type: 'boolean' },
+          room: {
+            type: 'object',
+            properties: {
+              sessionId: { type: 'string' },
+              teamName: { oneOf: [{ type: 'string' }, { type: 'null' }] },
+              memberCount: { type: 'integer' },
+            },
+            required: ['sessionId', 'teamName', 'memberCount'],
+            additionalProperties: false,
+          },
+          locked: { type: 'boolean' },
+          roster: {
+            type: 'array',
+            items: {
+              type: 'object',
+              properties: {
+                roleId: { type: 'string' },
+                name: { type: 'string' },
+                description: { type: 'string' },
+                color: { type: 'string' },
+                memberStatus: { type: 'string' },
+                dispatchCount: { type: 'integer' },
+                lastMessage: {
+                  oneOf: [
+                    {
+                      type: 'object',
+                      properties: {
+                        seq: { type: 'integer' },
+                        kind: { type: 'string' },
+                        ts: { type: 'string' },
+                        content: { type: 'string' },
+                      },
+                      required: ['seq', 'kind', 'ts', 'content'],
+                      additionalProperties: false,
+                    },
+                    { type: 'null' },
+                  ],
+                },
+              },
+              required: ['roleId', 'name', 'description', 'color', 'memberStatus', 'dispatchCount', 'lastMessage'],
+              additionalProperties: false,
+            },
+          },
+        },
+        required: ['ok', 'room', 'locked', 'roster'],
+        additionalProperties: false,
+      },
+      render: (_args, value) => textResult(value),
+    },
+    async execute(_args, exec) {
+      const sessionId = leadSessionIdOf(exec);
+      try {
+        const summary = rosterSummary(openOrExplain(deps), sessionId);
+        return jsonSafe({ ok: true, ...summary });
+      } catch (error) {
+        adaptError(error);
+      }
+    },
+  };
+}
+
+function roomContextTool(deps: LeadToolsDeps): LeadToolDefinition {
+  return {
+    name: 'teamagents_room_context',
+    description: '读取最近 N 条群消息恢复现场（你的上下文被压缩后先调它）。用法：limit 可选（缺省 20，上限 200）。',
+    parameters: {
+      type: 'object',
+      properties: {
+        limit: { type: 'integer', description: '返回的最近消息条数（缺省 20，上限 200）' },
+      },
+      additionalProperties: false,
+    },
+    output: {
+      schema: {
+        type: 'object',
+        properties: {
+          ok: { type: 'boolean' },
+          room: {
+            type: 'object',
+            properties: {
+              sessionId: { type: 'string' },
+              teamName: { oneOf: [{ type: 'string' }, { type: 'null' }] },
+            },
+            required: ['sessionId', 'teamName'],
+            additionalProperties: false,
+          },
+          messages: {
+            type: 'array',
+            items: {
+              type: 'object',
+              properties: {
+                seq: { type: 'integer' },
+                kind: { type: 'string' },
+                authorRoleId: { oneOf: [{ type: 'string' }, { type: 'null' }] },
+                authorName: { type: 'string' },
+                content: { type: 'string' },
+                ts: { type: 'string' },
+              },
+              required: ['seq', 'kind', 'authorRoleId', 'authorName', 'content', 'ts'],
+              additionalProperties: false,
+            },
+          },
+        },
+        required: ['ok', 'room', 'messages'],
+        additionalProperties: false,
+      },
+      render: (_args, value) => textResult(value),
+    },
+    async execute(args, exec) {
+      const sessionId = leadSessionIdOf(exec);
+      const limit = (args as { limit?: unknown } | undefined)?.limit;
+      if (limit !== undefined && (typeof limit !== 'number' || !Number.isInteger(limit) || limit < 1 || limit > 200)) {
+        toolError(
+          `limit 必须是 1–200 的整数（收到 ${JSON.stringify(limit)}）。`,
+          '省略 limit 用缺省 20；要更多就传 1–200 的整数。',
+          '请求未被处理，数据未改动。',
+        );
+      }
+      try {
+        const context = roomContext(openOrExplain(deps), sessionId, limit ?? 20);
+        return jsonSafe({ ok: true, ...context });
+      } catch (error) {
+        adaptError(error);
+      }
+    },
+  };
+}
+
+/** 工具返回值必须可无损 JSON 化（undefined 字段会被宿主序列化拒绝，统一过一遍） */
+function jsonSafe<T>(value: T): T {
+  return JSON.parse(JSON.stringify(value)) as T;
+}

@@ -1,7 +1,8 @@
 // REST 路由守门：fake ctx 捕获 webServer.register 的 handler，直接喂最小 req/res
 // （与 aiworkflow host-routes 同一套做法）。覆盖：全路由 happy path、错误分支的
-// 三段式 {summary, hint, state} 结构、/models 的 llm 缺失/异常兜底、高版本库拒启。
-// TEAMAGENTS_HOME 重定向到临时目录，绝不污染真实 home。
+// 三段式 {summary, hint, state} 结构、/models 的 llm 缺失/异常兜底、高版本库拒启；
+// M2-1 追加：sessions/:id 房间路由（enable/disable/state）、enable 即挂章程/agent/created
+// 重挂、Lead 工具与路由共存。TEAMAGENTS_HOME 重定向到临时目录，绝不污染真实 home。
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -9,16 +10,66 @@ import { Readable } from 'node:stream';
 import { DatabaseSync } from 'node:sqlite';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { apply } from '../../plugins/teamagents/src/host.js';
-import { closeDatabase } from '../../plugins/teamagents/src/sqlite.js';
+import { closeDatabase, openDatabase } from '../../plugins/teamagents/src/sqlite.js';
 
 interface Mounted {
   handler: (req: unknown, res: unknown) => Promise<void>;
   dispose: () => void;
+  /** apply 注册的 Lead 工具（含 when） */
+  tools: Array<{ name: string; when: (context: { agent?: { id?: unknown } }) => boolean }>;
+  /** fake agents 服务的数据面：id → live agent */
+  agents: Map<string, FakeAgent>;
+  /** ctx.on 捕获的监听器（agent/created 等） */
+  listeners: Map<string, Array<(payload: unknown) => void>>;
+  /** fake sessionQuery（enable 校验的宿主只读面） */
+  sessionQuery: { value: unknown };
 }
 
-function mountHost(llmRef: { value: unknown }): Mounted {
+/** fake live Agent：记录章程 section 注册与 dispose（attachLeadScope 走 agent.ctx） */
+interface FakeAgent {
+  id: string;
+  sections: Array<{ input: { name: string; order: number; text: string }; disposed: boolean }>;
+  ctx: unknown;
+}
+
+function fakeAgent(id: string): FakeAgent {
+  const sections: FakeAgent['sections'] = [];
+  return {
+    id,
+    sections,
+    ctx: {
+      effect(fn: () => unknown): () => void {
+        const inner = fn() as () => void;
+        let active = true;
+        return () => {
+          if (!active) return;
+          active = false;
+          inner();
+        };
+      },
+      systemPrompt: {
+        section(input: { name: string; order: number; text: string }) {
+          const record = { input, disposed: false };
+          sections.push(record);
+          return () => {
+            record.disposed = true;
+          };
+        },
+        getSectionOrder(name: string) {
+          return name === 'TEAM_POLICY' ? 600 : 0;
+        },
+      },
+    },
+  };
+}
+
+function mountHost(llmRef: { value: unknown }, initialAgents: FakeAgent[] = []): Mounted {
   const disposers: Array<() => void> = [];
   let handler: Mounted['handler'] | null = null;
+  const tools: Mounted['tools'] = [];
+  const agents = new Map<string, FakeAgent>(initialAgents.map((agent) => [agent.id, agent]));
+  const listeners = new Map<string, Array<(payload: unknown) => void>>();
+  const sessionQuery: { value: unknown } = { value: undefined };
   const ctx = {
     effect(fn: () => unknown) {
       const dispose = fn();
@@ -30,8 +81,33 @@ function mountHost(llmRef: { value: unknown }): Mounted {
         return () => {};
       },
     },
+    tools: {
+      register(definition: { name: string }, options: { when: (context: { agent?: { id?: unknown } }) => boolean }) {
+        tools.push({ name: definition.name, when: options.when });
+        return () => {};
+      },
+    },
+    agents: {
+      get(id: string) {
+        return agents.get(id);
+      },
+      list() {
+        return [...agents.values()];
+      },
+    },
+    on(event: string, listener: (payload: unknown) => void) {
+      const list = listeners.get(event) ?? [];
+      list.push(listener);
+      listeners.set(event, list);
+      return () => {
+        const current = listeners.get(event) ?? [];
+        const index = current.indexOf(listener);
+        if (index >= 0) current.splice(index, 1);
+      };
+    },
     get(name: string) {
       if (name === 'llm') return llmRef.value;
+      if (name === 'sessionQuery') return sessionQuery.value;
       return undefined;
     },
   };
@@ -42,6 +118,10 @@ function mountHost(llmRef: { value: unknown }): Mounted {
     dispose: () => {
       for (const dispose of disposers.reverse()) dispose();
     },
+    tools,
+    agents,
+    listeners,
+    sessionQuery,
   };
 }
 
@@ -135,7 +215,7 @@ describe('state 与 OPTIONS', () => {
   it('GET /teamagents/state 空库：available + 计数 + schema 版本', async () => {
     const { status, json } = await call(mounted, 'GET', '/teamagents/state');
     expect(status).toBe(200);
-    expect(json).toEqual({ available: true, counts: { roles: 0, teams: 0 }, db: { version: 1 }, reason: null });
+    expect(json).toEqual({ available: true, counts: { roles: 0, teams: 0 }, db: { version: 2 }, reason: null });
   });
 
   it('GET /teamagents（裸前缀）也命中 state', async () => {
@@ -277,6 +357,233 @@ describe('teams 路由与角色级联', () => {
     const error = expectSelfHealing(await call(mounted, 'PUT', '/teamagents/teams/team-nope', { name: 'X' }), 404);
     expect(error.summary).toContain('team-nope');
     expectSelfHealing(await call(mounted, 'DELETE', '/teamagents/teams/team-nope'), 404);
+  });
+});
+
+/** fake sessionQuery（宿主只读面）：known 映射会话 → 事件序列；未知会话抛 NOT_FOUND */
+function fakeSessionQuery(known: Record<string, Array<{ type: string }>>): { listEvents: (id: string) => Promise<Array<{ type: string }>> } {
+  return {
+    async listEvents(id: string) {
+      if (!Object.hasOwn(known, id)) {
+        const error = new Error(`session "${id}" not found`) as Error & { code: string };
+        error.code = 'SESSION_QUERY_SESSION_NOT_FOUND';
+        throw error;
+      }
+      return known[id]!;
+    },
+  };
+}
+
+/** 一个可用的 sessionQuery（会话存在且空白） */
+function blankSessions(...ids: string[]): { listEvents: (id: string) => Promise<Array<{ type: string }>> } {
+  const known: Record<string, Array<{ type: string }>> = {};
+  for (const id of ids) known[id] = [];
+  return fakeSessionQuery(known);
+}
+
+describe('sessions 房间路由（M2-1）', () => {
+  it('GET /sessions/:id 未开启 → {enabled:false}（轮询语义，不报错）', async () => {
+    const { status, json } = await call(mounted, 'GET', '/teamagents/sessions/sess-none');
+    expect(status).toBe(200);
+    expect(json).toEqual({ enabled: false });
+  });
+
+  it('POST enable（teamId）：落房间 + system 消息 + 立即挂章程到 live Agent', async () => {
+    const role = await createRole('EnArch', { description: '把关' });
+    const role2 = await createRole('EnDev', { description: '写码' });
+    const team = (await call(mounted, 'POST', '/teamagents/teams', { name: '启用组', roleIds: [role.id, role2.id] })).json.team;
+    mounted.sessionQuery.value = blankSessions('sess-enable-1');
+    const agent = fakeAgent('sess-enable-1');
+    mounted.agents.set('sess-enable-1', agent);
+
+    const { status, json } = await call(mounted, 'POST', '/teamagents/sessions/sess-enable-1/enable', { teamId: team.id });
+    expect(status).toBe(200);
+    expect(json).toEqual({ room: { sessionId: 'sess-enable-1', teamName: '启用组', memberCount: 2 } });
+
+    // state 变化：enabled + 名册 + system 消息计数
+    const state = (await call(mounted, 'GET', '/teamagents/sessions/sess-enable-1')).json;
+    expect(state.enabled).toBe(true);
+    expect(state.teamName).toBe('启用组');
+    expect(state.locked).toBe(false);
+    expect(state.counts).toEqual({ messages: 1 });
+    expect(state.roster.map((entry: any) => entry.name).sort()).toEqual(['EnArch', 'EnDev']);
+
+    // enable 即挂章程：live Agent 的 systemPrompt 段注册成功
+    expect(agent.sections).toHaveLength(1);
+    expect(agent.sections[0]!.input.name).toBe('teamagents:lead-charter');
+    expect(agent.sections[0]!.input.text).toContain('启用组');
+    expect(agent.sections[0]!.input.text).toContain('EnArch：把关');
+  });
+
+  it('POST enable（roleIds 手选）：teamName 为 null；改角色库不影响房间名册', async () => {
+    const role = await createRole('SoloDev', { description: '独狼' });
+    mounted.sessionQuery.value = blankSessions('sess-enable-2');
+    const agent = fakeAgent('sess-enable-2');
+    mounted.agents.set('sess-enable-2', agent);
+
+    const { status, json } = await call(mounted, 'POST', '/teamagents/sessions/sess-enable-2/enable', { roleIds: [role.id] });
+    expect(status).toBe(200);
+    expect(json).toEqual({ room: { sessionId: 'sess-enable-2', teamName: null, memberCount: 1 } });
+    expect(agent.sections).toHaveLength(1);
+
+    // 角色库改名后，房间名册仍是快照
+    await call(mounted, 'PUT', `/teamagents/roles/${role.id}`, { name: 'SoloDev2' });
+    const state = (await call(mounted, 'GET', '/teamagents/sessions/sess-enable-2')).json;
+    expect(state.roster[0].name).toBe('SoloDev');
+  });
+
+  it('POST disable：成功取消、卸章程、房间消息全删', async () => {
+    const role = await createRole('DisRole');
+    mounted.sessionQuery.value = blankSessions('sess-disable-1');
+    const agent = fakeAgent('sess-disable-1');
+    mounted.agents.set('sess-disable-1', agent);
+    await call(mounted, 'POST', '/teamagents/sessions/sess-disable-1/enable', { roleIds: [role.id] });
+    expect(agent.sections).toHaveLength(1);
+
+    const { status, json } = await call(mounted, 'POST', '/teamagents/sessions/sess-disable-1/disable');
+    expect(status).toBe(200);
+    expect(json).toEqual({ ok: true });
+    expect((await call(mounted, 'GET', '/teamagents/sessions/sess-disable-1')).json).toEqual({ enabled: false });
+    expect(agent.sections[0]!.disposed).toBe(true); // 章程已卸
+  });
+
+  it('enable 错误分支：会话不存在/非空白/已开启/分组无效，全 400 三段式', async () => {
+    const role = await createRole('ErrRole');
+    const team = (await call(mounted, 'POST', '/teamagents/teams', { name: '错误组', roleIds: [role.id] })).json.team;
+
+    // 会话不存在（sessionQuery 抛 NOT_FOUND）
+    mounted.sessionQuery.value = fakeSessionQuery({});
+    const notFound = expectSelfHealing(
+      await call(mounted, 'POST', '/teamagents/sessions/sess-unknown/enable', { teamId: team.id }),
+      400,
+    );
+    expect(notFound.summary).toContain('sess-unknown');
+
+    // 会话存在但非空白（有 user/message 事件）
+    mounted.sessionQuery.value = fakeSessionQuery({ 'sess-dirty': [{ type: 'user/message' }] });
+    const dirty = expectSelfHealing(await call(mounted, 'POST', '/teamagents/sessions/sess-dirty/enable', { teamId: team.id }), 400);
+    expect(dirty.summary).toContain('不是空白会话');
+
+    // 已开启
+    mounted.sessionQuery.value = blankSessions('sess-dup');
+    await call(mounted, 'POST', '/teamagents/sessions/sess-dup/enable', { teamId: team.id });
+    const dup = expectSelfHealing(await call(mounted, 'POST', '/teamagents/sessions/sess-dup/enable', { teamId: team.id }), 400);
+    expect(dup.summary).toContain('已开启过');
+
+    // 分组不存在
+    mounted.sessionQuery.value = blankSessions('sess-badteam');
+    const badTeam = expectSelfHealing(await call(mounted, 'POST', '/teamagents/sessions/sess-badteam/enable', { teamId: 'team-missing' }), 400);
+    expect(badTeam.summary).toContain('team-missing');
+
+    // roleIds 含无效 id
+    mounted.sessionQuery.value = blankSessions('sess-badroles');
+    const badRoles = expectSelfHealing(await call(mounted, 'POST', '/teamagents/sessions/sess-badroles/enable', { roleIds: [role.id, 'role-missing'] }), 400);
+    expect(badRoles.summary).toContain('role-missing');
+  });
+
+  it('enable 请求体校验：缺选组方式/两者同给 → 400 三段式', async () => {
+    mounted.sessionQuery.value = blankSessions('sess-body');
+    const missing = expectSelfHealing(await call(mounted, 'POST', '/teamagents/sessions/sess-body/enable', {}), 400);
+    expect(missing.summary).toContain('teamId');
+    const both = expectSelfHealing(
+      await call(mounted, 'POST', '/teamagents/sessions/sess-body/enable', { teamId: 'team-1', roleIds: ['role-1'] }),
+      400,
+    );
+    expect(both.summary).toContain('不能同时提供');
+  });
+
+  it('sessionQuery 服务缺失 → 503 三段式（enable 无法核验会话）', async () => {
+    mounted.sessionQuery.value = undefined;
+    const error = expectSelfHealing(await call(mounted, 'POST', '/teamagents/sessions/sess-any/enable', { roleIds: ['role-x'] }), 503);
+    expect(error.summary).toContain('核验会话');
+    // 其余路由不受影响（工具与房间状态读取不依赖 sessionQuery）
+    expect((await call(mounted, 'GET', '/teamagents/sessions/sess-any')).json).toEqual({ enabled: false });
+  });
+
+  it('disable 错误分支：未开启 400；锁定后 400', async () => {
+    const notEnabled = expectSelfHealing(await call(mounted, 'POST', '/teamagents/sessions/sess-none/disable'), 400);
+    expect(notEnabled.summary).toContain('未开启');
+
+    const role = await createRole('LockRole');
+    mounted.sessionQuery.value = blankSessions('sess-locked');
+    await call(mounted, 'POST', '/teamagents/sessions/sess-locked/enable', { roleIds: [role.id] });
+    // 首条用户消息落库后锁定（M2-2 投影落地前直接走 disable 之外的库写入）
+    openDatabase()
+      .prepare(
+        "INSERT INTO room_messages (room_id, seq, kind, author_role_id, author_name, content, ts, source_session, source_seq, meta) VALUES ('sess-locked', 2, 'user', NULL, '用户', '开锁', 't', 'sess-locked', 1, NULL)",
+      )
+      .run();
+    const locked = expectSelfHealing(await call(mounted, 'POST', '/teamagents/sessions/sess-locked/disable'), 400);
+    expect(locked.summary).toContain('锁定');
+  });
+
+  it('方法与路由形态：enable 用 GET → 405；/sessions/:id/messages → 404（M2-2 未建）', async () => {
+    expectSelfHealing(await call(mounted, 'GET', '/teamagents/sessions/sess-x/enable'), 405);
+    expectSelfHealing(await call(mounted, 'POST', '/teamagents/sessions/sess-x'), 405);
+    expectSelfHealing(await call(mounted, 'GET', '/teamagents/sessions/sess-x/messages'), 404);
+  });
+});
+
+describe('Lead 工具与 agent/created 重挂（M2-1）', () => {
+  it('apply 注册三件 Lead 工具，与路由共存；when 由房间表派生', async () => {
+    expect(mounted.tools.map((tool) => tool.name).sort()).toEqual([
+      'teamagents_post',
+      'teamagents_room_context',
+      'teamagents_roster',
+    ]);
+    const role = await createRole('ToolRole');
+    mounted.sessionQuery.value = blankSessions('sess-tool-1');
+    await call(mounted, 'POST', '/teamagents/sessions/sess-tool-1/enable', { roleIds: [role.id] });
+    for (const tool of mounted.tools) {
+      expect(tool.when({ agent: { id: 'sess-tool-1' } })).toBe(true);
+      expect(tool.when({ agent: { id: 'sess-no-room' } })).toBe(false);
+    }
+  });
+
+  it('agent/created：在 rooms 的（幂等）重挂，不在 rooms 的不挂', async () => {
+    const role = await createRole('ReattachRole');
+    mounted.sessionQuery.value = blankSessions('sess-re-1');
+    await call(mounted, 'POST', '/teamagents/sessions/sess-re-1/enable', { roleIds: [role.id] });
+    const created = mounted.listeners.get('agent/created');
+    expect(created).toBeDefined();
+
+    const first = fakeAgent('sess-re-1');
+    created![0]!({ agent: first });
+    expect(first.sections).toHaveLength(1);
+
+    // agent 重建（resume/compact）后再次触发：旧注册先 dispose
+    const reborn = fakeAgent('sess-re-1');
+    created![0]!({ agent: reborn });
+    expect(first.sections[0]!.disposed).toBe(true);
+    expect(reborn.sections).toHaveLength(1);
+    expect(reborn.sections[0]!.input.text).toContain('ReattachRole');
+
+    // 非房间会话的 agent/created：不挂
+    const stranger = fakeAgent('sess-stranger-2');
+    created![0]!({ agent: stranger });
+    expect(stranger.sections).toHaveLength(0);
+  });
+
+  it('apply 启动时扫描已 live 的房间 Lead（插件后装场景：agent/created 已错过）', async () => {
+    // 先用原 host 建房间（此时 pluginCtx 还是原 ctx，sessionQuery 生效）
+    const role = await createRole('SweepRole');
+    mounted.sessionQuery.value = blankSessions('sess-sweep');
+    await call(mounted, 'POST', '/teamagents/sessions/sess-sweep/enable', { roleIds: [role.id] });
+
+    // 房间已存在 + live Lead 在 agents 表里 → 新 host apply 的启动扫描直接挂上章程
+    const agent = fakeAgent('sess-sweep');
+    const fresh = mountHost(llmRef, [agent]);
+    try {
+      expect(agent.sections).toHaveLength(1);
+      expect(agent.sections[0]!.input.name).toBe('teamagents:lead-charter');
+      expect(agent.sections[0]!.input.text).toContain('SweepRole');
+      // 新 host 也注册了同款三件工具（多 host 实例共存无冲突）
+      expect(fresh.tools.map((tool) => tool.name).sort()).toEqual(['teamagents_post', 'teamagents_room_context', 'teamagents_roster']);
+    } finally {
+      fresh.dispose();
+      // fresh.dispose 卸掉它自己挂的章程段；后续测试重新打开库（懒打开自愈）
+      expect(agent.sections[0]!.disposed).toBe(true);
+    }
   });
 });
 
