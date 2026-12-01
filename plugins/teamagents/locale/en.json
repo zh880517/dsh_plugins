@@ -1,1 +1,6 @@
-{}
+{
+  "meta": {
+    "title": "TeamAgents",
+    "description": "Role-based multi-agent group chat: predefined roles and teams turn a plain conversation into a group chat room with @-member routing."
+  }
+}

@@ -1,0 +1,113 @@
+// ta-fetch：TeamAgents Client 半的 HTTP 底座（设计 §11.5「endpoint 抄 stock-push 三协议版」）。
+//
+// - 基址解析（resolveEndpoint）：页面在 http(s) 上时用同源相对路径；桌面壳 file:// 渲染器
+//   借 `__DSH_TRANSPORT__.streamBaseUrl` 报出的 HTTP 源（ws/wss 协议翻成 http/https）。
+//   与 aiworkflow/kinemesh 的 endpoint.ts 同一套三协议分支。
+// - REST 客户端（taJson）：统一走 `/teamagents/*` 前缀（constants.ROUTE_PREFIX），JSON 出入，
+//   错误一律折叠成 TaHttpError——服务端 4xx/5xx 带三段式 `error.{summary, hint, state}` 原文；
+//   网络失败 / 返回体不是契约形状时三段式为 null，由展示层回退到 locale 文案。
+//   绝不把原始 JSON 甩给用户（设计 §13.2 错误契约）。
+import { ROUTE_PREFIX } from '../constants.js';
+
+/** 服务端三段式错误（错在哪 + 正确姿势 + 当前状态）；拿不到契约形状时为 null 项 */
+export interface ErrorTriple {
+  summary: string | null;
+  hint: string | null;
+  state: string | null;
+}
+
+const NO_TRIPLE: ErrorTriple = { summary: null, hint: null, state: null };
+
+/**
+ * 统一错误形状：status = 0 表示网络层失败（连不上路由）；triple 全 null 表示
+ * 没拿到契约三段式（网络失败 / 非 JSON / 形状不对），展示层按 kind 回退 locale 文案。
+ */
+export class TaHttpError extends Error {
+  readonly status: number;
+  readonly triple: ErrorTriple;
+
+  constructor(status: number, triple: ErrorTriple) {
+    super(triple.summary ?? `HTTP ${status}`);
+    this.status = status;
+    this.triple = triple;
+  }
+}
+
+/**
+ * 契约错误体 → 三段式：`{ error: { summary, hint, state } }` 三项都必须是非空字符串才采信；
+ * 任何缺项/类型不对/非对象都返回 null（宁可回退文案，不渲染半截结构）。
+ */
+export function parseErrorTriple(body: unknown): ErrorTriple | null {
+  if (body === null || typeof body !== 'object') return null;
+  const error = (body as { error?: unknown }).error;
+  if (error === null || typeof error !== 'object') return null;
+  const { summary, hint, state } = error as { summary?: unknown; hint?: unknown; state?: unknown };
+  if (typeof summary !== 'string' || summary === '') return null;
+  if (typeof hint !== 'string' || typeof state !== 'string') return null;
+  return { summary, hint, state };
+}
+
+/** 数据端点解析：http(s) 同源相对路径；file:// 壳走 transport 报出的 HTTP 源（照 aiworkflow） */
+export function resolveEndpoint(relativePath: string): URL {
+  const protocol = globalThis.location?.protocol;
+  if (protocol === 'http:' || protocol === 'https:') {
+    return new URL(relativePath, document.baseURI);
+  }
+  const transport = (globalThis as { __DSH_TRANSPORT__?: { streamBaseUrl?: unknown } }).__DSH_TRANSPORT__;
+  const raw = transport?.streamBaseUrl;
+  if (typeof raw === 'string' && raw !== '') {
+    try {
+      const base = new URL(raw);
+      if (base.protocol === 'ws:') base.protocol = 'http:';
+      else if (base.protocol === 'wss:') base.protocol = 'https:';
+      if (base.protocol === 'http:' || base.protocol === 'https:') {
+        return new URL(relativePath, base);
+      }
+    } catch {
+      // 落到相对路径再试一次
+    }
+  }
+  return new URL(relativePath, document.baseURI);
+}
+
+/** 相对路径 → 绝对 URL 字符串（拼 /teamagents 前缀；调用方只给后缀） */
+export function taUrl(suffix: string): string {
+  return resolveEndpoint(`${ROUTE_PREFIX}${suffix}`).toString();
+}
+
+/**
+ * JSON REST 客户端：2xx → 解析后的 JSON；其余一律抛 TaHttpError。
+ * @param suffix - 路由后缀（不含 /teamagents 前缀），如 '/roles'、'/roles/role-x'
+ * @param init - method 缺省 GET；body 为可 JSON 化对象（undefined 时不发请求体）
+ */
+export async function taJson<T>(suffix: string, init?: { method?: string; body?: unknown }): Promise<T> {
+  const method = init?.method ?? 'GET';
+  let response: Response;
+  try {
+    response = await fetch(taUrl(suffix), {
+      method,
+      headers: {
+        accept: 'application/json',
+        ...(init?.body === undefined ? {} : { 'content-type': 'application/json' }),
+      },
+      cache: 'no-store',
+      ...(init?.body === undefined ? {} : { body: JSON.stringify(init.body) }),
+    });
+  } catch {
+    // 网络层失败（路由不在 / 宿主没起 / 断网）：没有响应体，只有回退文案
+    throw new TaHttpError(0, NO_TRIPLE);
+  }
+  const text = await response.text().catch(() => '');
+  let data: unknown = null;
+  if (text.trim() !== '') {
+    try {
+      data = JSON.parse(text) as unknown;
+    } catch {
+      data = null; // 非 JSON（HTML fallback 等）：按「拿不到契约体」处理
+    }
+  }
+  if (!response.ok) {
+    throw new TaHttpError(response.status, parseErrorTriple(data) ?? NO_TRIPLE);
+  }
+  return data as T;
+}

@@ -1,1 +1,6 @@
-{}
+{
+  "meta": {
+    "title": "TeamAgents",
+    "description": "角色化多 Agent 群聊：预定义角色与预分组，把普通会话升级成群聊房间，@成员 定向协作。"
+  }
+}

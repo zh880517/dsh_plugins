@@ -1,0 +1,432 @@
+// 角色视图：卡片列表（色点 + 名称 + 一行描述 + enabled 徽标 + sort）+ 新建/编辑表单
+// （同一表单组件复用）+ 删除确认（提示仅影响此后开启的会话）+ 空库空态引导（D8）。
+// 校验矩阵与错误分类在 logic.ts；REST 调用经 props.api（config-page 用 taJson 实现）。
+import * as React from 'react';
+
+import type { Role } from '../db.js';
+import { DEFAULT_ROLE_COLOR, ROLE_COLORS } from '../constants.js';
+import type { Translate } from './i18n.js';
+import {
+  catalogEmpty,
+  classifyTaError,
+  effortOptionsFor,
+  modelOptionsFor,
+  parseSortInput,
+  providerOptions,
+  roleModelLine,
+  roleNameIssueText,
+  sortIssueText,
+  validateRoleName,
+  type ConfigApi,
+  type IssueText,
+  type ModelCatalogEntry,
+  type RoleDraft,
+} from './logic.js';
+import { ColorDot, ConfirmDialog, EmptyState, ErrorBanner, NoticeLine } from './widgets.js';
+
+/** 角色表单（新建/编辑复用）：同步禁空白校验 + 模型三项下拉（目录空时降级自由文本） */
+export function RoleForm(props: {
+  t: Translate;
+  models: readonly ModelCatalogEntry[];
+  /** 编辑中的角色（null/undefined = 新建） */
+  initial?: Role | null;
+  /** 提交：返回 true = 保存成功（父层关闭表单）；false = 失败（父层展示错误横幅） */
+  onSubmit: (draft: RoleDraft) => Promise<boolean>;
+  onCancel: () => void;
+}): React.ReactElement {
+  const { t, initial } = props;
+  const [name, setName] = React.useState(initial?.name ?? '');
+  const [description, setDescription] = React.useState(initial?.description ?? '');
+  const [prompt, setPrompt] = React.useState(initial?.prompt ?? '');
+  const [provider, setProvider] = React.useState(initial?.provider ?? '');
+  const [model, setModel] = React.useState(initial?.model ?? '');
+  const [reasoningEffort, setReasoningEffort] = React.useState(initial?.reasoningEffort ?? '');
+  const [color, setColor] = React.useState(initial?.color ?? DEFAULT_ROLE_COLOR);
+  const [sortText, setSortText] = React.useState(String(initial?.sort ?? 0));
+  const [enabled, setEnabled] = React.useState(initial?.enabled ?? true);
+  /** 首次提交后才显示内联校验错误（输入过程中不打扰） */
+  const [attempted, setAttempted] = React.useState(false);
+  const [busy, setBusy] = React.useState(false);
+
+  const nameIssue = validateRoleName(name);
+  const nameError: IssueText | null = attempted && nameIssue !== null ? roleNameIssueText(nameIssue, t) : null;
+  const sortValue = parseSortInput(sortText);
+  const sortError: IssueText | null = attempted && sortValue === null ? sortIssueText(t) : null;
+
+  const freeText = catalogEmpty(props.models);
+  const providerChoices = providerOptions(props.models, provider);
+  const modelChoices = modelOptionsFor(props.models, provider, model);
+  const effortChoices = effortOptionsFor(props.models, provider, model, reasoningEffort);
+
+  const submit = async (event: React.FormEvent): Promise<void> => {
+    event.preventDefault();
+    setAttempted(true);
+    if (nameIssue !== null || sortValue === null) return; // 同步校验不过，不发请求
+    setBusy(true);
+    try {
+      const ok = await props.onSubmit({
+        name,
+        description,
+        prompt,
+        provider: provider.trim(),
+        model: model.trim(),
+        reasoningEffort: reasoningEffort.trim(),
+        color,
+        sort: sortValue,
+        enabled,
+      });
+      if (!ok) setBusy(false); // 保存失败：表单留着（值不丢），错误横幅在视图层
+    } catch {
+      setBusy(false); // onSubmit 约定不抛；防御分支
+    }
+  };
+
+  return (
+    <form className="ta-form" onSubmit={(event) => void submit(event)} aria-label={initial === null || initial === undefined ? t('roles.new') : t('roles.edit')}>
+      <h3 className="ta-form-title">{initial === null || initial === undefined ? t('roles.new') : t('roles.edit')}</h3>
+
+      <label className="ta-field">
+        <span className="ta-field-label">{t('form.name')} *</span>
+        <input
+          className="ta-input"
+          value={name}
+          onChange={(event) => setName(event.target.value)}
+          disabled={busy}
+          autoComplete="off"
+          maxLength={64}
+        />
+        <span className="ta-field-hint">{t('form.name.hint')}</span>
+        {nameError !== null && (
+          <span className="ta-field-error" role="alert">
+            <span className="ta-field-error-summary">{nameError.summary}</span>
+            <span className="ta-field-error-hint">{nameError.hint}</span>
+          </span>
+        )}
+      </label>
+
+      <label className="ta-field">
+        <span className="ta-field-label">{t('form.description')}</span>
+        <input
+          className="ta-input"
+          value={description}
+          onChange={(event) => setDescription(event.target.value)}
+          disabled={busy}
+          maxLength={200}
+        />
+        <span className="ta-field-hint">{t('form.description.hint')}</span>
+      </label>
+
+      <label className="ta-field ta-field-wide">
+        <span className="ta-field-label">{t('form.prompt')}</span>
+        <textarea
+          className="ta-input ta-textarea"
+          value={prompt}
+          onChange={(event) => setPrompt(event.target.value)}
+          disabled={busy}
+          rows={4}
+        />
+        <span className="ta-field-hint">{t('form.prompt.hint')}</span>
+      </label>
+
+      {freeText ? (
+        <>
+          <p className="ta-form-note">{t('form.freeNote')}</p>
+          <label className="ta-field">
+            <span className="ta-field-label">{t('form.provider')}</span>
+            <input
+              className="ta-input"
+              value={provider}
+              placeholder={t('form.freePlaceholder')}
+              onChange={(event) => setProvider(event.target.value)}
+              disabled={busy}
+              autoComplete="off"
+            />
+          </label>
+          <label className="ta-field">
+            <span className="ta-field-label">{t('form.model')}</span>
+            <input
+              className="ta-input"
+              value={model}
+              placeholder={t('form.freePlaceholder')}
+              onChange={(event) => setModel(event.target.value)}
+              disabled={busy}
+              autoComplete="off"
+            />
+          </label>
+          <label className="ta-field">
+            <span className="ta-field-label">{t('form.effort')}</span>
+            <input
+              className="ta-input"
+              value={reasoningEffort}
+              placeholder={t('form.freePlaceholder')}
+              onChange={(event) => setReasoningEffort(event.target.value)}
+              disabled={busy}
+              autoComplete="off"
+            />
+          </label>
+        </>
+      ) : (
+        <>
+          <label className="ta-field">
+            <span className="ta-field-label">{t('form.provider')}</span>
+            <select
+              className="ta-select"
+              value={provider}
+              onChange={(event) => {
+                const next = event.target.value;
+                setProvider(next);
+                if (next === '') {
+                  // 跟随 Lead：模型与强度一并回跟随（空 = 继承）
+                  setModel('');
+                  setReasoningEffort('');
+                }
+              }}
+              disabled={busy}
+            >
+              {providerChoices.map((value) => (
+                <option key={value} value={value}>
+                  {value === '' ? t('form.followLead') : value}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="ta-field">
+            <span className="ta-field-label">{t('form.model')}</span>
+            <select
+              className="ta-select"
+              value={model}
+              onChange={(event) => {
+                const next = event.target.value;
+                setModel(next);
+                if (next === '') setReasoningEffort('');
+              }}
+              disabled={busy || provider === ''}
+            >
+              {modelChoices.map((value) => (
+                <option key={value} value={value}>
+                  {value === '' ? t('form.followLead') : value}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="ta-field">
+            <span className="ta-field-label">{t('form.effort')}</span>
+            <select
+              className="ta-select"
+              value={reasoningEffort}
+              onChange={(event) => setReasoningEffort(event.target.value)}
+              disabled={busy || model === ''}
+            >
+              {effortChoices.map((value) => (
+                <option key={value} value={value}>
+                  {value === '' ? t('form.followLead') : value}
+                </option>
+              ))}
+            </select>
+          </label>
+        </>
+      )}
+
+      <div className="ta-field">
+        <span className="ta-field-label">{t('form.color')}</span>
+        <div className="ta-swatches" role="radiogroup" aria-label={t('form.color')}>
+          {ROLE_COLORS.map((token) => (
+            <label key={token} className="ta-swatch" title={token}>
+              <input
+                type="radio"
+                name="ta-role-color"
+                value={token}
+                checked={color === token}
+                onChange={() => setColor(token)}
+                disabled={busy}
+              />
+              <span className="ta-swatch-dot" data-color={token} aria-hidden="true" />
+            </label>
+          ))}
+        </div>
+      </div>
+
+      <div className="ta-form-row">
+        <label className="ta-field">
+          <span className="ta-field-label">{t('form.sort')}</span>
+          <input
+            className="ta-input ta-input-num"
+            value={sortText}
+            onChange={(event) => setSortText(event.target.value)}
+            disabled={busy}
+            inputMode="numeric"
+            autoComplete="off"
+          />
+          <span className="ta-field-hint">{t('form.sort.hint')}</span>
+          {sortError !== null && (
+            <span className="ta-field-error" role="alert">
+              <span className="ta-field-error-summary">{sortError.summary}</span>
+              <span className="ta-field-error-hint">{sortError.hint}</span>
+            </span>
+          )}
+        </label>
+        <label className="ta-switch">
+          <input
+            type="checkbox"
+            checked={enabled}
+            onChange={(event) => setEnabled(event.target.checked)}
+            disabled={busy}
+          />
+          <span>{t('form.enabled')}</span>
+        </label>
+      </div>
+
+      <div className="ta-form-actions">
+        <button type="button" className="ta-btn" onClick={props.onCancel} disabled={busy}>
+          {t('form.cancel')}
+        </button>
+        <button type="submit" className="ta-btn ta-btn-primary" disabled={busy}>
+          {busy ? t('form.saving') : t('form.save')}
+        </button>
+      </div>
+    </form>
+  );
+}
+
+/** 角色视图（列卡片 + 表单 + 删除确认） */
+export function RolesView(props: {
+  t: Translate;
+  roles: readonly Role[];
+  models: readonly ModelCatalogEntry[];
+  api: ConfigApi;
+}): React.ReactElement {
+  const { t, api } = props;
+  /** null = 列表态；{ role: null } = 新建；{ role: Role } = 编辑 */
+  const [editing, setEditing] = React.useState<{ role: Role | null } | null>(null);
+  const [deleting, setDeleting] = React.useState<Role | null>(null);
+  const [deleteBusy, setDeleteBusy] = React.useState(false);
+  const [error, setError] = React.useState<unknown>(null);
+  const [notice, setNotice] = React.useState<string | null>(null);
+
+  const closeForm = (): void => {
+    setEditing(null);
+    setError(null);
+  };
+
+  const submitRole = async (draft: RoleDraft): Promise<boolean> => {
+    setNotice(null);
+    setError(null);
+    const result = editing?.role == null ? await api.createRole(draft) : await api.updateRole(editing.role.id, draft);
+    if (result.ok) {
+      setEditing(null);
+      return true;
+    }
+    setError(result.error);
+    return false;
+  };
+
+  const confirmDelete = async (): Promise<void> => {
+    if (deleting === null) return;
+    setDeleteBusy(true);
+    setError(null);
+    const result = await api.deleteRole(deleting.id);
+    setDeleteBusy(false);
+    if (result.ok) {
+      setNotice(
+        result.removedFromTeams > 0
+          ? t('roles.deleted.removed', { name: deleting.name, count: result.removedFromTeams })
+          : t('roles.deleted', { name: deleting.name }),
+      );
+      setDeleting(null);
+      return;
+    }
+    setError(result.error);
+  };
+
+  return (
+    <div className="ta-view">
+      <div className="ta-view-head">
+        <span className="ta-view-title">{t('nav.roles')}</span>
+        <button
+          type="button"
+          className="ta-btn ta-btn-primary"
+          onClick={() => {
+            setNotice(null);
+            setError(null);
+            setEditing({ role: null });
+          }}
+        >
+          {t('roles.new')}
+        </button>
+      </div>
+
+      {error !== null && <ErrorBanner view={classifyTaError(error)} t={t} />}
+      {notice !== null && <NoticeLine text={notice} />}
+
+      {editing !== null && (
+        // key 按编辑对象切换：换编辑目标（或新建 ↔ 编辑互切）时表单整体重挂，
+        // useState 初值随之刷新——否则旧字段值会残留并提交到新 id 上
+        <RoleForm
+          key={editing.role?.id ?? 'new'}
+          t={t}
+          models={props.models}
+          initial={editing.role}
+          onSubmit={submitRole}
+          onCancel={closeForm}
+        />
+      )}
+
+      {props.roles.length === 0 && editing === null ? (
+        <EmptyState
+          title={t('roles.empty.title')}
+          hint={t('roles.empty.hint')}
+          actionLabel={t('roles.new')}
+          onAction={() => setEditing({ role: null })}
+        />
+      ) : (
+        <ul className="ta-cards">
+          {props.roles.map((role) => (
+            <li key={role.id} className="ta-card" data-enabled={role.enabled ? 'true' : 'false'}>
+              <div className="ta-card-head">
+                <ColorDot color={role.color} />
+                <span className="ta-card-name">{role.name}</span>
+                <span className="ta-badge" data-kind={role.enabled ? 'enabled' : 'disabled'}>
+                  {role.enabled ? t('roles.badge.enabled') : t('roles.badge.disabled')}
+                </span>
+                <span className="ta-card-sort">{t('roles.sort', { sort: role.sort })}</span>
+                <span className="ta-card-actions">
+                  <button type="button" className="ta-btn" onClick={() => { setNotice(null); setError(null); setEditing({ role }); }}>
+                    {t('roles.edit')}
+                  </button>
+                  <button type="button" className="ta-btn ta-btn-ghost-danger" onClick={() => { setNotice(null); setError(null); setDeleting(role); }}>
+                    {t('roles.delete')}
+                  </button>
+                </span>
+              </div>
+              {role.description !== '' && <p className="ta-card-desc">{role.description}</p>}
+              <p className="ta-card-model">
+                {roleModelBadgeText(role, t)}
+              </p>
+            </li>
+          ))}
+        </ul>
+      )}
+
+      {deleting !== null && (
+        <ConfirmDialog
+          title={t('roles.delete.title', { name: deleting.name })}
+          body={t('roles.delete.body')}
+          confirmLabel={t('roles.delete.confirm')}
+          cancelLabel={t('roles.delete.cancel')}
+          busy={deleteBusy}
+          onConfirm={() => void confirmDelete()}
+          onCancel={() => {
+            if (deleteBusy) return;
+            setDeleting(null);
+          }}
+        />
+      )}
+    </div>
+  );
+}
+
+/** 卡片模型行文案：跟随 Lead 或「provider · model」（logic.roleModelLine 的渲染包装） */
+function roleModelBadgeText(role: Pick<Role, 'provider' | 'model'>, t: Translate): string {
+  const line = roleModelLine(role);
+  return line.follow ? t('roles.model.followLead') : t('roles.model.line', { line: line.line });
+}

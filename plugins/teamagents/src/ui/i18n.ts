@@ -1,0 +1,282 @@
+// 插件运行时文案：命名空间 `teamagents`，中文 + 英文（zh-CN / zh-Hans 别名同字典，
+// 照 aiworkflow/kinemesh 形态）。语言切换后槽位内立即生效。
+//
+// - Host / 服务端返回的三段式错误文本（中文）原样展示，不做二次翻译（stock-push 同款约定，
+//   避免英文界面下出现「服务端中文 + 插件英文」混排）；
+// - 缺键时退回中文而不是把 key 甩给用户；
+// - `{name}` 形式的占位符由本模块 interpolate 兜底（宿主 t 已插值时是 no-op）。
+//
+// 镜像文件 locale/zh.json / locale/en.json 只带 meta 段（插件卡片展示文案，aiworkflow/kinemesh 形态）。
+
+/** 插件在 Client locale 服务里的命名空间。 */
+export const NS = 'teamagents';
+
+/** 翻译函数：支持 `{name}` 占位符。 */
+export interface Translate {
+  (key: string, params?: Record<string, string | number>): string;
+}
+
+const ZH: Record<string, string> = {
+  // —— 导航与页面壳 ——
+  'panel.label': 'TeamAgents',
+  'page.title': 'TeamAgents · 角色与预分组',
+  'page.subtitle': '角色是预定义的 Agent 人格，预分组是预先编好的阵容；新建会话时选一个预分组即组建群聊。这里只做配置，不影响已开启的房间。',
+  'page.refresh': '刷新',
+  'page.loading': '读取中…',
+  'page.retry': '重试',
+  'page.statLine': '角色 {roles} · 预分组 {teams} · schema v{version}',
+  'page.unavailable.title': 'TeamAgents 数据库暂不可用',
+  'page.unavailable.hint': '稍后重试；若持续失败，检查数据目录权限或升级 TeamAgents 插件后重启 DSH。',
+  'page.unavailable.reason': '诊断：{reason}',
+  'nav.roles': '角色',
+  'nav.teams': '预分组',
+
+  // —— 错误兜底（服务端三段式之外的失败形状）——
+  'error.network': '连不上 TeamAgents 路由，请确认 DSH 正在运行。',
+  'error.unrecognized': '返回体无法识别（HTTP {status}），请稍后重试。',
+  'error.unknown': '操作失败，原因未知。',
+
+  // —— 角色视图 ——
+  'roles.new': '新建角色',
+  'roles.edit': '编辑角色',
+  'roles.delete': '删除',
+  'roles.empty.title': '还没有角色',
+  'roles.empty.hint': '空库起步，没有预置数据。创建第一个角色：填写身份描述与职责提示词，保存后就能在预分组里编排它。',
+  'roles.badge.enabled': '启用',
+  'roles.badge.disabled': '已停用',
+  'roles.model.followLead': '模型：跟随 Lead',
+  'roles.model.line': '模型：{line}',
+  'roles.sort': '排序 {sort}',
+  'roles.delete.title': '删除角色「{name}」？',
+  'roles.delete.body': '删除仅影响此后开启的会话；已开启的房间继续使用启用时的快照。该角色会同时被移出仍引用它的预分组。',
+  'roles.delete.cancel': '取消',
+  'roles.delete.confirm': '删除',
+  'roles.deleted': '已删除「{name}」',
+  'roles.deleted.removed': '已删除「{name}」，并被移出 {count} 个预分组',
+
+  // —— 预分组视图 ——
+  'teams.new': '新建预分组',
+  'teams.edit': '编辑预分组',
+  'teams.delete': '删除',
+  'teams.empty.title': '还没有预分组',
+  'teams.empty.hint': '预分组是预先编好的角色阵容：新建会话时选一个，该会话就成为 TeamAgents 群聊房间。',
+  'teams.members': '{count} 名成员',
+  'teams.noMembers': '未选成员',
+  'teams.delete.title': '删除预分组「{name}」？',
+  'teams.delete.body': '删除仅影响此后开启的会话；已开启的房间继续使用启用时的快照。',
+  'teams.delete.cancel': '取消',
+  'teams.delete.confirm': '删除',
+  'teams.deleted': '已删除「{name}」',
+
+  // —— 表单公共 ——
+  'form.name': '名称',
+  'form.name.hint': '群里 @ 提及用的名字：不能含空格、全角空格、Tab、换行等空白字符。',
+  'form.description': '身份描述',
+  'form.description.hint': '一句话身份描述（名册与子代理名片展示）。',
+  'form.prompt': '职责提示词',
+  'form.prompt.hint': '角色章程：这个角色负责什么、按什么方式干活。',
+  'form.provider': '模型提供方',
+  'form.model': '模型',
+  'form.effort': '推理强度',
+  'form.color': '颜色',
+  'form.sort': '排序',
+  'form.sort.hint': '整数，数字越小越靠前（缺省 0）。',
+  'form.enabled': '启用',
+  'form.followLead': '跟随 Lead',
+  'form.freePlaceholder': '留空 = 跟随 Lead',
+  'form.freeNote': '模型目录为空：直接填写即可（留空 = 跟随 Lead）。',
+  'form.save': '保存',
+  'form.cancel': '取消',
+  'form.saving': '保存中…',
+  'form.nameError.required.summary': '角色名不能为空',
+  'form.nameError.required.hint': '名称必须是非空字符串，例如「Reviewer」。',
+  'form.nameError.whitespace.summary': '角色名含空白字符（空格/全角空格/Tab/换行等）',
+  'form.nameError.whitespace.hint': '角色名用于群里 @ 提及，@ 解析按空白切段，含空白的名字无法被精确 @；请改用不含任何空白的名字（中英文、数字、连字符都可以）。',
+  'form.sortError.summary': '排序值必须是整数',
+  'form.sortError.hint': 'sort 传整数（缺省 0），例如 10；小数或非数字会被拒绝。',
+
+  // —— 预分组表单 ——
+  'team.members.label': '成员角色（顺序即名册顺序）',
+  'team.members.hint': '上移/下移调整顺序；提交时的顺序就是成员顺序（roleIds 有序）。',
+  'team.members.empty': '尚未选择成员',
+  'team.members.noneAvailable': '全部角色都已加入',
+  'team.members.noRoles': '还没有可选角色：先在「角色」视图里创建。',
+  'team.members.selectPlaceholder': '选择要加入的角色',
+  'team.members.add': '添加',
+  'team.members.up': '上移',
+  'team.members.down': '下移',
+  'team.members.remove': '移除',
+  'team.nameError.required.summary': '分组名不能为空',
+  'team.nameError.required.hint': '分组名必须是非空字符串（可以含空格、可以重名）。',
+};
+
+const EN: Record<string, string> = {
+  // —— navigation & page shell ——
+  'panel.label': 'TeamAgents',
+  'page.title': 'TeamAgents · Roles & teams',
+  'page.subtitle':
+    'Roles are predefined agent personas and teams are prebuilt line-ups; pick a team when starting a conversation to turn it into a group chat. This page is configuration only and never touches open rooms.',
+  'page.refresh': 'Refresh',
+  'page.loading': 'Loading…',
+  'page.retry': 'Retry',
+  'page.statLine': '{roles} roles · {teams} teams · schema v{version}',
+  'page.unavailable.title': 'TeamAgents database is unavailable',
+  'page.unavailable.hint':
+    'Try again later; if it keeps failing, check the data directory permissions or upgrade the TeamAgents plugin and restart DSH.',
+  'page.unavailable.reason': 'Diagnostics: {reason}',
+  'nav.roles': 'Roles',
+  'nav.teams': 'Teams',
+
+  // —— error fallbacks (shapes outside the server error triple) ——
+  'error.network': 'Cannot reach the TeamAgents route. Make sure DSH is running.',
+  'error.unrecognized': 'Unrecognized response body (HTTP {status}). Try again later.',
+  'error.unknown': 'The operation failed for an unknown reason.',
+
+  // —— roles view ——
+  'roles.new': 'New role',
+  'roles.edit': 'Edit role',
+  'roles.delete': 'Delete',
+  'roles.empty.title': 'No roles yet',
+  'roles.empty.hint':
+    'The library starts empty on purpose. Create the first role: fill in the identity description and duty prompt, then compose it into teams.',
+  'roles.badge.enabled': 'Enabled',
+  'roles.badge.disabled': 'Disabled',
+  'roles.model.followLead': 'Model: follow Lead',
+  'roles.model.line': 'Model: {line}',
+  'roles.sort': 'Order {sort}',
+  'roles.delete.title': 'Delete role “{name}”?',
+  'roles.delete.body':
+    'Deletion only affects conversations started afterwards; open rooms keep the snapshot taken when they were enabled. The role is also removed from teams that still reference it.',
+  'roles.delete.cancel': 'Cancel',
+  'roles.delete.confirm': 'Delete',
+  'roles.deleted': 'Deleted “{name}”',
+  'roles.deleted.removed': 'Deleted “{name}”; removed from {count} team(s)',
+
+  // —— teams view ——
+  'teams.new': 'New team',
+  'teams.edit': 'Edit team',
+  'teams.delete': 'Delete',
+  'teams.empty.title': 'No teams yet',
+  'teams.empty.hint':
+    'A team is a prebuilt role line-up: pick one when starting a conversation and it becomes a TeamAgents group chat room.',
+  'teams.members': '{count} member(s)',
+  'teams.noMembers': 'No members',
+  'teams.delete.title': 'Delete team “{name}”?',
+  'teams.delete.body': 'Deletion only affects conversations started afterwards; open rooms keep their snapshot.',
+  'teams.delete.cancel': 'Cancel',
+  'teams.delete.confirm': 'Delete',
+  'teams.deleted': 'Deleted “{name}”',
+
+  // —— shared form copy ——
+  'form.name': 'Name',
+  'form.name.hint': 'The name used to @-mention in group chat: no spaces, full-width spaces, tabs or line breaks.',
+  'form.description': 'Identity description',
+  'form.description.hint': 'One-line identity (shown in rosters and subagent cards).',
+  'form.prompt': 'Duty prompt',
+  'form.prompt.hint': 'The role charter: what this role is responsible for and how it works.',
+  'form.provider': 'Model provider',
+  'form.model': 'Model',
+  'form.effort': 'Reasoning effort',
+  'form.color': 'Color',
+  'form.sort': 'Order',
+  'form.sort.hint': 'Integer; smaller sorts first (default 0).',
+  'form.enabled': 'Enabled',
+  'form.followLead': 'Follow Lead',
+  'form.freePlaceholder': 'Empty = follow Lead',
+  'form.freeNote': 'The model catalog is empty: type values directly (empty = follow Lead).',
+  'form.save': 'Save',
+  'form.cancel': 'Cancel',
+  'form.saving': 'Saving…',
+  'form.nameError.required.summary': 'Role name cannot be empty',
+  'form.nameError.required.hint': 'The name must be a non-empty string, for example “Reviewer”.',
+  'form.nameError.whitespace.summary': 'Role name contains whitespace (space / full-width space / tab / line break)',
+  'form.nameError.whitespace.hint':
+    'Role names are @-mentioned in group chat and @ parsing splits on whitespace, so a name with whitespace cannot be mentioned precisely; use a name without any whitespace (letters, digits and hyphens are all fine).',
+  'form.sortError.summary': 'Order value must be an integer',
+  'form.sortError.hint': 'Pass an integer for sort (default 0), for example 10; decimals and non-numbers are rejected.',
+
+  // —— team form ——
+  'team.members.label': 'Member roles (order = roster order)',
+  'team.members.hint': 'Move up/down to reorder; the submitted order is the member order (roleIds are ordered).',
+  'team.members.empty': 'No members selected yet',
+  'team.members.noneAvailable': 'All roles have joined',
+  'team.members.noRoles': 'No roles available yet: create one in the “Roles” view first.',
+  'team.members.selectPlaceholder': 'Pick a role to join',
+  'team.members.add': 'Add',
+  'team.members.up': 'Move up',
+  'team.members.down': 'Move down',
+  'team.members.remove': 'Remove',
+  'team.nameError.required.summary': 'Team name cannot be empty',
+  'team.nameError.required.hint': 'The team name must be a non-empty string (spaces and duplicates are allowed).',
+};
+
+/** 运行时字典（测试用来断言中英 key 对齐、无空文案）。 */
+export const TEXTS: Readonly<Record<'zh' | 'en', Readonly<Record<string, string>>>> = { zh: ZH, en: EN };
+
+/** `{name}` 占位符插值（宿主 t 未插值/回退字典时兜底） */
+export function interpolate(text: string, params?: Record<string, string | number>): string {
+  if (params === undefined) return text;
+  return text.replace(/\{([a-zA-Z][a-zA-Z0-9_]*)\}/g, (whole, key: string) => {
+    const value = params[key];
+    return value === undefined ? whole : String(value);
+  });
+}
+
+/**
+ * 把字典注册到客户端 locale 服务；返回释放函数（重复注册的标签直接跳过）。
+ * zh-CN / zh-Hans 是 zh 的别名（同字典，aiworkflow/kinemesh 形态）。
+ */
+export function registerTexts(ctx: any): () => void {
+  const disposers: Array<() => void> = [];
+  const packs: Array<[string, Record<string, string>]> = [
+    ['en', EN],
+    ['zh', ZH],
+    ['zh-CN', ZH],
+    ['zh-Hans', ZH],
+  ];
+  for (const [locale, dict] of packs) {
+    try {
+      const dispose = ctx.locale.register(NS, locale, dict);
+      if (typeof dispose === 'function') disposers.push(dispose);
+    } catch {
+      // 已注册或不支持的标签：忽略，其余 locale 继续
+    }
+  }
+  return () => {
+    for (const dispose of disposers) {
+      try {
+        dispose();
+      } catch {
+        // 忽略重复释放
+      }
+    }
+  };
+}
+
+/** 包一层：缺键回退中文 + 占位符插值（locale 服务不可用时直接用中文） */
+function wrapRaw(raw: ((key: string, params?: Record<string, string | number>) => string) | undefined): Translate {
+  if (typeof raw !== 'function') {
+    return (key, params) => interpolate(ZH[key] ?? key, params);
+  }
+  return (key, params) => {
+    const value = raw(key, params);
+    if (value === undefined || typeof value !== 'string') return interpolate(ZH[key] ?? key, params);
+    if (value === key) return interpolate(ZH[key] ?? key, params);
+    return interpolate(value, params);
+  };
+}
+
+/** 绑定命名空间翻译（apply 时取一次；语言切换由宿主槽位重渲染生效） */
+export function bindTranslate(ctx: any): Translate {
+  const raw = ctx.locale?.bind?.(NS);
+  return wrapRaw(typeof raw === 'function' ? (raw as (key: string, params?: Record<string, string | number>) => string) : undefined);
+}
+
+/**
+ * 包一层槽位 props 下发的 t（stock-push 的 translateOf 同款取法）：
+ * props.t 不是函数或缺键时回退本插件字典，保证离线也有完整文案。
+ */
+export function translateOf(props: Record<string, unknown>): Translate {
+  const raw = props['t'];
+  return wrapRaw(typeof raw === 'function' ? (raw as (key: string, params?: Record<string, string | number>) => string) : undefined);
+}

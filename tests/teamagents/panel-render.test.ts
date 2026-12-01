@@ -1,0 +1,309 @@
+// 面板展示层结构回归（handoff panel-render 同款手法）：renderToStaticMarkup + 真字典 t，
+// 不引入 jsdom、不跑 fetch。覆盖：角色卡列表/空态、角色表单（下拉与自由文本两种形态）、
+// 预分组卡（成员色点序列）、预分组表单（成员有序 + 上移/下移按钮态）、确认对话框、
+// 三段式错误横幅、诊断空态、页面壳的 loading 相位。交互逻辑已由 client-logic 覆盖。
+// 注意：vitest 只收 *.test.ts（不收 .tsx），JSX 一律用 React.createElement（handoff 同款）。
+import * as React from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { describe, expect, it } from 'vitest';
+
+import type { Role, Team } from '../../plugins/teamagents/src/db.js';
+import { TEXTS, interpolate, type Translate } from '../../plugins/teamagents/src/ui/i18n.js';
+import { TeamAgentsConfigPage, UnavailablePanel } from '../../plugins/teamagents/src/ui/config-page.js';
+import { RoleForm, RolesView } from '../../plugins/teamagents/src/ui/roles-view.js';
+import { TeamForm, TeamsView } from '../../plugins/teamagents/src/ui/teams-view.js';
+import { ConfirmDialog, ErrorBanner } from '../../plugins/teamagents/src/ui/widgets.js';
+import type { ConfigApi, ErrorView, ModelCatalogEntry } from '../../plugins/teamagents/src/ui/logic.js';
+
+function tr(locale: 'zh' | 'en' = 'zh'): Translate {
+  return (key, params) => interpolate(TEXTS[locale][key] ?? key, params);
+}
+
+function role(overrides: Partial<Role> = {}): Role {
+  return {
+    id: 'role-a',
+    name: 'Reviewer',
+    description: '只读代码审查',
+    prompt: '职责章程',
+    provider: 'deepseek',
+    model: 'glm-5',
+    reasoningEffort: 'high',
+    color: 'blue',
+    sort: 10,
+    enabled: true,
+    createdAt: '2026-12-01T00:00:00.000Z',
+    updatedAt: '2026-12-01T00:00:00.000Z',
+    ...overrides,
+  };
+}
+
+function team(overrides: Partial<Team> = {}): Team {
+  return {
+    id: 'team-1',
+    name: '评审组',
+    description: '代码评审阵容',
+    roles: [
+      { roleId: 'role-a', name: 'Reviewer', description: '', color: 'blue', sort: 0 },
+      { roleId: 'role-b', name: 'Dev', description: '', color: 'green', sort: 1 },
+    ],
+    ...overrides,
+  };
+}
+
+const noopApi: ConfigApi = {
+  createRole: async () => ({ ok: true }),
+  updateRole: async () => ({ ok: true }),
+  deleteRole: async () => ({ ok: true, removedFromTeams: 0 }),
+  createTeam: async () => ({ ok: true }),
+  updateTeam: async () => ({ ok: true }),
+  deleteTeam: async () => ({ ok: true }),
+};
+
+const CATALOG: ModelCatalogEntry[] = [
+  { provider: 'deepseek', model: 'glm-5', reasoningEfforts: ['low', 'high'] },
+  { provider: 'openai', model: 'gpt-5', reasoningEfforts: ['medium'] },
+];
+
+/** 渲染快捷方式：createElement(props) */
+function render(element: React.ReactElement): string {
+  return renderToStaticMarkup(element);
+}
+
+describe('角色视图', () => {
+  it('列表：色点 + 名称 + 描述 + enabled 徽标 + sort + 模型行 + 编辑/删除/新建', () => {
+    const roles = [
+      role(),
+      role({ id: 'role-b', name: 'Dev', description: '开发', color: 'green', enabled: false, sort: 20, provider: '', model: '' }),
+    ];
+    const html = render(
+      React.createElement(RolesView, { t: tr(), roles, models: CATALOG, api: noopApi }),
+    );
+    expect(html).toContain('Reviewer');
+    expect(html).toContain('只读代码审查');
+    expect(html).toContain('class="ta-dot" data-color="blue"');
+    expect(html).toContain('class="ta-dot" data-color="green"');
+    expect(html).toContain('启用');
+    expect(html).toContain('已停用');
+    expect(html).toContain('排序 10');
+    expect(html).toContain('模型：deepseek · glm-5');
+    expect(html).toContain('模型：跟随 Lead');
+    expect(html).toContain('编辑');
+    expect(html).toContain('删除');
+    expect(html).toContain('新建角色');
+  });
+
+  it('空库空态（D8）：引导创建第一个角色，含主行动按钮', () => {
+    const html = render(React.createElement(RolesView, { t: tr(), roles: [], models: CATALOG, api: noopApi }));
+    expect(html).toContain('还没有角色');
+    expect(html).toContain('空库起步');
+    expect(html).toContain('新建角色');
+    expect(html).not.toContain('ta-card"');
+  });
+
+  it('英文界面使用英文文案', () => {
+    const html = render(React.createElement(RolesView, { t: tr('en'), roles: [], models: CATALOG, api: noopApi }));
+    expect(html).toContain('No roles yet');
+    expect(html).not.toContain('还没有角色');
+  });
+});
+
+describe('角色表单', () => {
+  it('目录非空：三项下拉都含「跟随 Lead」空选项与目录值，色板 6 个 token', () => {
+    // 编辑态：provider/model/effort 已有值 → 三个下拉各自带出目录选项
+    const html = render(
+      React.createElement(RoleForm, { t: tr(), models: CATALOG, initial: role(), onSubmit: async () => true, onCancel: () => undefined }),
+    );
+    expect(html.match(/<option value="">跟随 Lead<\/option>/g)?.length).toBe(3);
+    expect(html).toContain('value="deepseek"');
+    expect(html).toContain('value="openai"');
+    expect(html).toContain('value="glm-5"');
+    expect(html).toContain('value="high"');
+    for (const token of ['blue', 'violet', 'green', 'amber', 'red', 'deepseek']) {
+      expect(html).toContain(`data-color="${token}"`);
+    }
+    expect(html).toContain('保存');
+    expect(html).toContain('取消');
+  });
+
+  it('新建态（provider 空 = 跟随）：模型/强度两个下拉禁用且不列目录模型', () => {
+    const html = render(
+      React.createElement(RoleForm, { t: tr(), models: CATALOG, onSubmit: async () => true, onCancel: () => undefined }),
+    );
+    expect(html).toContain('value="deepseek"');
+    expect(html).not.toContain('value="glm-5"'); // provider 跟随时模型下拉不列目录
+    expect(html.match(/disabled/g)?.length).toBe(2); // 模型 + 强度两个 select
+  });
+
+  it('目录为空：三项降级为自由文本输入（placeholder = 留空跟随）并带说明', () => {
+    const html = render(
+      React.createElement(RoleForm, { t: tr(), models: [], onSubmit: async () => true, onCancel: () => undefined }),
+    );
+    expect(html).toContain('模型目录为空：直接填写即可（留空 = 跟随 Lead）。');
+    expect(html.match(/placeholder="留空 = 跟随 Lead"/g)?.length).toBe(3);
+    expect(html).not.toContain('<option');
+  });
+
+  it('编辑模式：初值带进表单', () => {
+    const html = render(
+      React.createElement(RoleForm, { t: tr(), models: CATALOG, initial: role(), onSubmit: async () => true, onCancel: () => undefined }),
+    );
+    expect(html).toContain('value="Reviewer"');
+    expect(html).toContain('编辑角色');
+    expect(html).toContain('职责章程');
+  });
+});
+
+describe('预分组视图', () => {
+  it('列表：名称 + 描述 + 成员色点序列 + 成员数', () => {
+    const html = render(
+      React.createElement(TeamsView, {
+        t: tr(),
+        roles: [role(), role({ id: 'role-b', name: 'Dev', color: 'green' })],
+        teams: [team()],
+        api: noopApi,
+      }),
+    );
+    expect(html).toContain('评审组');
+    expect(html).toContain('代码评审阵容');
+    expect(html).toContain('class="ta-dot" data-color="blue"');
+    expect(html).toContain('class="ta-dot" data-color="green"');
+    expect(html).toContain('2 名成员');
+    expect(html).toContain('编辑');
+    expect(html).toContain('删除');
+  });
+
+  it('空态：引导新建预分组', () => {
+    const html = render(React.createElement(TeamsView, { t: tr(), roles: [], teams: [], api: noopApi }));
+    expect(html).toContain('还没有预分组');
+    expect(html).toContain('新建预分组');
+  });
+
+  it('无成员的分组显示「未选成员」', () => {
+    const html = render(
+      React.createElement(TeamsView, { t: tr(), roles: [], teams: [team({ roles: [] })], api: noopApi }),
+    );
+    expect(html).toContain('未选成员');
+  });
+});
+
+describe('预分组表单（成员有序多选 + 上移/下移）', () => {
+  const roles = [
+    role({ id: 'role-a', name: 'Reviewer', color: 'blue', sort: 0 }),
+    role({ id: 'role-b', name: 'Dev', color: 'green', sort: 1 }),
+    role({ id: 'role-c', name: 'QA', color: 'amber', sort: 2 }),
+  ];
+
+  it('成员按序成行；首行上移禁用、末行下移禁用；添加下拉只列未选角色', () => {
+    const html = render(
+      React.createElement(TeamForm, { t: tr(), roles, initial: team(), onSubmit: async () => true, onCancel: () => undefined }),
+    );
+    expect(html).toContain('Reviewer');
+    expect(html).toContain('Dev');
+    // 首行上移 + 末行下移 + 未选候选时的「添加」按钮（pendingAdd 为空）共 3 处禁用
+    expect(html.match(/disabled/g)?.length).toBe(3);
+    // 添加下拉不含已加入的 Reviewer/Dev，只含 QA
+    expect(html).toContain('value="role-c"');
+    expect(html).not.toContain('value="role-a"');
+    expect(html).not.toContain('value="role-b"');
+    expect(html).toContain('上移');
+    expect(html).toContain('下移');
+    expect(html).toContain('移除');
+    expect(html).toContain('添加');
+  });
+
+  it('无角色可选时提示先去建角色；候选耗尽时提示全部已加入', () => {
+    const noRoles = render(
+      React.createElement(TeamForm, { t: tr(), roles: [], onSubmit: async () => true, onCancel: () => undefined }),
+    );
+    expect(noRoles).toContain('还没有可选角色：先在「角色」视图里创建。');
+    const allJoined = render(
+      React.createElement(TeamForm, {
+        t: tr(),
+        roles,
+        initial: team({
+          roles: [
+            { roleId: 'role-a', name: 'Reviewer', description: '', color: 'blue', sort: 0 },
+            { roleId: 'role-b', name: 'Dev', description: '', color: 'green', sort: 1 },
+            { roleId: 'role-c', name: 'QA', description: '', color: 'amber', sort: 2 },
+          ],
+        }),
+        onSubmit: async () => true,
+        onCancel: () => undefined,
+      }),
+    );
+    expect(allJoined).toContain('全部角色都已加入');
+  });
+});
+
+describe('对话框与横幅', () => {
+  it('删除确认对话框：标题/正文（仅影响此后开启的会话）/取消/删除', () => {
+    const html = render(
+      React.createElement(ConfirmDialog, {
+        title: tr()('roles.delete.title', { name: 'Reviewer' }),
+        body: tr()('roles.delete.body'),
+        confirmLabel: tr()('roles.delete.confirm'),
+        cancelLabel: tr()('roles.delete.cancel'),
+        onConfirm: () => undefined,
+        onCancel: () => undefined,
+      }),
+    );
+    expect(html).toContain('删除角色「Reviewer」？');
+    expect(html).toContain('删除仅影响此后开启的会话');
+    expect(html).toContain('取消');
+    expect(html).toContain('role="alertdialog"');
+  });
+
+  it('三段式错误横幅：summary/hint/state 三段原文逐行展示', () => {
+    const view: ErrorView = {
+      kind: 'triple',
+      summary: '角色名「A B」含空白字符（空格/全角空格/Tab/换行等）',
+      hint: '换一个不含空白的名字。',
+      state: '当前共 1 个角色（Reviewer）。',
+      status: 400,
+    };
+    const html = render(React.createElement(ErrorBanner, { view, t: tr() }));
+    expect(html).toContain('class="ta-error"');
+    expect(html).toContain('角色名「A B」含空白字符（空格/全角空格/Tab/换行等）');
+    expect(html).toContain('换一个不含空白的名字。');
+    expect(html).toContain('当前共 1 个角色（Reviewer）。');
+  });
+
+  it('网络失败横幅：locale 兜底文案，不出现三段式空行', () => {
+    const html = render(
+      React.createElement(ErrorBanner, { view: { kind: 'network', summary: '', hint: '', state: '', status: 0 }, t: tr() }),
+    );
+    expect(html).toContain('连不上 TeamAgents 路由');
+    expect(html).not.toContain('ta-error-detail');
+  });
+
+  it('无契约体的响应横幅：HTTP 状态行 + locale 文案', () => {
+    const html = render(
+      React.createElement(ErrorBanner, { view: { kind: 'unrecognized', summary: 'HTTP 503', hint: '', state: '', status: 503 }, t: tr() }),
+    );
+    expect(html).toContain('返回体无法识别（HTTP 503）');
+  });
+});
+
+describe('诊断空态与页面壳', () => {
+  it('UnavailablePanel：标题 + 提示 + Host 诊断原文 + 重试按钮', () => {
+    const html = render(
+      React.createElement(UnavailablePanel, {
+        t: tr(),
+        reason: '数据库 schema 版本 9 高于当前插件支持的 1',
+        onRetry: () => undefined,
+      }),
+    );
+    expect(html).toContain('TeamAgents 数据库暂不可用');
+    expect(html).toContain('schema 版本 9');
+    expect(html).toContain('重试');
+  });
+
+  it('页面壳：静态渲染（effects 不跑）显示 loading 相位与标题', () => {
+    const html = render(React.createElement(TeamAgentsConfigPage, { t: tr() }));
+    expect(html).toContain('TeamAgents · 角色与预分组');
+    expect(html).toContain('读取中');
+    // loading 相位下导航与视图尚未挂载（「新建角色」不在），刷新按钮在头部
+    expect(html).not.toContain('新建角色');
+    expect(html).toContain('刷新');
+  });
+});
