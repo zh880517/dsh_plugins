@@ -9,7 +9,7 @@
 （零新窗口、零自定义发送通路）。**
 
 这是本仓库的第五个 DSH 插件，包目录 [`plugins/teamagents/`](../../../plugins/teamagents/)。
-**v1.3.0 已完成 M1–M9**（v1.0.1 为总审修复波；v1.1.0 新增 AI 配置管理工具与关闭群聊文案修复；v1.1.1 补强配置工具返回信息；v1.2.0 新增一次性任务成员与会话临时目录；v1.3.0 新增角色 Agent Preset 绑定——角色专属技能与工具集）：角色/预分组配置页、新建会话开群、
+**v1.4.0 已完成 M1–M10**（v1.0.1 为总审修复波；v1.1.0 新增 AI 配置管理工具与关闭群聊文案修复；v1.1.1 补强配置工具返回信息；v1.2.0 新增一次性任务成员与会话临时目录；v1.3.0 新增角色 Agent Preset 绑定——角色专属技能与工具集；v1.4.0 插件数据迁入 DSH 数据根 `~/.dsh/teamagents/`）：角色/预分组配置页、新建会话开群、
 群聊页签与成员栏、@按钮与 @定向路由、成员间 @、Lead 派发与停止、让 Agent 直接管理配置、一次性任务角色、
 `.teamagents/<会话 id>/` 会话临时目录、**角色绑定 Agent preset（角色专属 Skill 只对该角色可见）**全部可用（见下文「当前版本能做什么」）。
 
@@ -37,7 +37,7 @@ git+https://github.com/zh880517/dsh_plugins.git#main&path:/plugins/teamagents
 
 ---
 
-## 当前版本能做什么（v1.3.0）
+## 当前版本能做什么（v1.4.0）
 
 ### 配置页（左侧导航「TeamAgents」图标 → 整页面板，页内左导航切两个视图）
 
@@ -105,10 +105,10 @@ git+https://github.com/zh880517/dsh_plugins.git#main&path:/plugins/teamagents
 - **Agent 工具 ×7**（都按调用者身份条件可见）：Lead 侧 `teamagents_dispatch` / `teamagents_post` /
   `teamagents_roster` / `teamagents_room_context`，成员侧 `teamagents_mention`，任意非房间成员会话侧
   `teamagents_role` / `teamagents_team`（AI 配置管理）。
-- **Host REST**（与宿主同源 `/teamagents` 前缀）：`state`（诊断）、`models`、`presets`（Agent preset 列表）、角色 CRUD（含 `lifecycle` / `agentPreset`）、预分组 CRUD、
+- **Host REST**（与宿主同源 `/teamagents` 前缀）：`state`（诊断，含数据目录 `db.home/path/migratedFrom`）、`models`、`presets`（Agent preset 列表）、角色 CRUD（含 `lifecycle` / `agentPreset`）、预分组 CRUD、
   `sessions/:id`（房间状态，含成员 `lifecycle` / `agentPreset` 与会话临时目录 `scratchDir`）、`sessions/:id/enable|disable`、
   `sessions/:id/messages`（增量轮询）、`sessions/:id/interrupt`（停止成员）。
-- **数据**落 `~/.teamagents/teamagents.db`（`node:sqlite`，单连接 WAL，懒打开）；群聊消息是会话日志的
+- **数据**落 `~/.dsh/teamagents/teamagents.db`（`node:sqlite`，单连接 WAL，懒打开）；群聊消息是会话日志的
   派生投影（缓存；Lead 会话可重放对齐补齐，成员会话离线事件不回补，P2）。
 
 ---
@@ -131,7 +131,7 @@ UX 打磨（@高亮、文件链接、快捷 @、可访问性）→ AI 配置管�
 **v1.2.0（M8）**：一次性任务成员（每次派发新开会话、完成即退场）+ 会话临时目录 `.teamagents/<会话 id>/`
 + 产物识别 chip + 容量口径修正（容量池是并发子代理数，空闲成员不占槽）。
 **v1.3.0（M9）**：角色绑定 Agent Preset——角色专属 Skill 与工具集随 preset 作用域走（只有该角色成员可见），
-配置页可选预设、派发透传、预设不存在三段式自愈。完整出口标准见 [design.md](./design.md) §15。
+配置页可选预设、派发透传、预设不存在三段式自愈。**v1.4.0（M10）**：插件数据从 `~/.teamagents/` 迁入 DSH 数据根 `~/.dsh/teamagents/`（旧库自动复制迁移、旧文件保留），`state` 暴露 `db.home/path/migratedFrom`。完整出口标准见 [design.md](./design.md) §15。
 
 P2 展望（未排期）：
 
@@ -159,8 +159,9 @@ P2 展望（未排期）：
 
 ## 数据与权限
 
-- 数据目录 `~/.teamagents/`，数据库 `teamagents.db`；首次使用自动建库并跑迁移。测试用环境变量
-  `TEAMAGENTS_HOME` 重定向到临时目录，不污染真实 home。
+- 数据目录 `<DSH_HOME>/teamagents/`（默认 `~/.dsh/teamagents/`，与 DSH 的 `sessions/`、`storages/`、`skills/` 等并列），
+  数据库 `teamagents.db`；首次使用自动建库并跑迁移。旧版放在 `~/.teamagents/` 的库在首次打开时自动复制到新位置
+  （旧文件保留作备份，可手动删）。测试/开发用 `TEAMAGENTS_HOME` 重定向，不污染真实 home。
 - Host 半只注册 `ctx.webServer` 的 `/teamagents` 前缀路由，与宿主同源；不另起端口、不要 token。
 - Host 半依赖 DSH 的 `webServer` / `tools` / `agents` / `subagents` 四个服务（缺任一不激活）；
   `llm`（模型预检/模型目录）与 `sessionQuery`（enable 的会话核验、重放对齐）经 `ctx.get` 可选——
@@ -190,3 +191,6 @@ npm run release:plugin -- --only teamagents   # 构建 → 提交 → 刷新市�
 - 仓库文档规则与插件索引：[docs/README.md](../../README.md)
 - 根目录插件表：[README.md](../../../README.md)
 - 插件源码与包内短版说明：[plugins/teamagents/README.md](../../../plugins/teamagents/README.md)
+
+
+

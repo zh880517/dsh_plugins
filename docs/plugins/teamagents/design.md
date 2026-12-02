@@ -55,10 +55,10 @@ UI 形态（五个挂点，全部宿主槽位）：
 
 | 半边 | 职责 |
 |---|---|
-| Host | `node:sqlite`（`~/.teamagents/teamagents.db`：角色/预分组/房间/消息缓存）；enable 服务（挂章程+工具）；@路由（pre-step 过滤+转投）；派发/投递服务；Lead/成员 Agent 工具；REST 路由 |
+| Host | `node:sqlite`（`~/.dsh/teamagents/teamagents.db`：角色/预分组/房间/消息缓存）；enable 服务（挂章程+工具）；@路由（pre-step 过滤+转投）；派发/投递服务；Lead/成员 Agent 工具；REST 路由 |
 | Client | 配置页（角色/预分组管理）、新建会话的分组选择、群聊页签（IM 视图+成员栏）、@按钮（成员选择插入输入框） |
 
-没有独立服务、端口、token 或 MCP 端点。Host 半只在 DSH 提供 `webServer`、`tools`、`agents`、`subagents` 服务时激活；数据目录 `~/.teamagents/`，测试用 `TEAMAGENTS_HOME` 重定向。
+没有独立服务、端口、token 或 MCP 端点。Host 半只在 DSH 提供 `webServer`、`tools`、`agents`、`subagents` 服务时激活；数据目录 `~/.dsh/teamagents/`（`$DSH_HOME/teamagents`），测试用 `TEAMAGENTS_HOME` 重定向。
 
 ```mermaid
 flowchart LR
@@ -467,9 +467,14 @@ Lead 章程要点（同 v1：名册 + 派发协议 + room_context/roster 补偿�
 
 React 单实例/禁 jsx-runtime；不 require `@deepseek-ai/dsh-client-*`；`--dsw-alias-*` token；styles.tsx 单文件；locale en/zh(+zh-CN/zh-Hans)；endpoint 抄 stock-push 三协议版。
 
-## 12. 存储（同 v1）
+## 12. 存储（v1.4.0 迁入 DSH 数据根）
 
-`~/.teamagents/teamagents.db`；自建 MIGRATIONS（v1 全量+只追加；高版本拒启）；NodeSqliteDb 适配（SAVEPOINT 前缀 `ta_sp_`）；单连接 WAL；懒打开+诊断；`TEAMAGENTS_HOME` 测试重定向；不用 shared 层。
+- **数据根**：DSH 的用户数据统一在一个根下（`@deepseek-ai/dsh-home-paths`：「harness 的用户数据位于同一个根目录下」，解析顺序=显式配置 → `$DSH_HOME` → `~/.dsh`）。插件侧照同一规则：`$DSH_HOME`（去空白非空）→ `~/.dsh`；本插件数据目录 `<数据根>/teamagents/`，默认 `~/.dsh/teamagents/teamagents.db`（与 `sessions/`、`storages/`、`skills/` 等并列）。
+- **为什么不用 DSH storage domain**：`ctx.storageDomain` 是记录型 KV（后端介质 `~/.dsh/storages`，json/sqlite 两个 backend），适合领域记录；本插件是自定义关系 schema + 自有 MIGRATIONS，迁过去是重写而非搬家。DSH 也没有为第三方插件预留专属数据目录，所以按「数据根下的命名子目录」落盘。
+- **旧目录迁移（一次性）**：新库不存在 + 旧库 `~/.teamagents/teamagents.db` 存在 + **未设** `TEAMAGENTS_HOME` 时，用 `VACUUM INTO` 复制旧库到新路径（**旧文件保留作备份，不删**）；复制失败回退旧路径继续工作（不丢数据），诊断见 `GET /teamagents/state`。
+- **覆盖**：`TEAMAGENTS_HOME` 仍最优先（测试/开发重定向，设置时不做迁移）；`TEAMAGENTS_LEGACY_HOME` 仅测试用于重定向旧目录。
+- 其余同 v1：自建 MIGRATIONS（v1 全量、只追加、高版本拒启）；NodeSqliteDb 适配（SAVEPOINT 前缀 `ta_sp_`）；单连接 WAL；懒打开 + 诊断；不用 shared 层。
+- `GET /teamagents/state`：`db = { version, home（**实际落点**，家目录下用 `~/...` 缩写展示；回退态即旧目录）, path（绝对路径）, migratedFrom（本次启动是否发生复制迁移）, migrationError?（仅迁移失败回退时出现的中文诊断） }`。
 
 ## 13. DSH 插件接入
 
@@ -538,6 +543,7 @@ sequenceDiagram
 | M7 ✅ 已完成（v1.1.0） | AI 配置管理工具（`teamagents_role` / `teamagents_team`）+ 关闭群聊文案修复 + 文档与发版安装 | 两工具契约测试绿；`npm run check` 绿；1.1.0 已发版安装 |
 | M8 ✅ 已完成（v1.2.0） | 一次性（任务型）成员 + 会话临时目录 `.teamagents/<sessionId>/` + 产物识别 + 容量口径修正（§19） | 单测 42 文件全绿（含跨层集成用例）；真机验证：真实库迁移 v4、AI 配置工具 lifecycle 往返、REST 旁证、测试数据清理；`npm run check` 绿。**群聊内的一次性成员派发 / 产物 chip / 退场 UI 待用户实机点一遍**（§19.6） |
 | M9 ✅ 已完成（v1.3.0） | 角色 Agent Preset 绑定：`roles.agent_preset`（迁移 v5）+ preset 列表路由 + 派发透传 + 配置页下拉（§20） | 单测 45 文件 / 916 例全绿；真机验证：真实库迁移 v5、`GET /presets`（含本地自定义 preset `role-doc-reader` 健康）、角色 `agentPreset` create/list/update(非法拒绝)/删除与清理；`npm run check` 绿。**群聊内 preset 派发与「角色技能仅角色可见」待用户实机点验**（§20.6） |
+| M10 ✅ 已完成（v1.4.0） | 插件数据迁入 DSH 数据根：<DSH_HOME>/teamagents/（默认 ~/.dsh/teamagents/）+ 旧 ~/.teamagents 自动复制迁移 + state 暴露 db.home/path/migratedFrom（§12 / D39） | 单测绿（路径优先级/迁移/回退/展示）；真机迁移后新路径落库、旧库保留；`npm run check` 绿 |
 
 ## 16. v1 范围外（v2 更新）
 
@@ -717,4 +723,11 @@ sequenceDiagram
 | D36 | `roles.agent_preset` 语义 | 迁移 v5，默认 `''`；空 = 继承 Lead 组合（现状）。保存只校验格式，**存在性在派发时校验**（三段式），因为 preset 由 DSH 启动装载、可能晚于角色创建 |
 | D37 | 技能包本地投放 | 技能 = 标准 `SKILL.md` 目录；技能根放 `~/.dsh/role-skills/<role>/`；preset 声明进 profile `cordis.patch.yml`（从 `standard` 精简复制 + `customSkillDirs` + `tool-skill` + 角色所需工具）。**新增/修改 preset 需重启 DSH**，TeamAgents 侧热重载即可 |
 | D38 | 预设列表降级 | `GET /teamagents/presets` 经 `ctx.get('agentPresets')` 可选读取；服务缺失/读取失败 → `available:false` + 中文 reason，配置页只保留「继承 Lead 的组合」与**当前绑定项**（避免保存时静默重置绑定）并提示，**不阻塞**其它字段编辑 |
+| D39 | 插件数据迁入 DSH 数据根 | 数据目录从 ~/.teamagents/ 改为 <DSH_HOME>/teamagents/（默认 ~/.dsh/teamagents/，与 sessions/、skills/ 等并列）；旧库在新库缺失时用 VACUUM INTO 复制迁移、旧文件保留；不用 DSH storage domain（自定义关系 schema + 自有迁移，domain 是记录型 KV 不匹配）；TEAMAGENTS_HOME 仍最优先（§12） |
+
+
+
+
+
+
 

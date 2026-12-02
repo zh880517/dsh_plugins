@@ -10,7 +10,8 @@ import { Readable } from 'node:stream';
 import { DatabaseSync } from 'node:sqlite';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { apply, replayAlignRooms } from '../../plugins/teamagents/src/host.js';
-import { closeDatabase, openDatabase } from '../../plugins/teamagents/src/sqlite.js';
+import { createRole as dbCreateRole, migrateSchema } from '../../plugins/teamagents/src/db.js';
+import { NodeSqliteDb, closeDatabase, displayPath, openDatabase } from '../../plugins/teamagents/src/sqlite.js';
 
 interface Mounted {
   handler: (req: unknown, res: unknown) => Promise<void>;
@@ -267,11 +268,38 @@ async function createRole(name: string, extra: Record<string, unknown> = {}): Pr
   return json.role;
 }
 
+/** 造一个 M10 之前的旧库（含一个角色），供迁移后的 state 断言用 */
+function seedLegacyDb(file: string, roleName: string): void {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const db = new NodeSqliteDb(file);
+  try {
+    migrateSchema(db);
+    dbCreateRole(
+      db,
+      { name: roleName },
+      {
+        roleId: () => 'role-legacy-1',
+        teamId: () => 'team-legacy-1',
+        now: () => '2026-12-02T00:00:00.000Z',
+      },
+    );
+  } finally {
+    db.close();
+  }
+}
+
 describe('state 与 OPTIONS', () => {
-  it('GET /teamagents/state 空库：available + 计数 + schema 版本', async () => {
+  it('GET /teamagents/state 空库：available + 计数 + schema 版本 + 数据目录（M10）', async () => {
     const { status, json } = await call(mounted, 'GET', '/teamagents/state');
     expect(status).toBe(200);
-    expect(json).toEqual({ available: true, counts: { roles: 0, teams: 0 }, db: { version: 5 }, reason: null });
+    // TEAMAGENTS_HOME 就是本插件数据目录本身：path 指向其下 teamagents.db，home 是 `~` 缩写
+    const dataHome = displayPath(home);
+    expect(json).toEqual({
+      available: true,
+      counts: { roles: 0, teams: 0 },
+      db: { version: 5, home: dataHome, path: path.join(home, 'teamagents.db'), migratedFrom: false },
+      reason: null,
+    });
   });
 
   it('GET /teamagents（裸前缀）也命中 state', async () => {
@@ -1415,7 +1443,12 @@ describe('库不可用（高版本拒启）', () => {
       expect(state.status).toBe(200);
       expect(state.json.available).toBe(false);
       expect(state.json.counts).toEqual({ roles: 0, teams: 0 });
-      expect(state.json.db).toEqual({ version: null });
+      expect(state.json.db).toEqual({
+        version: null,
+        home: displayPath(badHome),
+        path: path.join(badHome, 'teamagents.db'),
+        migratedFrom: false,
+      });
       expect(state.json.reason).toContain('99');
       expect(state.json.reason).toContain('高于当前插件支持');
 
@@ -1427,6 +1460,119 @@ describe('库不可用（高版本拒启）', () => {
       process.env.TEAMAGENTS_HOME = previous;
       closeDatabase();
       fs.rmSync(badHome, { recursive: true, force: true });
+    }
+  });
+});
+
+// ---- M10：旧目录自动迁移在 state 上的暴露（设计 §12 / D39）------------------------------
+describe('state 的数据目录与旧库迁移（M10）', () => {
+  const ENV_KEYS = ['TEAMAGENTS_HOME', 'DSH_HOME', 'TEAMAGENTS_LEGACY_HOME'] as const;
+  type EnvSnapshot = Record<(typeof ENV_KEYS)[number], string | undefined>;
+
+  function snapshotEnv(): EnvSnapshot {
+    return {
+      TEAMAGENTS_HOME: process.env.TEAMAGENTS_HOME,
+      DSH_HOME: process.env.DSH_HOME,
+      TEAMAGENTS_LEGACY_HOME: process.env.TEAMAGENTS_LEGACY_HOME,
+    };
+  }
+
+  function restoreEnv(snapshot: EnvSnapshot): void {
+    for (const key of ENV_KEYS) {
+      const value = snapshot[key];
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  }
+
+  it('迁移成功：db 指向 <DSH_HOME>/teamagents、migratedFrom=true、home 用 ~ 缩写；旧库保留', async () => {
+    const previous = snapshotEnv();
+    const migrationRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'teamagents-migrate-'));
+    try {
+      const dsh = path.join(migrationRoot, 'dsh');
+      const legacyDir = path.join(migrationRoot, 'legacy');
+      const legacyFile = path.join(legacyDir, 'teamagents.db');
+      seedLegacyDb(legacyFile, 'MigratedRole');
+
+      delete process.env.TEAMAGENTS_HOME; // 迁移只在默认数据目录（未设 TEAMAGENTS_HOME）发生
+      process.env.DSH_HOME = dsh;
+      process.env.TEAMAGENTS_LEGACY_HOME = legacyDir;
+      closeDatabase();
+
+      const state = await call(mounted, 'GET', '/teamagents/state');
+      expect(state.status).toBe(200);
+      expect(state.json.available).toBe(true);
+      expect(state.json.counts.roles).toBe(1); // 读的就是复制后的新库
+      const target = path.join(dsh, 'teamagents', 'teamagents.db');
+      expect(state.json.db).toEqual({
+        version: 5,
+        home: displayPath(path.join(dsh, 'teamagents')),
+        path: target,
+        migratedFrom: true,
+      });
+      expect(fs.existsSync(target)).toBe(true);
+      expect(fs.existsSync(legacyFile)).toBe(true); // 旧文件保留作备份，不删
+    } finally {
+      closeDatabase();
+      restoreEnv(previous);
+      fs.rmSync(migrationRoot, { recursive: true, force: true });
+    }
+  });
+
+  it('迁移失败回退旧路径：db 指向旧库、migratedFrom=false + migrationError 诊断，旧库仍可用', async () => {
+    const previous = snapshotEnv();
+    const migrationRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'teamagents-migrate-fail-'));
+    try {
+      const blocked = path.join(migrationRoot, 'blocked');
+      fs.writeFileSync(blocked, 'not a directory'); // <blocked>/teamagents 建不出来
+      const legacyDir = path.join(migrationRoot, 'legacy');
+      const legacyFile = path.join(legacyDir, 'teamagents.db');
+      seedLegacyDb(legacyFile, 'FallbackRole');
+
+      delete process.env.TEAMAGENTS_HOME;
+      process.env.DSH_HOME = blocked;
+      process.env.TEAMAGENTS_LEGACY_HOME = legacyDir;
+      closeDatabase();
+
+      const state = await call(mounted, 'GET', '/teamagents/state');
+      expect(state.status).toBe(200);
+      expect(state.json.available).toBe(true); // 回退旧库继续可用，不丢数据
+      expect(state.json.counts.roles).toBe(1);
+      expect(state.json.db.version).toBe(5);
+      expect(state.json.db.path).toBe(path.resolve(legacyFile));
+      expect(state.json.db.home).toBe(displayPath(legacyDir));
+      expect(state.json.db.migratedFrom).toBe(false);
+      expect(typeof state.json.db.migrationError).toBe('string');
+      expect(String(state.json.db.migrationError).length).toBeGreaterThan(0);
+    } finally {
+      closeDatabase();
+      restoreEnv(previous);
+      fs.rmSync(migrationRoot, { recursive: true, force: true });
+    }
+  });
+  it('回退态 503 诊断指向回退后的旧库路径（describeOpenError 在 closeDatabase 之前取样）', async () => {
+    const previous = snapshotEnv();
+    const migrationRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'teamagents-migrate-503-'));
+    try {
+      const dsh = path.join(migrationRoot, 'dsh');
+      const legacyDir = path.join(migrationRoot, 'legacy');
+      const legacyFile = path.join(legacyDir, 'teamagents.db');
+      fs.mkdirSync(legacyDir, { recursive: true });
+      fs.writeFileSync(legacyFile, 'not a sqlite database file (legacy residue)');
+
+      delete process.env.TEAMAGENTS_HOME;
+      process.env.DSH_HOME = dsh;
+      process.env.TEAMAGENTS_LEGACY_HOME = legacyDir;
+      closeDatabase();
+
+      // 迁移失败（旧库不是库）→ 回退旧库 → 旧库也打不开 → 业务路由 503
+      const error = expectSelfHealing(await call(mounted, 'GET', '/teamagents/roles'), 503);
+      expect(error.state).toContain(displayPath(legacyFile)); // 指向实际尝试打开的旧库
+      expect(error.state).not.toContain(displayPath(path.join(dsh, 'teamagents', 'teamagents.db')));
+    } finally {
+      closeDatabase();
+      restoreEnv(previous);
+      fs.rmSync(migrationRoot, { recursive: true, force: true });
     }
   });
 });

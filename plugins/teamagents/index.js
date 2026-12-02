@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
-import path, { dirname, join } from "node:path";
-import { mkdirSync, writeFileSync } from "node:fs";
+import path, { dirname, join, resolve, sep } from "node:path";
+import { existsSync, mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { DatabaseSync } from "node:sqlite";
 //#region
@@ -1292,7 +1292,7 @@ function openOrExplain$1(deps) {
 		return deps.openDb();
 	} catch (error) {
 		const cause = error?.cause ?? error;
-		toolError$1("TeamAgents 数据库暂不可用，配置未读写。", "稍后重试；若持续失败，检查 ~/.teamagents/teamagents.db 的权限，或是否有别的进程占用它（重启 DSH 也会重新打开）。", `打开数据库失败：${cause instanceof Error ? cause.message : String(cause)}`);
+		toolError$1("TeamAgents 数据库暂不可用，配置未读写。", "稍后重试；若持续失败，检查 `<DSH_HOME>/teamagents/`（默认 `~/.dsh/teamagents/`）的权限，或是否有别的进程占用 teamagents.db（重启 DSH 也会重新打开）。", `打开数据库失败：${cause instanceof Error ? cause.message : String(cause)}`);
 	}
 }
 /** 校验 action（未知/缺失 → 400 三段式，hint 说明各动作必填什么） */
@@ -2955,13 +2955,67 @@ function describeError(error) {
 }
 //#endregion
 //#region
-/** 数据目录（测试用 TEAMAGENTS_HOME 重定向；设计 §12） */
-function teamagentsHome() {
-	return process.env.TEAMAGENTS_HOME ?? join(homedir(), ".teamagents");
+/** 环境变量路径：未定义或去空白后为空都算没设（与 dsh-home-paths 的 $DSH_HOME 口径一致） */
+function envPath(name) {
+	const raw = process.env[name];
+	if (raw === void 0) return null;
+	const trimmed = raw.trim();
+	return trimmed === "" ? null : trimmed;
 }
-/** 数据库文件路径 */
-function databasePath() {
+/** DSH 数据根：$DSH_HOME（去空白非空）→ ~/.dsh（与 dsh-home-paths 的默认规则一致） */
+function dshHome() {
+	return envPath("DSH_HOME") ?? join(homedir(), ".dsh");
+}
+/** 本插件数据目录：$TEAMAGENTS_HOME（最优先，测试/开发重定向）→ <dshHome>/teamagents */
+function teamagentsHome() {
+	return envPath("TEAMAGENTS_HOME") ?? join(dshHome(), "teamagents");
+}
+/**
+* 旧位置（M10 之前）的数据库文件路径：$TEAMAGENTS_LEGACY_HOME（仅测试用来重定向旧目录）
+* → ~/.teamagents/teamagents.db。生产环境不设这个变量。
+*/
+function legacyDatabasePath() {
+	const legacyHome = envPath("TEAMAGENTS_LEGACY_HOME") ?? join(homedir(), ".teamagents");
+	return join(legacyHome, "teamagents.db");
+}
+/** 按当前配置计算出的正式目标库文件路径（不含迁移解析：回退态的实际路径见 databasePath） */
+function plannedDatabasePath() {
 	return join(teamagentsHome(), "teamagents.db");
+}
+/**
+* 展示路径：家目录下缩写为 `~/<相对路径>`（分隔符统一成 `/`，即 §12 的 `~/.dsh/teamagents`），
+* 其余返回绝对路径。只做展示，不参与读写路径解析。
+*/
+function displayPath(file) {
+	const home = resolve(homedir());
+	const target = resolve(file);
+	const windows = process.platform === "win32";
+	if (windows ? target.toLowerCase() === home.toLowerCase() : target === home) return "~";
+	const prefix = home.endsWith(sep) ? home : `${home}${sep}`;
+	if (!(windows ? target.toLowerCase().startsWith(prefix.toLowerCase()) : target.startsWith(prefix))) return target;
+	return `~/${target.slice(prefix.length).split(sep).join("/")}`;
+}
+/** 当前连接解析出的路径（closeDatabase 清空 → 下次打开按当时的 home 重新解析） */
+var resolved = null;
+/** 迁移诊断：挂在它所属的目标路径上，环境变量（数据根）变了即失效 */
+var migration = null;
+/**
+* 当前实际使用的数据库文件路径：正常 = <当前数据目录>/teamagents.db；迁移失败回退时
+* 指向旧库。还没打开过（或刚关闭）时返回目标路径，不触发迁移。
+*/
+function databasePath() {
+	const planned = plannedDatabasePath();
+	if (resolved !== null && resolved.planned === planned) return resolved.actual;
+	return planned;
+}
+/**
+* 启动时旧库迁移的诊断：没发生迁移 / 数据根（环境变量）已变化 → null。
+* 连接关闭不清诊断：它描述的是本进程这一次启动的迁移结果，直到数据根换了才失效。
+*/
+function lastMigration() {
+	const planned = plannedDatabasePath();
+	if (migration === null || migration.planned !== planned) return null;
+	return migration.info;
 }
 var NodeSqliteDb = class {
 	raw;
@@ -3013,14 +3067,124 @@ var NodeSqliteDb = class {
 };
 var opened = null;
 /**
-* 懒打开数据库（唯一连接）：库不存在时自动建目录建表。HTTP 路由与 Agent 工具
-* 共用这一条连接；路径变化（测试切 TEAMAGENTS_HOME）时先关旧连接再开新的。
-* 打开/迁移失败：关掉半开连接后抛出，诊断文案用 describeOpenError。
+* 只有默认数据目录才做旧库迁移：TEAMAGENTS_HOME 是测试/开发重定向，设置时绝不碰
+* 真实 ~/.teamagents（否则单测会把开发者自己的旧库复制进临时目录）。
+*/
+function legacyMigrationAllowed() {
+	return envPath("TEAMAGENTS_HOME") === null;
+}
+/** SQL 字符串字面量：单引号按 SQLite 规则双写转义 */
+function sqlStringLiteral(value) {
+	return `'${value.replace(/'/g, "''")}'`;
+}
+/** 删除文件（best-effort：不存在/占用都不影响主流程） */
+function removeQuietly(file) {
+	try {
+		rmSync(file, {
+			recursive: true,
+			force: true
+		});
+	} catch {}
+}
+/** 迁移临时文件后缀：先写它、校验后再原子改名到正式目标，中断也不会污染正式路径 */
+var MIGRATING_SUFFIX = ".migrating";
+/**
+* 用 VACUUM INTO 把旧库复制到新路径：源库先 checkpoint（WAL 里的数据也落进去），
+* 复制不删源文件（旧文件保留作备份）。先写 `<target>.migrating` 并校验（能打开、能读
+* sqlite_master）后才 renameSync 发布——中断/失败绝不会在正式路径留下半成品。
+*/
+function migrateLegacyDb(from, to) {
+	const staging = `${to}${MIGRATING_SUFFIX}`;
+	let source = null;
+	let staged = null;
+	try {
+		mkdirSync(dirname(to), { recursive: true });
+		removeQuietly(staging);
+		source = new DatabaseSync(from);
+		source.exec("PRAGMA wal_checkpoint(TRUNCATE)");
+		source.exec(`VACUUM INTO ${sqlStringLiteral(staging)}`);
+		source.close();
+		source = null;
+		staged = new DatabaseSync(staging);
+		staged.prepare("PRAGMA user_version").get();
+		staged.prepare("SELECT count(*) AS tables FROM sqlite_master").get();
+		staged.close();
+		staged = null;
+		renameSync(staging, to);
+		return {
+			from,
+			to,
+			ok: true
+		};
+	} catch (error) {
+		try {
+			source?.close();
+		} catch {}
+		try {
+			staged?.close();
+		} catch {}
+		removeQuietly(staging);
+		return {
+			from,
+			to: null,
+			ok: false,
+			reason: errorText$1(error)
+		};
+	}
+}
+/** 是否为「文件不是数据库 / 库损坏」类错误（SQLITE_NOTADB=26、SQLITE_CORRUPT=11） */
+function isCorruptDatabaseError(error) {
+	const candidate = error;
+	if (candidate?.errcode === 26 || candidate?.errcode === 11) return true;
+	const message = candidate?.message;
+	return typeof message === "string" && /not a database|database disk image is malformed/i.test(message);
+}
+/**
+* 正式目标里是打不开的损坏文件时：有旧库可回退就把坏文件改名留存（`*.corrupt-<ts>`），
+* 让后续重试迁移；TEAMAGENTS_HOME 重定向 / 没有旧库时不擅自处理，按打开失败上报。
+*/
+function quarantineCorruptTarget(file) {
+	if (file !== plannedDatabasePath()) return false;
+	if (!legacyMigrationAllowed()) return false;
+	if (!existsSync(legacyDatabasePath())) return false;
+	try {
+		renameSync(file, `${file}.corrupt-${Date.now()}`);
+		return true;
+	} catch {
+		return false;
+	}
+}
+/** 解析本次要打开的库路径（必要时先做旧库迁移；失败回退旧路径） */
+function resolveDatabase() {
+	const planned = plannedDatabasePath();
+	if (resolved !== null && resolved.planned === planned) return resolved;
+	if (migration !== null && migration.planned !== planned) migration = null;
+	const legacy = legacyDatabasePath();
+	let actual = planned;
+	if (legacyMigrationAllowed() && !existsSync(planned) && existsSync(legacy)) {
+		const info = migrateLegacyDb(legacy, planned);
+		migration = {
+			planned,
+			info
+		};
+		if (!info.ok) actual = legacy;
+	}
+	resolved = {
+		planned,
+		actual
+	};
+	return resolved;
+}
+/**
+* 懒打开数据库（唯一连接）：库不存在时自动建目录建表；新库缺失且旧库存在时先复制迁移。
+* HTTP 路由与 Agent 工具共用这一条连接；路径变化（测试切 home 环境变量）时先关旧连接
+* 再开新的。打开/迁移失败：关掉半开连接后抛出，诊断文案用 describeOpenError。
+* 正式目标里若是损坏/半成品文件（NOTADB 类）且有旧库：改名留存后按迁移流程重试一次。
 */
 function openDatabase() {
-	const file = databasePath();
+	const file = resolveDatabase().actual;
 	if (opened !== null && opened.path === file) return opened.db;
-	closeDatabase();
+	closeOpened();
 	mkdirSync(dirname(file), { recursive: true });
 	const db = new NodeSqliteDb(file);
 	try {
@@ -3031,6 +3195,11 @@ function openDatabase() {
 		try {
 			db.close();
 		} catch {}
+		if (isCorruptDatabaseError(error) && quarantineCorruptTarget(file)) {
+			resolved = null;
+			migration = null;
+			return openDatabase();
+		}
 		throw error;
 	}
 	opened = {
@@ -3041,6 +3210,10 @@ function openDatabase() {
 }
 /** 关闭连接（插件卸载 / 库故障后自愈重开）；失败不阻塞 */
 function closeDatabase() {
+	closeOpened();
+	resolved = null;
+}
+function closeOpened() {
 	if (opened === null) return;
 	try {
 		opened.db.close();
@@ -3052,8 +3225,8 @@ function describeOpenError(error) {
 	const file = databasePath();
 	if (error instanceof SchemaTooNewError) return error.message;
 	const code = error?.code;
-	if (code === "SQLITE_CANTOPEN" || code === "EACCES" || code === "EPERM" || code === "EROFS") return `无法打开数据库 ${file}（${code}）：检查 ${teamagentsHome()} 目录权限后重试。`;
-	return `打开数据库 ${file} 失败：${errorText$1(error)}`;
+	if (code === "SQLITE_CANTOPEN" || code === "EACCES" || code === "EPERM" || code === "EROFS") return `无法打开数据库 ${displayPath(file)}（${code}）：检查 ${displayPath(dirname(file))} 目录权限后重试。`;
+	return `打开数据库 ${displayPath(file)} 失败：${errorText$1(error)}`;
 }
 function errorText$1(error) {
 	if (error instanceof Error) return error.message;
@@ -4308,7 +4481,20 @@ function decodeSegment(raw) {
 		return raw;
 	}
 }
-/** GET /teamagents/state：诊断（available/reason/db.version）+ 计数 */
+/** state 的 db 段：打开成功给版本号，失败给 null；home/path 始终反映实际落点 */
+function buildStateDb(db) {
+	const file = resolve(databasePath());
+	const migration = lastMigration();
+	const segment = {
+		version: db === null ? null : db.userVersion(),
+		home: displayPath(dirname(file)),
+		path: file,
+		migratedFrom: migration !== null && migration.ok
+	};
+	if (migration !== null && !migration.ok) segment.migrationError = migration.reason ?? "旧库复制迁移失败，已回退旧数据目录继续使用。";
+	return segment;
+}
+/** GET /teamagents/state：诊断（available/reason/db）+ 计数 */
 function buildState() {
 	try {
 		const db = openDatabase();
@@ -4318,10 +4504,12 @@ function buildState() {
 				roles: countRoles(db),
 				teams: countTeams(db)
 			},
-			db: { version: db.userVersion() },
+			db: buildStateDb(db),
 			reason: null
 		};
 	} catch (error) {
+		const reason = describeOpenError(error);
+		const db = buildStateDb(null);
 		closeDatabase();
 		return {
 			available: false,
@@ -4329,8 +4517,8 @@ function buildState() {
 				roles: 0,
 				teams: 0
 			},
-			db: { version: null },
-			reason: describeOpenError(error)
+			db,
+			reason
 		};
 	}
 }
@@ -4496,8 +4684,9 @@ function sendFailure(res, error) {
 		return;
 	}
 	if (error instanceof DatabaseUnavailableError) {
+		const diagnosis = describeOpenError(error.cause);
 		closeDatabase();
-		sendError(res, 503, "TeamAgents 数据库暂不可用", "稍后重试；若持续失败，检查数据目录权限或升级 TeamAgents 插件后重启 DSH。", describeOpenError(error.cause));
+		sendError(res, 503, "TeamAgents 数据库暂不可用", "稍后重试；若持续失败，检查数据目录权限或升级 TeamAgents 插件后重启 DSH。", diagnosis);
 		return;
 	}
 	closeDatabase();

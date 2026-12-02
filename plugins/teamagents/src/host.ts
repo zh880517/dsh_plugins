@@ -10,6 +10,7 @@
 // error.{summary, hint, state}。
 import { randomUUID } from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
+import { dirname, resolve } from 'node:path';
 import { registerConfigTools } from './config-tools.js';
 import { ROLE_ID_PREFIX, ROUTE_PREFIX, TEAM_ID_PREFIX } from './constants.js';
 import {
@@ -55,7 +56,7 @@ import {
   setScratchDir,
 } from './rooms.js';
 import { ensureScratchDir, scratchDirFor } from './scratch.js';
-import { openDatabase, closeDatabase, describeOpenError } from './sqlite.js';
+import { openDatabase, closeDatabase, databasePath, describeOpenError, displayPath, lastMigration } from './sqlite.js';
 import { registerLeadTools } from './tools.js';
 import { FieldValidationError, readRoomEnableInput } from './validation.js';
 
@@ -780,11 +781,40 @@ function decodeSegment(raw: string): string {
 interface StatePayload {
   available: boolean;
   counts: { roles: number; teams: number };
-  db: { version: number | null };
+  /**
+   * 数据目录诊断（M10 / 设计 §12）：version = schema 版本；home = 数据目录展示路径
+   * （家目录下用 `~/...` 缩写）；path = 实际使用的库文件绝对路径（迁移回退时是旧路径）；
+   * migratedFrom = 本次启动是否发生过旧库复制迁移；迁移失败回退时附加 migrationError 诊断。
+   */
+  db: {
+    version: number | null;
+    home: string;
+    path: string;
+    migratedFrom: boolean;
+    migrationError?: string;
+  };
   reason: string | null;
 }
 
-/** GET /teamagents/state：诊断（available/reason/db.version）+ 计数 */
+/** state 的 db 段：打开成功给版本号，失败给 null；home/path 始终反映实际落点 */
+function buildStateDb(db: { userVersion(): number } | null): StatePayload['db'] {
+  // 迁移回退时 databasePath() 指向旧库：home/path 都按实际落点展示，不假装在新目录
+  const file = resolve(databasePath());
+  const migration = lastMigration();
+  const segment: StatePayload['db'] = {
+    version: db === null ? null : db.userVersion(),
+    home: displayPath(dirname(file)),
+    path: file,
+    migratedFrom: migration !== null && migration.ok,
+  };
+  // 旧库复制失败但已回退旧路径可用：不冒充故障（available 仍 true），把诊断挂给用户看
+  if (migration !== null && !migration.ok) {
+    segment.migrationError = migration.reason ?? '旧库复制迁移失败，已回退旧数据目录继续使用。';
+  }
+  return segment;
+}
+
+/** GET /teamagents/state：诊断（available/reason/db）+ 计数 */
 function buildState(): StatePayload {
   try {
     // 这里直接开库收原始错误（不走 openDb 包装）：reason 要的是诊断原文
@@ -792,17 +822,19 @@ function buildState(): StatePayload {
     return {
       available: true,
       counts: { roles: countRoles(db), teams: countTeams(db) },
-      db: { version: db.userVersion() },
+      db: buildStateDb(db),
       reason: null,
     };
   } catch (error) {
-    // 打不开（版本过高/目录坏/被锁）：丢弃连接，下一次请求重新尝试打开
+    // 打不开（版本过高/目录坏/被锁）：先按失败现场取 db 诊断，再丢弃连接让下次请求重开
+    const reason = describeOpenError(error);
+    const db = buildStateDb(null);
     closeDatabase();
     return {
       available: false,
       counts: { roles: 0, teams: 0 },
-      db: { version: null },
-      reason: describeOpenError(error),
+      db,
+      reason,
     };
   }
 }
@@ -1042,14 +1074,15 @@ function sendFailure(res: ServerResponse, error: unknown): void {
     return;
   }
   if (error instanceof DatabaseUnavailableError) {
-    // 打不开（版本过高/目录坏/被锁）：丢弃连接，下一次请求重新尝试打开（自愈）
+    // 先按失败现场取诊断（回退态要指向旧库路径）再丢弃连接等重开（自愈）
+    const diagnosis = describeOpenError(error.cause);
     closeDatabase();
     sendError(
       res,
       503,
       'TeamAgents 数据库暂不可用',
       '稍后重试；若持续失败，检查数据目录权限或升级 TeamAgents 插件后重启 DSH。',
-      describeOpenError(error.cause),
+      diagnosis,
     );
     return;
   }

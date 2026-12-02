@@ -276,7 +276,7 @@ function openOrExplain(deps: ConfigToolsDeps): SqlWriter {
     const cause = (error as { cause?: unknown } | null)?.cause ?? error;
     toolError(
       'TeamAgents 数据库暂不可用，配置未读写。',
-      '稍后重试；若持续失败，检查 ~/.teamagents/teamagents.db 的权限，或是否有别的进程占用它（重启 DSH 也会重新打开）。',
+      '稍后重试；若持续失败，检查 `<DSH_HOME>/teamagents/`（默认 `~/.dsh/teamagents/`）的权限，或是否有别的进程占用 teamagents.db（重启 DSH 也会重新打开）。',
       `打开数据库失败：${cause instanceof Error ? cause.message : String(cause)}`,
     );
   }
