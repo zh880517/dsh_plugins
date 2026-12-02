@@ -25,6 +25,8 @@ interface Mounted {
   sessionQuery: { value: unknown };
   /** mount 时的 fake ctx（二次 mount 覆盖模块级 pluginCtx 后用它复原） */
   ctx: any;
+  /** fake subagents 的 startActivation 调用记录（dispatch 集成断言用） */
+  subagentStarts: unknown[];
 }
 
 /** fake live Agent：记录章程 section 注册与 dispose（attachLeadScope 走 agent.ctx） */
@@ -72,6 +74,8 @@ function mountHost(llmRef: { value: unknown }, initialAgents: FakeAgent[] = []):
   const agents = new Map<string, FakeAgent>(initialAgents.map((agent) => [agent.id, agent]));
   const listeners = new Map<string, Array<(payload: unknown) => void>>();
   const sessionQuery: { value: unknown } = { value: undefined };
+  /** fake subagents 的 startActivation 调用记录（dispatch 集成断言用） */
+  const subagentStarts: unknown[] = [];
   const ctx = {
     effect(fn: () => unknown) {
       const dispose = fn();
@@ -95,6 +99,18 @@ function mountHost(llmRef: { value: unknown }, initialAgents: FakeAgent[] = []):
       },
       list() {
         return [...agents.values()];
+      },
+    },
+    // M3-1：fake subagents 服务（dispatch 工具的拉起通道；host-routes 只验证注册与
+    // 状态机监听，矩阵细节在 dispatch.test.ts）——记录调用并返回确定性 childId
+    subagents: {
+      async startActivation(spec: unknown) {
+        subagentStarts.push(spec);
+        const name = (spec as { name?: string }).name ?? 'agent-1';
+        return { childId: `child-host-${subagentStarts.length}`, name, messageId: 'm1' };
+      },
+      async prompt() {
+        return { messageId: 'm2' };
       },
     },
     on(event: string, listener: (...args: unknown[]) => void) {
@@ -125,6 +141,8 @@ function mountHost(llmRef: { value: unknown }, initialAgents: FakeAgent[] = []):
     listeners,
     sessionQuery,
     ctx,
+    /** fake subagents 的 startActivation 调用记录 */
+    subagentStarts,
   };
 }
 
@@ -218,7 +236,7 @@ describe('state 与 OPTIONS', () => {
   it('GET /teamagents/state 空库：available + 计数 + schema 版本', async () => {
     const { status, json } = await call(mounted, 'GET', '/teamagents/state');
     expect(status).toBe(200);
-    expect(json).toEqual({ available: true, counts: { roles: 0, teams: 0 }, db: { version: 2 }, reason: null });
+    expect(json).toEqual({ available: true, counts: { roles: 0, teams: 0 }, db: { version: 3 }, reason: null });
   });
 
   it('GET /teamagents（裸前缀）也命中 state', async () => {
@@ -539,8 +557,9 @@ describe('sessions 房间路由（M2-1）', () => {
 });
 
 describe('Lead 工具与 agent/created 重挂（M2-1）', () => {
-  it('apply 注册三件 Lead 工具，与路由共存；when 由房间表派生', async () => {
+  it('apply 注册四件 Lead 工具，与路由共存；when 由房间表派生', async () => {
     expect(mounted.tools.map((tool) => tool.name).sort()).toEqual([
+      'teamagents_dispatch',
       'teamagents_post',
       'teamagents_room_context',
       'teamagents_roster',
@@ -591,8 +610,13 @@ describe('Lead 工具与 agent/created 重挂（M2-1）', () => {
       expect(agent.sections).toHaveLength(1);
       expect(agent.sections[0]!.input.name).toBe('teamagents:lead-charter');
       expect(agent.sections[0]!.input.text).toContain('SweepRole');
-      // 新 host 也注册了同款三件工具（多 host 实例共存无冲突）
-      expect(fresh.tools.map((tool) => tool.name).sort()).toEqual(['teamagents_post', 'teamagents_room_context', 'teamagents_roster']);
+      // 新 host 也注册了同款四件工具（多 host 实例共存无冲突）
+      expect(fresh.tools.map((tool) => tool.name).sort()).toEqual([
+        'teamagents_dispatch',
+        'teamagents_post',
+        'teamagents_room_context',
+        'teamagents_roster',
+      ]);
     } finally {
       fresh.dispose();
       // fresh.dispose 卸掉它自己挂的章程段；后续测试重新打开库（懒打开自愈）
@@ -717,6 +741,67 @@ describe('session/event 监听器（M2-2 投影 live 路径）', () => {
       process.env.TEAMAGENTS_HOME = badHome;
       closeDatabase();
       expect(() => fireSessionEvent('sess-live-3', fev('user/message', 5, userEventData('user', 'x')))).not.toThrow();
+    } finally {
+      process.env.TEAMAGENTS_HOME = previous;
+      closeDatabase();
+      fs.rmSync(badHome, { recursive: true, force: true });
+    }
+  });
+});
+
+// ---- M3-1：subagent/start|end 状态机监听 ------------------------------------------------
+
+/** 触发插件根注册的 subagent/start|end 监听器（payload 形状按宿主源码核实：id 即子会话 id） */
+function fireSubagentEvent(event: 'subagent/start' | 'subagent/end', info: unknown): void {
+  const listeners = mounted.listeners.get(event);
+  expect(listeners).toBeDefined();
+  listeners![0]!(info);
+}
+
+describe('subagent/start|end 监听器（M3-1 状态机）', () => {
+  it('apply 注册了两个监听器；成员子会话事件驱动状态机 + system 消息；非插件子代理零开销', async () => {
+    const roleId = await enableRoomViaRoutes('sess-status-1', 'StatusRole');
+    openDatabase().prepare('UPDATE room_members SET child_session_id = ?, member_status = ? WHERE room_id = ? AND role_id = ?').run('child-status-1', 'running', 'sess-status-1', roleId);
+
+    fireSubagentEvent('subagent/start', { runId: 'r1', provider: 'spawn', parentSessionId: 'sess-status-1', id: 'child-status-1', local: true });
+    // dispatch 拉起时已置 running → start 事件幂等（不重复写）
+    const stateRunning = (await call(mounted, 'GET', '/teamagents/sessions/sess-status-1')).json;
+    expect(stateRunning.roster[0].memberStatus).toBe('running');
+
+    fireSubagentEvent('subagent/end', { runId: 'r1', provider: 'spawn', parentSessionId: 'sess-status-1', id: 'child-status-1', local: true, stopReason: 'completed' });
+    const stateIdle = (await call(mounted, 'GET', '/teamagents/sessions/sess-status-1')).json;
+    expect(stateIdle.roster[0].memberStatus).toBe('idle');
+    const messages = (await call(mounted, 'GET', '/teamagents/sessions/sess-status-1/messages')).json.messages;
+    expect(messages.map((message: any) => [message.kind, message.content])).toEqual([
+      ['system', '群聊已开启，共 1 名成员'],
+      ['system', 'StatusRole 已完成当前任务'],
+    ]);
+
+    // 非本插件子代理：零开销（状态与消息都不动）
+    fireSubagentEvent('subagent/start', { id: 'child-stranger', local: true });
+    fireSubagentEvent('subagent/end', { id: 'child-stranger', stopReason: 'error' });
+    const after = (await call(mounted, 'GET', '/teamagents/sessions/sess-status-1')).json;
+    expect(after.roster[0].memberStatus).toBe('idle');
+    expect(after.counts.messages).toBe(2);
+  });
+
+  it('监听器绝不抛错：畸形 payload / 库不可用都被吞掉', async () => {
+    const roleId = await enableRoomViaRoutes('sess-status-2', 'SafeStatusRole');
+    openDatabase().prepare('UPDATE room_members SET child_session_id = ? WHERE room_id = ? AND role_id = ?').run('child-status-2', 'sess-status-2', roleId);
+    expect(() => fireSubagentEvent('subagent/start', null)).not.toThrow();
+    expect(() => fireSubagentEvent('subagent/start', {})).not.toThrow();
+    expect(() => fireSubagentEvent('subagent/end', { id: 42, stopReason: 'completed' })).not.toThrow();
+    expect(() => fireSubagentEvent('subagent/end', 'not-an-object')).not.toThrow();
+
+    const badHome = fs.mkdtempSync(path.join(os.tmpdir(), 'teamagents-status-bad-'));
+    const previous = process.env.TEAMAGENTS_HOME;
+    try {
+      const raw = new DatabaseSync(path.join(badHome, 'teamagents.db'));
+      raw.exec('PRAGMA user_version = 99');
+      raw.close();
+      process.env.TEAMAGENTS_HOME = badHome;
+      closeDatabase();
+      expect(() => fireSubagentEvent('subagent/end', { id: 'child-status-2', stopReason: 'completed' })).not.toThrow();
     } finally {
       process.env.TEAMAGENTS_HOME = previous;
       closeDatabase();

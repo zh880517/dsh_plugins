@@ -4,7 +4,7 @@
 // 伪造 child_session_id 驱动（M3 拉起后真实存在，逻辑就位即生效）。
 import { describe, expect, it } from 'vitest';
 import { NodeSqliteDb } from '../../plugins/teamagents/src/sqlite.js';
-import { createRole, migrateSchema, type IdGen } from '../../plugins/teamagents/src/db.js';
+import { createRole, migrateSchema, type IdGen, type SqlWriter } from '../../plugins/teamagents/src/db.js';
 import { enableRoom, loadProjectionRoom } from '../../plugins/teamagents/src/rooms.js';
 import { foldEvent, type FoldEvent } from '../../plugins/teamagents/src/project.js';
 
@@ -459,6 +459,91 @@ describe('结构纪律', () => {
     expect(seqs).toEqual([...seqs].sort((a, b) => a - b));
     const lastActivity = db.prepare('SELECT last_activity FROM rooms WHERE id = ?').get(room0.roomId) as { last_activity: string };
     expect(lastActivity.last_activity).toBe(new Date(BASE_TIME + 8).toISOString()); // 最后一条事件的时间
+    db.close();
+  });
+});
+
+// ---- M3-1 折入的两处 M2 延后加固（deferred-minors #16/#17） --------------------------
+
+/** 代理 db：拦截 room_messages 的 INSERT 并抛指定错误（约束错误分流断言用） */
+function insertBomb(db: NodeSqliteDb, code: string, message: string): SqlWriter {
+  return {
+    prepare(sql: string) {
+      if (sql.startsWith('INSERT INTO room_messages')) {
+        return {
+          all: () => [],
+          get: () => undefined,
+          run: () => {
+            const error = new Error(message) as Error & { code: string };
+            error.code = code;
+            throw error;
+          },
+        };
+      }
+      return db.prepare(sql);
+    },
+    exec: (sql: string) => db.exec(sql),
+    userVersion: () => db.userVersion(),
+    setUserVersion: (version: number) => db.setUserVersion(version),
+    transaction: <T>(fn: () => T) => db.transaction(fn),
+  };
+}
+
+describe('加固 ①（deferred #16）：畸形 content 归一 skipped', () => {
+  it('user/message content 非数组 → skipped（不落空消息、不误锁房间）', async () => {
+    const db = openMemoryDb();
+    const room0 = await seedRoom(db);
+    const room = loadProjectionRoom(db, room0.roomId)!;
+    const before = rows(db, room0.roomId).length;
+    for (const bad of ['纯字符串', null, { type: 'text' }, 42]) {
+      const outcome = foldEvent(db, { sessionId: room0.roomId, event: ev('user/message', 9, { content: bad, source: { kind: 'user' } }), room });
+      expect(outcome).toEqual({ action: 'skipped' });
+    }
+    expect(rows(db, room0.roomId)).toHaveLength(before); // 零污染
+    expect(db.prepare("SELECT COUNT(*) AS n FROM room_messages WHERE room_id = ? AND kind = 'user'").get(room0.roomId)).toEqual({ n: 0 }); // 不锁房
+    db.close();
+  });
+
+  it('assistant/message content 非数组（或 message 缺失）→ skipped', async () => {
+    const db = openMemoryDb();
+    const room0 = await seedRoom(db);
+    const room = loadProjectionRoom(db, room0.roomId)!;
+    const before = rows(db, room0.roomId).length;
+    const malformed = [
+      { turn: 1, step: 1, message: { content: '字符串不是数组' }, stream: [] },
+      { turn: 1, step: 1, message: {}, stream: [] },
+      { turn: 1, step: 1, stream: [] },
+    ];
+    for (const data of malformed) {
+      const leadOutcome = foldEvent(db, { sessionId: room0.roomId, event: ev('assistant/message', 10, data), room });
+      expect(leadOutcome).toEqual({ action: 'skipped' });
+      const memberOutcome = foldEvent(db, { sessionId: room0.childDev, event: ev('assistant/message', 11, data), room });
+      expect(memberOutcome).toEqual({ action: 'skipped' });
+    }
+    expect(rows(db, room0.roomId)).toHaveLength(before);
+    db.close();
+  });
+});
+
+describe('加固 ②（deferred #17）：isUniqueViolation 精确匹配 SQLITE_CONSTRAINT_UNIQUE', () => {
+  it('非 UNIQUE 约束错误不被吞：如实向上抛（不误报幂等命中）', async () => {
+    const db = openMemoryDb();
+    const room0 = await seedRoom(db);
+    const room = loadProjectionRoom(db, room0.roomId)!;
+    const bomb = insertBomb(db, 'SQLITE_CONSTRAINT_NOTNULL', 'NOT NULL constraint failed: room_messages.content');
+    expect(() =>
+      foldEvent(bomb, { sessionId: room0.roomId, event: ev('user/message', 20, userMessage({ kind: 'user' }, 'x')), room }),
+    ).toThrow(/NOT NULL/);
+    db.close();
+  });
+
+  it('SQLITE_CONSTRAINT_UNIQUE 仍归一 duplicate（并发兜底路径不变）', async () => {
+    const db = openMemoryDb();
+    const room0 = await seedRoom(db);
+    const room = loadProjectionRoom(db, room0.roomId)!;
+    const bomb = insertBomb(db, 'SQLITE_CONSTRAINT_UNIQUE', 'UNIQUE constraint failed: room_messages.source_session');
+    const outcome = foldEvent(bomb, { sessionId: room0.roomId, event: ev('user/message', 21, userMessage({ kind: 'user' }, 'x')), room });
+    expect(outcome).toEqual({ action: 'duplicate' });
     db.close();
   });
 });

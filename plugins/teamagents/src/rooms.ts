@@ -131,8 +131,8 @@ function snapshotOfRole(role: Role): string {
   });
 }
 
-/** 快照 json → 成员视图（坏 json 不抛：缺字段退回空值，名册不崩） */
-function memberSnapshotOf(row: RoomMemberRow): RoomMemberSnapshot {
+/** 快照 json → 成员视图（坏 json 不抛：缺字段退回空值，名册不崩）；导出给 member-status.ts 复用 */
+export function parseMemberSnapshot(row: { snapshot: string }): RoomMemberSnapshot {
   let parsed: Partial<RoomMemberSnapshot> = {};
   try {
     parsed = JSON.parse(row.snapshot) as Partial<RoomMemberSnapshot>;
@@ -176,7 +176,7 @@ export function loadLeadRoom(db: SqlDatabase, sessionId: string): LeadRoom | und
     teamName: row.team_name,
     members: listRoomMemberRows(db, row.id).map((member) => ({
       roleId: member.role_id,
-      ...memberSnapshotOf(member),
+      ...parseMemberSnapshot(member),
     })),
   };
 }
@@ -341,6 +341,68 @@ export function isRoomLocked(db: SqlDatabase, sessionId: string): boolean {
   return db.prepare('SELECT 1 AS one FROM room_messages WHERE room_id = ? AND kind = ? LIMIT 1').get(sessionId, 'user') !== undefined;
 }
 
+// ---- dispatch 数据面（M3-1） ------------------------------------------------------------
+// Lead 派发工具（tools.ts → dispatch.ts）的房间读写：成员行带生命周期列（child 会话/
+// 状态/派发计数），拉起成功后的落库由这里统一（dispatch.ts 只做决策与宿主调用）。
+
+/** dispatch 视角的成员行：角色快照 + 生命周期列（child_session_id 即 startActivation 返回的 childId） */
+export interface DispatchMember extends RoomMemberSnapshot {
+  roleId: string;
+  childSessionId: string | null;
+  childName: string | null;
+  memberStatus: string;
+  dispatchCount: number;
+}
+
+/** dispatch 视角的房间（名册角色名解析与 slug 撞名检查都从这里读） */
+export interface DispatchRoom {
+  sessionId: string;
+  teamName: string | null;
+  members: DispatchMember[];
+}
+
+/** 读 dispatch 房间（rooms 行 + 成员快照 + 生命周期列）；房间不存在返回 undefined */
+export function loadDispatchRoom(db: SqlDatabase, sessionId: string): DispatchRoom | undefined {
+  const row = getRoomRow(db, sessionId);
+  if (row === undefined) return undefined;
+  return {
+    sessionId: row.id,
+    teamName: row.team_name,
+    members: listRoomMemberRows(db, row.id).map((member) => ({
+      roleId: member.role_id,
+      ...parseMemberSnapshot(member),
+      childSessionId: member.child_session_id,
+      childName: member.child_name,
+      memberStatus: member.member_status,
+      dispatchCount: member.dispatch_count,
+    })),
+  };
+}
+
+/**
+ * 拉起成功的成员行落库：child_session_id/child_name 覆盖（ended 重拉 = 新 childId
+ * 覆盖，旧会话留投影历史，§5.4）、member_status=running、dispatch_count+1；
+ * joined_at 仅首次入群（NULL → now）时落，重拉保留原入群时间。
+ */
+export function recordDispatchSpawn(db: SqlWriter, input: {
+  roomId: string;
+  roleId: string;
+  childSessionId: string;
+  childName: string;
+  ts: string;
+}): void {
+  db.prepare(
+    "UPDATE room_members SET child_session_id = ?, child_name = ?, member_status = 'running', dispatch_count = dispatch_count + 1, joined_at = COALESCE(joined_at, ?) WHERE room_id = ? AND role_id = ?",
+  ).run(input.childSessionId, input.childName, input.ts, input.roomId, input.roleId);
+}
+
+/** 复用派发（idle 成员 subagents.prompt 成功）的成员行落库：running + dispatch_count+1 */
+export function recordDispatchReuse(db: SqlWriter, input: { roomId: string; roleId: string }): void {
+  db.prepare(
+    "UPDATE room_members SET member_status = 'running', dispatch_count = dispatch_count + 1 WHERE room_id = ? AND role_id = ?",
+  ).run(input.roomId, input.roleId);
+}
+
 /** 房间消息总数（state 路由的 counts.messages） */
 export function countRoomMessages(db: SqlDatabase, sessionId: string): number {
   const row = db.prepare('SELECT COUNT(*) AS n FROM room_messages WHERE room_id = ?').get(sessionId) as { n: number };
@@ -372,7 +434,7 @@ export function loadProjectionRoom(db: SqlDatabase, sessionId: string): Projecti
   return {
     sessionId: row.id,
     members: listRoomMemberRows(db, row.id).map((member) => {
-      const snapshot = memberSnapshotOf(member);
+      const snapshot = parseMemberSnapshot(member);
       return { roleId: member.role_id, name: snapshot.name, color: snapshot.color, childSessionId: member.child_session_id };
     }),
   };
@@ -464,12 +526,27 @@ function parseMeta(raw: string | null): unknown {
 /** GET /teamagents/sessions/:id 的两态契约：未开启 {enabled:false}；已开启见 RoomStateEnabled */
 export type RoomState = { enabled: false } | RoomStateEnabled;
 
+/**
+ * REST 名册行（M3-1 起多一个 `model` 合成显示行）：快照 provider/model 均非空时
+ * `provider/model`，否则空串（「跟随 Lead」语义，显示文案留给客户端）。字段名固定
+ * `model`（string，空=跟随）；其余字段与 M2 契约一字不差。teamagents_roster 工具的
+ * RosterSummaryEntry 仍用 RoomRosterEntry（不带 model）——REST 契约独有扩展。
+ */
+export interface RoomStateRosterEntry extends RoomRosterEntry {
+  model: string;
+}
+
 export interface RoomStateEnabled {
   enabled: true;
   teamName: string | null;
-  roster: RoomRosterEntry[];
+  roster: RoomStateRosterEntry[];
   locked: boolean;
   counts: { messages: number };
+}
+
+/** 快照模型字段的合成显示行：`provider/model` 或空串（跟随 Lead） */
+function modelBadgeOf(snapshot: RoomMemberSnapshot): string {
+  return snapshot.provider !== '' && snapshot.model !== '' ? `${snapshot.provider}/${snapshot.model}` : '';
 }
 
 /** 房间状态（页签 sync 与成员栏数据源，设计 §13.2） */
@@ -481,13 +558,14 @@ export function getRoomState(db: SqlDatabase, sessionId: string): RoomState {
     enabled: true,
     teamName: row.team_name,
     roster: members.map((member) => {
-      const snapshot = memberSnapshotOf(member);
+      const snapshot = parseMemberSnapshot(member);
       return {
         roleId: member.role_id,
         name: snapshot.name,
         description: snapshot.description,
         color: snapshot.color,
         memberStatus: member.member_status,
+        model: modelBadgeOf(snapshot),
       };
     }),
     locked: isRoomLocked(db, row.id),
@@ -540,14 +618,18 @@ export function insertRoomMessage(db: SqlWriter, message: RoomMessageInsert): nu
   return seq;
 }
 
-/** Lead 群内发言（teamagents_post 的数据面）：落 lead 气泡，source 空、meta 无，返回房内 seq */
-export function postLeadMessage(db: SqlWriter, sessionId: string, content: string, gen: IdGen): number {
+/**
+ * Lead 群内发言（teamagents_post 与 M3-1 dispatch 的 lead 定向气泡共用数据面）：落
+ * lead 气泡，source 空、meta 缺省无（dispatch 传 {to_role} 的 JSON 串——定向标记，
+ * 群聊视图据此渲染「→ @名」），返回房内 seq。
+ */
+export function postLeadMessage(db: SqlWriter, sessionId: string, content: string, gen: IdGen, meta: string | null = null): number {
   if (getRoomRow(db, sessionId) === undefined) {
     throw new RoomError(
       'room-not-enabled',
       sessionId,
       `会话 ${sessionId} 未开启 TeamAgents 群聊`,
-      '只有房间的 Lead 能调用 teamagents_post；先在该会话上开启群聊再发言。',
+      '只有房间的 Lead 能在群里发言；先在该会话上开启群聊。',
     );
   }
   return db.transaction(() =>
@@ -560,7 +642,7 @@ export function postLeadMessage(db: SqlWriter, sessionId: string, content: strin
       ts: gen.now(),
       sourceSession: null,
       sourceSeq: null,
-      meta: null,
+      meta,
     }),
   )();
 }
@@ -598,7 +680,7 @@ export function rosterSummary(db: SqlDatabase, sessionId: string): {
     room: { sessionId: row.id, teamName: row.team_name, memberCount: members.length },
     locked: isRoomLocked(db, row.id),
     roster: members.map((member) => {
-      const snapshot = memberSnapshotOf(member);
+      const snapshot = parseMemberSnapshot(member);
       const last = lastByRole.get(member.role_id);
       return {
         roleId: member.role_id,

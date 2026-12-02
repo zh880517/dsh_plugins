@@ -227,7 +227,8 @@ var SchemaTooNewError = class extends Error {
 	}
 };
 /** v1：M1 全量建表（roles/teams/team_members + 迁移记录表）。只追加，不改历史。 */
-var MIGRATIONS = [`
+var MIGRATIONS = [
+	`
   CREATE TABLE IF NOT EXISTS roles (
     id TEXT PRIMARY KEY,
     name TEXT NOT NULL COLLATE NOCASE UNIQUE,
@@ -260,7 +261,8 @@ var MIGRATIONS = [`
     version INTEGER PRIMARY KEY,
     applied_at TEXT NOT NULL
   );
-  `, `
+  `,
+	`
   -- v2（M2-1）：房间三表。rooms.id 即 Lead 会话的 sessionId；room_members.snapshot 是
   -- enable 时的角色配置快照（此后角色库编辑不影响房间）；room_messages 是可重建的投影
   -- 缓存，(source_session, source_seq) 为重放去重键——插件自产消息 source 为 NULL，而
@@ -299,7 +301,14 @@ var MIGRATIONS = [`
     PRIMARY KEY (room_id, seq),
     UNIQUE (source_session, source_seq)
   );
-  `];
+  `,
+	`
+  -- v3（M3-1）：room_members.child_session_id 反查索引——subagent/start|end 状态机的
+  -- 成员定位与 resolveRoomForSession 的成员子会话归属查询共用（M2-2 期间无索引全表
+  -- 扫描的收口，报告已记录）。只追加，不改历史迁移。
+  CREATE INDEX IF NOT EXISTS idx_room_members_child ON room_members(child_session_id);
+  `
+];
 /**
 * 逐级迁移：PRAGMA user_version 是版本权威（事务内写入），ta_migrations 记录每次
 * 应用的时间，供人工诊断。重开幂等：版本已到顶时不做任何事。
@@ -527,6 +536,32 @@ function renderLeadCharter(room, members) {
 		"你仍有全部原生能力：subagent、send_message、工具调用、文件读写照旧可用；TeamAgents 的派发协议是引导不是约束。"
 	].join("\n");
 }
+/**
+* 成员章程全文（M3-1，设计 §7.1 模板逐段落地）：身份声明 / 职责原文 / 工作方式 /
+* 名册（@ 交接用，渲染全房间成员，取 room.members）/ 交接规则 / Lead 派发的任务 /
+* 补充上下文（可选）。dispatch 拉起子代理时的首 prompt 就是这份全文（一次模型
+* 调用完成入群+开工，D13）。任务为空段时占位提示；补充上下文缺省时整段不出现。
+*/
+function renderMemberCharter(room, member, task, context) {
+	const duty = member.prompt === "" ? "（角色未配置职责提示词）" : member.prompt;
+	const lines = [
+		"[TeamAgents 成员章程 · Host 注入]",
+		`你是群「${roomTitle(room.teamName)}」的成员 ${member.name}：${member.description === "" ? "（无身份描述）" : member.description}。`,
+		`你的职责章程：${duty}`,
+		"工作方式：独立上下文完成任务；你的最终回复会以你的名义进群展示给用户；",
+		"需要澄清时给出具体问题而不是猜测。",
+		"",
+		"群成员名册（@ 交接用）：",
+		...rosterLines(room.members),
+		"交接规则：任务完成即正常结束（Lead 会收到完成通知并决定下一步）；",
+		"只有当你确知下一步该谁做时才用 teamagents_mention @ 他（含 @Lead）；",
+		"不确定就收尾，不要为了交接而交接。",
+		"[Lead 派发的任务]",
+		task === "" ? "（Lead 未给出任务正文）" : task
+	];
+	if (context !== void 0 && context !== "") lines.push("[补充上下文]", context);
+	return lines.join("\n");
+}
 //#endregion
 //#region
 /** 章程段名（agent scope 内注册；与其它段以 name 区分，同名重复注册会抛错——幂等由 registry 保证） */
@@ -575,42 +610,6 @@ function attachAgentIfRoom(agent, deps) {
 }
 //#endregion
 //#region
-/**
-* 解析一段消息文本里的 @ 提及。
-* @param text 消息正文（空白切段：空格/Tab/换行/全角空格等 `\s` 全算分隔）
-* @param rosterNames 名册成员名（房间成员快照名或 M4 路由传的当前名册；大小写不敏感匹配）
-* @returns 去重保序的提及列表（名册规范名 + 归一后的 `all`/`lead`）；无提及时为 []
-*/
-function parseMentions(text, rosterNames) {
-	if (typeof text !== "string" || text === "") return [];
-	const roster = /* @__PURE__ */ new Map();
-	for (const name of rosterNames) {
-		if (typeof name !== "string" || name === "") continue;
-		const key = name.toLowerCase();
-		if (!roster.has(key)) roster.set(key, name);
-	}
-	const seen = /* @__PURE__ */ new Set();
-	const mentions = [];
-	for (const token of text.split(/\s+/)) {
-		if (!token.startsWith("@")) continue;
-		const candidate = token.slice(1);
-		if (candidate === "") continue;
-		const key = candidate.toLowerCase();
-		let resolved;
-		const rosterName = roster.get(key);
-		if (rosterName !== void 0) resolved = rosterName;
-		else if (key === "all" || candidate === "所有人") resolved = "all";
-		else if (key === "lead") resolved = "lead";
-		if (resolved === void 0) continue;
-		if (!seen.has(resolved)) {
-			seen.add(resolved);
-			mentions.push(resolved);
-		}
-	}
-	return mentions;
-}
-//#endregion
-//#region
 /** 房间层错误（summary/hint 在本层，state 由 describeRoomError 按 code + sessionId 补） */
 var RoomError = class extends Error {
 	code;
@@ -637,8 +636,8 @@ function snapshotOfRole(role) {
 		color: role.color
 	});
 }
-/** 快照 json → 成员视图（坏 json 不抛：缺字段退回空值，名册不崩） */
-function memberSnapshotOf(row) {
+/** 快照 json → 成员视图（坏 json 不抛：缺字段退回空值，名册不崩）；导出给 member-status.ts 复用 */
+function parseMemberSnapshot(row) {
 	let parsed = {};
 	try {
 		parsed = JSON.parse(row.snapshot);
@@ -672,7 +671,7 @@ function loadLeadRoom(db, sessionId) {
 		teamName: row.team_name,
 		members: listRoomMemberRows(db, row.id).map((member) => ({
 			roleId: member.role_id,
-			...memberSnapshotOf(member)
+			...parseMemberSnapshot(member)
 		}))
 	};
 }
@@ -753,6 +752,35 @@ function disableRoom(db, sessionId) {
 function isRoomLocked(db, sessionId) {
 	return db.prepare("SELECT 1 AS one FROM room_messages WHERE room_id = ? AND kind = ? LIMIT 1").get(sessionId, "user") !== void 0;
 }
+/** 读 dispatch 房间（rooms 行 + 成员快照 + 生命周期列）；房间不存在返回 undefined */
+function loadDispatchRoom(db, sessionId) {
+	const row = getRoomRow(db, sessionId);
+	if (row === void 0) return void 0;
+	return {
+		sessionId: row.id,
+		teamName: row.team_name,
+		members: listRoomMemberRows(db, row.id).map((member) => ({
+			roleId: member.role_id,
+			...parseMemberSnapshot(member),
+			childSessionId: member.child_session_id,
+			childName: member.child_name,
+			memberStatus: member.member_status,
+			dispatchCount: member.dispatch_count
+		}))
+	};
+}
+/**
+* 拉起成功的成员行落库：child_session_id/child_name 覆盖（ended 重拉 = 新 childId
+* 覆盖，旧会话留投影历史，§5.4）、member_status=running、dispatch_count+1；
+* joined_at 仅首次入群（NULL → now）时落，重拉保留原入群时间。
+*/
+function recordDispatchSpawn(db, input) {
+	db.prepare("UPDATE room_members SET child_session_id = ?, child_name = ?, member_status = 'running', dispatch_count = dispatch_count + 1, joined_at = COALESCE(joined_at, ?) WHERE room_id = ? AND role_id = ?").run(input.childSessionId, input.childName, input.ts, input.roomId, input.roleId);
+}
+/** 复用派发（idle 成员 subagents.prompt 成功）的成员行落库：running + dispatch_count+1 */
+function recordDispatchReuse(db, input) {
+	db.prepare("UPDATE room_members SET member_status = 'running', dispatch_count = dispatch_count + 1 WHERE room_id = ? AND role_id = ?").run(input.roomId, input.roleId);
+}
 /** 房间消息总数（state 路由的 counts.messages） */
 function countRoomMessages(db, sessionId) {
 	return db.prepare("SELECT COUNT(*) AS n FROM room_messages WHERE room_id = ?").get(sessionId).n;
@@ -764,7 +792,7 @@ function loadProjectionRoom(db, sessionId) {
 	return {
 		sessionId: row.id,
 		members: listRoomMemberRows(db, row.id).map((member) => {
-			const snapshot = memberSnapshotOf(member);
+			const snapshot = parseMemberSnapshot(member);
 			return {
 				roleId: member.role_id,
 				name: snapshot.name,
@@ -833,6 +861,10 @@ function parseMeta(raw) {
 		return null;
 	}
 }
+/** 快照模型字段的合成显示行：`provider/model` 或空串（跟随 Lead） */
+function modelBadgeOf(snapshot) {
+	return snapshot.provider !== "" && snapshot.model !== "" ? `${snapshot.provider}/${snapshot.model}` : "";
+}
 /** 房间状态（页签 sync 与成员栏数据源，设计 §13.2） */
 function getRoomState(db, sessionId) {
 	const row = getRoomRow(db, sessionId);
@@ -842,13 +874,14 @@ function getRoomState(db, sessionId) {
 		enabled: true,
 		teamName: row.team_name,
 		roster: members.map((member) => {
-			const snapshot = memberSnapshotOf(member);
+			const snapshot = parseMemberSnapshot(member);
 			return {
 				roleId: member.role_id,
 				name: snapshot.name,
 				description: snapshot.description,
 				color: snapshot.color,
-				memberStatus: member.member_status
+				memberStatus: member.member_status,
+				model: modelBadgeOf(snapshot)
 			};
 		}),
 		locked: isRoomLocked(db, row.id),
@@ -867,9 +900,13 @@ function insertRoomMessage(db, message) {
 	db.prepare("UPDATE rooms SET last_activity = ? WHERE id = ?").run(message.ts, message.roomId);
 	return seq;
 }
-/** Lead 群内发言（teamagents_post 的数据面）：落 lead 气泡，source 空、meta 无，返回房内 seq */
-function postLeadMessage(db, sessionId, content, gen) {
-	if (getRoomRow(db, sessionId) === void 0) throw new RoomError("room-not-enabled", sessionId, `会话 ${sessionId} 未开启 TeamAgents 群聊`, "只有房间的 Lead 能调用 teamagents_post；先在该会话上开启群聊再发言。");
+/**
+* Lead 群内发言（teamagents_post 与 M3-1 dispatch 的 lead 定向气泡共用数据面）：落
+* lead 气泡，source 空、meta 缺省无（dispatch 传 {to_role} 的 JSON 串——定向标记，
+* 群聊视图据此渲染「→ @名」），返回房内 seq。
+*/
+function postLeadMessage(db, sessionId, content, gen, meta = null) {
+	if (getRoomRow(db, sessionId) === void 0) throw new RoomError("room-not-enabled", sessionId, `会话 ${sessionId} 未开启 TeamAgents 群聊`, "只有房间的 Lead 能在群里发言；先在该会话上开启群聊。");
 	return db.transaction(() => insertRoomMessage(db, {
 		roomId: sessionId,
 		kind: "lead",
@@ -879,7 +916,7 @@ function postLeadMessage(db, sessionId, content, gen) {
 		ts: gen.now(),
 		sourceSession: null,
 		sourceSeq: null,
-		meta: null
+		meta
 	}))();
 }
 /** teamagents_roster 的数据面：名册 + 状态 + 每人最近一条消息摘要（内容截断到摘要长度） */
@@ -898,7 +935,7 @@ function rosterSummary(db, sessionId) {
 		},
 		locked: isRoomLocked(db, row.id),
 		roster: members.map((member) => {
-			const snapshot = memberSnapshotOf(member);
+			const snapshot = parseMemberSnapshot(member);
 			const last = lastByRole.get(member.role_id);
 			return {
 				roleId: member.role_id,
@@ -966,6 +1003,119 @@ function describeRoomError(error) {
 }
 //#endregion
 //#region
+/** stopReason → 人类可读的结束原因标签（error 态的 system 文案用） */
+function stopReasonLabel(stopReason) {
+	switch (stopReason) {
+		case "error": return "模型或传输失败";
+		case "max-tokens": return "达到输出上限";
+		case "refusal": return "拒绝了任务";
+		default: return `未知结束原因（${stopReason}）`;
+	}
+}
+/** 按 child_session_id 定位成员行（状态机唯一入口；未命中 = 非本插件子代理） */
+function findMemberByChild(db, childSessionId) {
+	const row = db.prepare("SELECT room_id, role_id, member_status, snapshot FROM room_members WHERE child_session_id = ? LIMIT 1").get(childSessionId);
+	if (row === void 0) return void 0;
+	return {
+		roomId: row.room_id,
+		roleId: row.role_id,
+		name: parseMemberSnapshot(row).name,
+		memberStatus: row.member_status
+	};
+}
+/**
+* subagent/start → running。幂等：行已是 running（dispatch 拉起时已置）时不再写。
+* @returns updated / ignored（反查未命中=非本插件子代理，或事件形态异常）
+*/
+function applySubagentStart(db, info) {
+	const childSessionId = typeof info?.id === "string" && info.id !== "" ? info.id : void 0;
+	if (childSessionId === void 0) return "ignored";
+	const member = findMemberByChild(db, childSessionId);
+	if (member === void 0) return "ignored";
+	if (member.memberStatus === "running") return "ignored";
+	db.prepare("UPDATE room_members SET member_status = 'running' WHERE room_id = ? AND role_id = ? AND child_session_id = ?").run(member.roomId, member.roleId, childSessionId);
+	return "updated";
+}
+/**
+* subagent/end → 状态机收口（§4.3）：completed→idle+system；aborted→ended（M4 复用，
+* 无系统消息）；error/max-tokens/refusal/未知→error+system（含结束原因标签；详细
+* 错误摘要由 M2-2 的 turn/end(error) 投影消息承载）。幂等：状态已是目标值时只认第一次。
+* @returns updated / ignored（反查未命中=非本插件子代理、形态异常或状态未变）
+*/
+function applySubagentEnd(db, info, ts) {
+	const childSessionId = typeof info?.id === "string" && info.id !== "" ? info.id : void 0;
+	if (childSessionId === void 0) return "ignored";
+	const stopReason = typeof info?.stopReason === "string" && info.stopReason !== "" ? info.stopReason : "unknown";
+	const member = findMemberByChild(db, childSessionId);
+	if (member === void 0) return "ignored";
+	if (stopReason === "completed") {
+		if (member.memberStatus === "idle") return "ignored";
+		db.prepare("UPDATE room_members SET member_status = 'idle' WHERE room_id = ? AND role_id = ? AND child_session_id = ?").run(member.roomId, member.roleId, childSessionId);
+		insertSystemMessage(db, member.roomId, `${member.name} 已完成当前任务`, ts);
+		return "updated";
+	}
+	if (stopReason === "aborted") {
+		if (member.memberStatus === "ended") return "ignored";
+		db.prepare("UPDATE room_members SET member_status = 'ended' WHERE room_id = ? AND role_id = ? AND child_session_id = ?").run(member.roomId, member.roleId, childSessionId);
+		return "updated";
+	}
+	if (member.memberStatus === "error") return "ignored";
+	db.prepare("UPDATE room_members SET member_status = 'error' WHERE room_id = ? AND role_id = ? AND child_session_id = ?").run(member.roomId, member.roleId, childSessionId);
+	insertSystemMessage(db, member.roomId, `${member.name} 执行出错：${stopReasonLabel(stopReason)}`, ts);
+	return "updated";
+}
+/** 状态机的 system 消息（插件自产：source 空、无去重键；ts 由调用方注入时钟） */
+function insertSystemMessage(db, roomId, content, ts) {
+	insertRoomMessage(db, {
+		roomId,
+		kind: "system",
+		authorRoleId: null,
+		authorName: "TeamAgents",
+		content,
+		ts,
+		sourceSession: null,
+		sourceSeq: null,
+		meta: null
+	});
+}
+//#endregion
+//#region
+/**
+* 解析一段消息文本里的 @ 提及。
+* @param text 消息正文（空白切段：空格/Tab/换行/全角空格等 `\s` 全算分隔）
+* @param rosterNames 名册成员名（房间成员快照名或 M4 路由传的当前名册；大小写不敏感匹配）
+* @returns 去重保序的提及列表（名册规范名 + 归一后的 `all`/`lead`）；无提及时为 []
+*/
+function parseMentions(text, rosterNames) {
+	if (typeof text !== "string" || text === "") return [];
+	const roster = /* @__PURE__ */ new Map();
+	for (const name of rosterNames) {
+		if (typeof name !== "string" || name === "") continue;
+		const key = name.toLowerCase();
+		if (!roster.has(key)) roster.set(key, name);
+	}
+	const seen = /* @__PURE__ */ new Set();
+	const mentions = [];
+	for (const token of text.split(/\s+/)) {
+		if (!token.startsWith("@")) continue;
+		const candidate = token.slice(1);
+		if (candidate === "") continue;
+		const key = candidate.toLowerCase();
+		let resolved;
+		const rosterName = roster.get(key);
+		if (rosterName !== void 0) resolved = rosterName;
+		else if (key === "all" || candidate === "所有人") resolved = "all";
+		else if (key === "lead") resolved = "lead";
+		if (resolved === void 0) continue;
+		if (!seen.has(resolved)) {
+			seen.add(resolved);
+			mentions.push(resolved);
+		}
+	}
+	return mentions;
+}
+//#endregion
+//#region
 /** 矩阵里会投影成 kind=user 的 user/message 来源（真实用户发言：composer/重试） */
 var USER_SOURCE_KINDS = /* @__PURE__ */ new Set([
 	"user",
@@ -1029,6 +1179,7 @@ function foldEvent(db, input) {
 		const data = event.data;
 		const sourceKind = typeof data?.source?.kind === "string" ? data.source.kind : "";
 		const senderSessionId = typeof data?.source?.senderSessionId === "string" ? data.source.senderSessionId : void 0;
+		if (!Array.isArray(data?.content)) return { action: "skipped" };
 		if (isLead) {
 			if (USER_SOURCE_KINDS.has(sourceKind)) {
 				const text = textOf(data?.content);
@@ -1076,7 +1227,9 @@ function foldEvent(db, input) {
 		return { action: "skipped" };
 	}
 	if (event.type === "assistant/message") {
-		const content = textOf(event.data?.message?.content);
+		const rawContent = event.data?.message?.content;
+		if (!Array.isArray(rawContent)) return { action: "skipped" };
+		const content = textOf(rawContent);
 		if (isLead) return insertProjection(db, room, {
 			roomId: room.sessionId,
 			kind: "lead",
@@ -1120,10 +1273,14 @@ function insertProjection(db, room, message) {
 		throw error;
 	}
 }
-/** node:sqlite 的 UNIQUE 约束冲突判定（去重键兜底路径，正常路径走先查后插） */
+/**
+* node:sqlite 的 UNIQUE 约束冲突判定（去重键兜底路径，正常路径走先查后插）。
+* M3-1 折入 M2 延后加固 ②：精确匹配 `SQLITE_CONSTRAINT_UNIQUE`（外加消息文本兜底，
+* 两口径都只认 UNIQUE 冲突）——PK/NOT NULL/外键等其它约束错误不再被吞成 duplicate，
+* 会如实向上抛给监听方兜底（重放对齐）而不是误报幂等命中。
+*/
 function isUniqueViolation(error) {
-	const code = error?.code;
-	if (typeof code === "string" && code.startsWith("SQLITE_CONSTRAINT")) return true;
+	if (error?.code === "SQLITE_CONSTRAINT_UNIQUE") return true;
 	return error instanceof Error && error.message.includes("UNIQUE constraint failed");
 }
 /** 事件时间 → ISO 文本（room_messages.ts 口径）；拿不到安全整数时退回 epoch（重放/构造异常事件兜底） */
@@ -1252,21 +1409,273 @@ function describeOpenError(error) {
 	if (error instanceof SchemaTooNewError) return error.message;
 	const code = error?.code;
 	if (code === "SQLITE_CANTOPEN" || code === "EACCES" || code === "EPERM" || code === "EROFS") return `无法打开数据库 ${file}（${code}）：检查 ${teamagentsHome()} 目录权限后重试。`;
-	return `打开数据库 ${file} 失败：${errorText$1(error)}`;
+	return `打开数据库 ${file} 失败：${errorText$2(error)}`;
 }
-function errorText$1(error) {
+function errorText$2(error) {
 	if (error instanceof Error) return error.message;
 	return String(error);
 }
 //#endregion
 //#region
-/** 注册 Lead 三件工具（全局 + when），返回一次性释放句柄 */
+var DispatchError = class extends Error {
+	code;
+	sessionId;
+	summary;
+	hint;
+	state;
+	constructor(code, sessionId, summary, hint, state) {
+		super(summary);
+		this.code = code;
+		this.sessionId = sessionId;
+		this.summary = summary;
+		this.hint = hint;
+		this.state = state;
+	}
+};
+/** DispatchError → 完整三段式（工具层拒绝共用；REST 不暴露 dispatch 路径） */
+function describeDispatchError(error) {
+	return {
+		summary: error.summary,
+		hint: error.hint,
+		state: error.state
+	};
+}
+/**
+* 派发矩阵入口（§5.3）：房间 Lead 把任务派给名册成员。房间未开启抛 RoomError
+* （room-not-enabled，路由/工具层已有映射）；成员名不区分大小写解析名册快照名。
+*/
+async function dispatchToMember(db, input, deps) {
+	const room = loadDispatchRoom(db, input.sessionId);
+	if (room === void 0) throw new RoomError("room-not-enabled", input.sessionId, `会话 ${input.sessionId} 未开启 TeamAgents 群聊`, "只有房间的 Lead 能派发任务；先在该会话上开启群聊。");
+	if (typeof input.task !== "string" || input.task.trim() === "") throw new DispatchError("task-invalid", input.sessionId, "task 必须是非空字符串", "把要派发的任务正文放进 task；补充材料放可选的 context。", "请求未被处理，数据未改动。");
+	if (input.context !== void 0 && typeof input.context !== "string") throw new DispatchError("task-invalid", input.sessionId, "context 必须是字符串（可选字段）", "context 传补充上下文文本，或直接省略。", "请求未被处理，数据未改动。");
+	const member = room.members.find((entry) => entry.name.toLowerCase() === input.role.toLowerCase());
+	if (member === void 0) throw new DispatchError("member-not-found", input.sessionId, `名册里没有角色「${input.role}」`, "role 传名册里的角色名（不区分大小写）；先用 teamagents_roster 查看当前名册。", rosterState(room));
+	if (member.memberStatus === "running") throw new DispatchError("member-running", input.sessionId, `成员 ${member.name} 当前正在执行任务`, "等待它的完成通知（任务结束后状态回空闲并在群里提示）或稍后重试；期间可先派发其他成员或自己推进。", rosterState(room));
+	const signal = input.signal ?? new AbortController().signal;
+	const context = input.context !== void 0 && input.context !== "" ? input.context : void 0;
+	return member.childSessionId !== null && (member.memberStatus === "idle" || member.memberStatus === "error") ? reuseMember(db, room, member, input, deps, signal, context) : spawnMember(db, room, member, input, deps, signal, context);
+}
+/** 复用派发（§7.2）：subagents.prompt 投递「人→子代理」官方通道（queue 开新回合）。 */
+async function reuseMember(db, room, member, input, deps, signal, context) {
+	const text = `[群聊] ${roomTitle(room.teamName)} · Lead @你：${input.task}` + (context === void 0 ? "" : `\n\n[补充上下文]\n${context}`);
+	try {
+		await deps.subagents.prompt({
+			requestId: deps.requestId(),
+			childSessionId: member.childSessionId,
+			delivery: "queue",
+			content: [{
+				type: "text",
+				text
+			}]
+		}, signal);
+	} catch (error) {
+		throw dispatchFailure(error, input.sessionId, member);
+	}
+	const seq = db.transaction(() => {
+		recordDispatchReuse(db, {
+			roomId: room.sessionId,
+			roleId: member.roleId
+		});
+		return postLeadMessage(db, room.sessionId, `@${member.name} ${input.task}`, deps.gen, JSON.stringify({ to_role: member.name }));
+	})();
+	return {
+		ok: true,
+		member: {
+			name: member.name,
+			status: "running",
+			childSessionId: member.childSessionId
+		},
+		seq
+	};
+}
+/** 拉起派发（§7.1）：成员章程+任务+补充上下文一次调用入群开工（D13 惰性创建）。 */
+async function spawnMember(db, room, member, input, deps, signal, context) {
+	const agentOptions = assembleAgentOptions(input.sessionId, member);
+	await preflightRoute(deps, input.sessionId, member, agentOptions, input.parent, signal);
+	const prompt = [{
+		type: "text",
+		text: renderMemberCharter(room, member, input.task, context)
+	}];
+	const label = member.description === "" ? member.name : member.description;
+	const taken = room.members.map((entry) => entry.childName).filter((name) => name !== null);
+	let slug = childSlug(member.name, taken);
+	for (let attempt = 0;; attempt += 1) {
+		let activation;
+		try {
+			activation = await deps.subagents.startActivation({
+				provider: "spawn",
+				label,
+				name: slug,
+				prompt,
+				parent: input.parent,
+				signal,
+				delivery: "parent",
+				...agentOptions === void 0 ? {} : { agentOptions }
+			});
+		} catch (error) {
+			if (errorCodeOf(error) === "DUPLICATE_AGENT_NAME" && attempt < 4) {
+				taken.push(slug);
+				slug = childSlug(member.name, taken);
+				continue;
+			}
+			throw dispatchSpawnFailure(error, input.sessionId, member);
+		}
+		const ts = deps.gen.now();
+		const seq = db.transaction(() => {
+			recordDispatchSpawn(db, {
+				roomId: room.sessionId,
+				roleId: member.roleId,
+				childSessionId: activation.childId,
+				childName: activation.name,
+				ts
+			});
+			insertRoomMessage(db, {
+				roomId: room.sessionId,
+				kind: "system",
+				authorRoleId: null,
+				authorName: "TeamAgents",
+				content: `${member.name} 已入群`,
+				ts,
+				sourceSession: null,
+				sourceSeq: null,
+				meta: null
+			});
+			return postLeadMessage(db, room.sessionId, `@${member.name} ${input.task}`, deps.gen, JSON.stringify({ to_role: member.name }));
+		})();
+		return {
+			ok: true,
+			member: {
+				name: member.name,
+				status: "running",
+				childSessionId: activation.childId
+			},
+			seq
+		};
+	}
+}
+/**
+* 子代理名 slug（§7.1）：宿主规则 `^[a-z][a-z0-9-]{0,31}$` 且 ≠ lead
+* （names.ts:16-24）；角色名小写化、非法字符转 `-`；归一后非法（空/首字符非字母/
+* =lead）→ `member-<n>`；撞名 → `<slug>-2`、`<slug>-3`…（截断保 32 上限）。
+* 群内显示名永远用角色快照 name，slug 只做子代理 catalog 名。
+*/
+function childSlug(roleName, taken) {
+	const normalized = roleName.toLowerCase().replace(/[^a-z0-9]/g, "-").slice(0, 32);
+	if (!(/^[a-z][a-z0-9-]{0,31}$/.test(normalized) && normalized !== "lead")) return ordinalName("member", taken);
+	if (!taken.includes(normalized)) return normalized;
+	for (let n = 2;; n += 1) {
+		const suffix = `-${n}`;
+		const candidate = `${normalized.slice(0, 32 - suffix.length)}${suffix}`;
+		if (!taken.includes(candidate)) return candidate;
+	}
+}
+/** `<prefix>-<n>` 序号名：从 1 起找第一个未占用 */
+function ordinalName(prefix, taken) {
+	for (let n = 1;; n += 1) {
+		const candidate = `${prefix}-${n}`;
+		if (!taken.includes(candidate)) return candidate;
+	}
+}
+/** 角色快照模型字段 → agentOptions（空=继承 Lead 当前路由；provider/model 需成对） */
+function assembleAgentOptions(sessionId, member) {
+	const hasRoute = member.provider !== "" || member.model !== "";
+	if (!hasRoute && member.reasoningEffort === "") return void 0;
+	if (hasRoute) {
+		if (member.provider === "" || member.model === "") throw new DispatchError("model-config", sessionId, `角色「${member.name}」的快照模型配置不完整（provider 与 model 需成对非空）`, "编辑角色配置：PUT /teamagents/roles/<id> 同时给出 provider 与 model，或都留空跟随 Lead（GET /teamagents/models 查可用模型）。", "请求未被处理，成员未拉起。");
+		return {
+			provider: member.provider,
+			model: member.model,
+			...member.reasoningEffort === "" ? {} : { reasoningEffort: member.reasoningEffort }
+		};
+	}
+	return { reasoningEffort: member.reasoningEffort };
+}
+/** 模型路由预检（llm 可用时；agentOptions 为空=全继承则无需预检，Lead 正跑在该路由上） */
+async function preflightRoute(deps, sessionId, member, agentOptions, parent, signal) {
+	const llm = deps.llm;
+	if (llm === void 0 || agentOptions === void 0) return;
+	let route;
+	if (agentOptions.provider !== void 0 && agentOptions.model !== void 0) route = {
+		provider: agentOptions.provider,
+		model: agentOptions.model
+	};
+	else {
+		const parentRoute = deps.parentRoute?.(parent);
+		if (parentRoute?.provider === void 0 || parentRoute?.model === void 0) return;
+		route = {
+			provider: parentRoute.provider,
+			model: parentRoute.model
+		};
+	}
+	const config = {
+		provider: route.provider,
+		model: route.model,
+		...agentOptions.reasoningEffort === void 0 ? {} : { reasoningEffort: agentOptions.reasoningEffort }
+	};
+	try {
+		await llm.resolveCallConfig(config, signal);
+	} catch (error) {
+		throw new DispatchError("model-preflight", sessionId, `角色「${member.name}」的模型路由预检失败：${errorText$1(error)}`, "修正角色配置（PUT /teamagents/roles/<id> 的 provider/model/reasoningEffort）或清空留为跟随 Lead；GET /teamagents/models 查看可用模型。", "请求未被处理，成员未拉起。");
+	}
+}
+/** 拉起失败 → 三段式映射（限值含 §7.3 指引；其余带原始错误摘要） */
+function dispatchSpawnFailure(error, sessionId, member) {
+	const code = errorCodeOf(error);
+	if (code === "ACTIVATION_LIMIT_REACHED") return new DispatchError("subagent-limit", sessionId, `并发子代理容量已满，无法拉起成员 ${member.name}`, "等待在跑成员结束释放容量后重试；或在 DSH 设置调高 maxActiveSubagents（默认 8，已拉起成员常驻即占槽）；或停用未用成员后重试。", "请求未被处理，成员未拉起。");
+	if (isDepthError(error)) return new DispatchError("subagent-limit", sessionId, `派发深度超限，无法拉起成员 ${member.name}（${errorText$1(error)}）`, "在 DSH 设置调高 maxDepth（默认 1），或换用顶层的普通会话做 Lead 房间。", "请求未被处理，成员未拉起。");
+	if (code === "DUPLICATE_AGENT_NAME") return new DispatchError("name-conflict", sessionId, `成员 ${member.name} 的子代理名反复撞名（Lead 会话已有多名同名子代理）`, "用 teamagents_roster 查看已拉起的成员；或重命名角色（PUT /teamagents/roles/<id> 的 name）后重新派发。", "请求未被处理，成员未拉起。");
+	return new DispatchError("subagent-failed", sessionId, `拉起成员 ${member.name} 失败：${errorText$1(error)}`, "稍后重试；若持续失败，检查角色配置与宿主 subagents 服务状态后重试。", "请求未被处理，成员未拉起。");
+}
+/** 投递失败 → 三段式映射（prompt 通道：冷恢复不可达/权限/容量等 RemoteError 家族） */
+function dispatchFailure(error, sessionId, member) {
+	return new DispatchError("subagent-failed", sessionId, `向成员 ${member.name} 投递任务失败：${errorText$1(error)}`, "稍后重试；若持续失败，用 teamagents_roster 查看成员状态（子会话可能已失效，可等待其置 ended 后重拉）。", "请求未被处理，成员状态未改动。");
+}
+/** 宿主 SubagentError 的 code 读取（typed 错误判定；非 typed 返回 undefined） */
+function errorCodeOf(error) {
+	const code = error?.code;
+	return typeof code === "string" && code !== "" ? code : void 0;
+}
+/** SubagentDepthError 判定（name 标识 + 消息文本兜底，child-agent.ts:32-37） */
+function isDepthError(error) {
+	if (error instanceof Error && error.name === "SubagentDepthError") return true;
+	return error instanceof Error && error.message.includes("exceeds maxDepth");
+}
+/** 三段式的 state 段：名册 + 各成员状态（照着改就能过） */
+function rosterState(room) {
+	if (room.members.length === 0) return "当前名册为空。";
+	const entries = room.members.map((member) => `${member.name}（${memberStatusText(member.memberStatus)}）`).join("、");
+	return `当前名册共 ${room.members.length} 名成员：${entries}。`;
+}
+/** member_status 的中文标签（state 段可读性） */
+function memberStatusText(status) {
+	switch (status) {
+		case "not_started": return "未入群";
+		case "running": return "执行任务中";
+		case "idle": return "空闲";
+		case "ended": return "已结束";
+		case "error": return "出错";
+		default: return status;
+	}
+}
+/** 错误摘要：宿主 typed 错误（SubagentError/RemoteError）附带 code 便于定位 */
+function errorText$1(error) {
+	if (error instanceof Error) {
+		const code = error.code;
+		return typeof code === "string" && code !== "" ? `${error.message}（${code}）` : error.message;
+	}
+	return String(error);
+}
+//#endregion
+//#region
+/** 注册 Lead 四件工具（全局 + when），返回一次性释放句柄 */
 function registerLeadTools(ctx, deps) {
 	const when = ({ agent }) => isRoomLead(deps, agent?.id);
 	const disposers = [
 		postTool(deps),
 		rosterTool(deps),
-		roomContextTool(deps)
+		roomContextTool(deps),
+		dispatchTool(deps)
 	].map((definition) => ctx.tools.register(definition, { when }));
 	return () => {
 		for (const dispose of disposers.reverse()) try {
@@ -1293,10 +1702,14 @@ function textResult(value) {
 function toolError(summary, hint, state) {
 	throw new Error(`${summary}${hint}${state}`);
 }
-/** rooms 层错误 → 工具三段式；数据库故障 → 自描述错误；未知错误原样抛 */
+/** rooms/dispatch 层错误 → 工具三段式；数据库故障 → 自描述错误；未知错误原样抛 */
 function adaptError(error) {
 	if (error instanceof RoomError) {
 		const parts = describeRoomError(error);
+		toolError(parts.summary, parts.hint, parts.state);
+	}
+	if (error instanceof DispatchError) {
+		const parts = describeDispatchError(error);
 		toolError(parts.summary, parts.hint, parts.state);
 	}
 	if (error instanceof UnknownRoleIdsError) toolError(error.message, "先 GET /teamagents/roles 查看有效角色 id 后重试。", "请求未被处理，数据未改动。");
@@ -1525,6 +1938,94 @@ function roomContextTool(deps) {
 		}
 	};
 }
+/** 派发任务正文上限（防模型把整份文档灌进成员首 prompt；超限三段式自愈——与 post 同口径） */
+var DISPATCH_TASK_MAX_CHARS = 8e3;
+function dispatchTool(deps) {
+	return {
+		name: "teamagents_dispatch",
+		description: "把任务派发给群成员（首次派发会拉起该成员入群并收到章程+任务，空闲/出错的成员复用其会话追加任务）。用法：role 传名册角色名，task 传任务正文，context 可选补充上下文。",
+		parameters: {
+			type: "object",
+			properties: {
+				role: {
+					type: "string",
+					description: "名册里的角色名（不区分大小写，teamagents_roster 可查）"
+				},
+				task: {
+					type: "string",
+					description: "派发的任务正文（拼进成员章程的任务段）"
+				},
+				context: {
+					type: "string",
+					description: "可选补充上下文（拼进成员 prompt 的补充上下文段）"
+				}
+			},
+			required: ["role", "task"],
+			additionalProperties: false
+		},
+		output: {
+			schema: {
+				type: "object",
+				properties: {
+					ok: { type: "boolean" },
+					member: {
+						type: "object",
+						properties: {
+							name: { type: "string" },
+							status: { type: "string" },
+							childSessionId: { type: "string" }
+						},
+						required: [
+							"name",
+							"status",
+							"childSessionId"
+						],
+						additionalProperties: false
+					},
+					seq: { type: "integer" }
+				},
+				required: [
+					"ok",
+					"member",
+					"seq"
+				],
+				additionalProperties: false
+			},
+			render: (_args, value) => textResult(value)
+		},
+		async execute(args, exec) {
+			const sessionId = leadSessionIdOf(exec);
+			const input = args ?? {};
+			const role = input.role;
+			const task = input.task;
+			const context = input.context;
+			if (typeof role !== "string" || role.trim() === "") toolError("role 必须是非空字符串。", "role 传名册里的角色名（不区分大小写），例如 {\"role\":\"Dev\",\"task\":\"…\"}；teamagents_roster 查看名册。", "请求未被处理，数据未改动。");
+			if (typeof task !== "string" || task.trim() === "") toolError("task 必须是非空字符串。", "task 传要派发的任务正文；补充材料放可选的 context。", "请求未被处理，数据未改动。");
+			if (context !== void 0 && typeof context !== "string") toolError("context 必须是字符串（可选字段）。", "context 传补充上下文文本，或直接省略。", "请求未被处理，数据未改动。");
+			if (task.length > DISPATCH_TASK_MAX_CHARS) toolError(`任务正文过长（${task.length} 字符，上限 ${DISPATCH_TASK_MAX_CHARS}）。`, "派发正文保持精炼（成员可自行读取文件）；超长内容落成文件后在 task 里给路径。", "请求未被处理，数据未改动。");
+			if (context !== void 0 && context.length > DISPATCH_TASK_MAX_CHARS) toolError(`补充上下文过长（${context.length} 字符，上限 ${DISPATCH_TASK_MAX_CHARS}）。`, "补充上下文保持精炼；超长材料落成文件后在 context 里给路径。", "请求未被处理，数据未改动。");
+			const dispatchDeps = {
+				subagents: deps.subagents,
+				gen: deps.gen,
+				requestId: deps.requestId,
+				...deps.resolveLlm === void 0 ? {} : { llm: deps.resolveLlm() },
+				...deps.parentRoute === void 0 ? {} : { parentRoute: deps.parentRoute }
+			};
+			try {
+				return jsonSafe(await dispatchToMember(openOrExplain(deps), {
+					sessionId,
+					role,
+					task,
+					...context === void 0 ? {} : { context },
+					parent: exec.agent,
+					signal: exec.signal
+				}, dispatchDeps));
+			} catch (error) {
+				adaptError(error);
+			}
+		}
+	};
+}
 /** 工具返回值必须可无损 JSON 化（undefined 字段会被宿主序列化拒绝，统一过一遍） */
 function jsonSafe(value) {
 	return JSON.parse(JSON.stringify(value));
@@ -1534,7 +2035,8 @@ function jsonSafe(value) {
 var inject = [
 	"webServer",
 	"tools",
-	"agents"
+	"agents",
+	"subagents"
 ];
 /** apply 时记下的插件上下文：/models 路由用它 best-effort 取 llm 服务（服务可有可无） */
 var pluginCtx = null;
@@ -1657,7 +2159,11 @@ function apply(ctx) {
 	});
 	ctx.effect(() => registerLeadTools(ctx, {
 		openDb,
-		gen: idGen
+		gen: idGen,
+		subagents: ctx.subagents,
+		requestId: () => randomUUID(),
+		resolveLlm: () => pluginCtx?.get?.("llm"),
+		parentRoute: leadRouteOf
 	}));
 	ctx.effect(() => {
 		const disposeListener = ctx.on("agent/created", (payload) => {
@@ -1690,6 +2196,64 @@ function apply(ctx) {
 		} catch {}
 	}));
 	replayAlignRooms();
+	ctx.effect(() => {
+		const disposeStart = ctx.on("subagent/start", (info) => {
+			try {
+				foldSubagentEvent(info, (db) => applySubagentStart(db, info));
+			} catch {}
+		});
+		const disposeEnd = ctx.on("subagent/end", (info) => {
+			try {
+				foldSubagentEvent(info, (db) => applySubagentEnd(db, info, idGen.now()));
+			} catch {}
+		});
+		return () => {
+			disposeStart();
+			disposeEnd();
+		};
+	});
+}
+/**
+* subagent/start|end 的单条状态机处理（live 路径）：开库 → 反查 room_members →
+* 状态机函数。库暂不可用时放弃本条（状态以 dispatch 落库的 running 为底，后续
+* 事件会补上），绝不抛错。
+*/
+function foldSubagentEvent(info, apply) {
+	const childSessionId = info?.id;
+	if (typeof childSessionId !== "string" || childSessionId === "") return;
+	let db;
+	try {
+		db = openDb();
+	} catch {
+		return;
+	}
+	apply(db);
+}
+/**
+* Lead 当前模型路由读取（dispatch 的 effort-only 快照预检挂靠）：最新请求头优先
+* （request-time 选择胜出，宿主 parentAgentOptionsForDelegation 同口径），Agent
+* 创建 options 兜底；都拿不到返回 undefined（调用方跳过预检）。形状按宿主源码：
+* ReactLoopAgent.options（dsh-agent-loop/src/agent.ts:140）与
+* parent.session.requestHeader()?.config（dsh-subagent/src/child-agent.ts:68-70）。
+*/
+function leadRouteOf(parent) {
+	const agent = parent;
+	if (agent === null || typeof agent !== "object") return void 0;
+	try {
+		const requestConfig = agent.session?.requestHeader?.()?.config;
+		if (typeof requestConfig?.provider === "string" && typeof requestConfig?.model === "string") return {
+			provider: requestConfig.provider,
+			model: requestConfig.model
+		};
+	} catch {}
+	const options = agent.options;
+	const provider = typeof options?.provider === "string" ? options.provider : void 0;
+	const model = typeof options?.model === "string" ? options.model : void 0;
+	if (provider === void 0 || model === void 0) return void 0;
+	return {
+		provider,
+		model
+	};
 }
 /**
 * session/event 的单条折叠（live 路径）：按来源会话找房间（Lead 本尊或成员子会话），

@@ -1,7 +1,9 @@
-// Lead 三件工具守门（M2-1）：when 条件可见（Lead 可见/非 Lead 不可见/库故障降级不可见）、
-// 第一步身份校验（exec.agent.id 非法时三段式）、post 落消息 + seq 单调、roster/
-// room_context 输出形状、content/limit 参数校验。真实行为直测：TEAMAGENTS_HOME 重定向
-// 到临时目录 + 真 openDatabase 连接（不走 mock theater）。
+// Lead 四件工具守门（M2-1 三件 + M3-1 dispatch）：when 条件可见（Lead 可见/非 Lead
+// 不可见/库故障降级不可见）、第一步身份校验（exec.agent.id 非法时三段式）、post 落
+// 消息 + seq 单调、roster/room_context 输出形状、content/limit 参数校验、dispatch
+// 参数校验与非 Lead 拒（矩阵细节在 dispatch.test.ts 直测服务层）。真实行为直测：
+// TEAMAGENTS_HOME 重定向到临时目录 + 真 openDatabase 连接（不走 mock theater）；
+// subagents 服务给假件（设计 §14「不真拉 Agent」）。
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -11,6 +13,7 @@ import { createRole, createTeam, type IdGen } from '../../plugins/teamagents/src
 import { enableRoom, type RoomEnableDeps } from '../../plugins/teamagents/src/rooms.js';
 import { closeDatabase, openDatabase } from '../../plugins/teamagents/src/sqlite.js';
 import { registerLeadTools, type LeadToolsDeps } from '../../plugins/teamagents/src/tools.js';
+import type { SubagentActivationLike, SubagentStartSpec, SubagentPromptRequestLike, SubagentsService } from '../../plugins/teamagents/src/dispatch.js';
 
 /** 工具注册的捕获形态 */
 interface RegisteredTool {
@@ -19,6 +22,26 @@ interface RegisteredTool {
   parameters: Record<string, unknown>;
   execute: (args: unknown, exec: unknown) => Promise<unknown>;
   when: (context: { agent?: { id?: unknown } }) => boolean;
+}
+
+/** fake subagents 服务：记录调用形状（断言用），返回确定性 childId */
+function fakeSubagents(): SubagentsService & { starts: SubagentStartSpec[]; prompts: Array<{ request: SubagentPromptRequestLike; signal?: AbortSignal }> } {
+  let n = 0;
+  const starts: SubagentStartSpec[] = [];
+  const prompts: Array<{ request: SubagentPromptRequestLike; signal?: AbortSignal }> = [];
+  return {
+    starts,
+    prompts,
+    async startActivation(spec: SubagentStartSpec): Promise<SubagentActivationLike> {
+      starts.push(spec);
+      n += 1;
+      return { childId: `child-${n}`, name: spec.name ?? `child-${n}`, messageId: `msg-${n}` };
+    },
+    async prompt(request: SubagentPromptRequestLike, signal?: AbortSignal): Promise<{ messageId?: unknown }> {
+      prompts.push({ request, signal });
+      return { messageId: `msg-prompt-${prompts.length}` };
+    },
+  };
 }
 
 function mountTools(deps: LeadToolsDeps): { tools: RegisteredTool[]; dispose: () => void } {
@@ -61,7 +84,7 @@ beforeAll(() => {
   const r2 = createRole(db, { name: 'Dev', description: '写代码' }, idGen);
   const team = createTeam(db, { name: '评审组', roleIds: [r1.id, r2.id] }, idGen);
   void enableRoom(db, { sessionId: 'session-lead', teamId: team.id }, sessionChecks);
-  const mounted = mountTools({ openDb: () => openDatabase(), gen: idGen });
+  const mounted = mountTools({ openDb: () => openDatabase(), gen: idGen, subagents: fakeSubagents(), requestId: () => randomUUID() });
   tools = mounted.tools;
   disposeTools = mounted.dispose;
 });
@@ -93,8 +116,13 @@ async function expectToolError(promise: Promise<unknown>, ...phrases: string[]):
 }
 
 describe('工具注册形状', () => {
-  it('注册恰好三件 Lead 工具（post/roster/room_context），描述短句化', () => {
-    expect(tools.map((tool) => tool.name).sort()).toEqual(['teamagents_post', 'teamagents_room_context', 'teamagents_roster']);
+  it('注册恰好四件 Lead 工具（post/roster/room_context/dispatch），描述短句化', () => {
+    expect(tools.map((tool) => tool.name).sort()).toEqual([
+      'teamagents_dispatch',
+      'teamagents_post',
+      'teamagents_room_context',
+      'teamagents_roster',
+    ]);
     for (const tool of tools) {
       expect(tool.description.length).toBeGreaterThan(0);
       expect(tool.description).toContain('用法');
@@ -111,7 +139,7 @@ describe('when 条件可见（Lead 集合由房间表派生）', () => {
     expect(toolOf('teamagents_room_context').when({})).toBe(false);
   });
 
-  it('三件工具的 when 同源（任一件对同一 agent 结论一致）', () => {
+  it('四件工具的 when 同源（任一件对同一 agent 结论一致）', () => {
     for (const tool of tools) {
       expect(tool.when({ agent: { id: 'session-lead' } })).toBe(true);
       expect(tool.when({ agent: { id: 'other' } })).toBe(false);
@@ -124,6 +152,8 @@ describe('when 条件可见（Lead 集合由房间表派生）', () => {
         throw new Error('db down');
       },
       gen: idGen,
+      subagents: fakeSubagents(),
+      requestId: () => randomUUID(),
     };
     const mounted = mountTools(failing);
     expect(mounted.tools.every((tool) => tool.when({ agent: { id: 'session-lead' } }) === false)).toBe(true);
@@ -210,5 +240,46 @@ describe('teamagents_room_context', () => {
 
   it('非 Lead 调用 → 三段式拒绝', async () => {
     await expectToolError(toolOf('teamagents_room_context').execute({}, { agent: { id: 'session-stranger' } }), '未开启');
+  });
+});
+
+describe('teamagents_dispatch（工具层身份与参数校验；矩阵细节在 dispatch.test.ts）', () => {
+  it('非 Lead 会话调用 → 三段式拒绝（room-not-enabled）', async () => {
+    await expectToolError(
+      toolOf('teamagents_dispatch').execute({ role: 'Dev', task: '干活' }, { agent: { id: 'session-stranger' } }),
+      '未开启',
+      '开启群聊',
+    );
+  });
+
+  it('无会话身份（exec.agent 缺失）→ 三段式拒绝', async () => {
+    await expectToolError(toolOf('teamagents_dispatch').execute({ role: 'Dev', task: '干活' }, {}), '无法识别调用者会话');
+  });
+
+  it('参数校验：role/task 缺失或空、context 非字符串 → 三段式（不动库）', async () => {
+    const dispatch = toolOf('teamagents_dispatch');
+    const exec = { agent: { id: 'session-lead' } };
+    await expectToolError(dispatch.execute({}, exec), 'role');
+    await expectToolError(dispatch.execute({ role: '   ' }, exec), 'role');
+    await expectToolError(dispatch.execute({ role: 'Dev' }, exec), 'task');
+    await expectToolError(dispatch.execute({ role: 'Dev', task: '  ' }, exec), 'task');
+    await expectToolError(dispatch.execute({ role: 'Dev', task: '干活', context: 42 }, exec), 'context');
+    await expectToolError(dispatch.execute({ role: 'Dev', task: '长'.repeat(8001) }, exec), '过长');
+    // 全部拒绝：名册仍 not_started、消息计数不变
+    const roster = (await toolOf('teamagents_roster').execute({}, exec)) as {
+      roster: Array<{ memberStatus: string; dispatchCount: number }>;
+    };
+    expect(roster.roster.every((entry) => entry.memberStatus === 'not_started' && entry.dispatchCount === 0)).toBe(true);
+  });
+
+  it('输出契约形状：{ok, member:{name,status,childSessionId}, seq}（fake subagents 拉起）', async () => {
+    const result = (await toolOf('teamagents_dispatch').execute(
+      { role: 'dev', task: '写个模块' },
+      { agent: { id: 'session-lead', options: { provider: 'p', model: 'm' } } },
+    )) as { ok: boolean; member: { name: string; status: string; childSessionId: string }; seq: number };
+    expect(result.ok).toBe(true);
+    expect(result.member).toEqual({ name: 'Dev', status: 'running', childSessionId: 'child-1' });
+    expect(typeof result.seq).toBe('number');
+    expect(Object.keys(result).sort()).toEqual(['member', 'ok', 'seq']);
   });
 });

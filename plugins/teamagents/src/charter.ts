@@ -1,10 +1,12 @@
-// Lead 章程渲染（M2-1，设计 §6.1）：纯文本拼装，零依赖零 node:。
-// 文本按 §6.1 全量写好（含派发协议/恢复通道/原生能力声明），M3 派发工具落地后
-// 章程不需要回改——成员惰性入群（首次派发/@ 才拉起）的表述在 M2/M3 都成立。
+// 章程渲染（M2-1 Lead 章程 §6.1 + M3-1 成员章程 §7.1）：纯文本拼装，零依赖零 node:。
+// Lead 文本按 §6.1 全量写好（含派发协议/恢复通道/原生能力声明），M3 派发工具落地后
+// 不需要回改——成员惰性入群（首次派发/@ 才拉起）的表述在 M2/M3 都成立。
+// 成员章程（M3-1）：dispatch 拉起子代理时的首 prompt = 成员章程 + Lead 派发的任务 +
+// 可选补充上下文，一次模型调用完成入群+开工（§7.1 惰性创建语义，D13）。
 import type { LeadRoom, RoomMemberSnapshot } from './rooms.js';
 
 /** 章程头（房间与角色身份声明） */
-function roomTitle(teamName: string | null): string {
+export function roomTitle(teamName: string | null): string {
   return teamName === null ? '手选角色阵容' : teamName;
 }
 
@@ -44,5 +46,39 @@ export function renderLeadCharter(
     '',
     '你仍有全部原生能力：subagent、send_message、工具调用、文件读写照旧可用；TeamAgents 的派发协议是引导不是约束。',
   ];
+  return lines.join('\n');
+}
+
+/**
+ * 成员章程全文（M3-1，设计 §7.1 模板逐段落地）：身份声明 / 职责原文 / 工作方式 /
+ * 名册（@ 交接用，渲染全房间成员，取 room.members）/ 交接规则 / Lead 派发的任务 /
+ * 补充上下文（可选）。dispatch 拉起子代理时的首 prompt 就是这份全文（一次模型
+ * 调用完成入群+开工，D13）。任务为空段时占位提示；补充上下文缺省时整段不出现。
+ */
+export function renderMemberCharter(
+  room: LeadRoom,
+  member: RoomMemberSnapshot & { roleId: string },
+  task: string,
+  context?: string,
+): string {
+  const duty = member.prompt === '' ? '（角色未配置职责提示词）' : member.prompt;
+  const lines: string[] = [
+    '[TeamAgents 成员章程 · Host 注入]',
+    `你是群「${roomTitle(room.teamName)}」的成员 ${member.name}：${member.description === '' ? '（无身份描述）' : member.description}。`,
+    `你的职责章程：${duty}`,
+    '工作方式：独立上下文完成任务；你的最终回复会以你的名义进群展示给用户；',
+    '需要澄清时给出具体问题而不是猜测。',
+    '',
+    '群成员名册（@ 交接用）：',
+    ...rosterLines(room.members),
+    '交接规则：任务完成即正常结束（Lead 会收到完成通知并决定下一步）；',
+    '只有当你确知下一步该谁做时才用 teamagents_mention @ 他（含 @Lead）；',
+    '不确定就收尾，不要为了交接而交接。',
+    '[Lead 派发的任务]',
+    task === '' ? '（Lead 未给出任务正文）' : task,
+  ];
+  if (context !== undefined && context !== '') {
+    lines.push('[补充上下文]', context);
+  }
   return lines.join('\n');
 }

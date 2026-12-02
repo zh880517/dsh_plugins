@@ -35,6 +35,16 @@ function openMemoryDb(): NodeSqliteDb {
   return db;
 }
 
+/** idx_room_members_child 的建索引列（v3 存在性断言用；sqlite_master 里 index 的 sql） */
+function childIndexColumns(db: NodeSqliteDb): string[] {
+  const rows = db
+    .prepare("SELECT sql FROM sqlite_master WHERE type = 'index' AND name = 'idx_room_members_child'")
+    .all() as Array<{ sql: string | null }>;
+  if (rows.length === 0 || rows[0]!.sql === null) return [];
+  const columns = /\(([^)]+)\)/.exec(rows[0]!.sql)?.[1] ?? '';
+  return columns.split(',').map((column) => column.trim());
+}
+
 /** 确定性 id/时钟：按调用序号生成，断言可复现 */
 function makeIdGen(): IdGen {
   let n = 0;
@@ -319,7 +329,7 @@ describe('迁移', () => {
     const records = second.prepare('SELECT version FROM ta_migrations ORDER BY version ASC').all() as Array<{
       version: number;
     }>;
-    expect(records.map((row) => row.version)).toEqual([1, 2]);
+    expect(records.map((row) => row.version)).toEqual([1, 2, 3]);
     second.close();
   });
 
@@ -342,7 +352,7 @@ describe('迁移', () => {
     db.close();
   });
 
-  it('v1 库升级到 v2：v1 数据不丢、v2 三表就位、只追加 v2 迁移记录', () => {
+  it('v1 库升级到 v3：v1 数据不丢、v2 三表与 v3 索引就位、只追加 v2/v3 迁移记录', () => {
     // 手工造一个只有 v1 表与数据的库（模拟 M1 时代升级上来的真实库）
     const file = path.join(tmp, 'v1-upgrade.db');
     const raw = new DatabaseSync(file);
@@ -357,7 +367,7 @@ describe('迁移', () => {
 
     const db = new NodeSqliteDb(file);
     migrateSchema(db);
-    expect(db.userVersion()).toBe(2);
+    expect(db.userVersion()).toBe(3);
     // v1 数据原样保留
     expect(getRole(db, 'role-keep')).toMatchObject({ name: 'Keeper', description: '老角色', prompt: '旧章程', color: 'green', sort: 3, enabled: true });
     // v2 三表就位（空表可用）
@@ -366,7 +376,7 @@ describe('迁移', () => {
       expect(row.n).toBe(0);
     }
     const records = db.prepare('SELECT version FROM ta_migrations ORDER BY version ASC').all() as Array<{ version: number }>;
-    expect(records.map((row) => row.version)).toEqual([1, 2]);
+    expect(records.map((row) => row.version)).toEqual([1, 2, 3]);
     // v2 表写入读回可用（快照列 + 去重键形状）
     db.prepare(
       "INSERT INTO rooms (id, team_id, team_name, status, enabled_at, last_activity) VALUES ('s-1', NULL, NULL, 'active', 't1', 't1')",
@@ -390,7 +400,52 @@ describe('迁移', () => {
         "INSERT INTO room_messages (room_id, seq, kind, author_name, content, ts, source_session, source_seq, meta) VALUES ('s-1', 4, 'user', '用户', 'x', 't4', 'src-1', 1, NULL)",
       ).run(),
     ).toThrow();
+    // v3 索引就位（child_session_id 反查）
+    expect(childIndexColumns(db)).toEqual(['child_session_id']);
     db.close();
+  });
+
+  it('v2 库升级到 v3：房间数据不丢、idx_room_members_child 索引就位、重开幂等', () => {
+    // 手工造一个只到 v2 的库：房间 + 成员（含 child_session_id）+ 消息各一行
+    const file = path.join(tmp, 'v2-upgrade.db');
+    const raw = new DatabaseSync(file);
+    raw.exec('PRAGMA foreign_keys = ON');
+    raw.exec(MIGRATIONS[0]!);
+    raw.exec(MIGRATIONS[1]!);
+    raw.prepare('INSERT INTO ta_migrations (version, applied_at) VALUES (1, ?)').run('2026-12-01T00:00:00.0000Z');
+    raw.prepare('INSERT INTO ta_migrations (version, applied_at) VALUES (2, ?)').run('2026-12-01T00:00:00.0001Z');
+    raw.prepare(
+      "INSERT INTO rooms (id, team_id, team_name, status, enabled_at, last_activity) VALUES ('s-2', NULL, '旧组', 'active', 't0', 't0')",
+    ).run();
+    raw.prepare(
+      "INSERT INTO room_members (room_id, role_id, snapshot, child_session_id, child_name, member_status, dispatch_count) VALUES ('s-2', 'role-x', '{\"name\":\"Dev\"}', 'child-1', 'dev', 'running', 7)",
+    ).run();
+    raw.prepare(
+      "INSERT INTO room_messages (room_id, seq, kind, author_name, content, ts, source_session, source_seq, meta) VALUES ('s-2', 1, 'system', 'TeamAgents', '旧消息', 't1', NULL, NULL, NULL)",
+    ).run();
+    raw.exec('PRAGMA user_version = 2');
+    raw.close();
+
+    const db = new NodeSqliteDb(file);
+    migrateSchema(db);
+    expect(db.userVersion()).toBe(3);
+    // v2 房间数据原样保留（升级不丢数据）
+    const member = db.prepare('SELECT snapshot, child_session_id, child_name, member_status, dispatch_count FROM room_members WHERE room_id = ?').get('s-2') as {
+      snapshot: string; child_session_id: string; child_name: string; member_status: string; dispatch_count: number;
+    };
+    expect(member).toMatchObject({ child_session_id: 'child-1', child_name: 'dev', member_status: 'running', dispatch_count: 7 });
+    expect((db.prepare('SELECT COUNT(*) AS n FROM room_messages').get() as { n: number }).n).toBe(1);
+    // 索引存在且只建一次（重开幂等：v3 不重复追加记录）
+    expect(childIndexColumns(db)).toEqual(['child_session_id']);
+    const records = db.prepare('SELECT version FROM ta_migrations ORDER BY version ASC').all() as Array<{ version: number }>;
+    expect(records.map((row) => row.version)).toEqual([1, 2, 3]);
+    db.close();
+
+    const reopened = new NodeSqliteDb(file);
+    migrateSchema(reopened); // 重开幂等
+    expect(reopened.userVersion()).toBe(3);
+    expect(childIndexColumns(reopened)).toEqual(['child_session_id']);
+    reopened.close();
   });
 
   it('事务嵌套退化为 SAVEPOINT（ta_sp_ 前缀），内层抛错只回滚内层', () => {

@@ -327,13 +327,31 @@ describe('getRoomState 两态', () => {
     db.close();
   });
 
-  it('已开启 → 契约形状（teamName/roster/locked/counts）', async () => {
+  it('已开启 → 契约形状（teamName/roster/locked/counts；roster 行含 M3-1 的 model 合成行）', async () => {
     const db = openMemoryDb();
     const { teamId } = seedTeam(db);
     await enableRoom(db, { sessionId: 's-1', teamId }, ALWAYS);
     const state = getRoomState(db, 's-1');
     expect(Object.keys(state).sort()).toEqual(['counts', 'enabled', 'locked', 'roster', 'teamName']);
-    expect(state.enabled && Object.keys(state.roster[0]!).sort()).toEqual(['color', 'description', 'memberStatus', 'name', 'roleId']);
+    expect(state.enabled && Object.keys(state.roster[0]!).sort()).toEqual(['color', 'description', 'memberStatus', 'model', 'name', 'roleId']);
+    db.close();
+  });
+
+  it('roster model 字段：快照 provider/model 均非空 → provider/model；任一为空 → 空串（跟随 Lead）', async () => {
+    const db = openMemoryDb();
+    const gen = makeIdGen();
+    const routed = createRole(db, { name: 'Routed', provider: 'deepseek', model: 'deepseek-chat', reasoningEffort: 'high' }, gen);
+    const half = createRole(db, { name: 'Half', provider: 'deepseek' }, gen); // 半配置：model 空
+    const effortOnly = createRole(db, { name: 'Effort', reasoningEffort: 'low' }, gen); // 只配强度
+    const follow = createRole(db, { name: 'Follow' }, gen); // 全空
+    await enableRoom(db, { sessionId: 's-1', roleIds: [routed.id, half.id, effortOnly.id, follow.id] }, ALWAYS);
+    const state = getRoomState(db, 's-1');
+    expect(state.enabled).toBe(true);
+    const byName = new Map(state.enabled ? state.roster.map((entry) => [entry.name, entry.model]) : []);
+    expect(byName.get('Routed')).toBe('deepseek/deepseek-chat');
+    expect(byName.get('Half')).toBe('');
+    expect(byName.get('Effort')).toBe('');
+    expect(byName.get('Follow')).toBe('');
     db.close();
   });
 });

@@ -1,22 +1,42 @@
-// Lead 工具（M2-1，设计 §10 的 M2 子集）：teamagents_post / roster / room_context。
-// 全局注册 + `when: ({agent}) => isRoomLead(agent.id)` 条件可见（Agent Teams 插件同款
-// 先例，dsh-tool-agent-team/src/index.ts:141）；when 每 step 解析，enable/disable 即时
-// 生效（设计 §6.2）。工具第一步校验调用者身份（exec.agent.id ∈ rooms）；返回过 jsonSafe；
-// 拒绝与失败走三段式自愈（summary/hint/state 一句话串成 Error message——宿主把工具
-// 抛错原文回给模型）。dispatch 工具与成员拉起是 M3；mention 是 M4。
+// Lead 工具（M2-1 三件 + M3-1 dispatch）：teamagents_post / roster / room_context /
+// dispatch。全局注册 + `when: ({agent}) => isRoomLead(agent.id)` 条件可见（Agent Teams
+// 插件同款先例，dsh-tool-agent-team/src/index.ts:141）；when 每 step 解析，enable/disable
+// 即时生效（设计 §6.2）。工具第一步校验调用者身份（exec.agent.id ∈ rooms）；返回过
+// jsonSafe；拒绝与失败走三段式自愈（summary/hint/state 一句话串成 Error message——宿主
+// 把工具抛错原文回给模型）。dispatch 的矩阵与拉起/复用逻辑在 dispatch.ts（纯逻辑，
+// subagents/llm 由本层 deps 注入）；mention 是 M4。
 import { UnknownRoleIdsError, type IdGen, type SqlWriter } from './db.js';
+import {
+  DispatchError,
+  describeDispatchError,
+  dispatchToMember,
+  type DispatchDeps,
+  type LlmPreflight,
+  type SubagentsService,
+} from './dispatch.js';
 import { RoomError, describeRoomError, postLeadMessage, roomContext, rosterSummary, roomExists } from './rooms.js';
 import { describeOpenError } from './sqlite.js';
 
-/** 注册时需要的宿主能力（host.ts 装配传入 openDb 与 idGen，与 REST 共用同一条连接与时钟） */
+/**
+ * 注册时需要的宿主能力（host.ts 装配传入 openDb/idGen/subagents（inject 声明的服务）
+ * 与 requestId/llm 解析器，与 REST 共用同一条连接与时钟；测试给假件）。
+ */
 export interface LeadToolsDeps {
   openDb: () => SqlWriter;
   gen: IdGen;
+  /** M3-1：成员拉起/复用通道（宿主 ctx.subagents；dispatch 工具的消费面） */
+  subagents: SubagentsService;
+  /** M3-1：subagents.prompt 的 requestId 铸造（宿主 node:crypto uuid） */
+  requestId: () => string;
+  /** M3-1：模型路由预检（llm 服务 best-effort，每步调用时解析；缺省跳过预检） */
+  resolveLlm?: () => LlmPreflight | undefined;
+  /** M3-1：Lead 当前路由读取（effort-only 快照的预检挂靠；best-effort） */
+  parentRoute?: (parent: unknown) => { provider?: string; model?: string } | undefined;
 }
 
-/** 工具执行上下文的最小形状（宿主 ToolRunContext：exec.agent 即调用者 live Agent） */
+/** 工具执行上下文的最小形状（宿主 ToolRunContext：exec.agent 即调用者 live Agent——dispatch 需要整个 agent 作 startActivation 的 parent） */
 interface ToolExec {
-  readonly agent?: { readonly id?: unknown };
+  readonly agent?: { readonly id?: unknown } & Record<string, unknown>;
   readonly signal?: AbortSignal;
 }
 
@@ -32,10 +52,10 @@ interface LeadToolDefinition {
   execute(args: unknown, exec: ToolExec): Promise<unknown>;
 }
 
-/** 注册 Lead 三件工具（全局 + when），返回一次性释放句柄 */
+/** 注册 Lead 四件工具（全局 + when），返回一次性释放句柄 */
 export function registerLeadTools(ctx: { tools: { register(definition: LeadToolDefinition, options: { when: (context: { agent?: { id?: unknown } }) => boolean }): () => void } }, deps: LeadToolsDeps): () => void {
   const when = ({ agent }: { agent?: { id?: unknown } }): boolean => isRoomLead(deps, agent?.id);
-  const disposers = [postTool(deps), rosterTool(deps), roomContextTool(deps)].map((definition) =>
+  const disposers = [postTool(deps), rosterTool(deps), roomContextTool(deps), dispatchTool(deps)].map((definition) =>
     ctx.tools.register(definition, { when }),
   );
   return () => {
@@ -68,10 +88,14 @@ function toolError(summary: string, hint: string, state: string): never {
   throw new Error(`${summary}${hint}${state}`);
 }
 
-/** rooms 层错误 → 工具三段式；数据库故障 → 自描述错误；未知错误原样抛 */
+/** rooms/dispatch 层错误 → 工具三段式；数据库故障 → 自描述错误；未知错误原样抛 */
 function adaptError(error: unknown): never {
   if (error instanceof RoomError) {
     const parts = describeRoomError(error);
+    toolError(parts.summary, parts.hint, parts.state);
+  }
+  if (error instanceof DispatchError) {
+    const parts = describeDispatchError(error);
     toolError(parts.summary, parts.hint, parts.state);
   }
   if (error instanceof UnknownRoleIdsError) {
@@ -282,6 +306,92 @@ function roomContextTool(deps: LeadToolsDeps): LeadToolDefinition {
       try {
         const context = roomContext(openOrExplain(deps), sessionId, limit ?? 20);
         return jsonSafe({ ok: true, ...context });
+      } catch (error) {
+        adaptError(error);
+      }
+    },
+  };
+}
+
+/** 派发任务正文上限（防模型把整份文档灌进成员首 prompt；超限三段式自愈——与 post 同口径） */
+const DISPATCH_TASK_MAX_CHARS = 8000;
+
+function dispatchTool(deps: LeadToolsDeps): LeadToolDefinition {
+  return {
+    name: 'teamagents_dispatch',
+    description:
+      '把任务派发给群成员（首次派发会拉起该成员入群并收到章程+任务，空闲/出错的成员复用其会话追加任务）。用法：role 传名册角色名，task 传任务正文，context 可选补充上下文。',
+    parameters: {
+      type: 'object',
+      properties: {
+        role: { type: 'string', description: '名册里的角色名（不区分大小写，teamagents_roster 可查）' },
+        task: { type: 'string', description: '派发的任务正文（拼进成员章程的任务段）' },
+        context: { type: 'string', description: '可选补充上下文（拼进成员 prompt 的补充上下文段）' },
+      },
+      required: ['role', 'task'],
+      additionalProperties: false,
+    },
+    output: {
+      schema: {
+        type: 'object',
+        properties: {
+          ok: { type: 'boolean' },
+          member: {
+            type: 'object',
+            properties: {
+              name: { type: 'string' },
+              status: { type: 'string' },
+              childSessionId: { type: 'string' },
+            },
+            required: ['name', 'status', 'childSessionId'],
+            additionalProperties: false,
+          },
+          seq: { type: 'integer' },
+        },
+        required: ['ok', 'member', 'seq'],
+        additionalProperties: false,
+      },
+      render: (_args, value) => textResult(value),
+    },
+    async execute(args, exec) {
+      const sessionId = leadSessionIdOf(exec);
+      const input = (args as { role?: unknown; task?: unknown; context?: unknown } | undefined) ?? {};
+      const role = input.role;
+      const task = input.task;
+      const context = input.context;
+      if (typeof role !== 'string' || role.trim() === '') {
+        toolError('role 必须是非空字符串。', 'role 传名册里的角色名（不区分大小写），例如 {"role":"Dev","task":"…"}；teamagents_roster 查看名册。', '请求未被处理，数据未改动。');
+      }
+      if (typeof task !== 'string' || task.trim() === '') {
+        toolError('task 必须是非空字符串。', 'task 传要派发的任务正文；补充材料放可选的 context。', '请求未被处理，数据未改动。');
+      }
+      if (context !== undefined && typeof context !== 'string') {
+        toolError('context 必须是字符串（可选字段）。', 'context 传补充上下文文本，或直接省略。', '请求未被处理，数据未改动。');
+      }
+      if (task.length > DISPATCH_TASK_MAX_CHARS) {
+        toolError(
+          `任务正文过长（${task.length} 字符，上限 ${DISPATCH_TASK_MAX_CHARS}）。`,
+          '派发正文保持精炼（成员可自行读取文件）；超长内容落成文件后在 task 里给路径。',
+          '请求未被处理，数据未改动。',
+        );
+      }
+      if (context !== undefined && context.length > DISPATCH_TASK_MAX_CHARS) {
+        toolError(
+          `补充上下文过长（${context.length} 字符，上限 ${DISPATCH_TASK_MAX_CHARS}）。`,
+          '补充上下文保持精炼；超长材料落成文件后在 context 里给路径。',
+          '请求未被处理，数据未改动。',
+        );
+      }
+      const dispatchDeps: DispatchDeps = {
+        subagents: deps.subagents,
+        gen: deps.gen,
+        requestId: deps.requestId,
+        ...(deps.resolveLlm === undefined ? {} : { llm: deps.resolveLlm() }),
+        ...(deps.parentRoute === undefined ? {} : { parentRoute: deps.parentRoute }),
+      };
+      try {
+        const result = await dispatchToMember(openOrExplain(deps), { sessionId, role, task, ...(context === undefined ? {} : { context }), parent: exec.agent, signal: exec.signal }, dispatchDeps);
+        return jsonSafe(result);
       } catch (error) {
         adaptError(error);
       }

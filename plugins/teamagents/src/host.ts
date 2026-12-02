@@ -1,9 +1,10 @@
 // Host 半入口：注册 REST 前缀 /teamagents 并分发（M1：state / roles / teams / models；
 // M2-1：sessions/:id 房间路由 + enable/disable + Lead 章程挂载与 teamagents_* 工具；
-// M2-2：session/event 投影监听 + 启动重放对齐 + sessions/:id/messages 增量轮询）。
-// 数据层在 sqlite.ts（懒打开 node:sqlite）与 db.ts/rooms.ts/project.ts（纯 CRUD/
-// 房间服务/投影折叠）；打开/迁移诊断记进 GET /teamagents/state。错误一律三段式
-// 自愈：error.{summary, hint, state}。
+// M2-2：session/event 投影监听 + 启动重放对齐 + sessions/:id/messages 增量轮询；
+// M3-1：subagents 服务接入（dispatch 拉起/复用成员）+ subagent/start|end 状态机监听）。
+// 数据层在 sqlite.ts（懒打开 node:sqlite）与 db.ts/rooms.ts/project.ts/dispatch.ts/
+// member-status.ts（纯 CRUD/房间服务/投影折叠/派发/状态机）；打开/迁移诊断记进
+// GET /teamagents/state。错误一律三段式自愈：error.{summary, hint, state}。
 import { randomUUID } from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { ROLE_ID_PREFIX, ROUTE_PREFIX, TEAM_ID_PREFIX } from './constants.js';
@@ -23,11 +24,13 @@ import {
   type IdGen,
   type SqlWriter,
 } from './db.js';
+import type { LlmPreflight, SubagentsService } from './dispatch.js';
 import {
   LeadScopeRegistry,
   attachAgentIfRoom,
   type LeadAgent,
 } from './lead-scope.js';
+import { applySubagentEnd, applySubagentStart } from './member-status.js';
 import { foldEvent, type FoldEvent } from './project.js';
 import {
   RoomError,
@@ -48,8 +51,9 @@ import { registerLeadTools } from './tools.js';
 import { FieldValidationError, readRoomEnableInput } from './validation.js';
 
 // M1 只需要 webServer；M2-1 追加 'tools'（teamagents_* 工具）与 'agents'（拿 live Agent
-// 挂章程）；subagents M3 追加（成员拉起/派发）。缺任一服务的组合里 cordis 不激活本插件。
-export const inject = ['webServer', 'tools', 'agents'];
+// 挂章程）；M3-1 追加 'subagents'（成员拉起/派发，设计 §13.1 终态）。缺任一服务的
+// 组合里 cordis 不激活本插件（与 M2 同口径）；llm 经 ctx.get 可选（预检 best-effort）。
+export const inject = ['webServer', 'tools', 'agents', 'subagents'];
 
 /** apply 时记下的插件上下文：/models 路由用它 best-effort 取 llm 服务（服务可有可无） */
 let pluginCtx: any = null;
@@ -194,8 +198,19 @@ export function apply(ctx: any): void {
     };
   });
 
-  // Lead 三件工具（全局注册 + when 条件可见，enable/disable 即时生效）
-  ctx.effect(() => registerLeadTools(ctx, { openDb, gen: idGen }));
+  // Lead 四件工具（全局注册 + when 条件可见，enable/disable 即时生效）；dispatch 工具
+  // 的宿主能力：subagents 服务（inject 保证在位）、requestId 铸造、llm 预检 best-effort、
+  // Lead 当前路由读取（effort-only 快照的预检挂靠）。
+  ctx.effect(() =>
+    registerLeadTools(ctx, {
+      openDb,
+      gen: idGen,
+      subagents: ctx.subagents as SubagentsService,
+      requestId: () => randomUUID(),
+      resolveLlm: () => pluginCtx?.get?.('llm') as LlmPreflight | undefined,
+      parentRoute: leadRouteOf,
+    }),
+  );
 
   // agent/created 兜底重挂：宿主重启/会话休眠后打开/上下文压缩清空（SessionStartSource
   // 全集）都会触发；插件根 ctx 监听不受作用域过滤（dsh-scope：无作用域监听收到全部派发）。
@@ -248,6 +263,80 @@ export function apply(ctx: any): void {
   // 失败（sessionQuery 缺失/会话读不出）记诊断不抛错；enable 时无需重放（前置校验
   // 已保证空白）。fire-and-forget：apply 不等待，插件照常服务请求。
   void replayAlignRooms();
+
+  // subagent/start|end 状态机监听（M3-1，设计 §8.2）：事件按子代理树根 scoped 派发，
+  // 无作用域的插件根监听收到宿主全部子代理活动（含非本插件的——反查未命中零开销）。
+  // emit 模式下宿主本就包含监听器异常（lifecycle.ts:52-61 per-listener containment），
+  // 这里仍整体 try/catch（与 agent/created、session/event 同纪律）：状态机是旁路
+  // 记账，绝不能影响宿主的生命周期发布。
+  ctx.effect(() => {
+    const disposeStart = ctx.on('subagent/start', (info: unknown) => {
+      try {
+        foldSubagentEvent(info, (db) => applySubagentStart(db, info as { id?: unknown }));
+      } catch {
+        // 单次状态机失败（库异常/事件形态意外）跳过；下一次事件或重放口径不受影响
+      }
+    });
+    const disposeEnd = ctx.on('subagent/end', (info: unknown) => {
+      try {
+        foldSubagentEvent(info, (db) => applySubagentEnd(db, info as { id?: unknown; stopReason?: unknown }, idGen.now()));
+      } catch {
+        // 同上：绝不向上传播
+      }
+    });
+    return () => {
+      disposeStart();
+      disposeEnd();
+    };
+  });
+}
+
+/**
+ * subagent/start|end 的单条状态机处理（live 路径）：开库 → 反查 room_members →
+ * 状态机函数。库暂不可用时放弃本条（状态以 dispatch 落库的 running 为底，后续
+ * 事件会补上），绝不抛错。
+ */
+function foldSubagentEvent(info: unknown, apply: (db: SqlWriter) => void): void {
+  const childSessionId = (info as { id?: unknown } | null | undefined)?.id;
+  if (typeof childSessionId !== 'string' || childSessionId === '') return;
+  let db: SqlWriter;
+  try {
+    db = openDb();
+  } catch {
+    return; // 库暂不可用：本条放弃
+  }
+  apply(db);
+}
+
+/** leadRouteOf 的宽松读取形状（宿主 Agent 的路由两面：请求头配置 + 创建 options） */
+interface LeadRouteAgent {
+  options?: { provider?: unknown; model?: unknown };
+  session?: { requestHeader?: () => { config?: { provider?: unknown; model?: unknown } } | undefined };
+}
+
+/**
+ * Lead 当前模型路由读取（dispatch 的 effort-only 快照预检挂靠）：最新请求头优先
+ * （request-time 选择胜出，宿主 parentAgentOptionsForDelegation 同口径），Agent
+ * 创建 options 兜底；都拿不到返回 undefined（调用方跳过预检）。形状按宿主源码：
+ * ReactLoopAgent.options（dsh-agent-loop/src/agent.ts:140）与
+ * parent.session.requestHeader()?.config（dsh-subagent/src/child-agent.ts:68-70）。
+ */
+function leadRouteOf(parent: unknown): { provider?: string; model?: string } | undefined {
+  const agent = parent as LeadRouteAgent | null | undefined;
+  if (agent === null || typeof agent !== 'object') return undefined;
+  try {
+    const requestConfig = agent.session?.requestHeader?.()?.config;
+    if (typeof requestConfig?.provider === 'string' && typeof requestConfig?.model === 'string') {
+      return { provider: requestConfig.provider, model: requestConfig.model };
+    }
+  } catch {
+    // requestHeader 读取失败：退回 options
+  }
+  const options = agent.options;
+  const provider = typeof options?.provider === 'string' ? options.provider : undefined;
+  const model = typeof options?.model === 'string' ? options.model : undefined;
+  if (provider === undefined || model === undefined) return undefined;
+  return { provider, model };
 }
 
 /**

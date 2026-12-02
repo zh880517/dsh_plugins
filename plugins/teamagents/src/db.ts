@@ -168,6 +168,12 @@ export const MIGRATIONS: readonly string[] = [
     UNIQUE (source_session, source_seq)
   );
   `,
+  `
+  -- v3（M3-1）：room_members.child_session_id 反查索引——subagent/start|end 状态机的
+  -- 成员定位与 resolveRoomForSession 的成员子会话归属查询共用（M2-2 期间无索引全表
+  -- 扫描的收口，报告已记录）。只追加，不改历史迁移。
+  CREATE INDEX IF NOT EXISTS idx_room_members_child ON room_members(child_session_id);
+  `,
 ];
 
 /**

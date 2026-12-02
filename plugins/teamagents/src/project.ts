@@ -123,6 +123,10 @@ export function foldEvent(db: SqlWriter, input: FoldInput): FoldOutcome {
     const sourceKind = typeof data?.source?.kind === 'string' ? data.source.kind : '';
     const senderSessionId = typeof data?.source?.senderSessionId === 'string' ? data.source.senderSessionId : undefined;
 
+    // 形态守卫（M3-1 折入 M2 延后加固 ①）：content 非数组的事件是畸形（宿主真实事件
+    // 恒带数组）——归一 skipped，不落空消息（空 user 消息会误锁房间）。
+    if (!Array.isArray(data?.content)) return { action: 'skipped' };
+
     if (isLead) {
       if (USER_SOURCE_KINDS.has(sourceKind)) {
         // 真实用户发言 → kind=user，@ 文本解析出 meta.mentions（§9.2，名册来自房间快照）
@@ -177,8 +181,11 @@ export function foldEvent(db: SqlWriter, input: FoldInput): FoldOutcome {
   }
 
   if (event.type === 'assistant/message') {
-    // Lead 的模型输出 → kind=lead；成员的模型输出 → kind=member（author=角色快照）
-    const content = textOf((event.data as { message?: { content?: unknown } } | undefined)?.message?.content);
+    // Lead 的模型输出 → kind=lead；成员的模型输出 → kind=member（author=角色快照）。
+    // 形态守卫（M3-1 折入加固 ①）：content 非数组 → skipped（同 user/message 分支）。
+    const rawContent = (event.data as { message?: { content?: unknown } } | undefined)?.message?.content;
+    if (!Array.isArray(rawContent)) return { action: 'skipped' };
+    const content = textOf(rawContent);
     if (isLead) {
       return insertProjection(db, room, {
         roomId: room.sessionId,
@@ -228,10 +235,15 @@ function insertProjection(db: SqlWriter, room: ProjectionRoom, message: RoomMess
   }
 }
 
-/** node:sqlite 的 UNIQUE 约束冲突判定（去重键兜底路径，正常路径走先查后插） */
+/**
+ * node:sqlite 的 UNIQUE 约束冲突判定（去重键兜底路径，正常路径走先查后插）。
+ * M3-1 折入 M2 延后加固 ②：精确匹配 `SQLITE_CONSTRAINT_UNIQUE`（外加消息文本兜底，
+ * 两口径都只认 UNIQUE 冲突）——PK/NOT NULL/外键等其它约束错误不再被吞成 duplicate，
+ * 会如实向上抛给监听方兜底（重放对齐）而不是误报幂等命中。
+ */
 function isUniqueViolation(error: unknown): boolean {
   const code = (error as { code?: string } | null)?.code;
-  if (typeof code === 'string' && code.startsWith('SQLITE_CONSTRAINT')) return true;
+  if (code === 'SQLITE_CONSTRAINT_UNIQUE') return true;
   return error instanceof Error && error.message.includes('UNIQUE constraint failed');
 }
 
