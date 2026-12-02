@@ -1,8 +1,8 @@
-// 成员章程守门（M3-1，设计 §7.1 模板逐段）：renderMemberCharter 的身份声明/职责
-// 原文/工作方式/名册（@ 交接用，渲染全房间成员）/交接规则/任务/补充上下文占位。
-// 纯文本渲染直测；Lead 章程（renderLeadCharter）的既有断言在 lead-scope.test.ts。
+// 成员章程守门（M3-1，设计 §7.1 模板逐段）+ M8 注入（§19.2 临时目录 / §19.4 交接 / D29）：
+// renderMemberCharter 的身份声明/职责原文/工作方式/名册/交接规则/任务/补充上下文占位，
+// 以及临时目录段与一次性成员退场行；Lead 章程的 M8 注入同样直测（既有断言在 lead-scope.test.ts）。
 import { describe, expect, it } from 'vitest';
-import { renderMemberCharter } from '../../plugins/teamagents/src/charter.js';
+import { renderLeadCharter, renderMemberCharter } from '../../plugins/teamagents/src/charter.js';
 import type { LeadRoom, RoomMemberSnapshot } from '../../plugins/teamagents/src/rooms.js';
 
 function member(overrides: Partial<RoomMemberSnapshot> & { roleId?: string } = {}): RoomMemberSnapshot & { roleId: string } {
@@ -15,11 +15,16 @@ function member(overrides: Partial<RoomMemberSnapshot> & { roleId?: string } = {
     model: overrides.model ?? '',
     reasoningEffort: overrides.reasoningEffort ?? '',
     color: overrides.color ?? 'green',
+    lifecycle: overrides.lifecycle ?? 'resident',
   };
 }
 
-function room(members: Array<RoomMemberSnapshot & { roleId: string }>, teamName: string | null = '评审组'): LeadRoom {
-  return { sessionId: 'room-1', teamName, members };
+function room(
+  members: Array<RoomMemberSnapshot & { roleId: string }>,
+  teamName: string | null = '评审组',
+  scratchDir: string | null = null,
+): LeadRoom {
+  return { sessionId: 'room-1', teamName, scratchDir, members };
 }
 
 describe('renderMemberCharter（§7.1 模板逐段）', () => {
@@ -90,5 +95,77 @@ describe('renderMemberCharter（§7.1 模板逐段）', () => {
       expect(at).toBeGreaterThan(cursor);
       cursor = at;
     }
+  });
+});
+
+describe('M8 临时目录注入（§19.2）', () => {
+  const SCRATCH = 'C:\\Users\\dev\\project\\.teamagents\\room-1';
+
+  it('Lead 章程（scratchDir 就绪）：绝对路径 + 一次性成员交接指引', () => {
+    const text = renderLeadCharter(room([member()], '评审组', SCRATCH), [member()]);
+    expect(text).toContain(`本会话临时目录（全群共享，产物与中间文件都放这里）：${SCRATCH}`);
+    expect(text).toContain('一次性成员（名册里标「（一次性）」）完成即退场：收到它的结算通知后，由你决定下游并 teamagents_dispatch，把产物路径写进 context；不要重复派发已退场的任务。');
+  });
+
+  it('Lead 章程（scratchDir=null 未就绪）：不出现临时目录与交接指引', () => {
+    const text = renderLeadCharter(room([member()]), [member()]);
+    expect(text).not.toContain('本会话临时目录');
+    expect(text).not.toContain('一次性成员（名册里标「（一次性）」）');
+  });
+
+  it('成员章程（scratchDir 就绪）：临时目录段 + 收尾列产物路径约定，且在任务段之前', () => {
+    const text = renderMemberCharter(room([member()], '评审组', SCRATCH), member(), '干活');
+    expect(text).toContain(`本会话临时目录（临时文件与中间产物写这里）：${SCRATCH}`);
+    expect(text).toContain('收尾时在回复末尾列出产物路径（每行一个绝对路径）；Lead 会把它们交给下游。');
+    expect(text.indexOf('本会话临时目录')).toBeLessThan(text.indexOf('[Lead 派发的任务]'));
+    expect(text.indexOf('交接规则：')).toBeLessThan(text.indexOf('本会话临时目录'));
+  });
+
+  it('成员章程（scratchDir=null 未就绪）：不出现临时目录段', () => {
+    const text = renderMemberCharter(room([member()]), member(), '干活');
+    expect(text).not.toContain('本会话临时目录');
+    expect(text).not.toContain('收尾时在回复末尾列出产物路径');
+  });
+});
+
+describe('M8 一次性成员注入（§19.1/D29/D30）', () => {
+  it('Lead 章程名册：task 成员行尾标「（一次性）」，resident 不标', () => {
+    const members = [
+      member({ roleId: 'role-1', name: 'Dev', description: '写代码', lifecycle: 'task' }),
+      member({ roleId: 'role-2', name: 'Architect', description: '把关', lifecycle: 'resident' }),
+    ];
+    const text = renderLeadCharter(room(members), members);
+    expect(text).toContain('- Dev：写代码（一次性）');
+    expect(text).toContain('- Architect：把关\n');
+  });
+
+  it('成员章程名册：本人与同伴的 task 行都带「（一次性）」标记', () => {
+    const members = [
+      member({ roleId: 'role-1', name: 'Dev', lifecycle: 'task' }),
+      member({ roleId: 'role-2', name: 'Architect', description: '把关', lifecycle: 'task' }),
+    ];
+    const text = renderMemberCharter(room(members), members[0]!, '干活');
+    expect(text).toContain('- Dev：写代码（一次性）');
+    expect(text).toContain('- Architect：把关（一次性）');
+  });
+
+  it('成员章程本人是 task：注入退场语义行（工作方式之后、名册之前）', () => {
+    const text = renderMemberCharter(room([member({ lifecycle: 'task' })]), member({ lifecycle: 'task' }), '干活');
+    expect(text).toContain('你是一次性任务成员：本次任务完成即退场，上下文不跨任务保留。');
+    expect(text.indexOf('你是一次性任务成员')).toBeGreaterThan(text.indexOf('工作方式：'));
+    expect(text.indexOf('你是一次性任务成员')).toBeLessThan(text.indexOf('群成员名册'));
+  });
+
+  it('成员章程本人是 resident：不注入退场行；名册里他人是 task 也不影响本人行', () => {
+    const members = [member({ lifecycle: 'resident' }), member({ roleId: 'role-2', name: 'Architect', lifecycle: 'task' })];
+    const text = renderMemberCharter(room(members), members[0]!, '干活');
+    expect(text).not.toContain('你是一次性任务成员');
+  });
+
+  it('scratchDir + task 同时就绪：两类注入共存（成员章程）', () => {
+    const SCRATCH = '/home/dev/project/.teamagents/room-1';
+    const text = renderMemberCharter(room([member({ lifecycle: 'task' })], '评审组', SCRATCH), member({ lifecycle: 'task' }), '干活');
+    expect(text).toContain('你是一次性任务成员');
+    expect(text).toContain(`本会话临时目录（临时文件与中间产物写这里）：${SCRATCH}`);
   });
 });

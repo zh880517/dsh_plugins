@@ -10,10 +10,18 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 
 import { TEXTS, interpolate, type Translate } from '../../plugins/teamagents/src/ui/i18n.js';
-import { MessageBubble, MessageContent, MessageMetaChips, PathToken, TeamChatView } from '../../plugins/teamagents/src/ui/chat-view.js';
+import {
+  ArtifactChips,
+  MessageBubble,
+  MessageContent,
+  MessageMetaChips,
+  PathToken,
+  TeamChatView,
+  artifactFileName,
+} from '../../plugins/teamagents/src/ui/chat-view.js';
 import { TaHttpError } from '../../plugins/teamagents/src/ui/ta-fetch.js';
 import { createMentionLookup } from '../../plugins/teamagents/src/ui/mention-logic.js';
-import type { MemberBarEntry, RoomMessage } from '../../plugins/teamagents/src/ui/room-logic.js';
+import { parseMessagesPage, type MemberBarEntry, type RoomMessage } from '../../plugins/teamagents/src/ui/room-logic.js';
 import type { RoomTracker, RoomTrackerSnapshot } from '../../plugins/teamagents/src/ui/room-store.js';
 
 function tr(locale: 'zh' | 'en' = 'zh'): Translate {
@@ -377,5 +385,147 @@ describe('meta chip 名册优先（M7 复审修）', () => {
     );
     expect(html).toContain('@所有人');
     expect(html).toContain('@Lead');
+  });
+});
+
+// ———————————————— M8：产物 chip（meta.artifacts，设计 §19.3 / D34） ————————————————
+
+const ARTIFACT = 'F:\\mltrunk\\.teamagents\\sess-1\\report.md';
+const ARTIFACT_2 = 'F:\\mltrunk\\.teamagents\\sess-1\\patch.diff';
+
+describe('meta.artifacts 解析（readMeta 严格口径）', () => {
+  function pageWith(meta: unknown): unknown {
+    return {
+      messages: [{ seq: 1, kind: 'member', authorName: 'Dev', authorColor: 'green', content: '做完了', ts: '2026-12-02T00:00:00.000Z', meta }],
+      lastSeq: 1,
+    };
+  }
+
+  it('合法字符串数组 → meta.artifacts 原样（保序）；与 mentions / to_role 并存', () => {
+    const page = parseMessagesPage(pageWith({ mentions: ['Lead'], to_role: 'Lead', artifacts: [ARTIFACT, ARTIFACT_2] }));
+    expect(page?.messages[0]?.meta).toEqual({ mentions: ['Lead'], to_role: 'Lead', artifacts: [ARTIFACT, ARTIFACT_2] });
+    // 只带 artifacts 也能解析
+    expect(parseMessagesPage(pageWith({ artifacts: [ARTIFACT] }))?.messages[0]?.meta).toEqual({ artifacts: [ARTIFACT] });
+  });
+
+  it('缺省 → meta 不带 artifacts 键（不是空数组——「没有产物」与「产物为空」不留歧义）', () => {
+    const meta = parseMessagesPage(pageWith({ mentions: ['Lead'] }))?.messages[0]?.meta;
+    expect(meta).toEqual({ mentions: ['Lead'] });
+    expect(Object.hasOwn(meta as object, 'artifacts')).toBe(false);
+    expect(parseMessagesPage(pageWith(null))?.messages[0]?.meta).toBeNull();
+    expect(parseMessagesPage(pageWith({}))?.messages[0]?.meta).toEqual({});
+  });
+
+  it('非法（非数组 / 含非字符串元素 / null）→ 整条消息按契约不符拒绝（与 mentions 同口径）', () => {
+    for (const bad of [ARTIFACT, ['ok', 1], [null], { 0: ARTIFACT }, 0, null]) {
+      expect(parseMessagesPage(pageWith({ artifacts: bad })), JSON.stringify(bad)).toBeNull();
+    }
+  });
+
+  it('空数组 → 合法（明确「没有产物」），但气泡不渲染 chip 行、不占位', () => {
+    const empty = parseMessagesPage(pageWith({ artifacts: [] }));
+    expect(empty?.messages[0]?.meta).toEqual({ artifacts: [] });
+    const bubble = renderToStaticMarkup(
+      React.createElement(MessageBubble, { t: tr(), message: message({ content: '做完了', meta: { artifacts: [] } }) }),
+    );
+    expect(bubble).not.toContain('ta-artifacts');
+    expect(bubble).not.toContain('ta-artifact-chip');
+  });
+});
+
+describe('ArtifactChips 渲染（M8）', () => {
+  it('每条产物一个 chip：文案是路径末段文件名，title/aria-label 给完整路径 + 「复制产物路径」', () => {
+    const html = renderToStaticMarkup(React.createElement(ArtifactChips, { artifacts: [ARTIFACT, ARTIFACT_2], t: tr() }));
+    expect(html.match(/class="ta-artifact-chip"/g)?.length).toBe(2);
+    expect(html).toContain('>report.md<');
+    expect(html).toContain('>patch.diff<');
+    expect(html).toContain(`title="复制产物路径：${ARTIFACT}"`);
+    expect(html).toContain(`aria-label="复制产物路径：${ARTIFACT}"`);
+    expect(html).toContain('role="group"');
+    expect(html).toContain('aria-label="产物文件"');
+    // 完整路径在 title/aria-label 里（气泡里只显示末段），也挂在 data-* 上便于定位
+    expect(html).toContain(`data-artifact-path="${ARTIFACT}"`);
+  });
+
+  it('空数组 / 全空串 → 不渲染（返回 null，气泡不占位）', () => {
+    expect(renderToStaticMarkup(React.createElement(ArtifactChips, { artifacts: [], t: tr() }))).toBe('');
+    expect(renderToStaticMarkup(React.createElement(ArtifactChips, { artifacts: [''], t: tr() }))).toBe('');
+  });
+
+  it('重复路径去重保序（Host 已去重，客户端防重复 key）', () => {
+    const html = renderToStaticMarkup(React.createElement(ArtifactChips, { artifacts: [ARTIFACT, ARTIFACT, ARTIFACT_2], t: tr() }));
+    expect(html.match(/class="ta-artifact-chip"/g)?.length).toBe(2);
+  });
+
+  it('点击 chip → onCopy(完整路径)（元素树直调，不引入 jsdom）', () => {
+    const copied: string[] = [];
+    const element = ArtifactChips({ artifacts: [ARTIFACT], t: tr(), onCopy: (path) => { copied.push(path); } });
+    const tree = element as React.ReactElement<{ children?: unknown }>;
+    const buttons = (tree.props.children as React.ReactElement<{ onClick: () => void }>[]);
+    buttons[0]!.props.onClick();
+    expect(copied).toEqual([ARTIFACT]);
+  });
+
+  it('无 t（孤立渲染）：chip 仍渲染，title/aria-label 用路径原文；无 onCopy 点击不抛错', () => {
+    const html = renderToStaticMarkup(React.createElement(ArtifactChips, { artifacts: [ARTIFACT] }));
+    expect(html).toContain('class="ta-artifact-chip"');
+    expect(html).toContain(`title="${ARTIFACT}"`);
+    const element = ArtifactChips({ artifacts: [ARTIFACT] }) as React.ReactElement<{ children?: unknown }>;
+    const buttons = element.props.children as React.ReactElement<{ onClick: () => void }>[];
+    expect(() => buttons[0]!.props.onClick()).not.toThrow();
+  });
+
+  it('英文界面：group 标签与复制文案走 en 字典', () => {
+    const html = renderToStaticMarkup(React.createElement(ArtifactChips, { artifacts: [ARTIFACT], t: tr('en') }));
+    expect(html).toContain('aria-label="Artifact files"');
+    expect(html).toContain('Copy artifact path:');
+  });
+
+  it('artifactFileName：末段文件名；Windows/Unix 分隔符都认；目录尾分隔符剥掉；无分隔符原样', () => {
+    expect(artifactFileName('F:\\mltrunk\\.teamagents\\sess-1\\report.md')).toBe('report.md');
+    expect(artifactFileName('/tmp/out/report.md')).toBe('report.md');
+    expect(artifactFileName('/tmp/out/')).toBe('out');
+    expect(artifactFileName('F:\\tmp\\out\\')).toBe('out');
+    expect(artifactFileName('report.md')).toBe('report.md');
+    expect(artifactFileName('')).toBe('');
+  });
+});
+
+describe('产物 chip 接入气泡与页签（M8）', () => {
+  it('非 system 气泡：meta.artifacts 在气泡体内渲染成 chip（member 气泡也带角色色边）', () => {
+    const html = renderToStaticMarkup(
+      React.createElement(MessageBubble, {
+        t: tr(),
+        message: message({ kind: 'member', authorName: 'Dev', authorColor: 'green', content: '产物已落盘', meta: { artifacts: [ARTIFACT] } }),
+      }),
+    );
+    expect(html).toContain('class="ta-bubble ta-bubble-member"');
+    expect(html).toContain('ta-artifacts');
+    expect(html).toContain('report.md');
+    expect(html).toContain('产物已落盘');
+  });
+
+  it('无产物 / system 气泡：不渲染 chip 行（system 不参与 meta 渲染）', () => {
+    const plain = renderToStaticMarkup(React.createElement(MessageBubble, { t: tr(), message: message({ content: '你好' }) }));
+    expect(plain).not.toContain('ta-artifacts');
+    const system = renderToStaticMarkup(
+      React.createElement(MessageBubble, { t: tr(), message: message({ kind: 'system', content: '群聊已开启', meta: { artifacts: [ARTIFACT] } }) }),
+    );
+    expect(system).not.toContain('ta-artifacts');
+  });
+
+  it('页签接线：快照消息的产物 chip 出现在消息流里（点击回调由 chat-view 注入）', () => {
+    const html = renderToStaticMarkup(
+      React.createElement(TeamChatView, {
+        t: tr(),
+        sessionId: 'session-1',
+        tracker: fakeTracker({
+          messages: [message({ seq: 1, kind: 'member', authorName: 'Dev', authorColor: 'green', content: '完成', meta: { artifacts: [ARTIFACT] } })],
+        }),
+      }),
+    );
+    expect(html).toContain('class="ta-artifact-chip"');
+    expect(html).toContain('report.md');
+    expect(html).toContain(`data-artifact-path="${ARTIFACT}"`);
   });
 });

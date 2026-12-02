@@ -13,12 +13,13 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 
 import { TEXTS, interpolate, type Translate } from '../../plugins/teamagents/src/ui/i18n.js';
-import { MemberBarView, MemberRow, TeamMemberBar, INSERT_ERROR_CLEAR_MS, insertRowError, type MemberInsertError } from '../../plugins/teamagents/src/ui/member-bar.js';
+import { MemberBarView, MemberRow, StatusBadge, TeamMemberBar, INSERT_ERROR_CLEAR_MS, insertRowError, type MemberInsertError } from '../../plugins/teamagents/src/ui/member-bar.js';
 import { insertMentionTokens } from '../../plugins/teamagents/src/ui/mention-insert.js';
 import {
   EMPTY_MEMBER_INTERACTIONS,
   applyInterruptOutcome,
   beginInterrupt,
+  parseRoomState,
   pruneSettledEnded,
   type MemberBarEntry,
   type MemberInteractions,
@@ -695,5 +696,113 @@ describe('成员栏行点击插入失败提示（M5 P1-2）', () => {
     });
     expect(both).toContain('不可停止');
     expect(both.match(/ta-memberbar-row-error/g)?.length).toBe(1);
+  });
+});
+
+// ———————————————— M8：一次性任务成员（生命周期徽标 + 「已退场」文案） ————————————————
+
+describe('成员栏生命周期（M8，设计 §19.1 / D29）', () => {
+  it('StatusBadge：ended + task → 「已退场」；ended + resident/缺省 → 仍是「已结束」', () => {
+    const retired = renderToStaticMarkup(React.createElement(StatusBadge, { status: 'ended', lifecycle: 'task', t: tr() }));
+    expect(retired).toContain('已退场');
+    expect(retired).not.toContain('已结束');
+    // ended 词表共用，data-status 仍是 ended（样式钩子不变，只有文案按生命周期分叉）
+    expect(retired).toContain('data-status="ended"');
+    expect(retired).toContain('data-lifecycle="task"');
+
+    const endedResident = renderToStaticMarkup(React.createElement(StatusBadge, { status: 'ended', lifecycle: 'resident', t: tr() }));
+    expect(endedResident).toContain('已结束');
+    expect(endedResident).not.toContain('已退场');
+    const endedLegacy = renderToStaticMarkup(React.createElement(StatusBadge, { status: 'ended', t: tr() }));
+    expect(endedLegacy).toContain('已结束'); // 旧房间/旧服务端缺 lifecycle：按常驻成员
+    expect(endedLegacy).not.toContain('data-lifecycle');
+  });
+
+  it('StatusBadge：非 ended 状态不受生命周期影响（running/idle/error 照旧）', () => {
+    for (const status of ['not_started', 'idle', 'running', 'error'] as const) {
+      const html = renderToStaticMarkup(React.createElement(StatusBadge, { status, lifecycle: 'task', t: tr() }));
+      expect(html, status).toBe(renderToStaticMarkup(React.createElement(StatusBadge, { status, t: tr() })));
+    }
+  });
+
+  it('名册行：task 成员在名字旁有「一次性」小标，resident 行没有；状态文案「已退场」', () => {
+    const html = renderBar({
+      roster: [
+        entry({ roleId: 'role-task', name: 'OneShot', memberStatus: 'ended', lifecycle: 'task' }),
+        entry({ roleId: 'role-res', name: 'Reviewer', memberStatus: 'ended', lifecycle: 'resident' }),
+      ],
+    });
+    const segments = html.split('data-role-id="');
+    const taskRow = segments.find((segment) => segment.startsWith('role-task"'));
+    const residentRow = segments.find((segment) => segment.startsWith('role-res"'));
+    expect(taskRow).toContain('ta-memberbar-task-badge');
+    expect(taskRow).toContain('一次性');
+    expect(taskRow).toContain('已退场');
+    expect(residentRow).not.toContain('ta-memberbar-task-badge');
+    expect(residentRow).toContain('已结束');
+    expect(residentRow).not.toContain('已退场');
+  });
+
+  it('缺 lifecycle 的旧名册行：无小标、文案「已结束」（不因为缺字段崩或误标一次性）', () => {
+    const html = renderBar({ roster: [entry({ roleId: 'role-a', name: 'Legacy', memberStatus: 'ended' })] });
+    expect(html).not.toContain('ta-memberbar-task-badge');
+    expect(html).toContain('已结束');
+  });
+
+  it('乐观 stopped 的 task 成员同样显示「已退场」（乐观窗口内文案一致，不闪回「已结束」）', () => {
+    const html = renderBar({
+      roster: [entry({ roleId: 'role-a', name: 'OneShot', memberStatus: 'running', lifecycle: 'task' })],
+      onStopMember: () => undefined,
+      interactions: interactions({ ended: new Set(['role-a']) }),
+    });
+    expect(html).toContain('data-status="ended"');
+    expect(html).toContain('已退场');
+    expect(html).not.toContain('ta-memberbar-stop');
+  });
+
+  it('英文界面：Retired / One-shot（locale 走真字典）', () => {
+    const html = renderBar({
+      t: tr('en'),
+      roster: [entry({ roleId: 'role-a', name: 'OneShot', memberStatus: 'ended', lifecycle: 'task' })],
+    });
+    expect(html).toContain('Retired');
+    expect(html).toContain('One-shot');
+    expect(html).not.toContain('已退场');
+  });
+
+  it('task 成员行的 aria-label 带上生命周期语义（与名字旁的视觉小标同口径）', () => {
+    const task = renderBar({ roster: [entry({ roleId: 'role-a', name: 'OneShot', lifecycle: 'task' })], onInsertMention: () => undefined });
+    expect(task).toContain('aria-label="点击插入 @OneShot 到输入框（一次性任务成员）"');
+    const resident = renderBar({ roster: [entry({ roleId: 'role-b', name: 'Dev' })], onInsertMention: () => undefined });
+    expect(resident).toContain('aria-label="点击插入 @Dev 到输入框"');
+    expect(resident).not.toContain('一次性任务成员）');
+  });
+});
+
+describe('名册 lifecycle 解析（M8：REST roster 行 → MemberBarEntry）', () => {
+  function stateWith(roster: unknown[]): unknown {
+    return { enabled: true, teamName: null, roster, locked: false, counts: { messages: 0 } };
+  }
+
+  const base = { roleId: 'role-a', name: 'Dev', description: '', color: 'blue', memberStatus: 'idle', model: '' };
+
+  it('task / resident 原样带出；缺字段 → 不带 lifecycle（按 resident 展示）；未知值同样视为未提供', () => {
+    const parsed = parseRoomState(
+      stateWith([
+        { ...base, lifecycle: 'task' },
+        { ...base, roleId: 'role-b', lifecycle: 'resident' },
+        { ...base, roleId: 'role-c' },
+        { ...base, roleId: 'role-d', lifecycle: 'weird' },
+      ]),
+    );
+    if (parsed === null || !parsed.enabled) throw new Error('state 应可解析');
+    expect(parsed.roster.map((entry) => entry.lifecycle)).toEqual(['task', 'resident', undefined, undefined]);
+  });
+
+  it('lifecycle 形状不对（数字/对象）不丢整行——只当未提供（名册容错，D22）', () => {
+    const parsed = parseRoomState(stateWith([{ ...base, lifecycle: 1 }, { ...base, roleId: 'role-b', lifecycle: { kind: 'task' } }]));
+    if (parsed === null || !parsed.enabled) throw new Error('state 应可解析');
+    expect(parsed.roster).toHaveLength(2);
+    expect(parsed.roster.every((entry) => entry.lifecycle === undefined)).toBe(true);
   });
 });

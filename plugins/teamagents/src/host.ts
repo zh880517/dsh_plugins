@@ -48,10 +48,13 @@ import {
   listRoomMessages,
   loadLeadRoom,
   loadProjectionRoom,
+  postSystemMessage,
   resolveRoomForSession,
   roomErrorState,
   roomExists,
+  setScratchDir,
 } from './rooms.js';
+import { ensureScratchDir, scratchDirFor } from './scratch.js';
 import { openDatabase, closeDatabase, describeOpenError } from './sqlite.js';
 import { registerLeadTools } from './tools.js';
 import { FieldValidationError, readRoomEnableInput } from './validation.js';
@@ -173,6 +176,49 @@ function leadRouteDeps(): PreStepRouteDeps {
   };
 }
 
+/**
+ * live Agent 的会话工作区（M8 / D32）：`agent.session.header.cwd` 防御式读取——
+ * fake ctx / 早期 Agent / 其它宿主组合里都可能没有这段（或不是字符串），一律返回 null。
+ */
+function sessionCwdOf(agent: LeadAgent | undefined): string | null {
+  try {
+    const cwd = agent?.session?.header?.cwd;
+    // trim 只用于「是否为空」判定；返回值保持宿主给出的原始字符串（不做路径改写）
+    if (typeof cwd !== 'string' || cwd.trim() === '') return null;
+    return cwd;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * 解析并创建房间会话临时目录（M8 / D32，设计 §19.2）：读 live Agent 的会话工作区 →
+ * `<cwd>/.teamagents/<roomId>/` → mkdir + `.gitignore`。**绝不抛错**：
+ * cwd 读不到/创建失败 → null（原因记诊断），调用方把 scratch_dir 置 NULL，开启照常成功。
+ * @returns 临时目录绝对路径；不可用 = null。
+ */
+function ensureRoomScratch(agent: LeadAgent | undefined, roomId: string): string | null {
+  const cwd = sessionCwdOf(agent);
+  if (cwd === null) {
+    warnDiagnostic(`房间 ${roomId} 的会话工作区未知，跳过临时目录创建`, undefined);
+    return null;
+  }
+  let dir: string;
+  try {
+    // 防御：roomId 不是单段目录名（空串/./../含分隔符）时 scratchDirFor 抛错 → 按不可用降级
+    dir = scratchDirFor(cwd, roomId);
+  } catch (error) {
+    warnDiagnostic(`房间 ${roomId} 的会话临时目录不可用`, error);
+    return null;
+  }
+  const result = ensureScratchDir(dir);
+  if (!result.ok) {
+    warnDiagnostic(`房间 ${roomId} 的会话临时目录不可用`, new Error(result.reason));
+    return null;
+  }
+  return dir;
+}
+
 /** enable 成功后立即挂章程 + pre-step 路由：拿 live Agent 直接挂；拿不到（未 live）等 agent/created 兜底 */
 function attachToLiveAgent(sessionId: string): void {
   try {
@@ -182,6 +228,57 @@ function attachToLiveAgent(sessionId: string): void {
     }
   } catch {
     // 挂载失败不影响 enable 的结果（房间已落库）；agent/created 监听会兜底重挂
+  }
+}
+
+/**
+ * agent/created 的临时目录兜底（M8 / D32）：enable 时 live Agent 还没起来的房间，等它的
+ * Agent 创建公告到了再补一次——
+ * - 房间 `scratch_dir` 仍为空：重试解析 + 创建 + `setScratchDir`，成功落一条 system 消息
+ *   「本会话临时目录已就绪：<path>」；失败静默（诊断日志已有）；
+ * - 已有路径：幂等 `ensureScratchDir` 补齐目录（被用户/系统删掉也能恢复），失败静默。
+ * 监听器纪律：**绝不抛错**（宿主 serial 模式，抛错会让 agent 创建公告失败）。
+ */
+function ensureScratchOnAgentCreated(agent: LeadAgent): void {
+  let db: SqlWriter;
+  try {
+    db = openDb();
+  } catch {
+    return; // 库暂不可用：等下一次 agent/created 或 enable 重试
+  }
+  const room = loadLeadRoom(db, agent.id);
+  if (room === undefined) return; // 非房间会话：零开销返回
+  if (room.scratchDir !== null) {
+    // 幂等补齐（目录被删也能恢复）；失败只记诊断，不落 system 消息（用户无感知诉求）
+    const result = ensureScratchDir(room.scratchDir);
+    if (!result.ok) warnDiagnostic(`房间 ${room.sessionId} 的临时目录幂等补齐失败`, new Error(result.reason));
+    return;
+  }
+  const dir = ensureRoomScratch(agent, room.sessionId);
+  if (dir === null) return;
+  if (!setScratchDir(db, room.sessionId, dir)) return;
+  try {
+    postSystemMessage(db, room.sessionId, `本会话临时目录已就绪：${dir}`, idGen);
+  } catch (error) {
+    warnDiagnostic(`房间 ${room.sessionId} 的临时目录就绪消息未能落库`, error);
+  }
+}
+
+/**
+ * enable 的临时目录降级提示（M8 / D32）：cwd 读不到/创建失败时 scratch_dir 为 NULL，开启照常
+ * 成功——落一条 system 消息告诉用户「为什么没有」与「其它功能正常」，稍后 agent/created 会自动
+ * 重试。提示落库失败只记诊断，绝不影响 enable 的 200。
+ */
+function postScratchUnavailableNotice(sessionId: string): void {
+  try {
+    postSystemMessage(
+      openDb(),
+      sessionId,
+      '本会话临时目录暂不可用（会话工作区未知或目录创建失败）：群聊其它功能不受影响，稍后 Agent 重新加载时会自动重试。',
+      idGen,
+    );
+  } catch (error) {
+    warnDiagnostic(`房间 ${sessionId} 的临时目录降级提示未能落库`, error);
   }
 }
 
@@ -233,6 +330,14 @@ export function apply(ctx: any): void {
     const disposeListener = ctx.on('agent/created', (payload: { agent?: LeadAgent }) => {
       const agent = payload?.agent;
       if (agent === undefined || typeof agent?.id !== 'string' || agent.ctx === undefined) return;
+      // M8 / D32：临时目录兜底**先于**章程挂载——章程（T3）要渲染 room.scratchDir，
+      // 这里补出路径后 attachAgentIfRoom 重新读到的 LeadRoom 才带它（顺序反了会渲染出
+      // 没有临时目录段的章程，且要等下一次 agent/created 才自愈）。
+      try {
+        ensureScratchOnAgentCreated(agent);
+      } catch {
+        // 兜底失败（库异常/路径意外）不影响 agent 创建公告；不落消息
+      }
       try {
         attachAgentIfRoom(agent, { loadRoom: loadRoomForCharter, registry: leadScopes, route: leadRouteDeps() });
       } catch {
@@ -245,6 +350,13 @@ export function apply(ctx: any): void {
       if (Array.isArray(agents)) {
         for (const agent of agents) {
           if (typeof agent?.id !== 'string' || agent.ctx === undefined) continue;
+          // M8 / D32：与 agent/created 完全对称——先补临时目录（既有房间 scratch_dir=NULL 的
+          // 升级遗留在这里补齐），再挂章程（章程要渲染 room.scratchDir）。
+          try {
+            ensureScratchOnAgentCreated(agent);
+          } catch {
+            // 单个 Agent 的临时目录兜底失败（库异常/路径意外）跳过；不拖垮启动、不落消息
+          }
           try {
             attachAgentIfRoom(agent, { loadRoom: loadRoomForCharter, registry: leadScopes, route: leadRouteDeps() });
           } catch {
@@ -591,11 +703,21 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise
         const sessionId = decodeSegment(parts[1]!);
         if (parts[2] === 'enable') {
           const input = readRoomEnableInput(await readJsonBody(req));
-          const room = await enableRoom(openDb(), { sessionId, ...input }, {
+          // M8 / D32：用 live Agent 的会话工作区建 `<cwd>/.teamagents/<roomId>/`；拿不到或创建
+          // 失败 = null（开启照常成功，下面的 system 提示说明降级；agent/created 会再兜底）。
+          let liveAgent: LeadAgent | undefined;
+          try {
+            liveAgent = pluginCtx?.agents?.get?.(sessionId) as LeadAgent | undefined;
+          } catch {
+            liveAgent = undefined; // Agent 表面读取失败：按「工作区未知」降级，不阻塞开启
+          }
+          const scratchDir = ensureRoomScratch(liveAgent, sessionId);
+          const room = await enableRoom(openDb(), { sessionId, ...input, scratchDir }, {
             sessionCheck,
             gen: idGen,
           });
           attachToLiveAgent(room.sessionId); // enable 成功即挂章程（拿不到 live Agent 时由 agent/created 兜底）
+          if (room.scratchDir === null) postScratchUnavailableNotice(room.sessionId); // 降级可见，不阻塞开启
           send(res, 200, { room: { sessionId: room.sessionId, teamName: room.teamName, memberCount: room.memberCount } });
           return;
         }

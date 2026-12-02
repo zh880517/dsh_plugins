@@ -2,6 +2,9 @@
 // 事件逐行驱动，断言 room_messages 落库形状（kind/author/content/meta/去重键）与
 // 跳过分支零污染。成员行（agent-message 兜底、成员 assistant、成员子会话压缩）用
 // 伪造 child_session_id 驱动（M3 拉起后真实存在，逻辑就位即生效）。
+// M8 追加（§19.3 / D34）：user/lead/member 三类投影消息的 meta 并入 artifacts（仅非空、
+// 只认房间临时目录下的路径），system 不加；临时目录未就绪时 meta 形状与既有口径一致。
+import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { NodeSqliteDb } from '../../plugins/teamagents/src/sqlite.js';
 import { createRole, migrateSchema, type IdGen, type SqlWriter } from '../../plugins/teamagents/src/db.js';
@@ -44,12 +47,15 @@ const ALWAYS = {
 };
 
 /** 建房间（Dev/Architect 两成员）并给两个成员伪造子会话 id（M3 起真实存在） */
-async function seedRoom(db: NodeSqliteDb): Promise<{ roomId: string; devRoleId: string; archRoleId: string; childDev: string; childArch: string }> {
+async function seedRoom(
+  db: NodeSqliteDb,
+  scratchDir?: string,
+): Promise<{ roomId: string; devRoleId: string; archRoleId: string; childDev: string; childArch: string }> {
   const gen = makeIdGen();
   const dev = createRole(db, { name: 'Dev', description: '写代码', color: 'green' }, gen);
   const arch = createRole(db, { name: 'Architect', description: '把关', color: 'violet' }, gen);
   const roomId = 'room-1';
-  await enableRoom(db, { sessionId: roomId, roleIds: [dev.id, arch.id] }, ALWAYS);
+  await enableRoom(db, { sessionId: roomId, roleIds: [dev.id, arch.id], scratchDir }, ALWAYS);
   const childDev = 'child-dev';
   const childArch = 'child-arch';
   db.prepare('UPDATE room_members SET child_session_id = ? WHERE room_id = ? AND role_id = ?').run(childDev, roomId, dev.id);
@@ -564,6 +570,136 @@ describe('加固 ②（deferred #17）：isUniqueViolation 精确匹配 SQLITE_C
     const bomb = insertBomb(db, 'SQLITE_CONSTRAINT_UNIQUE', 'UNIQUE constraint failed: room_messages.source_session');
     const outcome = foldEvent(bomb, { sessionId: room0.roomId, event: ev('user/message', 21, userMessage({ kind: 'user' }, 'x')), room });
     expect(outcome).toEqual({ action: 'duplicate' });
+    db.close();
+  });
+});
+
+// ---- M8 产物识别：meta.artifacts（§19.3 / D34） ------------------------------------
+
+const SCRATCH = 'C:\\Users\\dev\\project\\.teamagents\\room-1';
+
+/** 从落库行读 meta（JSON.parse；null 原样返回） */
+function metaOf(row: MessageRow): unknown {
+  return row.meta === null ? null : JSON.parse(row.meta);
+}
+
+describe('M8 产物识别：meta.artifacts 并入三类投影消息', () => {
+  it('Lead 会话用户消息：绝对路径并入 meta.artifacts，mentions 同对象保留', async () => {
+    const db = openMemoryDb();
+    const room0 = await seedRoom(db, SCRATCH);
+    const room = loadProjectionRoom(db, room0.roomId)!;
+    const text = `@Dev 看下 ${SCRATCH}\\out\\report.md，顺便复核`;
+    expect(foldEvent(db, { sessionId: room0.roomId, event: ev('user/message', 5, userMessage({ kind: 'user' }, text)), room })).toMatchObject({
+      action: 'projected',
+      kind: 'user',
+    });
+    const row = rows(db, room0.roomId).find((r) => r.source_seq === 5)!;
+    expect(row.content).toBe(text); // 正文保留原文（含路径）
+    expect(metaOf(row)).toEqual({ mentions: ['Dev'], artifacts: [`${SCRATCH}\\out\\report.md`] });
+    db.close();
+  });
+
+  it('成员子会话 assistant 最终回复：正文里的产物路径 → kind=member + meta.artifacts（无 to_role）', async () => {
+    const db = openMemoryDb();
+    const room0 = await seedRoom(db, SCRATCH);
+    const room = loadProjectionRoom(db, room0.roomId)!;
+    const text = ['已完成。', '', '产物路径：', `${SCRATCH}\\src\\login.ts`, '.teamagents/room-1/notes.md'].join('\n');
+    const outcome = foldEvent(db, { sessionId: room0.childDev, event: ev('assistant/message', 23, assistantMessage(text)), room });
+    expect(outcome).toMatchObject({ action: 'projected', kind: 'member', sourceSeq: 23 });
+    const row = rows(db, room0.roomId).find((r) => r.source_seq === 23)!;
+    expect(row).toMatchObject({ kind: 'member', author_name: 'Dev' });
+    // 绝对 + 相对两种写法；相对归一到临时目录绝对路径
+    expect(metaOf(row)).toEqual({
+      artifacts: [`${SCRATCH}\\src\\login.ts`, path.join(SCRATCH, 'notes.md')],
+    });
+    db.close();
+  });
+
+  it('Lead 会话 assistant 输出带产物路径 → kind=lead + meta.artifacts', async () => {
+    const db = openMemoryDb();
+    const room0 = await seedRoom(db, SCRATCH);
+    const room = loadProjectionRoom(db, room0.roomId)!;
+    const outcome = foldEvent(db, {
+      sessionId: room0.roomId,
+      event: ev('assistant/message', 24, assistantMessage(`汇总写好了：${SCRATCH}\\summary.md`)),
+      room,
+    });
+    expect(outcome).toMatchObject({ action: 'projected', kind: 'lead' });
+    const row = rows(db, room0.roomId).find((r) => r.source_seq === 24)!;
+    expect(row).toMatchObject({ kind: 'lead', author_name: 'Lead' });
+    expect(metaOf(row)).toEqual({ artifacts: [`${SCRATCH}\\summary.md`] });
+    db.close();
+  });
+
+  it('成员→Lead relay 兜底（kind=member）与 Lead→成员兜底（kind=lead）：artifacts 与 to_role 合并', async () => {
+    const db = openMemoryDb();
+    const room0 = await seedRoom(db, SCRATCH);
+    const room = loadProjectionRoom(db, room0.roomId)!;
+
+    // 成员原生 send_message 给 Lead（kind=member，既有 to_role='Lead'）
+    const memberRelay = {
+      content: [
+        { type: 'text', text: 'Agent dev sent a message: ' },
+        { type: 'text', text: `中间产物在 ${SCRATCH}\\tmp\\step1.log` },
+      ],
+      source: { kind: 'agent-message', form: 'relay', senderSessionId: room0.childDev },
+    };
+    foldEvent(db, { sessionId: room0.roomId, event: ev('user/message', 25, memberRelay), room });
+    const memberRow = rows(db, room0.roomId).find((r) => r.source_seq === 25)!;
+    expect(metaOf(memberRow)).toEqual({ to_role: 'Lead', artifacts: [`${SCRATCH}\\tmp\\step1.log`] });
+
+    // 成员子会话里 Lead 的 agent-message 兜底（kind=lead，既有 to_role=成员名）
+    const leadRelay = {
+      content: [
+        { type: 'text', text: 'Agent lead sent a message: ' },
+        { type: 'text', text: `接着读 ${SCRATCH}\\out\\step1.md` },
+      ],
+      source: { kind: 'agent-message', form: 'relay', senderSessionId: room0.roomId },
+    };
+    foldEvent(db, { sessionId: room0.childDev, event: ev('user/message', 26, leadRelay), room });
+    const leadRow = rows(db, room0.roomId).find((r) => r.source_seq === 26 && r.source_session === room0.childDev)!;
+    expect(metaOf(leadRow)).toEqual({ to_role: 'Dev', artifacts: [`${SCRATCH}\\out\\step1.md`] });
+    db.close();
+  });
+});
+
+describe('M8 产物识别：不误报 / 降级时 meta 形状不变', () => {
+  it('代码块 / 行内代码里的路径不进 artifacts（与 @ 同口径），但正文保留原文', async () => {
+    const db = openMemoryDb();
+    const room0 = await seedRoom(db, SCRATCH);
+    const room = loadProjectionRoom(db, room0.roomId)!;
+    const text = ['示例：', '```', `${SCRATCH}\\example.md`, '```', `行内 \`${SCRATCH}\\inline.md\``, '都不是产物。'].join('\n');
+    foldEvent(db, { sessionId: room0.roomId, event: ev('user/message', 30, userMessage({ kind: 'user' }, text)), room });
+    const row = rows(db, room0.roomId).find((r) => r.source_seq === 30)!;
+    expect(row.content).toBe(text);
+    expect(metaOf(row)).toEqual({ mentions: [] }); // 无 artifacts 键，meta.mentions 口径不变
+    db.close();
+  });
+
+  it('临时目录未就绪（scratchDir=null）：路径文本不产生 artifacts，用户消息 meta 仍是 {mentions:[]}', async () => {
+    const db = openMemoryDb();
+    const room0 = await seedRoom(db); // 不传 scratchDir → NULL（创建失败降级语义）
+    const room = loadProjectionRoom(db, room0.roomId)!;
+    foldEvent(db, { sessionId: room0.roomId, event: ev('user/message', 31, userMessage({ kind: 'user' }, `产物 ${SCRATCH}\\a.md`)), room });
+    foldEvent(db, { sessionId: room0.childDev, event: ev('assistant/message', 32, assistantMessage(`产物 ${SCRATCH}\\a.md`)), room });
+    const userRow = rows(db, room0.roomId).find((r) => r.source_seq === 31)!;
+    const memberRow = rows(db, room0.roomId).find((r) => r.source_seq === 32)!;
+    expect(metaOf(userRow)).toEqual({ mentions: [] });
+    expect(memberRow.meta).toBeNull(); // assistant 无产物时仍写 null（空对象→null 语义）
+    db.close();
+  });
+
+  it('非临时目录下的路径不算产物（D34：不做任意路径猜测）', async () => {
+    const db = openMemoryDb();
+    const room0 = await seedRoom(db, SCRATCH);
+    const room = loadProjectionRoom(db, room0.roomId)!;
+    foldEvent(db, {
+      sessionId: room0.childArch,
+      event: ev('assistant/message', 33, assistantMessage('参考 /tmp/other/a.md 与 D:\\work\\other\\b.md')),
+      room,
+    });
+    const row = rows(db, room0.roomId).find((r) => r.source_seq === 33)!;
+    expect(row.meta).toBeNull();
     db.close();
   });
 });

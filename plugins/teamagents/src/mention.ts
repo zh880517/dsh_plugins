@@ -12,6 +12,7 @@
 // 消息与第三人气泡不打断计数，user/lead 消息清零——设计口径「无用户/Lead 介入」）。
 // 跨房间隔离：只能 @ 本房间成员（反查到的房间名册）。
 import { renderChatHead } from './charter.js';
+import { extractArtifacts } from './artifacts.js';
 import type { SqlWriter } from './db.js';
 import {
   deliverToMember,
@@ -166,6 +167,9 @@ export async function mentionInRoom(db: SqlWriter, input: MentionInput, deps: Me
   }
 
   const head = renderChatHead(room, callerMember.name, content);
+  // 交接正文里的产物路径也进 member 气泡 meta（§19.3 / D34；与本文件同层引用 artifacts.ts）。
+  // 仅当命中房间临时目录才并入，其余保持 meta 只有 to_role 的既有语义。
+  const artifacts = extractArtifacts(content, room.scratchDir, room.sessionId);
   // 成员 @ 另一成员的拉起 parent 必须是房间 Lead 的 live Agent（宿主 exact-live 校验；
   // 成员自己的深度是 Lead+1，直接作 parent 会触发 SubagentDepthError）。
   const leadAgent = deps.leadAgentOf(room.sessionId);
@@ -191,7 +195,7 @@ export async function mentionInRoom(db: SqlWriter, input: MentionInput, deps: Me
             ts: deps.delivery.gen.now(),
             sourceSession: null,
             sourceSeq: null,
-            meta: JSON.stringify({ to_role: target.name }),
+            meta: JSON.stringify({ to_role: target.name, ...(artifacts.length > 0 ? { artifacts } : {}) }),
           }),
       },
       deps.delivery,
@@ -298,12 +302,18 @@ function toRoleOf(meta: string | null): string | undefined {
 /** 三段式 state 段：名册 + 各成员状态（照着改就能过） */
 function roomState(room: DispatchRoom): string {
   if (room.members.length === 0) return '当前名册为空。';
-  const entries = room.members.map((member) => `${member.name}（${memberStatusText(member.memberStatus)}）`).join('、');
+  const entries = room.members
+    .map((member) => `${member.name}（${memberStatusText(member.memberStatus, member.lifecycle)}）`)
+    .join('、');
   return `当前名册共 ${room.members.length} 名成员：${entries}。`;
 }
 
-/** member_status 的中文标签（state 段可读性；与 dispatch.ts 同口径） */
-function memberStatusText(status: string): string {
+/**
+ * member_status 的中文标签（state 段可读性；与 dispatch.ts/interrupt.ts 同口径）。
+ * M8/D30：一次性任务成员的 `ended` 是「退场」（可再投递），常驻成员仍是「已结束」。
+ * 拿不到 lifecycle 时按常驻语义显示「已结束」，不猜测。
+ */
+function memberStatusText(status: string, lifecycle?: string): string {
   switch (status) {
     case 'not_started':
       return '未入群';
@@ -312,7 +322,7 @@ function memberStatusText(status: string): string {
     case 'idle':
       return '空闲';
     case 'ended':
-      return '已结束';
+      return lifecycle === 'task' ? '已退场' : '已结束';
     case 'error':
       return '出错';
     default:

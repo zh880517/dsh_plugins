@@ -343,13 +343,23 @@ describe('派发矩阵：拒绝与限值', () => {
     db.close();
   });
 
-  it('ACTIVATION_LIMIT_REACHED → 三段式 subagent-limit（含调高 maxActiveSubagents/停用未用成员指引）', async () => {
+  it('ACTIVATION_LIMIT_REACHED → 三段式 subagent-limit（§19.5 容量口径：并发 activation，空闲成员不占槽）', async () => {
     const db = openMemoryDb();
     const { roomId, devRoleId } = await seedRoom(db);
     const subagents = fakeSubagents();
     subagents.failStartWith = Object.assign(new Error('subagent limit reached (active child limit: 8)'), { code: 'ACTIVATION_LIMIT_REACHED' });
     subagents.failStartTimes = 99;
-    await expectDispatchError(dispatch(db, roomId, subagents), 'subagent-limit', '容量已满', 'maxActiveSubagents');
+    const error = await expectDispatchError(
+      dispatch(db, roomId, subagents),
+      'subagent-limit',
+      '容量已满',
+      'maxActiveSubagents',
+      '空闲成员不占槽', // D33/§19.5 强制口径：容量池 = 并发 activation，空闲成员回合结束即释放
+      '分批派发',
+    );
+    // 旧口径（错误模型 + 无效逃生口）不得回退
+    expect(error.hint).not.toContain('常驻即占槽');
+    expect(error.hint).not.toContain('停用未用成员');
     expect(memberRow(db, roomId, devRoleId).member_status).toBe('not_started'); // 未误置
     db.close();
   });

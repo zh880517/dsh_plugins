@@ -124,6 +124,13 @@ export function TeamForm(props: {
                 <li key={roleId} className="ta-member" data-disabled={role?.enabled === false ? 'true' : 'false'}>
                   <ColorDot color={role?.color ?? ''} title={role?.name ?? roleId} />
                   <span className="ta-member-name">{role?.name ?? roleId}</span>
+                  {/* M8：一次性任务成员标签——与角色卡/成员栏同一个徽标视觉（.ta-badge[data-kind="task"]）
+                      与同一 i18n key，不新造样式；常驻成员不标注（缺省语义不占位） */}
+                  {role?.lifecycle === 'task' && (
+                    <span className="ta-badge" data-kind="task" title={t('roles.lifecycle.task')}>
+                      {t('roles.task.badge')}
+                    </span>
+                  )}
                   {/* P1-6：已选中的角色后来被停用 → 保留展示并标注，不静默删（免得悄悄改成员表） */}
                   {role?.enabled === false && (
                     <span className="ta-badge" data-kind="disabled">

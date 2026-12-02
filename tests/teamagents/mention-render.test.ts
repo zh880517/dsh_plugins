@@ -236,6 +236,31 @@ describe('成员卡片（MemberCardDialog）', () => {
     );
     expect(html).toBe('');
   });
+
+  it('M8：成员卡与成员栏同口径——一次性任务成员（ended + task）显示「已退场」', () => {
+    const taskMember: MemberBarEntry = {
+      roleId: 'role-one',
+      name: 'OneShot',
+      description: '一次性跑批',
+      color: 'amber',
+      memberStatus: 'ended',
+      model: '',
+      lifecycle: 'task',
+    };
+    const html = markup(
+      React.createElement(MemberCardDialog, { t: tr(), target: { kind: 'member', entry: taskMember }, messages: [], onClose: () => undefined }),
+    );
+    expect(html).toContain('data-status="ended"');
+    expect(html).toContain('已退场');
+    expect(html).not.toContain('已结束');
+    // 常驻成员的 ended 仍是「已结束」（同一词表、文案按生命周期分叉）
+    const residentEnded: MemberBarEntry = { ...taskMember, roleId: 'role-res', name: 'Reviewer', lifecycle: 'resident' };
+    const residentHtml = markup(
+      React.createElement(MemberCardDialog, { t: tr(), target: { kind: 'member', entry: residentEnded }, messages: [], onClose: () => undefined }),
+    );
+    expect(residentHtml).toContain('已结束');
+    expect(residentHtml).not.toContain('已退场');
+  });
 });
 
 describe('群聊页签接线（TeamChatView 静态渲染）', () => {

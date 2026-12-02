@@ -1,7 +1,9 @@
-// 角色/预分组字段校验（纯逻辑：无 db、无 node:，浏览器侧将来也能复用）。
+// 角色/预分组字段校验（纯逻辑：无运行期 db、无 node:；仅从 db.ts type-only 引 RoleLifecycle
+// ——类型在构建时擦除，浏览器侧将来也能复用）。
 // 三段式自愈的前两段在这里产出：issue.summary = 错在哪、issue.hint = 正确姿势；
 // state 段（当前状态）由路由层补——只有它知道库里现在有什么。
 import { DEFAULT_ROLE_COLOR, ROLE_COLORS, isRoleColor } from './constants.js';
+import type { RoleLifecycle } from './db.js';
 
 /** POST /teamagents/roles 收敛后的角色字段（全量、已补默认值） */
 export interface RoleFields {
@@ -14,6 +16,7 @@ export interface RoleFields {
   color: string;
   sort: number;
   enabled: boolean;
+  lifecycle: RoleLifecycle;
 }
 
 /** POST /teamagents/teams 收敛后的预分组字段（roleIds 有序） */
@@ -118,6 +121,21 @@ function readEnabled(object: Record<string, unknown>): boolean | undefined {
 }
 
 /**
+ * 角色生命周期（M8，D29）：只接受 `resident` / `task` 两个字面量；省略 = 调用方按缺省
+ * resident 处理（readRoleInput 补默认、readRolePatch 不改原值）。
+ */
+function readLifecycle(object: Record<string, unknown>): RoleLifecycle | undefined {
+  if (!Object.hasOwn(object, 'lifecycle')) return undefined;
+  const value = object.lifecycle;
+  if (value === 'resident' || value === 'task') return value;
+  fail(
+    'lifecycle',
+    `lifecycle 必须是 resident 或 task 之一（收到 ${JSON.stringify(value)}）`,
+    'lifecycle 传 "resident"（常驻成员：跨任务复用同一子会话、保留上下文）或 "task"（一次性任务成员：每次投递新开子会话，任务完成即退场）；省略该字段 = resident。',
+  );
+}
+
+/**
  * POST /teamagents/roles 的请求体 → 全量字段（缺省补默认）。
  * name 必填；其余可省略。
  */
@@ -137,6 +155,7 @@ export function readRoleInput(body: unknown): RoleFields {
     color: readColor(object) ?? DEFAULT_ROLE_COLOR,
     sort: readSort(object) ?? 0,
     enabled: readEnabled(object) ?? true,
+    lifecycle: readLifecycle(object) ?? 'resident',
   };
 }
 
@@ -164,6 +183,8 @@ export function readRolePatch(body: unknown): Partial<RoleFields> {
   if (sort !== undefined) patch.sort = sort;
   const enabled = readEnabled(object);
   if (enabled !== undefined) patch.enabled = enabled;
+  const lifecycle = readLifecycle(object);
+  if (lifecycle !== undefined) patch.lifecycle = lifecycle;
   return patch;
 }
 

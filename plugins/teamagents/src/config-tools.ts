@@ -80,6 +80,7 @@ const ROLE_INPUT_FIELDS = [
   'color',
   'sort',
   'enabled',
+  'lifecycle',
 ] as const;
 
 /** 预分组输入字段（roleIds 有序即成员顺序） */
@@ -98,6 +99,11 @@ const ROLE_VIEW_SCHEMA = {
     color: { type: 'string' },
     sort: { type: 'integer' },
     enabled: { type: 'boolean' },
+    lifecycle: {
+      type: 'string',
+      enum: ['resident', 'task'],
+      description: '角色生命周期：resident 常驻成员（跨任务保留上下文）/ task 一次性任务成员（每次投递新开子会话，完成即退场）',
+    },
     provider: { type: 'string', description: 'provider 原始值；空串 = 跟随 Lead' },
     modelId: { type: 'string', description: '模型 id 原始值（不含 provider）；空串 = 跟随 Lead' },
     reasoningEffort: { type: 'string', description: '推理强度原始值；空串 = 跟随 Lead' },
@@ -119,6 +125,7 @@ const ROLE_VIEW_SCHEMA = {
     'color',
     'sort',
     'enabled',
+    'lifecycle',
     'provider',
     'modelId',
     'reasoningEffort',
@@ -145,8 +152,13 @@ const TEAM_VIEW_SCHEMA = {
           name: { type: 'string' },
           color: { type: 'string' },
           enabled: { type: 'boolean' },
+          lifecycle: {
+            type: 'string',
+            enum: ['resident', 'task'],
+            description: '成员生命周期：resident 常驻成员 / task 一次性任务成员（选阵容时区分）',
+          },
         },
-        required: ['id', 'name', 'color', 'enabled'],
+        required: ['id', 'name', 'color', 'enabled', 'lifecycle'],
         additionalProperties: false,
       },
     },
@@ -399,6 +411,7 @@ function roleView(role: Role, withPrompt: boolean, teams: readonly string[]): Re
     color: role.color,
     sort: role.sort,
     enabled: role.enabled,
+    lifecycle: role.lifecycle,
     provider: role.provider,
     modelId: role.model,
     reasoningEffort: role.reasoningEffort,
@@ -414,13 +427,14 @@ function roleIndex(db: SqlWriter): Map<string, Role> {
   return new Map(listRoles(db).map((role) => [role.id, role]));
 }
 
-/** 预分组视图（成员顺序即 team.roles 顺序，不排序） */
+/** 预分组视图（成员顺序即 team.roles 顺序，不排序；lifecycle 来自角色库实时值） */
 function teamView(team: Team, roles: Map<string, Role>): Record<string, unknown> {
   const members = team.roles.map((entry) => ({
     id: entry.roleId,
     name: entry.name,
     color: entry.color,
     enabled: roles.get(entry.roleId)?.enabled ?? false,
+    lifecycle: entry.lifecycle,
   }));
   return { id: team.id, name: team.name, description: team.description, memberCount: members.length, members };
 }
@@ -481,6 +495,7 @@ function roleFields(role: Role): Record<string, unknown> {
     color: role.color,
     sort: role.sort,
     enabled: role.enabled,
+    lifecycle: role.lifecycle,
   };
 }
 
@@ -518,6 +533,12 @@ function roleTool(deps: ConfigToolsDeps): ConfigToolDefinition {
         color: { type: 'string', enum: [...ROLE_COLORS], description: '头像/气泡颜色 token（省略用缺省 blue）' },
         sort: { type: 'integer', description: '列表排序值（小的在前，缺省 0）' },
         enabled: { type: 'boolean', description: '停用后不出现在选择器、不能编入新房间（已开启房间不受影响）' },
+        lifecycle: {
+          type: 'string',
+          enum: ['resident', 'task'],
+          description:
+            '角色生命周期：resident（常驻成员，缺省；跨任务复用同一子会话、保留上下文）/ task（一次性任务成员；每次投递新开子会话，任务完成即退场）',
+        },
         includePrompt: { type: 'boolean', description: 'list 时是否返回每个角色的 prompt 全文（缺省 false：prompt 通常很长）' },
         confirm: { type: 'boolean', description: '删除确认：delete 必须为 true，否则拒绝且不删除' },
       },

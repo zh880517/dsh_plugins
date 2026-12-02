@@ -2,6 +2,7 @@
 // @成员 三态投递（拉起 / idle queue / running queue）+ member 定向气泡、@Lead 原生
 // sendMessage 形状、@所有人 拒绝、跨房间隔离、@自己 拒绝、防 ping-pong 窗口阈值与
 // 用户/Lead 介入清零、回执形状、投递失败映射。纯逻辑直测：内存库 + fake subagents。
+import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { NodeSqliteDb } from '../../plugins/teamagents/src/sqlite.js';
 import { createRole, migrateSchema, type IdGen, type SqlWriter } from '../../plugins/teamagents/src/db.js';
@@ -390,5 +391,68 @@ describe('防 ping-pong（房间消息窗口：同向连续 4 次后第 5 次拒
     });
     await mentionInRoom(db, mentionInput(room.callerSessionId, 'Architect', '用户介入后再交接'), deps);
     expect(subagents.prompts).toHaveLength(MENTION_PINGPONG_LIMIT + 1);
+  });
+});
+
+// ---- M8 补充：member 气泡 meta.artifacts（§19.3 / D34）+ state 段生命周期文案 ---------------
+
+const SCRATCH = 'C:\\Users\\dev\\project\\.teamagents\\room-m8';
+
+describe('M8：member 气泡产物 artifacts 与 state 文案', () => {
+  it('交接正文里的产物路径并入 member 气泡 meta（相对路径归一；to_role 语义不变）', async () => {
+    const db = openMemoryDb();
+    const gen = makeIdGen();
+    const caller = createRole(db, { name: 'Dev', description: '写代码' }, gen);
+    const target = createRole(db, { name: 'Architect', description: '把关' }, gen);
+    const roomId = 'room-m8';
+    await enableRoom(db, { sessionId: roomId, roleIds: [caller.id, target.id], scratchDir: SCRATCH }, ALWAYS);
+    setMember(db, roomId, caller.id, 'child-dev', 'running');
+    const subagents = fakeSubagents();
+
+    const result = await mentionInRoom(
+      db,
+      mentionInput('child-dev', 'Architect', `下一步读 ${SCRATCH}\\out\\report.md 与 .teamagents/room-m8/notes.md`),
+      depsOf(subagents, db),
+    );
+    expect(result.ok).toBe(true);
+
+    const bubble = db.prepare("SELECT content, meta FROM room_messages WHERE room_id = ? AND kind = 'member'").get(roomId) as {
+      content: string;
+      meta: string;
+    };
+    expect(bubble.content).toContain(`@Architect 下一步读 ${SCRATCH}\\out\\report.md`);
+    expect(JSON.parse(bubble.meta)).toEqual({
+      to_role: 'Architect',
+      artifacts: [`${SCRATCH}\\out\\report.md`, path.join(SCRATCH, 'notes.md')],
+    });
+
+    // 无产物路径的交接：meta 仍只有 to_role（不新增空 artifacts 键）
+    await mentionInRoom(db, mentionInput('child-dev', 'Architect', '接着做下一步'), depsOf(subagents, db));
+    const plain = db
+      .prepare("SELECT meta FROM room_messages WHERE room_id = ? AND kind = 'member' ORDER BY seq DESC LIMIT 1")
+      .get(roomId) as { meta: string };
+    expect(JSON.parse(plain.meta)).toEqual({ to_role: 'Architect' });
+    db.close();
+  });
+
+  it('state 段按生命周期标注：task 成员 ended →「已退场」，resident ended 仍「已结束」', async () => {
+    const db = openMemoryDb();
+    const gen = makeIdGen();
+    const worker = createRole(db, { name: 'Worker', description: '一次性干活', lifecycle: 'task' }, gen);
+    const other = createRole(db, { name: 'OtherTasker', description: '一次性', lifecycle: 'task' }, gen);
+    const dev = createRole(db, { name: 'Dev', description: '常驻' }, gen);
+    const roomId = 'room-m8-state';
+    await enableRoom(db, { sessionId: roomId, roleIds: [worker.id, other.id, dev.id] }, ALWAYS);
+    setMember(db, roomId, worker.id, 'child-worker', 'running'); // 调用者（能反查到房间）
+    setMember(db, roomId, other.id, 'child-other', 'ended'); // task + ended = 已退场
+    setMember(db, roomId, dev.id, 'child-dev', 'ended'); // resident + ended = 已结束
+
+    const error = await expectMentionError(
+      mentionInRoom(db, mentionInput('child-worker', 'Nobody'), depsOf(fakeSubagents(), db)),
+      'member-not-found',
+    );
+    expect(error.state).toContain('OtherTasker（已退场）');
+    expect(error.state).toContain('Dev（已结束）');
+    db.close();
   });
 });

@@ -233,3 +233,57 @@ describe('interruptMember：running / error 收口到 ended', () => {
     expect(systemMessages(db, room.roomId)).toHaveLength(before);
   });
 });
+
+// ---- M8：task 成员的停止语义与 state 文案（D30：ended = 退场） ------------------------------
+
+describe('M8：一次性成员被停止后退场', () => {
+  /** 捕获 InterruptError（三段式断言用） */
+  async function catchInterrupt(promise: () => Promise<unknown> | unknown): Promise<InterruptError> {
+    const error = await Promise.resolve()
+      .then(() => promise())
+      .then(
+        () => {
+          throw new Error('应当抛错');
+        },
+        (e: unknown) => e,
+      );
+    expect(error).toBeInstanceOf(InterruptError);
+    return error as InterruptError;
+  }
+
+  it('task 成员停止 → ended + system「已停止」；再停（已退场）state 段写「已退场」，resident 仍「已结束」', async () => {
+    const db = openMemoryDb();
+    const gen = makeIdGen();
+    const tasker = createRole(db, { name: 'Tasker', description: '一次性干活', lifecycle: 'task' }, gen);
+    const resident = createRole(db, { name: 'Helper', description: '常驻' }, gen);
+    const roomId = 'room-life';
+    await enableRoom(db, { sessionId: roomId, roleIds: [tasker.id, resident.id] }, ALWAYS);
+    setMember(db, roomId, tasker.id, 'child-task', 'running');
+
+    const result = interruptMember(
+      db,
+      { sessionId: roomId, roleId: tasker.id },
+      { gen: makeIdGen(), subagents: { interrupt: () => undefined } },
+    );
+    expect(result).toEqual({ ok: true, member: { name: 'Tasker', status: 'ended' } });
+    expect(memberStatus(db, roomId, tasker.id)).toBe('ended'); // task 的 ended = 退场
+    expect(systemMessages(db, roomId)).toContain('Tasker 已停止');
+
+    // 再停（已退场）→ 不可停：summary 与 state 段按生命周期写「已退场」
+    const taskError = await catchInterrupt(() =>
+      interruptMember(db, { sessionId: roomId, roleId: tasker.id }, { gen: makeIdGen() }),
+    );
+    expect(taskError.code).toBe('member-not-stoppable');
+    expect(taskError.summary).toContain('「已退场」');
+    expect(taskError.state).toContain('Tasker（已退场）');
+
+    // 常驻成员对照：ended 仍是「已结束」
+    setMember(db, roomId, resident.id, 'child-helper', 'ended');
+    const residentError = await catchInterrupt(() =>
+      interruptMember(db, { sessionId: roomId, roleId: resident.id }, { gen: makeIdGen() }),
+    );
+    expect(residentError.state).toContain('Helper（已结束）');
+    expect(residentError.state).toContain('Tasker（已退场）');
+    db.close();
+  });
+});

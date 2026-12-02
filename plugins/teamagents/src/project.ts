@@ -12,7 +12,13 @@
 //   纯跳过）；compaction/end 带 error（压缩失败，上下文未变）同样纯跳过。
 // - 未知事件类型（含 plugin:* 记录与宿主未来新增的 type）→ 跳过不抛错（前向兼容）。
 // - 降噪：tool/*、reasoning、settlement 通知、注入类 user 消息都不进群消息流。
+// - M8 产物识别（§19.3 / D34）：user/lead/member 三类投影消息的 meta 并入 artifacts
+//   （只认房间临时目录下的路径，识别逻辑在 host-only 的 artifacts.ts——该模块依赖
+//   node:path，只准 Host 半引用；Client 半只消费 meta.artifacts，不要 import artifacts.ts；
+//   仅非空时并入，与 mentions/to_role 合成一个对象；assistant 投影原本 meta=null，有产物
+//   时才写 {artifacts}；system 不加）。
 import { USER_MESSAGE_SOURCE_KINDS } from './constants.js';
+import { extractArtifacts } from './artifacts.js';
 import { parseMentions } from './mentions.js';
 import { stripCodeSpans, textOfMessageContent } from './message-text.js';
 import type { SqlWriter } from './db.js';
@@ -133,6 +139,7 @@ export function foldEvent(db: SqlWriter, input: FoldInput): FoldOutcome {
         // A2：meta.mentions 与路由同口径——先剥围栏/行内代码 span 再解析（展示层不扫描
         // 代码段，这里也不能把代码里的 `@Dev` 记成提及）。content 仍保留原文。
         const text = textOfMessageContent(data?.content);
+        const artifacts = artifactsOf(room, text);
         return insertProjection(db, room, {
           roomId: room.sessionId,
           kind: 'user',
@@ -142,7 +149,10 @@ export function foldEvent(db: SqlWriter, input: FoldInput): FoldOutcome {
           ts: eventTime(event),
           sourceSession: sessionId,
           sourceSeq: event.seq,
-          meta: JSON.stringify({ mentions: parseMentions(stripCodeSpans(text), room.members.map((entry) => entry.name)) }),
+          meta: JSON.stringify({
+            mentions: parseMentions(stripCodeSpans(text), room.members.map((entry) => entry.name)),
+            ...(artifacts.length > 0 ? { artifacts } : {}),
+          }),
         });
       }
       if (sourceKind === 'subagent-settled') return { action: 'skipped' }; // 成员产出已投影，降噪去重
@@ -150,18 +160,20 @@ export function foldEvent(db: SqlWriter, input: FoldInput): FoldOutcome {
         // 兜底：成员原生 send_message 给 Lead → kind=member（剥 relay 前缀）；发送者对不上名册则跳过
         const sender = senderSessionId === undefined ? undefined : room.members.find((entry) => entry.childSessionId === senderSessionId);
         if (sender === undefined) return { action: 'skipped' };
+        const content = textOfMessageContent(data?.content, { stripRelayPrefix: true });
+        const artifacts = artifactsOf(room, content);
         return insertProjection(db, room, {
           roomId: room.sessionId,
           kind: 'member',
           authorRoleId: sender.roleId,
           authorName: sender.name,
-          content: textOfMessageContent(data?.content, { stripRelayPrefix: true }),
+          content,
           ts: eventTime(event),
           sourceSession: sessionId,
           sourceSeq: event.seq,
           // C2：成员→Lead 是定向投递，补 to_role 让群聊气泡显示「→ @Lead」（与 dispatch lead
           // 气泡、成员子会话 lead 兜底投影同口径；D17 统一用角色名，Lead 即该值）。
-          meta: JSON.stringify({ to_role: 'Lead' }),
+          meta: JSON.stringify({ to_role: 'Lead', ...(artifacts.length > 0 ? { artifacts } : {}) }),
         });
       }
       return { action: 'skipped' }; // 其余来源（注入/续轮等）：非用户发言，不投影
@@ -169,18 +181,20 @@ export function foldEvent(db: SqlWriter, input: FoldInput): FoldOutcome {
 
     // 成员子会话的 user/message：只有 Lead 的 agent-message（sender=Lead）兜底成 kind=lead
     if (sourceKind === 'agent-message' && senderSessionId === room.sessionId) {
+      const content = textOfMessageContent(data?.content, { stripRelayPrefix: true });
+      const artifacts = artifactsOf(room, content);
       return insertProjection(db, room, {
         roomId: room.sessionId,
         kind: 'lead',
         authorRoleId: null,
         authorName: 'Lead',
-        content: textOfMessageContent(data?.content, { stripRelayPrefix: true }),
+        content,
         ts: eventTime(event),
         sourceSession: sessionId,
         sourceSeq: event.seq,
         // to_role 用成员名（与 M3-1 dispatch 定向气泡同口径，Lead 拍板）：群聊视图的
         // 「→ @名」小标直接渲染 meta.to_role，roleId 会显示成 uuid 字样。
-        meta: JSON.stringify({ to_role: member!.name }),
+        meta: JSON.stringify({ to_role: member!.name, ...(artifacts.length > 0 ? { artifacts } : {}) }),
       });
     }
     return { action: 'skipped' }; // 初始 prompt / @注入 / 派发注入：dispatch 落 lead 气泡，已覆盖
@@ -192,6 +206,8 @@ export function foldEvent(db: SqlWriter, input: FoldInput): FoldOutcome {
     const rawContent = (event.data as { message?: { content?: unknown } } | undefined)?.message?.content;
     if (!Array.isArray(rawContent)) return { action: 'skipped' };
     const content = textOfMessageContent(rawContent);
+    const artifacts = artifactsOf(room, content);
+    const meta = artifacts.length > 0 ? JSON.stringify({ artifacts }) : null;
     if (isLead) {
       return insertProjection(db, room, {
         roomId: room.sessionId,
@@ -202,7 +218,7 @@ export function foldEvent(db: SqlWriter, input: FoldInput): FoldOutcome {
         ts: eventTime(event),
         sourceSession: sessionId,
         sourceSeq: event.seq,
-        meta: null,
+        meta,
       });
     }
     return insertProjection(db, room, {
@@ -214,13 +230,18 @@ export function foldEvent(db: SqlWriter, input: FoldInput): FoldOutcome {
       ts: eventTime(event),
       sourceSession: sessionId,
       sourceSeq: event.seq,
-      meta: null,
+      meta,
     });
   }
 
   // 其余（tool/call、tool/result、assistant/attempt、agent/assistant-stream 类、
   // request/*、turn/start、step/*、system/message、plugin:* 记录、未知 type）：跳过
   return { action: 'skipped' };
+}
+
+/** 这一条正文命中的产物路径（房间临时目录未就绪 → artifacts.ts 直接返回 []） */
+function artifactsOf(room: ProjectionRoom, text: string): string[] {
+  return extractArtifacts(text, room.scratchDir, room.sessionId);
 }
 
 /** 投影落库：先查去重键（单连接同步段，查后即插无窗口），冲突=已投影；约束错误兜底成 duplicate */

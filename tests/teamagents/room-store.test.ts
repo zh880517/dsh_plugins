@@ -18,7 +18,13 @@ interface ApiCall {
 
 const NO_TRIPLE = { summary: null, hint: null, state: null } as const;
 
-function enabledState(teamName: string | null, count = 2, memberStatus = 'not_started', model = 'deepseek/glm-5'): unknown {
+function enabledState(
+  teamName: string | null,
+  count = 2,
+  memberStatus = 'not_started',
+  model = 'deepseek/glm-5',
+  lifecycle?: 'resident' | 'task',
+): unknown {
   return {
     enabled: true,
     teamName,
@@ -29,6 +35,7 @@ function enabledState(teamName: string | null, count = 2, memberStatus = 'not_st
       color: 'blue',
       memberStatus,
       model,
+      ...(lifecycle === undefined ? {} : { lifecycle }),
     })),
     locked: false,
     counts: { messages: 0 },
@@ -402,6 +409,26 @@ describe('M3-2 roster 数据流（成员栏数据源）', () => {
     expect(after).not.toBe(before);
     expect(after.map((entry) => entry.memberStatus)).toEqual(['running', 'running']);
     expect(after.map((entry) => entry.name)).toEqual(['Role1', 'Role2']);
+    tracker.dispose();
+  });
+
+  it('M8：成员集合不变、仅 lifecycle 改变 → 换新引用（一次性小标 / 退场文案不滞后一拍）', async () => {
+    const { tracker, setState } = rig();
+    tracker.subscribe(() => undefined);
+    tracker.setSession('s1');
+    setState(enabledState('G', 2, 'ended', 'deepseek/glm-5', 'resident'));
+    await vi.advanceTimersByTimeAsync(0); // 翻转轮：roster 落快照
+    tracker.setViewOpen(true);
+    await vi.advanceTimersByTimeAsync(2000); // 稳态 state 轮（内容未变 → 沿用旧引用）
+    const before = tracker.getSnapshot().roster;
+    expect(before.map((entry) => entry.lifecycle)).toEqual(['resident', 'resident']);
+
+    // 一次探测间隙内 disable+enable 改选到生命周期不同的同名册（其余字段全同）
+    setState(enabledState('G', 2, 'ended', 'deepseek/glm-5', 'task'));
+    await vi.advanceTimersByTimeAsync(2000);
+    const after = tracker.getSnapshot().roster;
+    expect(after).not.toBe(before);
+    expect(after.map((entry) => entry.lifecycle)).toEqual(['task', 'task']);
     tracker.dispose();
   });
 

@@ -101,6 +101,14 @@ export const css = `
   font-size:12px;color:var(--dsw-alias-label-primary);cursor:pointer}
 .ta-switch input{accent-color:var(--dsw-alias-brand-primary)}
 
+/* ---- M8 生命周期 radio 组（角色表单：常驻成员 / 一次性任务成员） ---- */
+.ta-radios{display:flex;flex-wrap:wrap;gap:10px}
+.ta-radio{display:inline-flex;align-items:center;gap:6px;
+  font-size:12px;line-height:1.35;color:var(--dsw-alias-label-primary);cursor:pointer}
+.ta-radio input{margin:0;accent-color:var(--dsw-alias-brand-primary)}
+.ta-radio input:disabled{cursor:default}
+.ta-radio input:focus-visible{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:2px}
+
 /* ---- 色板（radio 单选，swatch 即选中态） ---- */
 .ta-swatches{display:flex;flex-wrap:wrap;gap:8px}
 .ta-swatch{position:relative;display:inline-grid;place-items:center;flex:none;
@@ -144,6 +152,8 @@ export const css = `
   color:var(--dsw-alias-label-secondary)}
 .ta-badge[data-kind="enabled"]{color:var(--dsw-alias-state-success-primary);border-color:var(--dsw-alias-state-success-primary)}
 .ta-badge[data-kind="disabled"]{color:var(--dsw-alias-label-secondary);border-color:var(--dsw-alias-border-l2)}
+/* M8：一次性任务成员徽标（卡片头，与 enabled 徽标同尺寸；品牌色便于一眼区分于启用态） */
+.ta-badge[data-kind="task"]{color:var(--dsw-alias-brand-primary);border-color:var(--dsw-alias-brand-primary)}
 
 /* ---- 预分组成员行（表单内：上移/下移/移除） ---- */
 .ta-members{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:4px;min-width:0}
@@ -373,6 +383,10 @@ export const css = `
 .ta-memberbar-status[data-status="ended"]{color:var(--dsw-alias-label-secondary);opacity:.55}
 .ta-memberbar-status[data-status="error"]{color:var(--dsw-alias-state-error-primary);
   border-color:var(--dsw-alias-state-error-primary)}
+/* M8：一次性任务成员小标（名字旁；与状态徽标同尺寸但更弱——名字仍是第一行主项） */
+.ta-memberbar-task-badge{flex:none;padding:0 5px;border-radius:999px;
+  border:1px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-base);
+  font-size:9px;line-height:1.5;white-space:nowrap;color:var(--dsw-alias-label-secondary)}
 @keyframes ta-memberbar-pulse{0%,100%{opacity:1}50%{opacity:.55}}
 /* 模型徽标：有值 provider/model（等宽 + CSS 截断，title 全文）；空串「跟随 Lead」。
    P0-1：max-width 压到 72px 且允许收缩（flex-shrink:1）——第二行「状态+模型+停止」总宽受控，
@@ -406,6 +420,22 @@ export const css = `
 .ta-md-path:hover{background:color-mix(in srgb, var(--dsw-alias-brand-primary) 14%, transparent)}
 .ta-md-path:focus-visible{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:0}
 .ta-bubble-user .ta-md-path{color:var(--dsw-alias-bg-base)}
+/* M8：消息产物 chip（§19.3 / D34）——气泡下方一行，文案是路径末段文件名（完整路径在 title）。
+   与 ta-md-path 同为「点击复制路径」的 affordance，但用 chip 形态把它与正文分开。 */
+.ta-artifacts{display:flex;align-items:center;gap:5px;flex-wrap:wrap;margin-top:5px}
+.ta-artifact-chip{display:inline-flex;align-items:center;min-width:0;max-width:100%;
+  padding:1px 8px;border:1px solid var(--dsw-alias-border-l2);border-radius:999px;
+  background:var(--dsw-alias-bg-base);color:var(--dsw-alias-brand-primary);cursor:pointer;
+  font-family:ui-monospace,Menlo,Consolas,monospace;font-size:10px;line-height:1.4;
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ta-artifact-name{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ta-artifact-chip:hover{border-color:var(--dsw-alias-brand-primary);
+  background:color-mix(in srgb, var(--dsw-alias-brand-primary) 14%, transparent)}
+.ta-artifact-chip:focus-visible{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:1px}
+/* 用户气泡是主色底：chip 用底色描边 + 底色文字，避免品牌色叠品牌色 */
+.ta-bubble-user .ta-artifact-chip{border-color:color-mix(in srgb, var(--dsw-alias-bg-base) 45%, transparent);
+  background:transparent;color:var(--dsw-alias-bg-base)}
+.ta-bubble-user .ta-artifact-chip:hover{background:color-mix(in srgb, var(--dsw-alias-bg-base) 18%, transparent)}
 
 /* ---- M4-2 composer.dock @按钮（输入框卡片下方条目区） ---- */
 .ta-composer-dock{display:flex;align-items:center;gap:6px;min-height:20px;padding:1px 2px}

@@ -117,6 +117,7 @@ flowchart LR
 | `prompt` | text | 职责提示词（角色章程） |
 | `provider` / `model` / `reasoningEffort` | string? | 默认模型与强度；空 = 跟随 Lead 当前路由（子代理 options 合并语义，child-agent.ts:98-119） |
 | `color` | string | 头像/气泡色（主题 token 索引） |
+| `lifecycle` | `resident` \| `task` | 成员生命周期：常驻成员 / 一次性任务成员（§19.1，D29）；缺省 `resident` |
 | `sort` / `enabled` | number / bool | 排序与停用 |
 
 ### 4.2 预分组 Team（同 v1）
@@ -127,8 +128,8 @@ flowchart LR
 
 | 表 | 关键列 |
 |---|---|
-| `rooms` | `id`（**= sessionId**）, `team_id?`, `team_name?`（快照）, `status: active\|archived`, `enabled_at`, `last_activity` |
-| `room_members` | `room_id`, `role_id`, `snapshot`（json：name/description/prompt/provider/model/reasoningEffort/color **enable 时快照**）, `child_session_id?`, `child_name?`（子代理 catalog 名 slug，§7.1）, `member_status: not_started\|running\|idle\|ended\|error`, `joined_at`, `last_active_at`, `dispatch_count` |
+| `rooms` | `id`（**= sessionId**）, `team_id?`, `team_name?`（快照）, `status: active\|archived`, `enabled_at`, `last_activity`, `scratch_dir?`（会话临时目录绝对路径，§19.2，迁移 v4） |
+| `room_members` | `room_id`, `role_id`, `snapshot`（json：name/description/prompt/provider/model/reasoningEffort/color/**lifecycle** **enable 时快照**）, `child_session_id?`, `child_name?`（子代理 catalog 名 slug，§7.1）, `member_status: not_started\|running\|idle\|ended\|error`, `joined_at`, `last_active_at`, `dispatch_count` |
 | `room_messages` | 见 §4.4 |
 
 - **快照语义**：enable 即复制角色配置；此后角色库编辑不影响该房间（群内人格稳定）。房间内「同步最新角色配置」P2。
@@ -144,11 +145,13 @@ not_started ──dispatch/@──▶ running ──subagent/end(completed)─�
      └──（房间归档）──▶ ended          error：拉起或执行失败（可重试→running）
 ```
 
+**一次性（task）成员的差异**（§19.1）：`not_started → running → ended`（完成/中断即退场），不复用 `child_session_id` 跨任务；`idle` 只属于 `resident`。状态值与文案沿用同一套，`ended` 对 task 成员显示「已退场」、对 resident 显示「已结束」。
+
 **状态来源只有一个**：`subagent/start|end` 事件驱动（§8.2）。**重启/名册对账未接线（P2）**：插件重启后成员状态不会自动校正，`subagents.listDescendants(roomId)` 名册对账、Lead 原生工具拉的「未编入名册子代理」只读行与收编都留 P2（§17 局限 10）；丢失 `subagent/end` 的异常态会停在 running/error，直到下一条事件或重新拉起。
 
 ### 4.4 群消息（投影缓存，同 v1）
 
-`room_messages(room_id, seq, kind: user|lead|member|system, author_role_id?, author_name, content, ts, source_session?, source_seq?, meta?)`；去重键 `(source_session, source_seq)`。`meta.to_role`（定向标记）、`meta.mentions`（@解析结果）、`meta.task` 等。
+`room_messages(room_id, seq, kind: user|lead|member|system, author_role_id?, author_name, content, ts, source_session?, source_seq?, meta?)`；去重键 `(source_session, source_seq)`。`meta.to_role`（定向标记）、`meta.mentions`（@解析结果）、`meta.artifacts`（会话临时目录下的产物路径，§19.3）、`meta.task` 等。
 
 ## 5. 房间生命周期
 
@@ -262,7 +265,7 @@ Lead 章程要点（同 v1：名册 + 派发协议 + room_context/roster 补偿�
 
 ### 7.1 拉起（惰性：首次派发 / 首次 @ 时才创建，D13）
 
-**成员实例惰性创建**：enable 只落名册快照（全员 `not_started`，成员栏显示「未入群」灰点）；子代理在**首次被派发或首次被 @** 时才 `startActivation`——首个 prompt = 成员章程 + 任务/消息（一次模型调用完成入群+开工，无空转确认回合）。拉起时落 system 消息「<角色名> 已入群」。理由：① 容量池默认 8 且常驻成员计入（进房全员拉起会把容量吃满、连 Lead 原生 subagent 都没了余量）；② 未用到的角色零会话零调用；③ @自动拉起即 IM「拉人进群」语义。备选「入群即全员激活」做成预分组可选项（P2，需容量校验提示）。
+**成员实例惰性创建**：enable 只落名册快照（全员 `not_started`，成员栏显示「未入群」灰点）；子代理在**首次被派发或首次被 @** 时才 `startActivation`——首个 prompt = 成员章程 + 任务/消息（一次模型调用完成入群+开工，无空转确认回合）。拉起时落 system 消息「<角色名> 已入群」。理由：① 容量池默认 8 是**并发**上限（§19.5），入群即全员拉起会瞬间打满并发、连 Lead 原生 subagent 都没了余量；② 未用到的角色零会话零调用；③ @自动拉起即 IM「拉人进群」语义。备选「入群即全员激活」做成预分组可选项（P2，需容量校验提示）。
 
 `ctx.subagents.startActivation({ provider:'spawn', label: 角色描述, name: childName(slug), prompt:[成员章程+任务], parent: leadAgent, signal, delivery:'parent', agentOptions: 角色快照 })` → `{childId, name, messageId?, result, dispose}`。
 
@@ -299,7 +302,9 @@ Lead 章程要点（同 v1：名册 + 派发协议 + room_context/roster 补偿�
 
 ### 7.3 中断、失败与限值
 
-`interrupt(childId, {kind:'user'})`；类型化错误自愈；限值（宿主默认，类型化错误）：`maxActiveSubagents=8`（容量池按子树 root 共享，超限 `ACTIVATION_LIMIT_REACHED`）、`maxDepth=1`（超深 `SubagentDepthError`）。设计含义：**已拉起成员常驻即计入容量池（无论 idle/running）**——一个房间「先后用过且仍在线的不同成员数」≤8（默认）；超过时 dispatch/@ 拉起自愈拒绝并提示。大房间两条路：DSH 设置页调高 `maxActiveSubagents`，或 P2 空闲驱逐（`dispose` 释放槽位 + 同 `childId` 冷恢复重拉）。名册人数本身不设上限。
+`interrupt(childId, {kind:'user'})`；类型化错误自愈；限值（宿主默认，类型化错误）：`maxActiveSubagents=8`（容量池按子树 root 共享，超限 `ACTIVATION_LIMIT_REACHED`）、`maxDepth=1`（超深 `SubagentDepthError`）。
+
+**容量口径（19.5 修正，实现期源码核实）**：容量池按**同时存在的 activation（并发）**计，不是成员总数——`ActivationPool.reserve` 是并发槽（`activation.ts:16-36`），local 子代理回合 idle 后由 `watchLocalSettlement` → `finishDisposal` 结算并 `releaseSlot`（`manager.ts:972-1021, 1041-1105`），复用走冷恢复（`restoreTarget`，`manager.ts:1216-1264`）。所以**空闲成员不占槽**，上限约束的是「同一时刻在跑的子代理数」；名册人数不设上限。大房间/批量 @ 的瓶颈是并发开工数：DSH 设置页调高 `maxActiveSubagents`，或分批投递。
 
 ## 8. 通知与消息投影
 
@@ -469,7 +474,7 @@ React 单实例/禁 jsx-runtime；不 require `@deepseek-ai/dsh-client-*`；`--d
 
 ### 13.1 包与激活（同 v1）
 
-`@teamagents/dsh-plugin` 1.1.0；`dsh.bundle.patch` + `dsh.client{platform:'web', immediately:true, inject:['@deepseek-ai/dsh-client-ui-conversation']}`；Host `inject = ['webServer','tools','agents','subagents']`（`llm` 与 `sessionQuery` 经 `ctx.get` 可选，缺席时预检/模型目录/重放对齐降级、enable 无法核验会话时 503 三段式）；命名前缀 `teamagents`/`ta-` 贯穿。
+`@teamagents/dsh-plugin` 1.2.0；`dsh.bundle.patch` + `dsh.client{platform:'web', immediately:true, inject:['@deepseek-ai/dsh-client-ui-conversation']}`；Host `inject = ['webServer','tools','agents','subagents']`（`llm` 与 `sessionQuery` 经 `ctx.get` 可选，缺席时预检/模型目录/重放对齐降级、enable 无法核验会话时 503 三段式）；命名前缀 `teamagents`/`ta-` 贯穿。
 
 ### 13.2 REST 路由一览（v2：按会话寻址，去掉消息 POST 与房间 CRUD）
 
@@ -529,6 +534,7 @@ sequenceDiagram
 | M5 ✅ 已完成 | 打磨：@高亮、文件链接、快捷 @、UX review 修复 | UX review 通过 |
 | M6 ✅ 已完成（v1.0.0） | 门禁全绿 + release + 本机安装验证 + 文档定稿 | `npm run check` 绿；市场条目就位 |
 | M7 ✅ 已完成（v1.1.0） | AI 配置管理工具（`teamagents_role` / `teamagents_team`）+ 关闭群聊文案修复 + 文档与发版安装 | 两工具契约测试绿；`npm run check` 绿；1.1.0 已发版安装 |
+| M8 ✅ 已完成（v1.2.0） | 一次性（任务型）成员 + 会话临时目录 `.teamagents/<sessionId>/` + 产物识别 + 容量口径修正（§19） | 单测 42 文件全绿（含跨层集成用例）；真机验证：真实库迁移 v4、AI 配置工具 lifecycle 往返、REST 旁证、测试数据清理；`npm run check` 绿。**群聊内的一次性成员派发 / 产物 chip / 退场 UI 待用户实机点一遍**（§19.6） |
 
 ## 16. v1 范围外（v2 更新）
 
@@ -545,7 +551,7 @@ sequenceDiagram
 
 1. **Lead 编排质量取决于模型自觉**（同 v1）。
 2. **settlement 投递窗口**：Lead 不在线时通知丢弃（同 v1）。
-3. **并发容量 8 / 深度 1**：子树容量池默认 8 且**已拉起成员常驻即占槽（无论空闲）**——房间「先后用过且仍在线的不同成员数」上限即此值，超限拉起自愈提示（§7.3）；maxDepth 默认 1，成员不能再委派（叶子工人；均可在 DSH 设置调高）。
+3. **并发容量 8 / 深度 1**：子树容量池默认 8，约束的是**同时开工的子代理数**（成员空闲即结算释放槽位，见 §7.3 口径修正 / §19.5）——同一时刻在跑的子代理超过 8 个才自愈拒绝；maxDepth 默认 1，成员不能再委派（叶子工人；均可在 DSH 设置调高）。
 4. **投影完整性窗口**：重放对齐只回读 **Lead 会话**；插件离线期间成员子会话的事件不回补（成员产出若插件错过 live 事件会缺条）。成员全量重放对齐留 P2。
 5. **轮询延迟** 2s（同 v1）。
 6. **角色快照固化**（同 v1）。
@@ -555,14 +561,74 @@ sequenceDiagram
 10. **重启后 running 态不自动校正**：插件重启/宿主丢失 `subagent/end` 时成员卡停在「执行任务中」，直到下一条 end 或重新拉起；`subagents.listDescendants` 名册对账尚未接线（P2）。
 11. **mention 拉起依赖 Lead live**：成员 @ 未入群成员时以 `ctx.agents.get(roomId)` 作 `startActivation` 的 parent；Lead 不在线 → 宿主 `UNAUTHORIZED`，拉起失败走统一三段式（summary「拉起成员 X 失败：…」+ hint「稍后重试；若持续失败，检查角色配置与宿主 subagents 服务状态后重试」），**不引导 @Lead**（该分支未在真机覆盖）。
 12. **折叠态与滚动跟随不持久化**：成员栏折叠状态、滚动跟随标记只存组件 state；`conversation.view` 切页签即卸载，回来复位为展开 / 贴底（P2 可接 localStorage）。
-13. **`@所有人` 撞容量上限**：大房间逐成员拉起，超出 `maxActiveSubagents`（默认 8）的成员逐个落 system 错误、消息不回退 Lead；逃生口是 DSH 设置调高容量或改 @单人。
+13. **`@所有人` 撞并发上限**：大房间逐成员拉起，**同一时刻在跑**的子代理超过 `maxActiveSubagents`（默认 8）时，超出的成员逐个落 system 错误、消息不回退 Lead；逃生口是 DSH 设置调高容量或改 @单人（空闲成员不占槽，见 §19.5）。
 14. **`dispatch_count` 语义**：= Lead 派发 + 用户 @ + 成员 @ 三条通道的总投递次数（字段名沿用，`teamagents_roster` 按此口径展示）。
 15. **停止的乐观窗口**：中断成功先在 UI 投影 ended，轮询对齐后由 `pruneSettledEnded` 收口；极端情况下（成员被重新拉起且名册未观测到中间态）标记会残留到下一次对齐——实际不可达，且下次对齐自我修正。
 16. **`room_messages` 无保留策略 / GC**：消息缓存随房间寿命单调增长（没有 TTL/裁剪）；disable 时整房删除，长期大房间的库体积随历史增长（P2 再考虑保留策略）。
 17. **改选分组的短暂陈旧窗口**：改选分组 = disable+enable；若两者落在两次 state 探测之间，客户端在观察到 teamName/成员数变化前（≤ 一轮 state，2s）可能仍显示旧房间的「群聊已开启」system 行，随后 tracker 复位消息面并从新房间重拉（C3）。
 18. **服务端三段式文案只有中文**：Host 返回的 `error.{summary,hint,state}` 固定中文（`ui/i18n.ts` 顶部注释的仓库级约定：不做二次翻译），英文 UI 下错误信息仍是中文。
+19. **产物路径的识别边界**：只认会话临时目录下的路径，代码块 / 行内代码内不识别；路径含空格时以空白为 token 终止——cwd 含空格时写成绝对路径的产物不会被识别（相对 `.teamagents/<roomId>/…` 写法仍可识别，D34）。
+20. **一次性成员的上下文不跨任务**：`task` 成员每次派发新开子会话（§19.1 / D30），不记得上一轮任务；跨轮信息只能经群聊投影或产物文件传递。
 
-## 18. 评审决策点（结论记录；D1–D13 = 2026-12-01 v2 评审，D14–D24 = 实现期决策 / v1.0.0 定稿，D25–D28 = M7 配置管理 / v1.1.x）
+## 19. 一次性（任务型）成员与会话临时目录（v1.2.0 / M8）
+
+### 19.1 角色生命周期：`resident` / `task`
+
+| 值 | 语义 | 子会话复用 | 完成后状态 |
+|---|---|---|---|
+| `resident`（缺省） | 常驻对话成员：@ / 派发即答，跨任务保留上下文 | 同一 `child_session_id` 复用（宿主冷恢复） | `idle`，可继续 @ / 派发 |
+| `task` | 一次性任务成员：派一次活、产出产物、交给下游后退场 | **每次投递都新开子会话**（上下文不跨任务） | `ended`（退场），可再次投递（再开新子会话） |
+
+- 存 `roles.lifecycle`（迁移 v4，旧库回填 `resident`）；enable 时进成员快照（`RoomMemberSnapshot.lifecycle`），房间内稳定（角色库改生命周期不影响已开启房间，同 D3 快照语义）。
+- **投递矩阵**（§9.4 判定扩展，`deliverToMember` 是唯一收口）：
+  - `resident`：child 在且状态 ∈ {running, idle, error} → `subagents.prompt` 复用；其余 → `startActivation`。
+  - `task`：仅 `running` → `subagents.prompt`（同一 run 内追加，IM 语义）；其余（not_started / ended / error / 异常 idle）→ **`startActivation` 新子会话**。
+- `teamagents_dispatch` 对 `running` 成员维持三段式拒绝；一次性成员的文案改为「正在执行上一个一次性任务，等它退场后再派」。
+- 状态机（`task`）：
+  ```
+  not_started ──投递──▶ running ──completed──▶ ended（退场）
+                        ├──aborted──▶ ended
+                        └──error / max-tokens / refusal / 未知──▶ error（可重派 = 新子会话）
+  ```
+  `ended` 与「中断」共用状态值；文案按生命周期区分：`task` → 「已退场」，`resident` → 「已结束」。
+- slug 撞名：每次新 run 的 catalog 名必然已存在 → 宿主 `DUPLICATE_AGENT_NAME` → 现有 `-2/-3` 有界重试覆盖（新增测试）。
+- 上下文隔离的代价（接受）：task 成员不记得上一轮任务；跨轮信息只经群聊投影 / 产物文件传递。`dispatch_count` 对 task 成员即「任务次数」。
+
+### 19.2 会话临时目录
+
+- 路径：`<会话 cwd>/.teamagents/<roomSessionId>/`；`rooms.scratch_dir` 存绝对路径（迁移 v4，可空）。
+- 创建：enable 时从 live Agent 的 `agent.session.header.cwd` 解析并 `mkdirSync(recursive)`；`agent/created` 重挂时幂等补齐（目录被删也能恢复）。cwd 缺失 / 创建失败 → `scratch_dir = NULL`，落一条 system 警告，**开启照常成功**（降级不阻塞）。
+- `.teamagents/.gitignore` 固定写入 `*`：整个目录不进用户仓库的 `git status`（不修改用户仓库根的 `.gitignore`）。
+- 章程注入（绝对路径）：
+  - Lead 章程：「本会话临时目录 …；一次性成员完成后由你决定下游并派发，把产物路径写进 `context`；不要重复派发已退场的任务」。
+  - 成员章程：「临时文件与中间产物写这里；收尾时在回复末尾列出产物路径（每行一个）」。
+- 生命周期：**不自动清理**（可能是用户要的文件）；disable / 归档不删目录；文档写明可手动删。
+- REST：`GET /teamagents/sessions/:id` 的 enabled 分支增加 `scratchDir: string | null`。
+
+### 19.3 产物识别（`meta.artifacts`）
+
+- 投影消息正文时识别「位于本会话临时目录下的路径」：绝对路径前缀 = `scratch_dir`；相对路径前缀 = `.teamagents/<roomSessionId>/`；代码块 / 行内代码内不识别（与 @ 同口径 `stripCodeSpans`）；去重保序 → 并入 `meta.artifacts: string[]`（与既有 `mentions` / `to_role` 合并）。
+- 前端：气泡下方渲染产物 chip（点击复制路径，D19 口径）。
+- `teamagents_room_context` 的消息行带 `artifacts`：**P2**（v1.2.0 先不做——Lead 从成员结算通知里已能看到最终回复与路径，避免为此改工具输出契约）。
+
+### 19.4 交接（用户拍板：Lead 编排，D31）
+
+- Host **不做**自动转投。一次性成员完成 → 原生 settlement 通知 Lead（含最终输出）→ Lead 决定下游并用 `teamagents_dispatch` 派发（产物路径写进 `context`）。
+- 成员章程要求「收尾列出产物路径」；Lead 章程要求「不要重复派发已退场的任务」。
+
+### 19.5 容量口径修正（实现期源码核实）
+
+- 宿主容量池是**并发 activation 数**（`activation.ts:16-36` `ActivationPool`）；local 子代理回合 idle 后由 `watchLocalSettlement` → `finishDisposal` 结算并 `releaseSlot`（`manager.ts:972-1021, 1041-1105`），复用走冷恢复（`restoreTarget`，`manager.ts:1216-1264`）。**空闲成员不占槽**。
+- §7.3 与局限 3 / 13 的「已拉起成员常驻即占槽」表述错误，同步修正；`dispatch` 的 `ACTIVATION_LIMIT_REACHED` hint 文案一并改。
+- 实测门禁（M8 验收）：同一房间**顺序**派发 ≥9 个不同角色（默认 `maxActiveSubagents=8`）不应触发容量上限。
+
+### 19.6 验收（M8）
+
+- 单测：lifecycle 校验 / 迁移回填 / 快照带 lifecycle；task 投递矩阵（新开会话、running 拒绝、ended 重派、error 重派）；状态机文案；临时目录解析 / 创建失败降级 / `.gitignore`；产物提取（绝对 / 相对 / 代码块 / 去重）；state 增加 `scratchDir`；章程注入。**已完成**（含 `tests/teamagents/integration-m8.test.ts` 跨层链路：enable→临时目录→dispatch→退场→产物投影）。
+- 真机：插件热重载 + 真实库迁移 v4 + AI 配置工具的 `lifecycle` 往返（create/list/update/changed、预分组成员 lifecycle）+ REST 旁证 + 测试数据清理。**已完成**（2026-12-02）。
+- **待用户实机（需点一下新建会话，浏览器鉴权使自动化无法代点）**：新建空白会话 → 选含「一次性」角色的分组 → `state.scratchDir` 与磁盘目录就绪 → 派一次活（新子会话）→ 再派一次（新会话、旧上下文不在）→ 群聊产物 chip → 成员栏「已退场」→ Lead 派下游读产物。§19.5 的「顺序派发 ≥9 角色不触发容量上限」同批观察。
+
+## 18. 评审决策点（结论记录；D1–D13 = 2026-12-01 v2 评审，D14–D24 = 实现期决策 / v1.0.0 定稿，D25–D28 = M7 配置管理 / v1.1.x，D29–D34 = M8 一次性成员 / v1.2.0）
 
 | # | 决策 | 结论 |
 |---|---|---|
@@ -594,3 +660,9 @@ sequenceDiagram
 | D26 | 配置工具对房间成员不可见 + execute 二次兜底 | `when = !isRoomMemberSession`（普通会话、房间 Lead 可见；叶子工人不该改全局配置）；库不可用时按「不是成员」→ 可见（不静默隐藏）。`execute` 开头再查一次调用者：闭合「子代理刚拉起、`child_session_id` 尚未落库」的窗口（`dispatch.ts:338` await startActivation 后才 `:358` 写库），命中即三段式拒绝且不读写配置 |
 | D27 | delete 需 confirm + 返回级联分组名 | `delete` 必须显式 `confirm: true`，缺省在**任何写操作之前**拒绝并在 state 段列受影响对象；删角色回执带 `removedFromTeams`（预分组**名**——内部 id 对用户/模型都不好读），删分组不影响角色库 |
 | D28 | 配置工具返回信息补强（1.1.1） | 新会话端到端测试暴露三处「要再查一次才能确认」的低效：①角色视图带 `teams`（所在预分组名，`team_members JOIN teams` 单次查询，`list` 不做 N+1）；②`update` 带 `changed`（只比较补丁里出现的字段、值相同不计，空数组＝无实际改动；`roleIds` 有序比较）；③`delete` 回执带被删对象 `{ id, name }`（保留 `ok` / `deleted` 兼容，`removedFromTeams` 仍只给名字）。理由：删除回执只有 `removedFromTeams` 时无法确认删的是哪个角色，Agent 只能二次 list；对称信息减少往返 |
+| D29 | 角色生命周期字段 | `roles.lifecycle: 'resident' \| 'task'`（缺省 `resident`，迁移 v4 回填）；enable 时进成员快照；REST 与 `teamagents_role` 工具同步读写。`task` = 一次性任务成员（§19.1） |
+| D30 | 一次性成员的投递语义 | 每次投递新开子会话（上下文不跨任务）；`running` 时 dispatch 拒绝、用户 @ 排入当前 run；完成 → `ended`（退场）且可再次投递；error 也按新子会话重派。**不复用同一 child 跨任务** |
+| D31 | 交接由 Lead 编排 | 用户拍板：Host **不做**自动转投（不实现 `handoff` 配置/链式派发）。一次性成员完成经原生 settlement 通知 Lead，由 Lead 决定下游并 `teamagents_dispatch`，产物路径写进 `context` |
+| D32 | 会话临时目录 | `<会话 cwd>/.teamagents/<roomSessionId>/`，enable 时创建并幂等补齐；写 `.gitignore`（内容 `*`）防污染用户仓库；创建失败降级（`scratch_dir=NULL` + system 警告，不阻塞开启）；**不自动清理**（用户文件） |
+| D33 | 容量口径修正 | 宿主容量池 = **并发 activation**，空闲成员不占槽（§19.5 源码依据）；修正 §7.3 / 局限 3 / 局限 13 与 dispatch 报错文案；M8 用「顺序派发 ≥9 个角色」实测验收 |
+| D34 | 产物识别口径 | 只认本会话临时目录下的路径（绝对前缀 / `.teamagents/<roomId>/` 相对前缀），代码块内不识别，去重保序进 `meta.artifacts`；不做「任意路径都算产物」的猜测 |

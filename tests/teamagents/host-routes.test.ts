@@ -36,15 +36,17 @@ interface Mounted {
 /** fake live Agent：记录章程 section 注册与 dispose（attachLeadScope 走 agent.ctx）、pre-step 监听注册 */
 interface FakeAgent {
   id: string;
+  /** 宿主会话头（M8：临时目录从 session.header.cwd 解析；测试按需给值） */
+  session?: { header?: { cwd?: unknown } };
   sections: Array<{ input: { name: string; order: number; text: string }; disposed: boolean }>;
   preStepListeners: Array<{ handler: (...args: unknown[]) => Promise<unknown>; disposed: boolean }>;
   ctx: unknown;
 }
 
-function fakeAgent(id: string): FakeAgent {
+function fakeAgent(id: string, options: { cwd?: unknown } = {}): FakeAgent {
   const sections: FakeAgent['sections'] = [];
   const preStepListeners: FakeAgent['preStepListeners'] = [];
-  return {
+  const agent: FakeAgent = {
     id,
     sections,
     preStepListeners,
@@ -79,6 +81,8 @@ function fakeAgent(id: string): FakeAgent {
       },
     },
   };
+  if (options.cwd !== undefined) agent.session = { header: { cwd: options.cwd } };
+  return agent;
 }
 
 function mountHost(llmRef: { value: unknown }, initialAgents: FakeAgent[] = []): Mounted {
@@ -262,7 +266,7 @@ describe('state 与 OPTIONS', () => {
   it('GET /teamagents/state 空库：available + 计数 + schema 版本', async () => {
     const { status, json } = await call(mounted, 'GET', '/teamagents/state');
     expect(status).toBe(200);
-    expect(json).toEqual({ available: true, counts: { roles: 0, teams: 0 }, db: { version: 3 }, reason: null });
+    expect(json).toEqual({ available: true, counts: { roles: 0, teams: 0 }, db: { version: 4 }, reason: null });
   });
 
   it('GET /teamagents（裸前缀）也命中 state', async () => {
@@ -376,6 +380,7 @@ describe('roles 路由', () => {
     expect(role.color).toBe('blue');
     expect(role.sort).toBe(0);
     expect(role.enabled).toBe(true);
+    expect(role.lifecycle).toBe('resident'); // M8：缺省常驻成员（D29，REST JSON 直接来自 db.ts 的 Role）
     expect(role.id).toMatch(/^role-[0-9a-f-]{36}$/);
     expect(role.createdAt).toMatch(/^\d{4}-\d{2}-\d{2}T/);
   });
@@ -400,7 +405,18 @@ describe('roles 路由', () => {
       color: 'violet',
       sort: 10,
       enabled: false,
+      lifecycle: 'resident',
     });
+  });
+
+  it('POST 带 lifecycle:task → REST 原样读回 task（迁移 v4 列经 db.ts 直接进 JSON）', async () => {
+    const role = await createRole('OneShot', { lifecycle: 'task' });
+    expect(role.lifecycle).toBe('task');
+    const list = (await call(mounted, 'GET', '/teamagents/roles')).json.roles as Array<{ id: string; lifecycle: string }>;
+    expect(list.find((entry) => entry.id === role.id)?.lifecycle).toBe('task');
+
+    const error = expectSelfHealing(await call(mounted, 'POST', '/teamagents/roles', { name: 'BadLifecycle', lifecycle: 'TASK' }), 400);
+    expect(error.summary).toContain('resident 或 task');
   });
 
   it('GET /roles 按 sort 升序', async () => {
@@ -439,7 +455,7 @@ describe('teams 路由与角色级联', () => {
     const team = (await call(mounted, 'POST', '/teamagents/teams', { name: '评审组', roleIds: [r2.id, r1.id] })).json.team;
     expect(team.name).toBe('评审组');
     expect(team.roles.map((entry: any) => entry.roleId)).toEqual([r2.id, r1.id]);
-    expect(team.roles[0]).toEqual({ roleId: r2.id, name: 'R2', description: '', color: 'green', sort: 0 });
+    expect(team.roles[0]).toEqual({ roleId: r2.id, name: 'R2', description: '', color: 'green', sort: 0, lifecycle: 'resident' });
 
     const replaced = (await call(mounted, 'PUT', `/teamagents/teams/${team.id}`, { roleIds: [r1.id] })).json.team;
     expect(replaced.roles.map((entry: any) => entry.roleId)).toEqual([r1.id]);
@@ -449,10 +465,11 @@ describe('teams 路由与角色级联', () => {
     expect((await call(mounted, 'GET', '/teamagents/teams')).json.teams).toEqual([]);
   });
 
-  it('GET /teams 名册为 roles 投影（不含 prompt/模型字段）', async () => {
+  it('GET /teams 名册为 roles 投影（不含 prompt/模型字段，含 lifecycle）', async () => {
     const r = await createRole('R', { prompt: '秘密章程', model: 'deepseek-chat' });
     const team = (await call(mounted, 'POST', '/teamagents/teams', { name: 'T', roleIds: [r.id] })).json.team;
-    expect(Object.keys(team.roles[0]).sort()).toEqual(['color', 'description', 'name', 'roleId', 'sort']);
+    expect(Object.keys(team.roles[0]).sort()).toEqual(['color', 'description', 'lifecycle', 'name', 'roleId', 'sort']);
+    expect(team.roles[0].lifecycle).toBe('resident');
   });
 
   it('DELETE /roles/:id 级联移除引用并在 removedFromTeams 里列出', async () => {
@@ -537,13 +554,16 @@ describe('sessions 房间路由（M2-1）', () => {
     expect(status).toBe(200);
     expect(json).toEqual({ room: { sessionId: 'sess-enable-1', teamName: '启用组', memberCount: 2 } });
 
-    // state 变化：enabled + 名册 + system 消息计数
+    // state 变化：enabled + 名册 + system 消息计数（M8：fake Agent 没有 session.header.cwd，
+    // 临时目录降级 → 多一条 system 降级提示，见「会话临时目录」describe）
     const state = (await call(mounted, 'GET', '/teamagents/sessions/sess-enable-1')).json;
     expect(state.enabled).toBe(true);
     expect(state.teamName).toBe('启用组');
     expect(state.locked).toBe(false);
-    expect(state.counts).toEqual({ messages: 1 });
+    expect(state.counts).toEqual({ messages: 2 });
+    expect(state.scratchDir).toBeNull(); // cwd 读不到 → 降级为 NULL（开启照常成功，D32）
     expect(state.roster.map((entry: any) => entry.name).sort()).toEqual(['EnArch', 'EnDev']);
+    expect(state.roster.every((entry: any) => entry.lifecycle === 'resident')).toBe(true);
 
     // enable 即挂章程：live Agent 的 systemPrompt 段注册成功
     expect(agent.sections).toHaveLength(1);
@@ -567,6 +587,24 @@ describe('sessions 房间路由（M2-1）', () => {
     await call(mounted, 'PUT', `/teamagents/roles/${role.id}`, { name: 'SoloDev2' });
     const state = (await call(mounted, 'GET', '/teamagents/sessions/sess-enable-2')).json;
     expect(state.roster[0].name).toBe('SoloDev');
+  });
+
+  it('enable 固化 lifecycle：task 角色进房间后 state roster 带 task；改角色库不影响已开启房间', async () => {
+    const role = await createRole('TaskMember', { lifecycle: 'task' });
+    mounted.sessionQuery.value = blankSessions('sess-lifecycle-1');
+    mounted.agents.set('sess-lifecycle-1', fakeAgent('sess-lifecycle-1'));
+
+    const { status } = await call(mounted, 'POST', '/teamagents/sessions/sess-lifecycle-1/enable', { roleIds: [role.id] });
+    expect(status).toBe(200);
+    const state = (await call(mounted, 'GET', '/teamagents/sessions/sess-lifecycle-1')).json;
+    expect(state.enabled).toBe(true);
+    expect(state.scratchDir).toBeNull();
+    expect(state.roster[0].lifecycle).toBe('task');
+
+    // 快照语义（D3）：角色库改回 resident 不改变已开启房间
+    await call(mounted, 'PUT', `/teamagents/roles/${role.id}`, { lifecycle: 'resident' });
+    const after = (await call(mounted, 'GET', '/teamagents/sessions/sess-lifecycle-1')).json;
+    expect(after.roster[0].lifecycle).toBe('task');
   });
 
   it('POST disable：成功取消、卸章程、房间消息全删', async () => {
@@ -653,10 +691,11 @@ describe('sessions 房间路由（M2-1）', () => {
     const role = await createRole('LockRole');
     mounted.sessionQuery.value = blankSessions('sess-locked');
     await call(mounted, 'POST', '/teamagents/sessions/sess-locked/enable', { roleIds: [role.id] });
-    // 首条用户消息落库后锁定（M2-2 投影落地前直接走 disable 之外的库写入）
+    // 首条用户消息落库后锁定（M2-2 投影落地前直接走 disable 之外的库写入；
+    // M8 起 enable 后已占 seq 1（开启提示）+ seq 2（临时目录降级提示），这里从 seq 3 续写）
     openDatabase()
       .prepare(
-        "INSERT INTO room_messages (room_id, seq, kind, author_role_id, author_name, content, ts, source_session, source_seq, meta) VALUES ('sess-locked', 2, 'user', NULL, '用户', '开锁', 't', 'sess-locked', 1, NULL)",
+        "INSERT INTO room_messages (room_id, seq, kind, author_role_id, author_name, content, ts, source_session, source_seq, meta) VALUES ('sess-locked', 3, 'user', NULL, '用户', '开锁', 't', 'sess-locked', 1, NULL)",
       )
       .run();
     const locked = expectSelfHealing(await call(mounted, 'POST', '/teamagents/sessions/sess-locked/disable'), 400);
@@ -822,15 +861,17 @@ describe('session/event 监听器（M2-2 投影 live 路径）', () => {
     fireSessionEvent('sess-live-1', fev('assistant/message', 1, { turn: 1, step: 1, message: { content: [{ type: 'text', text: '我是 Lead 的回复' }], source: { kind: 'model', provider: 'p', model: 'm' } }, stream: [] }));
 
     const state = (await call(mounted, 'GET', '/teamagents/sessions/sess-live-1')).json;
-    expect(state.counts.messages).toBe(3); // enable system + user + lead
+    expect(state.counts.messages).toBe(4); // enable system + 临时目录降级 system + user + lead
     expect(state.locked).toBe(true); // 首条用户消息随投影锁定（isRoomLocked 口径不变）
     const messages = (await call(mounted, 'GET', '/teamagents/sessions/sess-live-1/messages')).json.messages;
     expect(messages.map((message: any) => [message.kind, message.authorName, message.content])).toEqual([
       ['system', 'TeamAgents', '群聊已开启，共 1 名成员'],
+      // M8：无 live Agent cwd → 临时目录降级提示（D32，开启照常成功）
+      ['system', 'TeamAgents', expect.stringContaining('会话临时目录暂不可用')],
       ['user', '用户', '@LiveRole 你好'],
       ['lead', 'Lead', '我是 Lead 的回复'],
     ]);
-    expect(messages[1].meta).toEqual({ mentions: ['LiveRole'] }); // meta 原样透传（已解析对象）
+    expect(messages[2].meta).toEqual({ mentions: ['LiveRole'] }); // meta 原样透传（已解析对象）
   });
 
   it('成员子会话事件投影成 member 气泡（authorColor 取快照）；tool 事件不进群', async () => {
@@ -840,8 +881,8 @@ describe('session/event 监听器（M2-2 投影 live 路径）', () => {
     fireSessionEvent('sess-live-2', fev('tool/call', 4, { turn: 1, step: 1, callId: 'c1', name: 'read', arguments: '{}' }));
 
     const messages = (await call(mounted, 'GET', '/teamagents/sessions/sess-live-2/messages')).json.messages;
-    expect(messages).toHaveLength(2); // enable system + member（tool/call 跳过）
-    expect(messages[1]).toMatchObject({ kind: 'member', authorColor: 'amber', content: '成员产出' });
+    expect(messages).toHaveLength(3); // enable system + 临时目录降级 system + member（tool/call 跳过）
+    expect(messages[2]).toMatchObject({ kind: 'member', authorColor: 'amber', content: '成员产出' });
     expect(messages[0].authorColor).toBe(null); // authorColor 仅 member 消息
   });
 
@@ -906,6 +947,8 @@ describe('subagent/start|end 监听器（M3-1 状态机）', () => {
     const messages = (await call(mounted, 'GET', '/teamagents/sessions/sess-status-1/messages')).json.messages;
     expect(messages.map((message: any) => [message.kind, message.content])).toEqual([
       ['system', '群聊已开启，共 1 名成员'],
+      // M8：无 live Agent cwd → 临时目录降级提示
+      ['system', expect.stringContaining('会话临时目录暂不可用')],
       ['system', 'StatusRole 已完成当前任务'],
     ]);
 
@@ -914,7 +957,7 @@ describe('subagent/start|end 监听器（M3-1 状态机）', () => {
     fireSubagentEvent('subagent/end', { id: 'child-stranger', stopReason: 'error' });
     const after = (await call(mounted, 'GET', '/teamagents/sessions/sess-status-1')).json;
     expect(after.roster[0].memberStatus).toBe('idle');
-    expect(after.counts.messages).toBe(2);
+    expect(after.counts.messages).toBe(3);
   });
 
   it('监听器绝不抛错：畸形 payload / 库不可用都被吞掉', async () => {
@@ -964,23 +1007,24 @@ describe('GET /teamagents/sessions/:id/messages（M2-2 轮询路由）', () => {
     }));
 
     const first = (await call(mounted, 'GET', '/teamagents/sessions/sess-poll-1/messages')).json;
-    expect(first.messages.map((message: any) => message.seq)).toEqual([1, 2, 3, 4]);
-    expect(first.lastSeq).toBe(4);
+    // M8 起 enable 多一条临时目录降级 system（seq 2），其后消息整体后移一位
+    expect(first.messages.map((message: any) => message.seq)).toEqual([1, 2, 3, 4, 5]);
+    expect(first.lastSeq).toBe(5);
     expect(first.dropped).toBeUndefined();
     // 消息行字段一字不差（REST 契约）
-    expect(Object.keys(first.messages[1]!).sort()).toEqual(['authorColor', 'authorName', 'content', 'kind', 'meta', 'seq', 'ts']);
-    expect(first.messages[1].meta).toEqual({ mentions: ['PollRole'] });
-    expect(first.messages[3]).toMatchObject({ kind: 'lead', authorColor: null });
+    expect(Object.keys(first.messages[2]!).sort()).toEqual(['authorColor', 'authorName', 'content', 'kind', 'meta', 'seq', 'ts']);
+    expect(first.messages[2].meta).toEqual({ mentions: ['PollRole'] });
+    expect(first.messages[4]).toMatchObject({ kind: 'lead', authorColor: null });
     // to_role = 成员名（Lead 拍板：与 M3-1 dispatch 定向气泡同口径，客户端「→ @名」小标直接渲染）
-    expect(first.messages[3].meta).toEqual({ to_role: 'PollRole' });
+    expect(first.messages[4].meta).toEqual({ to_role: 'PollRole' });
 
-    // after=2：只回 seq>2 的两条
+    // after=2：只回 seq>2 的三条
     const second = (await call(mounted, 'GET', '/teamagents/sessions/sess-poll-1/messages?after=2')).json;
-    expect(second.messages.map((message: any) => message.seq)).toEqual([3, 4]);
-    expect(second.lastSeq).toBe(4);
+    expect(second.messages.map((message: any) => message.seq)).toEqual([3, 4, 5]);
+    expect(second.lastSeq).toBe(5);
     // after 超前：空批，lastSeq 回房内最大 seq
     const empty = (await call(mounted, 'GET', '/teamagents/sessions/sess-poll-1/messages?after=99')).json;
-    expect(empty).toEqual({ messages: [], lastSeq: 4 });
+    expect(empty).toEqual({ messages: [], lastSeq: 5 });
   });
 
   it('上限 200：超出回最旧一段 + dropped 计数；翻页不丢消息', async () => {
@@ -988,21 +1032,21 @@ describe('GET /teamagents/sessions/:id/messages（M2-2 轮询路由）', () => {
     for (let seq = 0; seq < 205; seq += 1) {
       fireSessionEvent('sess-cap', fev('user/message', seq, userEventData('user', `消息 ${seq}`)));
     }
-    // 房内：enable system(seq=1) + 205 条 user(seq=2..206)，共 206 行
+    // 房内：enable system(seq=1) + 临时目录降级 system(seq=2) + 205 条 user(seq=3..207)，共 207 行
     const page1 = (await call(mounted, 'GET', '/teamagents/sessions/sess-cap/messages')).json;
     expect(page1.messages).toHaveLength(200);
-    expect(page1.dropped).toBe(6);
+    expect(page1.dropped).toBe(7);
     expect(page1.lastSeq).toBe(200); // 本批最后一条（=第 200 行，seq 200）
     expect(page1.messages[0].seq).toBe(1);
     expect(page1.messages[199].seq).toBe(200);
 
     const page2 = (await call(mounted, 'GET', '/teamagents/sessions/sess-cap/messages?after=200')).json;
-    expect(page2.messages).toHaveLength(6);
+    expect(page2.messages).toHaveLength(7);
     expect(page2.dropped).toBeUndefined();
-    expect(page2.lastSeq).toBe(206);
-    // 两页拼起来 = 全量 206 条，零丢失
+    expect(page2.lastSeq).toBe(207);
+    // 两页拼起来 = 全量 207 条，零丢失
     expect(page1.messages.concat(page2.messages).map((message: any) => message.seq)).toEqual(
-      Array.from({ length: 206 }, (_, index) => index + 1),
+      Array.from({ length: 207 }, (_, index) => index + 1),
     );
   });
 
@@ -1037,6 +1081,8 @@ describe('重放对齐（M2-2：插件离线期间错过的投影补齐）', () 
     const messages = (await call(mounted, 'GET', '/teamagents/sessions/sess-replay-1/messages')).json.messages;
     expect(messages.map((message: any) => [message.kind, message.authorName, message.content])).toEqual([
       ['system', 'TeamAgents', '群聊已开启，共 1 名成员'],
+      // M8：无 live Agent cwd → 临时目录降级 system（开启照常成功）
+      ['system', 'TeamAgents', expect.stringContaining('会话临时目录暂不可用')],
       ['user', '用户', '离线期间的任务 @ReplayRole'],
       ['lead', 'Lead', '离线回复'],
     ]);
@@ -1048,7 +1094,7 @@ describe('重放对齐（M2-2：插件离线期间错过的投影补齐）', () 
     // 二次重放零重复（去重键 (source_session, source_seq) 兜底）
     await replayAlignRooms();
     const state = (await call(mounted, 'GET', '/teamagents/sessions/sess-replay-1')).json;
-    expect(state.counts.messages).toBe(3);
+    expect(state.counts.messages).toBe(4);
   });
 
   it('live 投影与重放对齐同键：先 live 再重放不重复', async () => {
@@ -1061,7 +1107,12 @@ describe('重放对齐（M2-2：插件离线期间错过的投影补齐）', () 
     known['sess-replay-2'] = [event, fev('user/message', 4, userEventData('user', '离线补的'))] as Array<{ type: string }>;
     await replayAlignRooms(); // 重放对齐：seq 3 已在（跳过），只补 seq 4
     const messages = (await call(mounted, 'GET', '/teamagents/sessions/sess-replay-2/messages')).json.messages;
-    expect(messages.map((message: any) => message.content)).toEqual(['群聊已开启，共 1 名成员', '同一条消息', '离线补的']);
+    expect(messages.map((message: any) => message.content)).toEqual([
+      '群聊已开启，共 1 名成员',
+      expect.stringContaining('会话临时目录暂不可用'), // M8：临时目录降级提示
+      '同一条消息',
+      '离线补的',
+    ]);
   });
 
   it('sessionQuery 缺失 / 会话读不出来：记诊断不抛错，库不动', async () => {
@@ -1389,5 +1440,189 @@ describe('pre-step @ 路由（M4-1 集成）', () => {
     expect(messages.messages.filter((entry: any) => entry.kind === 'user')).toEqual([]);
     const state = (await call(mounted, 'GET', '/teamagents/sessions/sess-route-cancel')).json;
     expect(state.locked).toBe(false);
+  });
+});
+
+// ---- M8：会话临时目录接线（D32 / 设计 §19.2） ------------------------------------------
+
+/** 造一个临时会话工作区（测试结束删除） */
+function tempCwd(): string {
+  return fs.mkdtempSync(path.join(os.tmpdir(), 'teamagents-cwd-'));
+}
+
+/** 触发插件根注册的 agent/created 监听器（首个即可；重复 apply 会追加同款监听） */
+function fireAgentCreated(agent: FakeAgent): void {
+  const listeners = mounted.listeners.get('agent/created');
+  expect(listeners).toBeDefined();
+  listeners![0]!({ agent });
+}
+
+describe('会话临时目录（M8 / D32）', () => {
+  it('enable 解析 live Agent 的 session.header.cwd：建 <cwd>/.teamagents/<id>/ + .gitignore + state.scratchDir', async () => {
+    const cwd = tempCwd();
+    try {
+      const role = await createRole('ScratchRole');
+      mounted.sessionQuery.value = blankSessions('sess-scratch-1');
+      mounted.agents.set('sess-scratch-1', fakeAgent('sess-scratch-1', { cwd }));
+
+      const { status, json } = await call(mounted, 'POST', '/teamagents/sessions/sess-scratch-1/enable', { roleIds: [role.id] });
+      expect(status).toBe(200);
+      expect(json.room).toEqual({ sessionId: 'sess-scratch-1', teamName: null, memberCount: 1 });
+
+      const expected = path.join(cwd, '.teamagents', 'sess-scratch-1');
+      expect(fs.existsSync(expected)).toBe(true);
+      expect(fs.statSync(expected).isDirectory()).toBe(true);
+      expect(fs.readFileSync(path.join(cwd, '.teamagents', '.gitignore'), 'utf8').trim()).toBe('*');
+
+      const state = (await call(mounted, 'GET', '/teamagents/sessions/sess-scratch-1')).json;
+      expect(state.scratchDir).toBe(expected);
+      // 成功路径不落降级消息：房间消息只有开启提示
+      const messages = (await call(mounted, 'GET', '/teamagents/sessions/sess-scratch-1/messages')).json.messages;
+      expect(messages.map((message: any) => message.kind)).toEqual(['system']);
+    } finally {
+      mounted.agents.delete('sess-scratch-1'); // 不让后续启动扫描拿到已删 cwd 的 Agent
+      fs.rmSync(cwd, { recursive: true, force: true });
+    }
+  });
+
+  it('live Agent 但 session.header.cwd 缺失 / 非字符串：enable 成功、scratchDir=null、落降级消息', async () => {
+    // 缺失：fakeAgent 没有 session 字段
+    mounted.sessionQuery.value = blankSessions('sess-scratch-cwd-missing');
+    mounted.agents.set('sess-scratch-cwd-missing', fakeAgent('sess-scratch-cwd-missing'));
+    const role = await createRole('ScratchCwdMissing');
+    const missing = await call(mounted, 'POST', '/teamagents/sessions/sess-scratch-cwd-missing/enable', { roleIds: [role.id] });
+    expect(missing.status).toBe(200);
+    const missingState = (await call(mounted, 'GET', '/teamagents/sessions/sess-scratch-cwd-missing')).json;
+    expect(missingState.enabled).toBe(true);
+    expect(missingState.scratchDir).toBeNull();
+    const missingMessages = (await call(mounted, 'GET', '/teamagents/sessions/sess-scratch-cwd-missing/messages')).json.messages;
+    expect(missingMessages.at(-1).content).toContain('会话临时目录暂不可用');
+
+    // 非字符串：session.header.cwd = 42（防御式 typeof 判定，不物化路径）
+    mounted.sessionQuery.value = blankSessions('sess-scratch-cwd-bad');
+    mounted.agents.set('sess-scratch-cwd-bad', fakeAgent('sess-scratch-cwd-bad', { cwd: 42 }));
+    const bad = await call(mounted, 'POST', '/teamagents/sessions/sess-scratch-cwd-bad/enable', { roleIds: [role.id] });
+    expect(bad.status).toBe(200);
+    const badState = (await call(mounted, 'GET', '/teamagents/sessions/sess-scratch-cwd-bad')).json;
+    expect(badState.scratchDir).toBeNull();
+    const badMessages = (await call(mounted, 'GET', '/teamagents/sessions/sess-scratch-cwd-bad/messages')).json.messages;
+    expect(badMessages.at(-1).content).toContain('会话临时目录暂不可用');
+
+    mounted.agents.delete('sess-scratch-cwd-missing');
+    mounted.agents.delete('sess-scratch-cwd-bad');
+  });
+
+  it('无 live Agent / Agent 无 cwd：enable 成功、scratchDir=null、落一条 system 降级消息', async () => {
+    const role = await createRole('ScratchNoCwd');
+    mounted.sessionQuery.value = blankSessions('sess-scratch-2');
+    const { status, json } = await call(mounted, 'POST', '/teamagents/sessions/sess-scratch-2/enable', { roleIds: [role.id] });
+    expect(status).toBe(200);
+    expect(json.room).toEqual({ sessionId: 'sess-scratch-2', teamName: null, memberCount: 1 });
+
+    const state = (await call(mounted, 'GET', '/teamagents/sessions/sess-scratch-2')).json;
+    expect(state.enabled).toBe(true);
+    expect(state.scratchDir).toBeNull();
+    const messages = (await call(mounted, 'GET', '/teamagents/sessions/sess-scratch-2/messages')).json.messages;
+    expect(messages).toHaveLength(2);
+    expect(messages[1]).toMatchObject({ kind: 'system', authorName: 'TeamAgents' });
+    expect(messages[1].content).toContain('会话临时目录暂不可用');
+  });
+
+  it('创建失败降级：cwd 下 .teamagents 是文件 → enable 照常 200 + 降级消息，不抛错', async () => {
+    const cwd = tempCwd();
+    try {
+      fs.writeFileSync(path.join(cwd, '.teamagents'), 'occupied'); // 父级是文件 → mkdirSync 失败
+      const role = await createRole('ScratchFail');
+      mounted.sessionQuery.value = blankSessions('sess-scratch-3');
+      mounted.agents.set('sess-scratch-3', fakeAgent('sess-scratch-3', { cwd }));
+
+      const { status } = await call(mounted, 'POST', '/teamagents/sessions/sess-scratch-3/enable', { roleIds: [role.id] });
+      expect(status).toBe(200);
+      const state = (await call(mounted, 'GET', '/teamagents/sessions/sess-scratch-3')).json;
+      expect(state.scratchDir).toBeNull();
+      const messages = (await call(mounted, 'GET', '/teamagents/sessions/sess-scratch-3/messages')).json.messages;
+      expect(messages.at(-1).content).toContain('会话临时目录暂不可用');
+    } finally {
+      mounted.agents.delete('sess-scratch-3'); // 不让后续启动扫描拿到已删 cwd 的 Agent
+      fs.rmSync(cwd, { recursive: true, force: true });
+    }
+  });
+
+  it('agent/created 兜底：scratchDir 为空时用新 Agent 的 cwd 补建 + setScratchDir + system 就绪消息；幂等补齐', async () => {
+    const role = await createRole('ScratchCreated');
+    mounted.sessionQuery.value = blankSessions('sess-scratch-4');
+    await call(mounted, 'POST', '/teamagents/sessions/sess-scratch-4/enable', { roleIds: [role.id] });
+    expect((await call(mounted, 'GET', '/teamagents/sessions/sess-scratch-4')).json.scratchDir).toBeNull();
+
+    const cwd = tempCwd();
+    try {
+      const agent = fakeAgent('sess-scratch-4', { cwd });
+      fireAgentCreated(agent); // agent 晚于 enable 创建：兜底补建
+      const expected = path.join(cwd, '.teamagents', 'sess-scratch-4');
+      expect(fs.existsSync(expected)).toBe(true);
+      const state = (await call(mounted, 'GET', '/teamagents/sessions/sess-scratch-4')).json;
+      expect(state.scratchDir).toBe(expected);
+      const messages = (await call(mounted, 'GET', '/teamagents/sessions/sess-scratch-4/messages')).json.messages;
+      expect(messages.at(-1).content).toBe(`本会话临时目录已就绪：${expected}`);
+
+      // 再次 agent/created（同 Agent）：幂等，不重复落就绪消息
+      fireAgentCreated(agent);
+      const again = (await call(mounted, 'GET', '/teamagents/sessions/sess-scratch-4/messages')).json.messages;
+      expect(again.filter((message: any) => String(message.content).startsWith('本会话临时目录已就绪'))).toHaveLength(1);
+
+      // 目录被删 → 已就绪路径幂等重建（不落消息、不抛错）
+      fs.rmSync(expected, { recursive: true, force: true });
+      fireAgentCreated(agent);
+      expect(fs.existsSync(expected)).toBe(true);
+      const afterRecreate = (await call(mounted, 'GET', '/teamagents/sessions/sess-scratch-4/messages')).json.messages;
+      expect(afterRecreate).toHaveLength(again.length);
+    } finally {
+      fs.rmSync(cwd, { recursive: true, force: true });
+    }
+  });
+
+  it('agent/created 无 cwd / 非房间会话：不抛错、不落消息、scratchDir 仍为 null', async () => {
+    const role = await createRole('ScratchCreatedNone');
+    mounted.sessionQuery.value = blankSessions('sess-scratch-5');
+    await call(mounted, 'POST', '/teamagents/sessions/sess-scratch-5/enable', { roleIds: [role.id] });
+    const before = (await call(mounted, 'GET', '/teamagents/sessions/sess-scratch-5')).json.counts.messages;
+
+    expect(() => fireAgentCreated(fakeAgent('sess-scratch-5'))).not.toThrow(); // 无 cwd
+    expect(() => fireAgentCreated(fakeAgent('sess-stranger-scratch'))).not.toThrow(); // 非房间
+
+    const state = (await call(mounted, 'GET', '/teamagents/sessions/sess-scratch-5')).json;
+    expect(state.scratchDir).toBeNull();
+    expect(state.counts.messages).toBe(before);
+  });
+
+  it('启动扫描兜底：插件后装/重启时已 live 的房间 Lead 在扫描里补临时目录（升级遗留 scratchDir=NULL）', async () => {
+    const role = await createRole('ScratchSweep');
+    mounted.sessionQuery.value = blankSessions('sess-scratch-sweep');
+    await call(mounted, 'POST', '/teamagents/sessions/sess-scratch-sweep/enable', { roleIds: [role.id] });
+    // 升级遗留形态：房间已开启但 scratch_dir 仍是 NULL（enable 时 Agent 未 live）
+    expect((await call(mounted, 'GET', '/teamagents/sessions/sess-scratch-sweep')).json.scratchDir).toBeNull();
+
+    const cwd = tempCwd();
+    try {
+      const agent = fakeAgent('sess-scratch-sweep', { cwd });
+      // 新 host 实例的 apply 等价于插件加载：启动扫描先补临时目录，再挂章程
+      const fresh = mountHost(llmRef, [agent]);
+      try {
+        const expected = path.join(cwd, '.teamagents', 'sess-scratch-sweep');
+        expect(fs.existsSync(expected)).toBe(true); // 启动扫描已建目录
+        expect(agent.sections).toHaveLength(1); // 章程照常挂载（读到的 LeadRoom 已带 scratchDir）
+        const state = (await call(mounted, 'GET', '/teamagents/sessions/sess-scratch-sweep')).json;
+        expect(state.scratchDir).toBe(expected);
+        const messages = (await call(mounted, 'GET', '/teamagents/sessions/sess-scratch-sweep/messages')).json.messages;
+        expect(messages.at(-1).content).toBe(`本会话临时目录已就绪：${expected}`);
+      } finally {
+        fresh.dispose();
+        // fresh.dispose 关库并卸它挂的章程；复原模块级 pluginCtx（同「启动时扫描已 live」用例）
+        expect(agent.sections[0]!.disposed).toBe(true);
+        apply(mounted.ctx);
+      }
+    } finally {
+      fs.rmSync(cwd, { recursive: true, force: true });
+    }
   });
 });

@@ -1,9 +1,11 @@
 // 角色视图：卡片列表（色点 + 名称 + 一行描述 + enabled 徽标 + sort）+ 新建/编辑表单
 // （同一表单组件复用）+ 删除确认（提示仅影响此后开启的会话）+ 空库空态引导（D8）。
+// M8：角色生命周期（常驻成员 / 一次性任务成员）——表单加 radio 组、卡片给「一次性」徽标；
+// 取值与文案 key 统一在 logic.ts（lifecycleOptions / lifecycleLabel），提交草稿走 roleDraftOf。
 // 校验矩阵与错误分类在 logic.ts；REST 调用经 props.api（config-page 用 taJson 实现）。
 import * as React from 'react';
 
-import type { Role } from '../db.js';
+import type { Role, RoleLifecycle } from '../db.js';
 import { DEFAULT_ROLE_COLOR, ROLE_COLORS } from '../constants.js';
 import type { Translate } from './i18n.js';
 import {
@@ -12,9 +14,11 @@ import {
   editSwitchNeedsConfirm,
   effortOptionsFor,
   isRoleFormDirty,
+  lifecycleOptions,
   modelOptionsFor,
   parseSortInput,
   providerOptions,
+  roleDraftOf,
   roleModelLine,
   roleNameIssueText,
   sortIssueText,
@@ -48,6 +52,8 @@ export function RoleForm(props: {
   const [color, setColor] = React.useState(initial?.color ?? DEFAULT_ROLE_COLOR);
   const [sortText, setSortText] = React.useState(String(initial?.sort ?? 0));
   const [enabled, setEnabled] = React.useState(initial?.enabled ?? true);
+  /** M8：生命周期（缺省 resident，与 logic.roleFormValues 同源） */
+  const [lifecycle, setLifecycle] = React.useState<RoleLifecycle>(initial?.lifecycle ?? 'resident');
   /** 首次提交后才显示内联校验错误（输入过程中不打扰） */
   const [attempted, setAttempted] = React.useState(false);
   const [busy, setBusy] = React.useState(false);
@@ -56,10 +62,12 @@ export function RoleForm(props: {
   const nameError: IssueText | null = attempted && nameIssue !== null ? roleNameIssueText(nameIssue, t) : null;
   const sortValue = parseSortInput(sortText);
   const sortError: IssueText | null = attempted && sortValue === null ? sortIssueText(t) : null;
+  const lifecycleChoices = lifecycleOptions(t);
 
   // P1-7：把「表单是否改过」报给父层（切换编辑对象前据此弹「放弃未保存的修改？」）。
   // 只依赖布尔量，不因每次键入新建函数引用而反复触发 effect。
-  const dirty = isRoleFormDirty(initial, {
+  // 同一份当前值也喂给 roleDraftOf——脏检查与提交 payload 的字段集合不会漂移。
+  const values = {
     name,
     description,
     prompt,
@@ -69,7 +77,9 @@ export function RoleForm(props: {
     color,
     sortText,
     enabled,
-  });
+    lifecycle,
+  };
+  const dirty = isRoleFormDirty(initial, values);
   const reportDirty = props.onDirtyChange;
   React.useEffect(() => {
     reportDirty?.(dirty);
@@ -86,17 +96,7 @@ export function RoleForm(props: {
     if (nameIssue !== null || sortValue === null) return; // 同步校验不过，不发请求
     setBusy(true);
     try {
-      const ok = await props.onSubmit({
-        name,
-        description,
-        prompt,
-        provider: provider.trim(),
-        model: model.trim(),
-        reasoningEffort: reasoningEffort.trim(),
-        color,
-        sort: sortValue,
-        enabled,
-      });
+      const ok = await props.onSubmit(roleDraftOf(values, sortValue));
       if (!ok) setBusy(false); // 保存失败：表单留着（值不丢），错误横幅在视图层
     } catch {
       setBusy(false); // onSubmit 约定不抛；防御分支
@@ -147,6 +147,28 @@ export function RoleForm(props: {
         />
         <span className="ta-field-hint">{t('form.prompt.hint')}</span>
       </label>
+
+      {/* M8（§19.1 / D29）：生命周期决定子会话复用方式——常驻跨任务复用，一次性每次新开。
+          语义影响运行行为，放在职责提示词之后、模型三项之前（先定性再定模型）。 */}
+      <div className="ta-field ta-field-wide">
+        <span className="ta-field-label">{t('roles.lifecycle')}</span>
+        <div className="ta-radios" role="radiogroup" aria-label={t('roles.lifecycle')}>
+          {lifecycleChoices.map((option) => (
+            <label key={option.value} className="ta-radio">
+              <input
+                type="radio"
+                name="ta-role-lifecycle"
+                value={option.value}
+                checked={lifecycle === option.value}
+                onChange={() => setLifecycle(option.value)}
+                disabled={busy}
+              />
+              <span>{option.label}</span>
+            </label>
+          ))}
+        </div>
+        <span className="ta-field-hint">{t('roles.lifecycle.hint')}</span>
+      </div>
 
       {freeText ? (
         <>
@@ -468,6 +490,12 @@ export function RolesView(props: {
                 <span className="ta-badge" data-kind={role.enabled ? 'enabled' : 'disabled'}>
                   {role.enabled ? t('roles.badge.enabled') : t('roles.badge.disabled')}
                 </span>
+                {/* M8：一次性任务成员徽标（常驻成员不占位——缺省语义不额外标注） */}
+                {role.lifecycle === 'task' && (
+                  <span className="ta-badge" data-kind="task" title={t('roles.lifecycle.task')}>
+                    {t('roles.task.badge')}
+                  </span>
+                )}
                 <span className="ta-card-sort">{t('roles.sort', { sort: role.sort })}</span>
                 <span className="ta-card-actions">
                   <button type="button" className="ta-btn" onClick={() => requestEdit({ role })}>

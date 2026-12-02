@@ -2,9 +2,12 @@
 // §7 拉起/投递 + §9.4 投递矩阵 + §10 契约）。纯逻辑（零 node:）：subagents 服务与 llm
 // 预检由外部注入（host.ts 用 ctx.subagents / ctx.get('llm') 装配，测试给假件——设计 §14
 // 「不真拉 Agent」）。矩阵（deliverToMember，dispatch / pre-step @ 路由 / mention 共用）：
-// - idle / error（子会话仍在）→ 复用 subagents.prompt（delivery:'queue'）；
-// - not_started / ended（及 child 缺失的自愈）→ startActivation 拉起（新 childId 覆盖）。
-// dispatch 额外先拦 running（三段式：等完成通知或稍后重试）。
+// - resident（缺省）：idle / error（子会话仍在）→ 复用 subagents.prompt（delivery:'queue'）；
+//   not_started / ended（及 child 缺失的自愈）→ startActivation 拉起（新 childId 覆盖）。
+// - task（一次性任务成员，M8 / D29-D30）：仅 running 复用 prompt（同一 run 内追加，IM 语义），
+//   其余任何状态（not_started / ended / error / 残留 idle）一律 startActivation 新子会话——
+//   上下文不跨任务；completed 由 member-status.ts 置 ended（退场）后可再派。
+// dispatch 额外先拦 running（三段式：等完成通知或稍后重试；一次性成员文案专表「上一个一次性任务」）。
 // dispatch 成功统一落：成员行（child/状态/计数）+ 拉起时的「已入群」system 消息 + lead
 // 定向气泡（meta.to_role，正文 @<名> <task>），后两者与成员行同事务。
 //
@@ -22,6 +25,7 @@
 // - M4：subagents.sendMessage / interrupt 的形状见 M3-1 任务报告与 subagents 服务源码
 //   （dsh-subagent/src/index.ts:368-375 与 :392-394；authority {kind:'user'}）。
 import { renderChatHead, renderMemberCharter } from './charter.js';
+import { extractArtifacts } from './artifacts.js';
 import type { IdGen, SqlWriter } from './db.js';
 import {
   insertRoomMessage,
@@ -228,17 +232,25 @@ export async function dispatchToMember(db: SqlWriter, input: DispatchInput, deps
     );
   }
   if (member.memberStatus === 'running') {
+    // M8 / D30：一次性任务成员每个 run 都是独立任务——拒绝文案要说明「等它退场」而不是
+    // 「等状态回空闲」（task 完成后是 ended 退场，不会回 idle）。
+    const oneShot = member.lifecycle === 'task';
     throw new DispatchError(
       'member-running',
       input.sessionId,
-      `成员 ${member.name} 当前正在执行任务`,
-      '等待它的完成通知（任务结束后状态回空闲并在群里提示）或稍后重试；期间可先派发其他成员或自己推进。',
+      oneShot ? `成员 ${member.name} 正在执行上一个一次性任务` : `成员 ${member.name} 当前正在执行任务`,
+      oneShot
+        ? '等它退场（完成通知会发到群里）后再派，或先派发其他成员；一次性成员每次派发都是新的子会话，不要重复派同一个任务。'
+        : '等待它的完成通知（任务结束后状态回空闲并在群里提示）或稍后重试；期间可先派发其他成员或自己推进。',
       rosterState(room),
     );
   }
 
   const signal = input.signal ?? new AbortController().signal;
   const context = input.context !== undefined && input.context !== '' ? input.context : undefined;
+  // 定向气泡顺带带出 task/context 里的产物路径（§19.3 / D34）：Lead 派下游时常把上游产物
+  // 路径写进 task/context，群里气泡应能直接看到 chip；仅非空时并入，不改变 to_role 语义。
+  const bubbleArtifacts = extractArtifacts(`${input.task}\n${context ?? ''}`, room.scratchDir, room.sessionId);
   const receipt = await deliverToMember(
     db,
     {
@@ -251,7 +263,14 @@ export async function dispatchToMember(db: SqlWriter, input: DispatchInput, deps
       parent: input.parent,
       signal,
       // 定向气泡与成员行落库同事务（M3-1 口径）；appendBubble 恒提供，seq 必非 null
-      appendBubble: (writer) => postLeadMessage(writer, room.sessionId, `@${member.name} ${input.task}`, deps.gen, JSON.stringify({ to_role: member.name })),
+      appendBubble: (writer) =>
+        postLeadMessage(
+          writer,
+          room.sessionId,
+          `@${member.name} ${input.task}`,
+          deps.gen,
+          JSON.stringify({ to_role: member.name, ...(bubbleArtifacts.length > 0 ? { artifacts: bubbleArtifacts } : {}) }),
+        ),
     },
     deliveryDepsOf(deps),
   );
@@ -278,11 +297,14 @@ export type MemberDeliveryDeps = Pick<DispatchDeps, 'subagents' | 'gen' | 'reque
   Pick<Partial<DispatchDeps>, 'llm' | 'parentRoute'>;
 
 /**
- * 成员投递矩阵（M4 三处共用；§9.4 统一视图）：
- * - 子会话在群且状态可续投（idle / running / error）→ 复用 `subagents.prompt`（delivery:'queue'；
- *   running 成员本轮忙，queue 天然排到它下一回合；error 可重试→running）；
- * - not_started / ended（及 child 缺失的自愈兜底）→ `startActivation` 拉起（ended 重拉 =
+ * 成员投递矩阵（M4 三处共用；§9.4 统一视图 + M8/D30 生命周期分支）：
+ * - resident（缺省）：子会话在群且状态可续投（idle / running / error）→ 复用 `subagents.prompt`
+ *   （delivery:'queue'；running 成员本轮忙，queue 天然排到它下一回合；error 可重试→running）；
+ *   not_started / ended（及 child 缺失的自愈兜底）→ `startActivation` 拉起（ended 重拉 =
  *   新 childId 覆盖），首 prompt = 成员章程 + 任务；拉起成功落「已入群」system 消息。
+ * - task（一次性任务成员）：**只有 running 复用** prompt（同一 run 内追加）；其余任何状态
+ *   （not_started / ended / error / 残留 idle）都 `startActivation` 新开子会话——上下文不跨
+ *   任务，`ended` 是对外可见的「已退场」终态，再投递即下一轮任务。
  * dispatch 工具在调用本函数前先拦 running（三段式：等完成通知或稍后重试）——那是「派任务」
  * 的编排语义；用户 @ 与成员 @ 走同一矩阵的 queue 语义（设计 §9.2「忙碌排队下一回合」）。
  * 成员行落库与 caller 追加的房内消息（appendBubble）在同一事务里提交；失败映射三段式
@@ -295,7 +317,9 @@ export async function deliverToMember(
 ): Promise<MemberDeliveryReceipt> {
   const { room, member, signal } = delivery;
   const reusable =
-    member.childSessionId !== null && member.memberStatus !== 'not_started' && member.memberStatus !== 'ended';
+    member.lifecycle === 'task'
+      ? member.memberStatus === 'running' && member.childSessionId !== null
+      : member.childSessionId !== null && member.memberStatus !== 'not_started' && member.memberStatus !== 'ended';
   if (reusable) {
     const childSessionId = member.childSessionId!;
     try {
@@ -471,7 +495,10 @@ function dispatchSpawnFailure(error: unknown, sessionId: string, member: Dispatc
       'subagent-limit',
       sessionId,
       `并发子代理容量已满，无法拉起成员 ${member.name}`,
-      '等待在跑成员结束释放容量后重试；或在 DSH 设置调高 maxActiveSubagents（默认 8，已拉起成员常驻即占槽）；或停用未用成员后重试。',
+      // §19.5 / D33 容量口径（已按宿主源码核实）：容量池 = **并发 activation 数**，成员回合
+      // 结束即 releaseSlot——空闲成员不占槽。旧文案「已拉起成员常驻即占槽」既传错误模型、
+      // 又给了「停用未用成员」这个无效逃生口，已改正。
+      '等待在跑成员结束（空闲成员不占槽，先跑完的会自动释放容量）后重试；或在 DSH 设置调高 maxActiveSubagents（默认 8）；或分批派发 / 改 @单人。',
       '请求未被处理，成员未拉起。',
     );
   }
@@ -504,13 +531,18 @@ function dispatchSpawnFailure(error: unknown, sessionId: string, member: Dispatc
 
 /** 投递失败 → 三段式映射（prompt 通道：冷恢复不可达/权限/容量等 RemoteError 家族） */
 function dispatchFailure(error: unknown, sessionId: string, member: DispatchMember): DispatchError {
+  // 一次性成员（task）的 prompt 通道只出现在「同一个 run 内追加」（用户 @ 忙碌成员）；
+  // 失败后的正解是等它退场再派（会新开子会话），而不是「等它置已结束后重拉」的常驻说法。
+  const oneShot = member.lifecycle === 'task';
   return new DispatchError(
     'subagent-failed',
     sessionId,
     `向成员 ${member.name} 投递任务失败：${errorText(error)}`,
     // M3-1 审查 Minor#21：旧指引「先 disable 再 enable」对已锁定房间是死路（disableRoom 对
     // locked 返回 400）——改为不依赖 disable 的逃生口，并注明 disable 仅未锁定时可用。
-    '稍后重试；若持续失败，用 teamagents_roster 查看成员状态。子会话可能已失效：在群里 @ 该成员触发重新拉起，或等其置「已结束」后重新派发（ended 会重拉新子会话）；房间尚未锁定时也可 disable 后重新 enable 重建名册。',
+    oneShot
+      ? '稍后重试；若持续失败，等它退场（完成通知）后用 teamagents_dispatch 重新派发（一次性成员会新开子会话），或用 teamagents_roster 查看成员状态；房间尚未锁定时也可 disable 后重新 enable 重建名册。'
+      : '稍后重试；若持续失败，用 teamagents_roster 查看成员状态。子会话可能已失效：在群里 @ 该成员触发重新拉起，或等其置「已结束」后重新派发（ended 会重拉新子会话）；房间尚未锁定时也可 disable 后重新 enable 重建名册。',
     '请求未被处理，成员状态未改动。',
   );
 }
@@ -530,12 +562,17 @@ function isDepthError(error: unknown): boolean {
 /** 三段式的 state 段：名册 + 各成员状态（照着改就能过） */
 function rosterState(room: DispatchRoom): string {
   if (room.members.length === 0) return '当前名册为空。';
-  const entries = room.members.map((member) => `${member.name}（${memberStatusText(member.memberStatus)}）`).join('、');
+  const entries = room.members
+    .map((member) => `${member.name}（${memberStatusText(member.memberStatus, member.lifecycle)}）`)
+    .join('、');
   return `当前名册共 ${room.members.length} 名成员：${entries}。`;
 }
 
-/** member_status 的中文标签（state 段可读性） */
-function memberStatusText(status: string): string {
+/**
+ * member_status 的中文标签（state 段可读性）。M8/D30：一次性成员的 `ended` 是「退场」
+ * 而不是「已结束」——它还能再投递（下一轮新子会话），与常驻成员的停止语义不同。
+ */
+function memberStatusText(status: string, lifecycle: string): string {
   switch (status) {
     case 'not_started':
       return '未入群';
@@ -544,7 +581,7 @@ function memberStatusText(status: string): string {
     case 'idle':
       return '空闲';
     case 'ended':
-      return '已结束';
+      return lifecycle === 'task' ? '已退场' : '已结束';
     case 'error':
       return '出错';
     default:

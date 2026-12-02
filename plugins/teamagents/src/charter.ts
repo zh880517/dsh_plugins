@@ -1,8 +1,11 @@
-// 章程渲染（M2-1 Lead 章程 §6.1 + M3-1 成员章程 §7.1）：纯文本拼装，零依赖零 node:。
+// 章程渲染（M2-1 Lead 章程 §6.1 + M3-1 成员章程 §7.1 + M8 临时目录/一次性成员注入）：
+// 纯文本拼装，零依赖零 node:。
 // Lead 文本按 §6.1 全量写好（含派发协议/恢复通道/原生能力声明），M3 派发工具落地后
 // 不需要回改——成员惰性入群（首次派发/@ 才拉起）的表述在 M2/M3 都成立。
 // 成员章程（M3-1）：dispatch 拉起子代理时的首 prompt = 成员章程 + Lead 派发的任务 +
 // 可选补充上下文，一次模型调用完成入群+开工（§7.1 惰性创建语义，D13）。
+// M8（§19.2 / §19.4）：房间有会话临时目录时注入**绝对路径**与产物交接指引（双方都写），
+// 一次性（task）成员在名册行与本人章程里显式标注「退场」语义（D29/D30/D31）。
 import type { LeadRoom, RoomMemberSnapshot } from './rooms.js';
 
 /** 章程头（房间与角色身份声明） */
@@ -27,10 +30,18 @@ export function renderChatHead(
   return `[群聊] ${roomTitle(room.teamName)} · ${sender} @${addressee}：${content}`;
 }
 
-/** 名册段：每成员一行「名：一行描述」（设计 §7.1 同款格式） */
+/** 名册段：每成员一行「名：一行描述」，一次性（task）成员行尾标「（一次性）」（D29/§19.1） */
 function rosterLines(members: Array<RoomMemberSnapshot & { roleId: string }>): string[] {
   if (members.length === 0) return ['（名册为空）'];
-  return members.map((member) => `- ${member.name}：${member.description === '' ? '（无描述）' : member.description}`);
+  return members.map((member) => {
+    const oneOff = member.lifecycle === 'task' ? '（一次性）' : '';
+    return `- ${member.name}：${member.description === '' ? '（无描述）' : member.description}${oneOff}`;
+  });
+}
+
+/** 房间会话临时目录是否就绪（非空字符串；旧 fixture 省略字段按未就绪处理，不渲染该段） */
+function scratchDirOf(room: { scratchDir?: string | null }): string | null {
+  return typeof room.scratchDir === 'string' && room.scratchDir !== '' ? room.scratchDir : null;
 }
 
 /**
@@ -39,9 +50,10 @@ function rosterLines(members: Array<RoomMemberSnapshot & { roleId: string }>): s
  * room_context 恢复现场、你仍有全部原生能力。
  */
 export function renderLeadCharter(
-  room: { sessionId: string; teamName: string | null },
+  room: { sessionId: string; teamName: string | null; scratchDir?: string | null },
   members: Array<RoomMemberSnapshot & { roleId: string }>,
 ): string {
+  const scratchDir = scratchDirOf(room);
   const lines: string[] = [
     '[TeamAgents Lead 章程 · Host 注入]',
     `你是群聊「${roomTitle(room.teamName)}」的 Lead（群主）：本会话就是这间房间，用户在原生输入框发言；你既是主答，也是这支角色团队的编排者。`,
@@ -49,6 +61,18 @@ export function renderLeadCharter(
     '群成员名册（开启时快照，群内人格稳定；@ 提及按名匹配）：',
     ...rosterLines(members),
     `（共 ${members.length} 名成员；成员在首次被派发或首次被 @ 时才入群——未入群前显示「未入群」，期间用户消息由你正常应答。）`,
+  ];
+  // M8（§19.2 / D31）：临时目录 + 一次性成员交接指引只在目录就绪时注入（绝对路径；
+  // 交接由 Lead 编排，Host 不做自动转投）。一次性成员完成经原生结算通知回来，Lead 决定
+  // 下游并显式 teamagents_dispatch，产物路径写进 context。
+  if (scratchDir !== null) {
+    lines.push(
+      '',
+      `本会话临时目录（全群共享，产物与中间文件都放这里）：${scratchDir}`,
+      '- 一次性成员（名册里标「（一次性）」）完成即退场：收到它的结算通知后，由你决定下游并 teamagents_dispatch，把产物路径写进 context；不要重复派发已退场的任务。',
+    );
+  }
+  lines.push(
     '',
     '派发协议：',
     '- 收到用户任务先判断「自己答」还是「派成员」：直接对话的问题就自己答；需要角色专属视角、并行推进或大量独立工作时派给成员。',
@@ -62,7 +86,7 @@ export function renderLeadCharter(
     '- 你的上下文被压缩后，先调 teamagents_room_context 恢复现场，再继续编排。',
     '',
     '你仍有全部原生能力：subagent、send_message、工具调用、文件读写照旧可用；TeamAgents 的派发协议是引导不是约束。',
-  ];
+  );
   return lines.join('\n');
 }
 
@@ -72,6 +96,8 @@ export function renderLeadCharter(
  * （可选）。dispatch / 用户 @ / 成员 @ 拉起子代理时的首 prompt 就是这份全文（一次
  * 模型调用完成入群+开工，D13）；任务段标题按触发源区分（dispatch=Lead 派发、
  * 用户 @、成员 @ 交接），正文不变。
+ * M8 追加（§19.2 / §19.4 / D29–D31）：房间临时目录就绪时注入绝对路径段 +「收尾列出
+ * 产物路径」约定；本人是 task 成员时注入退场语义行。
  */
 export function renderMemberCharter(
   room: LeadRoom,
@@ -81,21 +107,35 @@ export function renderMemberCharter(
   taskLabel = 'Lead 派发的任务',
 ): string {
   const duty = member.prompt === '' ? '（角色未配置职责提示词）' : member.prompt;
+  const scratchDir = scratchDirOf(room);
+  const oneOff = member.lifecycle === 'task';
   const lines: string[] = [
     '[TeamAgents 成员章程 · Host 注入]',
     `你是群「${roomTitle(room.teamName)}」的成员 ${member.name}：${member.description === '' ? '（无身份描述）' : member.description}。`,
     `你的职责章程：${duty}`,
     '工作方式：独立上下文完成任务；你的最终回复会以你的名义进群展示给用户；',
     '需要澄清时给出具体问题而不是猜测。',
+  ];
+  // 一次性（task）成员的运行语义（§19.1 / D30）：本次完成即退场、上下文不跨任务保留。
+  if (oneOff) lines.push('你是一次性任务成员：本次任务完成即退场，上下文不跨任务保留。');
+  lines.push(
     '',
     '群成员名册（@ 交接用）：',
     ...rosterLines(room.members),
     '交接规则：任务完成即正常结束（Lead 会收到完成通知并决定下一步）；',
     '只有当你确知下一步该谁做时才用 teamagents_mention @ 他（含 @Lead）；',
     '不确定就收尾，不要为了交接而交接。',
-    `[${taskLabel}]`,
-    task === '' ? '（任务正文为空）' : task,
-  ];
+  );
+  // M8（§19.2 / §19.4）：临时目录绝对路径 + 收尾列产物路径的交接约定（Lead 会把路径
+  // 交给下游，D31）。只在目录就绪时注入，避免把不存在的路径写进章程。
+  if (scratchDir !== null) {
+    lines.push(
+      '',
+      `本会话临时目录（临时文件与中间产物写这里）：${scratchDir}`,
+      '收尾时在回复末尾列出产物路径（每行一个绝对路径）；Lead 会把它们交给下游。',
+    );
+  }
+  lines.push(`[${taskLabel}]`, task === '' ? '（任务正文为空）' : task);
   if (context !== undefined && context !== '') {
     lines.push('[补充上下文]', context);
   }

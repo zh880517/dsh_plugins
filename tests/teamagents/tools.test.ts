@@ -20,6 +20,8 @@ interface RegisteredTool {
   name: string;
   description: string;
   parameters: Record<string, unknown>;
+  /** 输出契约（M8：roster 的 lifecycle 字段断言需要读 schema） */
+  output?: { schema?: Record<string, unknown> };
   execute: (args: unknown, exec: unknown) => Promise<unknown>;
   when: (context: { agent?: { id?: unknown } }) => boolean;
 }
@@ -59,7 +61,16 @@ function mountTools(deps: LeadToolsDeps): { tools: RegisteredTool[]; dispose: ()
   const disposers: Array<() => void> = [];
   const ctx = {
     tools: {
-      register(definition: { name: string; description: string; parameters: Record<string, unknown>; execute: (args: unknown, exec: unknown) => Promise<unknown> }, options: { when: (context: { agent?: { id?: unknown } }) => boolean }) {
+      register(
+        definition: {
+          name: string;
+          description: string;
+          parameters: Record<string, unknown>;
+          output?: { schema?: Record<string, unknown> };
+          execute: (args: unknown, exec: unknown) => Promise<unknown>;
+        },
+        options: { when: (context: { agent?: { id?: unknown } }) => boolean },
+      ) {
         tools.push({ ...definition, when: options.when });
         disposers.push(() => {});
         return () => {};
@@ -211,20 +222,43 @@ describe('teamagents_post', () => {
 });
 
 describe('teamagents_roster', () => {
-  it('输出形状：ok/room/locked/roster（memberStatus + dispatchCount + lastMessage）', async () => {
+  it('输出形状：ok/room/locked/roster（memberStatus + lifecycle + dispatchCount + lastMessage）', async () => {
     const roster = (await toolOf('teamagents_roster').execute({}, { agent: { id: 'session-lead' } })) as {
       ok: boolean;
       room: { sessionId: string; teamName: string | null; memberCount: number };
       locked: boolean;
-      roster: Array<{ name: string; memberStatus: string; dispatchCount: number; lastMessage: unknown }>;
+      roster: Array<{ name: string; memberStatus: string; lifecycle: string; dispatchCount: number; lastMessage: unknown }>;
     };
     expect(roster.ok).toBe(true);
     expect(roster.room).toEqual({ sessionId: 'session-lead', teamName: '评审组', memberCount: 2 });
     expect(roster.locked).toBe(false);
     expect(roster.roster.map((entry) => entry.name).sort()).toEqual(['Architect', 'Dev']);
     expect(roster.roster.every((entry) => entry.memberStatus === 'not_started')).toBe(true);
+    expect(roster.roster.every((entry) => entry.lifecycle === 'resident')).toBe(true); // 缺省生命周期
     expect(roster.roster.every((entry) => entry.dispatchCount === 0)).toBe(true);
     expect(roster.roster.every((entry) => entry.lastMessage === null)).toBe(true);
+  });
+
+  it('M8：输出 schema 声明 lifecycle 枚举（resident/task，required）；task 房间的行数据为 task', async () => {
+    // schema：模型可见的契约（enum + required 都要有，否则 Agent 拿到 task 也不知道含义）
+    const schema = toolOf('teamagents_roster').output?.schema as {
+      properties: { roster: { items: { properties: Record<string, unknown>; required: string[] } } };
+    };
+    expect(schema.properties.roster.items.properties.lifecycle).toEqual({
+      type: 'string',
+      enum: ['resident', 'task'],
+      description: expect.any(String),
+    });
+    expect(schema.properties.roster.items.required).toContain('lifecycle');
+
+    // 行数据：task 角色开启的房间
+    const db = openDatabase();
+    const tasker = createRole(db, { name: 'Tasker', description: '一次性干活', lifecycle: 'task' }, idGen);
+    await enableRoom(db, { sessionId: 'session-task', roleIds: [tasker.id] }, sessionChecks);
+    const taskRoster = (await toolOf('teamagents_roster').execute({}, { agent: { id: 'session-task' } })) as {
+      roster: Array<{ name: string; lifecycle: string }>;
+    };
+    expect(taskRoster.roster).toEqual([expect.objectContaining({ name: 'Tasker', lifecycle: 'task' })]);
   });
 
   it('非 Lead 调用 → 三段式拒绝', async () => {

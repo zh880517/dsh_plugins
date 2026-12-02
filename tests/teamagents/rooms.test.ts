@@ -9,6 +9,7 @@ import {
   countRoles,
   createRole,
   createTeam,
+  getRole,
   listRoles,
   migrateSchema,
   updateRole,
@@ -22,12 +23,16 @@ import {
   disableRoom,
   enableRoom,
   getRoomState,
+  loadDispatchRoom,
   loadLeadRoom,
+  loadProjectionRoom,
+  parseMemberSnapshot,
   postLeadMessage,
   roomContext,
   roomErrorState,
   rosterSummary,
   roomExists,
+  setScratchDir,
   type RoomEnableDeps,
 } from '../../plugins/teamagents/src/rooms.js';
 
@@ -217,7 +222,7 @@ describe('enable 快照语义', () => {
     const r2 = createRole(db, { name: 'B' }, gen);
     const room = await enableRoom(db, { sessionId: 's-1', roleIds: [r2.id, r1.id] }, ALWAYS);
 
-    expect(room).toEqual({ sessionId: 's-1', teamName: null, memberCount: 2 });
+    expect(room).toEqual({ sessionId: 's-1', teamName: null, memberCount: 2, scratchDir: null });
     const state = getRoomState(db, 's-1');
     expect(state.enabled).toBe(true);
     if (!state.enabled) throw new Error('unreachable');
@@ -332,8 +337,16 @@ describe('getRoomState 两态', () => {
     const { teamId } = seedTeam(db);
     await enableRoom(db, { sessionId: 's-1', teamId }, ALWAYS);
     const state = getRoomState(db, 's-1');
-    expect(Object.keys(state).sort()).toEqual(['counts', 'enabled', 'locked', 'roster', 'teamName']);
-    expect(state.enabled && Object.keys(state.roster[0]!).sort()).toEqual(['color', 'description', 'memberStatus', 'model', 'name', 'roleId']);
+    expect(Object.keys(state).sort()).toEqual(['counts', 'enabled', 'locked', 'roster', 'scratchDir', 'teamName']);
+    expect(state.enabled && Object.keys(state.roster[0]!).sort()).toEqual([
+      'color',
+      'description',
+      'lifecycle',
+      'memberStatus',
+      'model',
+      'name',
+      'roleId',
+    ]);
     db.close();
   });
 
@@ -538,6 +551,137 @@ describe('角色 enabled 真生效（M5 P1-6）', () => {
     const state = getRoomState(db, 's-snap');
     expect(state.enabled).toBe(true);
     if (state.enabled) expect(state.roster).toHaveLength(1);
+    db.close();
+  });
+});
+
+// ———————————————— M8：角色生命周期快照与名册（D29） ————————————————
+
+describe('成员快照的角色生命周期（M8 / D29）', () => {
+  it('enable 把角色 lifecycle 固化进快照：task 角色在 state/rosterSummary/LeadRoom/DispatchRoom 都带 task', async () => {
+    const db = openMemoryDb();
+    const gen = makeIdGen();
+    const resident = createRole(db, { name: 'Resident' }, gen);
+    const oneShot = createRole(db, { name: 'OneShot', lifecycle: 'task' }, gen);
+    await enableRoom(db, { sessionId: 's-life', roleIds: [resident.id, oneShot.id] }, ALWAYS);
+
+    // 快照 JSON 本身带 lifecycle（enable 时固化）
+    const rows = db.prepare('SELECT role_id, snapshot FROM room_members WHERE room_id = ? ORDER BY role_id ASC').all('s-life') as Array<{
+      role_id: string;
+      snapshot: string;
+    }>;
+    const snapshots = new Map(rows.map((row) => [row.role_id, JSON.parse(row.snapshot) as { lifecycle?: string }]));
+    expect(snapshots.get(resident.id)?.lifecycle).toBe('resident');
+    expect(snapshots.get(oneShot.id)?.lifecycle).toBe('task');
+
+    const state = getRoomState(db, 's-life');
+    if (!state.enabled) throw new Error('unreachable');
+    const stateLifecycles = new Map(state.roster.map((entry) => [entry.roleId, entry.lifecycle]));
+    expect(stateLifecycles.get(oneShot.id)).toBe('task');
+    expect(stateLifecycles.get(resident.id)).toBe('resident');
+
+    const summary = rosterSummary(db, 's-life');
+    expect(summary.roster.find((entry) => entry.roleId === oneShot.id)?.lifecycle).toBe('task');
+    expect(summary.roster.find((entry) => entry.roleId === resident.id)?.lifecycle).toBe('resident');
+
+    expect(loadLeadRoom(db, 's-life')?.members.find((member) => member.roleId === oneShot.id)?.lifecycle).toBe('task');
+    // T4 的投递矩阵从 DispatchMember.lifecycle 读，这里只验证数据面已带出
+    expect(loadDispatchRoom(db, 's-life')?.members.find((member) => member.roleId === oneShot.id)?.lifecycle).toBe('task');
+    db.close();
+  });
+
+  it('快照固化：enable 后把角色改成 task，已开启房间的名册仍是 resident（同 D3 快照语义）', async () => {
+    const db = openMemoryDb();
+    const gen = makeIdGen();
+    const role = createRole(db, { name: 'Stable' }, gen);
+    expect(role.lifecycle).toBe('resident');
+    await enableRoom(db, { sessionId: 's-stable', roleIds: [role.id] }, ALWAYS);
+    updateRole(db, role.id, { lifecycle: 'task' }, gen);
+
+    expect(getRole(db, role.id)?.lifecycle).toBe('task'); // 角色库已是新值（对照）
+    const state = getRoomState(db, 's-stable');
+    if (!state.enabled) throw new Error('unreachable');
+    expect(state.roster[0]?.lifecycle).toBe('resident');
+    db.close();
+  });
+
+  it('旧快照（无 lifecycle 字段）→ parseMemberSnapshot 回填 resident 且不抛错；坏 json / 未知值同样退回 resident', () => {
+    const legacy = parseMemberSnapshot({ snapshot: JSON.stringify({ name: 'Old', color: 'green' }) });
+    expect(legacy).toMatchObject({ name: 'Old', color: 'green', lifecycle: 'resident' });
+    expect(parseMemberSnapshot({ snapshot: 'not-json' }).lifecycle).toBe('resident');
+    expect(parseMemberSnapshot({ snapshot: JSON.stringify({ lifecycle: 'task' }) }).lifecycle).toBe('task');
+    expect(parseMemberSnapshot({ snapshot: JSON.stringify({ lifecycle: 'weird' }) }).lifecycle).toBe('resident');
+  });
+
+  it('v4 之前写入的旧房间快照（无 lifecycle）升级后 state/rosterSummary 回填 resident（不迁移历史快照）', async () => {
+    const db = openMemoryDb();
+    const role = createRole(db, { name: 'Legacy' }, makeIdGen());
+    await enableRoom(db, { sessionId: 's-legacy', roleIds: [role.id] }, ALWAYS);
+    // 抹掉 lifecycle 字段，模拟 v3 时代写入的快照
+    db.prepare('UPDATE room_members SET snapshot = ? WHERE room_id = ? AND role_id = ?').run(
+      JSON.stringify({ name: 'Legacy', description: '', prompt: '', provider: '', model: '', reasoningEffort: '', color: 'blue' }),
+      's-legacy',
+      role.id,
+    );
+    const state = getRoomState(db, 's-legacy');
+    if (!state.enabled) throw new Error('unreachable');
+    expect(state.roster[0]?.lifecycle).toBe('resident');
+    expect(rosterSummary(db, 's-legacy').roster[0]?.lifecycle).toBe('resident');
+    db.close();
+  });
+});
+
+// ———————————————— M8：会话临时目录（rooms.scratch_dir，D32） ————————————————
+
+describe('会话临时目录（rooms.scratch_dir，M8 / D32）', () => {
+  const SCRATCH = 'D:/work/sess-scratch/.teamagents/sess-scratch';
+
+  it('enable 传 scratchDir → rooms 行落库、EnabledRoom 回带；各读取面都带出来', async () => {
+    const db = openMemoryDb();
+    const role = createRole(db, { name: 'Dev' }, makeIdGen());
+    const room = await enableRoom(db, { sessionId: 's-scratch', roleIds: [role.id], scratchDir: SCRATCH }, ALWAYS);
+    expect(room.scratchDir).toBe(SCRATCH);
+    expect((db.prepare('SELECT scratch_dir FROM rooms WHERE id = ?').get('s-scratch') as { scratch_dir: string | null }).scratch_dir).toBe(
+      SCRATCH,
+    );
+    expect(loadLeadRoom(db, 's-scratch')?.scratchDir).toBe(SCRATCH);
+    expect(loadDispatchRoom(db, 's-scratch')?.scratchDir).toBe(SCRATCH);
+    expect(loadProjectionRoom(db, 's-scratch')?.scratchDir).toBe(SCRATCH);
+    const state = getRoomState(db, 's-scratch');
+    if (!state.enabled) throw new Error('unreachable');
+    expect(state.scratchDir).toBe(SCRATCH);
+    db.close();
+  });
+
+  it('不传 / 显式 null → scratch_dir 为 NULL（创建失败降级路径），开启照常成功', async () => {
+    const db = openMemoryDb();
+    const gen = makeIdGen();
+    const r1 = createRole(db, { name: 'NoDir' }, gen);
+    const r2 = createRole(db, { name: 'NullDir' }, gen);
+    const without = await enableRoom(db, { sessionId: 's-nodir', roleIds: [r1.id] }, ALWAYS);
+    expect(without.scratchDir).toBeNull();
+    const explicitNull = await enableRoom(db, { sessionId: 's-nulldir', roleIds: [r2.id], scratchDir: null }, ALWAYS);
+    expect(explicitNull.scratchDir).toBeNull();
+    const state = getRoomState(db, 's-nodir');
+    if (!state.enabled) throw new Error('unreachable');
+    expect(state.scratchDir).toBeNull();
+    expect(loadDispatchRoom(db, 's-nodir')?.scratchDir).toBeNull();
+    db.close();
+  });
+
+  it('setScratchDir：命中房间 true 并覆盖写；未开启的会话 false 且不建房间行（agent/created 兜底用）', async () => {
+    const db = openMemoryDb();
+    const role = createRole(db, { name: 'Dev' }, makeIdGen());
+    await enableRoom(db, { sessionId: 's-set', roleIds: [role.id] }, ALWAYS);
+
+    expect(setScratchDir(db, 's-set', SCRATCH)).toBe(true);
+    expect(loadLeadRoom(db, 's-set')?.scratchDir).toBe(SCRATCH);
+    // 幂等补齐：目录被删后重试也走同一条覆盖写
+    expect(setScratchDir(db, 's-set', `${SCRATCH}-retry`)).toBe(true);
+    expect(loadProjectionRoom(db, 's-set')?.scratchDir).toBe(`${SCRATCH}-retry`);
+
+    expect(setScratchDir(db, 's-nope', SCRATCH)).toBe(false);
+    expect(db.prepare('SELECT COUNT(*) AS n FROM rooms WHERE id = ?').get('s-nope')).toEqual({ n: 0 });
     db.close();
   });
 });

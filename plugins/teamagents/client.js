@@ -96,6 +96,11 @@ var ZH = {
 	"roles.empty.hint": "空库起步，没有预置数据。创建第一个角色：填写身份描述与职责提示词，保存后就能在预分组里编排它。",
 	"roles.badge.enabled": "启用",
 	"roles.badge.disabled": "已停用",
+	"roles.lifecycle": "生命周期",
+	"roles.lifecycle.hint": "常驻成员跨任务复用同一子会话；一次性任务成员每次投递都新开子会话，任务完成即退场。修改只影响此后开启的群聊（已开启房间按开启时的快照）。",
+	"roles.lifecycle.resident": "常驻成员",
+	"roles.lifecycle.task": "一次性任务成员",
+	"roles.task.badge": "一次性",
 	"roles.model.followLead": "模型：跟随 Lead",
 	"roles.model.line": "模型：{line}",
 	"roles.sort": "排序 {sort}",
@@ -112,6 +117,7 @@ var ZH = {
 	"teams.empty.hint": "预分组是预先编好的角色阵容：新建会话时选一个，该会话就成为 TeamAgents 群聊房间。",
 	"teams.members": "{count} 名成员",
 	"teams.members.disabled": "{count} 名已停用（开启时跳过）",
+	"teams.members.task": "{count} 名一次性成员",
 	"teams.noMembers": "未选成员",
 	"teams.delete.title": "删除预分组「{name}」？",
 	"teams.delete.body": "删除仅影响此后开启的会话；已开启的房间继续使用启用时的快照。",
@@ -149,6 +155,8 @@ var ZH = {
 	"chat.path.copyAria": "复制路径：{path}",
 	"chat.path.copied": "已复制路径",
 	"chat.path.copyFailed": "复制失败，请手动选中路径",
+	"chat.artifacts.label": "产物文件",
+	"chat.artifact.copyAria": "复制产物路径：{path}",
 	"members.title": "成员",
 	"members.count.title": "共 {count} 名成员（不含 Lead）",
 	"members.collapse": "收起成员栏",
@@ -159,8 +167,12 @@ var ZH = {
 	"members.status.running": "执行任务中",
 	"members.status.ended": "已结束",
 	"members.status.error": "出错",
+	"members.status.retired": "已退场",
+	"members.task.badge": "一次性",
+	"members.task.badgeHint": "一次性任务成员：本次任务完成即退场，上下文不跨任务保留",
 	"members.model.follow": "跟随 Lead",
 	"members.row.insertHint": "点击插入 @{name} 到输入框",
+	"members.row.insertHintTask": "点击插入 @{name} 到输入框（一次性任务成员）",
 	"members.stop": "停止",
 	"members.stopping": "停止中…",
 	"members.stop.title": "停止 {name}",
@@ -258,6 +270,11 @@ var EN = {
 	"roles.empty.hint": "The library starts empty on purpose. Create the first role: fill in the identity description and duty prompt, then compose it into teams.",
 	"roles.badge.enabled": "Enabled",
 	"roles.badge.disabled": "Disabled",
+	"roles.lifecycle": "Lifecycle",
+	"roles.lifecycle.hint": "Resident members reuse the same sub-session across tasks; one-shot task members get a fresh sub-session per delivery and retire when the task is done. Changes only affect group chats started afterwards (open rooms keep their snapshot).",
+	"roles.lifecycle.resident": "Resident member",
+	"roles.lifecycle.task": "One-shot task member",
+	"roles.task.badge": "One-shot",
 	"roles.model.followLead": "Model: follow Lead",
 	"roles.model.line": "Model: {line}",
 	"roles.sort": "Order {sort}",
@@ -274,6 +291,7 @@ var EN = {
 	"teams.empty.hint": "A team is a prebuilt role line-up: pick one when starting a conversation and it becomes a TeamAgents group chat room.",
 	"teams.members": "Members: {count}",
 	"teams.members.disabled": "{count} disabled (skipped on enable)",
+	"teams.members.task": "{count} one-shot",
 	"teams.noMembers": "No members",
 	"teams.delete.title": "Delete team “{name}”?",
 	"teams.delete.body": "Deletion only affects conversations started afterwards; open rooms keep their snapshot.",
@@ -311,6 +329,8 @@ var EN = {
 	"chat.path.copyAria": "Copy path: {path}",
 	"chat.path.copied": "Path copied",
 	"chat.path.copyFailed": "Copy failed; select the path manually.",
+	"chat.artifacts.label": "Artifact files",
+	"chat.artifact.copyAria": "Copy artifact path: {path}",
 	"members.title": "Members",
 	"members.count.title": "Members: {count} (Lead excluded)",
 	"members.collapse": "Collapse member list",
@@ -321,8 +341,12 @@ var EN = {
 	"members.status.running": "Working",
 	"members.status.ended": "Ended",
 	"members.status.error": "Error",
+	"members.status.retired": "Retired",
+	"members.task.badge": "One-shot",
+	"members.task.badgeHint": "One-shot task member: retires when this task is done; context is not kept across tasks",
 	"members.model.follow": "Follows Lead",
 	"members.row.insertHint": "Click to insert @{name} into the composer",
+	"members.row.insertHintTask": "Click to insert @{name} into the composer (one-shot task member)",
 	"members.stop": "Stop",
 	"members.stopping": "Stopping…",
 	"members.stop.title": "Stop {name}",
@@ -548,6 +572,14 @@ var css = `
   font-size:12px;color:var(--dsw-alias-label-primary);cursor:pointer}
 .ta-switch input{accent-color:var(--dsw-alias-brand-primary)}
 
+/* ---- M8 生命周期 radio 组（角色表单：常驻成员 / 一次性任务成员） ---- */
+.ta-radios{display:flex;flex-wrap:wrap;gap:10px}
+.ta-radio{display:inline-flex;align-items:center;gap:6px;
+  font-size:12px;line-height:1.35;color:var(--dsw-alias-label-primary);cursor:pointer}
+.ta-radio input{margin:0;accent-color:var(--dsw-alias-brand-primary)}
+.ta-radio input:disabled{cursor:default}
+.ta-radio input:focus-visible{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:2px}
+
 /* ---- 色板（radio 单选，swatch 即选中态） ---- */
 .ta-swatches{display:flex;flex-wrap:wrap;gap:8px}
 .ta-swatch{position:relative;display:inline-grid;place-items:center;flex:none;
@@ -591,6 +623,8 @@ var css = `
   color:var(--dsw-alias-label-secondary)}
 .ta-badge[data-kind="enabled"]{color:var(--dsw-alias-state-success-primary);border-color:var(--dsw-alias-state-success-primary)}
 .ta-badge[data-kind="disabled"]{color:var(--dsw-alias-label-secondary);border-color:var(--dsw-alias-border-l2)}
+/* M8：一次性任务成员徽标（卡片头，与 enabled 徽标同尺寸；品牌色便于一眼区分于启用态） */
+.ta-badge[data-kind="task"]{color:var(--dsw-alias-brand-primary);border-color:var(--dsw-alias-brand-primary)}
 
 /* ---- 预分组成员行（表单内：上移/下移/移除） ---- */
 .ta-members{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:4px;min-width:0}
@@ -820,6 +854,10 @@ var css = `
 .ta-memberbar-status[data-status="ended"]{color:var(--dsw-alias-label-secondary);opacity:.55}
 .ta-memberbar-status[data-status="error"]{color:var(--dsw-alias-state-error-primary);
   border-color:var(--dsw-alias-state-error-primary)}
+/* M8：一次性任务成员小标（名字旁；与状态徽标同尺寸但更弱——名字仍是第一行主项） */
+.ta-memberbar-task-badge{flex:none;padding:0 5px;border-radius:999px;
+  border:1px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-base);
+  font-size:9px;line-height:1.5;white-space:nowrap;color:var(--dsw-alias-label-secondary)}
 @keyframes ta-memberbar-pulse{0%,100%{opacity:1}50%{opacity:.55}}
 /* 模型徽标：有值 provider/model（等宽 + CSS 截断，title 全文）；空串「跟随 Lead」。
    P0-1：max-width 压到 72px 且允许收缩（flex-shrink:1）——第二行「状态+模型+停止」总宽受控，
@@ -853,6 +891,22 @@ var css = `
 .ta-md-path:hover{background:color-mix(in srgb, var(--dsw-alias-brand-primary) 14%, transparent)}
 .ta-md-path:focus-visible{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:0}
 .ta-bubble-user .ta-md-path{color:var(--dsw-alias-bg-base)}
+/* M8：消息产物 chip（§19.3 / D34）——气泡下方一行，文案是路径末段文件名（完整路径在 title）。
+   与 ta-md-path 同为「点击复制路径」的 affordance，但用 chip 形态把它与正文分开。 */
+.ta-artifacts{display:flex;align-items:center;gap:5px;flex-wrap:wrap;margin-top:5px}
+.ta-artifact-chip{display:inline-flex;align-items:center;min-width:0;max-width:100%;
+  padding:1px 8px;border:1px solid var(--dsw-alias-border-l2);border-radius:999px;
+  background:var(--dsw-alias-bg-base);color:var(--dsw-alias-brand-primary);cursor:pointer;
+  font-family:ui-monospace,Menlo,Consolas,monospace;font-size:10px;line-height:1.4;
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ta-artifact-name{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ta-artifact-chip:hover{border-color:var(--dsw-alias-brand-primary);
+  background:color-mix(in srgb, var(--dsw-alias-brand-primary) 14%, transparent)}
+.ta-artifact-chip:focus-visible{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:1px}
+/* 用户气泡是主色底：chip 用底色描边 + 底色文字，避免品牌色叠品牌色 */
+.ta-bubble-user .ta-artifact-chip{border-color:color-mix(in srgb, var(--dsw-alias-bg-base) 45%, transparent);
+  background:transparent;color:var(--dsw-alias-bg-base)}
+.ta-bubble-user .ta-artifact-chip:hover{background:color-mix(in srgb, var(--dsw-alias-bg-base) 18%, transparent)}
 
 /* ---- M4-2 composer.dock @按钮（输入框卡片下方条目区） ---- */
 .ta-composer-dock{display:flex;align-items:center;gap:6px;min-height:20px;padding:1px 2px}
@@ -1172,6 +1226,41 @@ function roleModelLine(role) {
 function teamMemberIds(team) {
 	return [...team.roles].sort((left, right) => left.sort - right.sort).map((entry) => entry.roleId);
 }
+/** 生命周期选项顺序（表单 radio：常驻在前 = 缺省值在前） */
+var ROLE_LIFECYCLES = ["resident", "task"];
+/** 生命周期 → 文案（`roles.lifecycle.resident` / `roles.lifecycle.task`） */
+function lifecycleLabel(lifecycle, t) {
+	return t(`roles.lifecycle.${lifecycle}`);
+}
+/**
+* 表单生命周期选项（value + 已翻译 label 一次给渲染层，照 providerOptions 的「纯函数出选项」
+* 风格——视图只 map，不在 JSX 里拼文案）。
+*/
+function lifecycleOptions(t) {
+	return ROLE_LIFECYCLES.map((value) => ({
+		value,
+		label: lifecycleLabel(value, t)
+	}));
+}
+/**
+* 表单当前值 → 提交草稿（provider/model/effort 去首尾空白；sort 由调用方解析后传入）。
+* 抽成纯函数：提交 payload 的字段集合与 RoleFormValues 一一对应，测试可直测——否则
+* 「表单加了 lifecycle、提交 payload 忘了带」这类漏字段只能靠渲染测试猜。
+*/
+function roleDraftOf(values, sort) {
+	return {
+		name: values.name,
+		description: values.description,
+		prompt: values.prompt,
+		provider: values.provider.trim(),
+		model: values.model.trim(),
+		reasoningEffort: values.reasoningEffort.trim(),
+		color: values.color,
+		sort,
+		enabled: values.enabled,
+		lifecycle: values.lifecycle
+	};
+}
 /** 角色表单初值（新建/编辑统一；与 RoleForm 的 useState 初值逐字段同源） */
 function roleFormValues(initial) {
 	return {
@@ -1183,7 +1272,8 @@ function roleFormValues(initial) {
 		reasoningEffort: initial?.reasoningEffort ?? "",
 		color: initial?.color ?? "blue",
 		sortText: String(initial?.sort ?? 0),
-		enabled: initial?.enabled ?? true
+		enabled: initial?.enabled ?? true,
+		lifecycle: initial?.lifecycle ?? "resident"
 	};
 }
 /** 角色表单是否被改动（与初值逐字段比较；颜色/启用开关/排序输入都算改动） */
@@ -1447,6 +1537,8 @@ function RoleForm(props) {
 	const [color, setColor] = react.useState(initial?.color ?? "blue");
 	const [sortText, setSortText] = react.useState(String(initial?.sort ?? 0));
 	const [enabled, setEnabled] = react.useState(initial?.enabled ?? true);
+	/** M8：生命周期（缺省 resident，与 logic.roleFormValues 同源） */
+	const [lifecycle, setLifecycle] = react.useState(initial?.lifecycle ?? "resident");
 	/** 首次提交后才显示内联校验错误（输入过程中不打扰） */
 	const [attempted, setAttempted] = react.useState(false);
 	const [busy, setBusy] = react.useState(false);
@@ -1454,7 +1546,8 @@ function RoleForm(props) {
 	const nameError = attempted && nameIssue !== null ? roleNameIssueText(nameIssue, t) : null;
 	const sortValue = parseSortInput(sortText);
 	const sortError = attempted && sortValue === null ? sortIssueText(t) : null;
-	const dirty = isRoleFormDirty(initial, {
+	const lifecycleChoices = lifecycleOptions(t);
+	const values = {
 		name,
 		description,
 		prompt,
@@ -1463,8 +1556,10 @@ function RoleForm(props) {
 		reasoningEffort,
 		color,
 		sortText,
-		enabled
-	});
+		enabled,
+		lifecycle
+	};
+	const dirty = isRoleFormDirty(initial, values);
 	const reportDirty = props.onDirtyChange;
 	react.useEffect(() => {
 		reportDirty?.(dirty);
@@ -1479,17 +1574,7 @@ function RoleForm(props) {
 		if (nameIssue !== null || sortValue === null) return;
 		setBusy(true);
 		try {
-			if (!await props.onSubmit({
-				name,
-				description,
-				prompt,
-				provider: provider.trim(),
-				model: model.trim(),
-				reasoningEffort: reasoningEffort.trim(),
-				color,
-				sort: sortValue,
-				enabled
-			})) setBusy(false);
+			if (!await props.onSubmit(roleDraftOf(values, sortValue))) setBusy(false);
 		} catch {
 			setBusy(false);
 		}
@@ -1518,7 +1603,21 @@ function RoleForm(props) {
 		onChange: (event) => setPrompt(event.target.value),
 		disabled: busy,
 		rows: 4
-	}), /* @__PURE__ */ react.createElement("span", { className: "ta-field-hint" }, t("form.prompt.hint"))), freeText ? /* @__PURE__ */ react.createElement(react.Fragment, null, /* @__PURE__ */ react.createElement("p", { className: "ta-form-note" }, t("form.freeNote")), /* @__PURE__ */ react.createElement("label", { className: "ta-field" }, /* @__PURE__ */ react.createElement("span", { className: "ta-field-label" }, t("form.provider")), /* @__PURE__ */ react.createElement("input", {
+	}), /* @__PURE__ */ react.createElement("span", { className: "ta-field-hint" }, t("form.prompt.hint"))), /* @__PURE__ */ react.createElement("div", { className: "ta-field ta-field-wide" }, /* @__PURE__ */ react.createElement("span", { className: "ta-field-label" }, t("roles.lifecycle")), /* @__PURE__ */ react.createElement("div", {
+		className: "ta-radios",
+		role: "radiogroup",
+		"aria-label": t("roles.lifecycle")
+	}, lifecycleChoices.map((option) => /* @__PURE__ */ react.createElement("label", {
+		key: option.value,
+		className: "ta-radio"
+	}, /* @__PURE__ */ react.createElement("input", {
+		type: "radio",
+		name: "ta-role-lifecycle",
+		value: option.value,
+		checked: lifecycle === option.value,
+		onChange: () => setLifecycle(option.value),
+		disabled: busy
+	}), /* @__PURE__ */ react.createElement("span", null, option.label)))), /* @__PURE__ */ react.createElement("span", { className: "ta-field-hint" }, t("roles.lifecycle.hint"))), freeText ? /* @__PURE__ */ react.createElement(react.Fragment, null, /* @__PURE__ */ react.createElement("p", { className: "ta-form-note" }, t("form.freeNote")), /* @__PURE__ */ react.createElement("label", { className: "ta-field" }, /* @__PURE__ */ react.createElement("span", { className: "ta-field-label" }, t("form.provider")), /* @__PURE__ */ react.createElement("input", {
 		className: "ta-input",
 		value: provider,
 		placeholder: t("form.freePlaceholder"),
@@ -1730,7 +1829,11 @@ function RolesView(props) {
 	}, /* @__PURE__ */ react.createElement("div", { className: "ta-card-head" }, /* @__PURE__ */ react.createElement(ColorDot, { color: role.color }), /* @__PURE__ */ react.createElement("span", { className: "ta-card-name" }, role.name), /* @__PURE__ */ react.createElement("span", {
 		className: "ta-badge",
 		"data-kind": role.enabled ? "enabled" : "disabled"
-	}, role.enabled ? t("roles.badge.enabled") : t("roles.badge.disabled")), /* @__PURE__ */ react.createElement("span", { className: "ta-card-sort" }, t("roles.sort", { sort: role.sort })), /* @__PURE__ */ react.createElement("span", { className: "ta-card-actions" }, /* @__PURE__ */ react.createElement("button", {
+	}, role.enabled ? t("roles.badge.enabled") : t("roles.badge.disabled")), role.lifecycle === "task" && /* @__PURE__ */ react.createElement("span", {
+		className: "ta-badge",
+		"data-kind": "task",
+		title: t("roles.lifecycle.task")
+	}, t("roles.task.badge")), /* @__PURE__ */ react.createElement("span", { className: "ta-card-sort" }, t("roles.sort", { sort: role.sort })), /* @__PURE__ */ react.createElement("span", { className: "ta-card-actions" }, /* @__PURE__ */ react.createElement("button", {
 		type: "button",
 		className: "ta-btn",
 		onClick: () => requestEdit({ role })
@@ -1833,7 +1936,11 @@ function TeamForm(props) {
 		}, /* @__PURE__ */ react.createElement(ColorDot, {
 			color: role?.color ?? "",
 			title: role?.name ?? roleId
-		}), /* @__PURE__ */ react.createElement("span", { className: "ta-member-name" }, role?.name ?? roleId), role?.enabled === false && /* @__PURE__ */ react.createElement("span", {
+		}), /* @__PURE__ */ react.createElement("span", { className: "ta-member-name" }, role?.name ?? roleId), role?.lifecycle === "task" && /* @__PURE__ */ react.createElement("span", {
+			className: "ta-badge",
+			"data-kind": "task",
+			title: t("roles.lifecycle.task")
+		}, t("roles.task.badge")), role?.enabled === false && /* @__PURE__ */ react.createElement("span", {
 			className: "ta-badge",
 			"data-kind": "disabled"
 		}, t("roles.badge.disabled")), /* @__PURE__ */ react.createElement("span", { className: "ta-member-actions" }, /* @__PURE__ */ react.createElement("button", {
@@ -2287,8 +2394,8 @@ function parseRoomMessage(raw) {
 	};
 }
 /**
-* meta 列的严格读取：undefined = 出现但形状不合法（mentions 非字符串数组 / to_role 非字符串，
-* 上层据此拒绝整条消息）；null = 没有 meta；对象 = 合法 meta。
+* meta 列的严格读取：undefined = 出现但形状不合法（mentions / artifacts 非字符串数组、
+* to_role 非字符串，上层据此拒绝整条消息）；null = 没有 meta；对象 = 合法 meta。
 */
 function readMeta(raw) {
 	if (raw === null || raw === void 0) return null;
@@ -2308,10 +2415,21 @@ function readMeta(raw) {
 		if (typeof raw.to_role !== "string") return void 0;
 		toRole = raw.to_role;
 	}
-	return mentions === void 0 && toRole === void 0 ? {} : {
-		...mentions === void 0 ? {} : { mentions },
-		...toRole === void 0 ? {} : { to_role: toRole }
-	};
+	let artifacts;
+	if (raw.artifacts !== void 0) {
+		if (!Array.isArray(raw.artifacts)) return void 0;
+		const paths = [];
+		for (const item of raw.artifacts) {
+			if (typeof item !== "string") return void 0;
+			paths.push(item);
+		}
+		artifacts = paths;
+	}
+	const meta = {};
+	if (mentions !== void 0) meta.mentions = mentions;
+	if (toRole !== void 0) meta.to_role = toRole;
+	if (artifacts !== void 0) meta.artifacts = artifacts;
+	return meta;
 }
 function parseRosterEntry(raw) {
 	if (!isObject(raw)) return null;
@@ -2327,7 +2445,9 @@ function parseRosterEntry(raw) {
 	const memberStatus = rawStatus !== null && MEMBER_STATUSES.has(rawStatus) ? rawStatus : "error";
 	const model = readString(raw.model);
 	if (model === null) return null;
-	return {
+	const rawLifecycle = readString(raw.lifecycle);
+	const lifecycle = rawLifecycle === "task" || rawLifecycle === "resident" ? rawLifecycle : void 0;
+	const entry = {
 		roleId,
 		name,
 		description,
@@ -2335,6 +2455,8 @@ function parseRosterEntry(raw) {
 		memberStatus,
 		model
 	};
+	if (lifecycle !== void 0) entry.lifecycle = lifecycle;
+	return entry;
 }
 /**
 * GET /sessions/:id 响应体 → RoomState；非契约形状（含非对象/缺字段/类型不对）→ null。
@@ -2868,6 +2990,7 @@ function HeroTeamsList(props) {
 	const enabledIds = new Set(props.roles.map((role) => role.id));
 	return /* @__PURE__ */ react.createElement("div", { className: "ta-hero-teams" }, teams.length === 0 && /* @__PURE__ */ react.createElement("div", { className: "ta-empty ta-hero-empty" }, /* @__PURE__ */ react.createElement("p", { className: "ta-empty-title" }, t("hero.picker.empty.title")), /* @__PURE__ */ react.createElement("p", { className: "ta-empty-hint" }, t("hero.picker.empty.hint"))), teams.map((team) => {
 		const { enabled, disabledCount } = splitEnabledMembers(team.roles, enabledIds);
+		const taskCount = enabled.filter((entry) => entry.lifecycle === "task").length;
 		const names = enabled.map((entry) => entry.name).join(", ");
 		return /* @__PURE__ */ react.createElement("button", {
 			type: "button",
@@ -2879,7 +3002,7 @@ function HeroTeamsList(props) {
 			key: entry.roleId,
 			color: entry.color,
 			title: entry.name
-		}))), /* @__PURE__ */ react.createElement("span", { className: "ta-hero-team-count" }, t("teams.members", { count: enabled.length })), disabledCount > 0 && /* @__PURE__ */ react.createElement("span", { className: "ta-hero-team-count" }, t("teams.members.disabled", { count: disabledCount }))), enabled.length > 0 ? /* @__PURE__ */ react.createElement("span", {
+		}))), /* @__PURE__ */ react.createElement("span", { className: "ta-hero-team-count" }, t("teams.members", { count: enabled.length })), taskCount > 0 && /* @__PURE__ */ react.createElement("span", { className: "ta-hero-team-count" }, t("teams.members.task", { count: taskCount })), disabledCount > 0 && /* @__PURE__ */ react.createElement("span", { className: "ta-hero-team-count" }, t("teams.members.disabled", { count: disabledCount }))), enabled.length > 0 ? /* @__PURE__ */ react.createElement("span", {
 			className: "ta-hero-team-members",
 			title: names
 		}, names) : team.roles.length === 0 ? /* @__PURE__ */ react.createElement("span", { className: "ta-hero-team-members ta-hero-team-members-empty" }, t("teams.noMembers")) : null, team.description !== "" && /* @__PURE__ */ react.createElement("span", { className: "ta-hero-team-desc" }, team.description));
@@ -2904,7 +3027,11 @@ function HeroManualList(props) {
 	}), /* @__PURE__ */ react.createElement(ColorDot, {
 		color: role.color,
 		title: role.name
-	}), /* @__PURE__ */ react.createElement("span", { className: "ta-hero-role-name" }, role.name), role.description !== "" && /* @__PURE__ */ react.createElement("span", { className: "ta-hero-role-desc" }, role.description))), /* @__PURE__ */ react.createElement("div", { className: "ta-dialog-actions" }, /* @__PURE__ */ react.createElement("button", {
+	}), /* @__PURE__ */ react.createElement("span", { className: "ta-hero-role-name" }, role.name), role.lifecycle === "task" && /* @__PURE__ */ react.createElement("span", {
+		className: "ta-badge",
+		"data-kind": "task",
+		title: t("roles.lifecycle.task")
+	}, t("roles.task.badge")), role.description !== "" && /* @__PURE__ */ react.createElement("span", { className: "ta-hero-role-desc" }, role.description))), /* @__PURE__ */ react.createElement("div", { className: "ta-dialog-actions" }, /* @__PURE__ */ react.createElement("button", {
 		type: "button",
 		className: "ta-btn",
 		disabled: props.busy,
@@ -3111,12 +3238,19 @@ var selectSessionRunning = (state) => {
 	const running = state.running;
 	return typeof running === "boolean" ? running : void 0;
 };
-/** 状态徽标：五态文案（locale）+ data-status 样式钩子（灰/绿/品牌色动态/暗/红）；成员卡片复用 */
-function StatusBadge({ status, t }) {
+/**
+* 状态徽标：五态文案（locale）+ data-status 样式钩子（灰/绿/品牌色动态/暗/红）；成员卡片复用。
+* M8（§19.1 / D29）：`ended` 的含义按生命周期分叉——一次性任务成员是「已退场」（任务完成、
+* 上下文不再保留，可再次投递开新子会话），常驻成员仍是「已结束」（中断/结束后可继续复用语境）。
+* 生命周期缺省（旧房间/旧服务端）按 resident 文案。
+*/
+function StatusBadge({ status, t, lifecycle }) {
+	const retired = status === "ended" && lifecycle === "task";
 	return /* @__PURE__ */ react.createElement("span", {
 		className: "ta-memberbar-status",
-		"data-status": status
-	}, t(`members.status.${status}`));
+		"data-status": status,
+		"data-lifecycle": retired ? "task" : void 0
+	}, retired ? t("members.status.retired") : t(`members.status.${status}`));
 }
 /** 模型徽标：非空 provider/model（CSS 截断 + title 全文）；空串「跟随 Lead」（locale）；成员卡片复用 */
 function ModelBadge({ model, t }) {
@@ -3154,14 +3288,18 @@ var MemberRow = react.memo(function MemberRow(props) {
 		role: onInsert === void 0 ? void 0 : "button",
 		tabIndex: onInsert === void 0 ? void 0 : 0,
 		title: entry.name,
-		"aria-label": onInsert === void 0 ? void 0 : t("members.row.insertHint", { name: entry.name }),
+		"aria-label": onInsert === void 0 ? void 0 : entry.lifecycle === "task" ? t("members.row.insertHintTask", { name: entry.name }) : t("members.row.insertHint", { name: entry.name }),
 		onClick: insert,
 		onKeyDown: insertKeyDown
 	}, /* @__PURE__ */ react.createElement("span", { className: "ta-memberbar-row-main" }, /* @__PURE__ */ react.createElement(ColorDot, { color: entry.color }), /* @__PURE__ */ react.createElement("span", {
 		className: "ta-memberbar-name",
 		title: entry.name
-	}, entry.name)), /* @__PURE__ */ react.createElement("span", { className: "ta-memberbar-row-meta" }, /* @__PURE__ */ react.createElement(StatusBadge, {
+	}, entry.name), entry.lifecycle === "task" && /* @__PURE__ */ react.createElement("span", {
+		className: "ta-memberbar-task-badge",
+		title: t("members.task.badgeHint")
+	}, t("members.task.badge"))), /* @__PURE__ */ react.createElement("span", { className: "ta-memberbar-row-meta" }, /* @__PURE__ */ react.createElement(StatusBadge, {
 		status,
+		lifecycle: entry.lifecycle,
 		t
 	}), /* @__PURE__ */ react.createElement(ModelBadge, {
 		model: entry.model,
@@ -3529,6 +3667,7 @@ function MemberCardDialog(props) {
 		messages: props.messages
 	}) : /* @__PURE__ */ react.createElement(StatusBadge, {
 		status: member.memberStatus,
+		lifecycle: member.lifecycle,
 		t
 	}), /* @__PURE__ */ react.createElement("button", {
 		type: "button",
@@ -3870,9 +4009,51 @@ function MessageMetaChips(props) {
 	}, "@", mentionChipLabel(name, props.t, props.mentionLookup))));
 }
 /**
+* 产物 chip 的展示文案：路径末段文件名（`F:\mltrunk\.teamagents\s1\report.md` → `report.md`）。
+* 尾部分隔符先剥掉（`/tmp/out/` 这类目录路径不至于只剩空串）；整串没有分隔符时原样返回。
+*/
+function artifactFileName(path) {
+	const trimmed = path.replace(/[\\/]+$/, "");
+	const cut = Math.max(trimmed.lastIndexOf("/"), trimmed.lastIndexOf("\\"));
+	if (cut === -1) return trimmed === "" ? path : trimmed;
+	const name = trimmed.slice(cut + 1);
+	return name === "" ? path : name;
+}
+/**
+* 产物 chip 行（M8，设计 §19.3 / D34）：气泡下方按 Host 给的顺序列出 `meta.artifacts`。
+* - chip 文案 = 路径末段文件名（完整路径在 title/aria-label——窄气泡里放不下长路径）；
+* - 点击 = 复制该产物路径（与正文文件链接同一个 `onCopyPath`，复用 clipboard.ts + toast）；
+* - 空数组（绝大多数消息）返回 null，不占位；同一路径重复出现去重保序（Host 已去重，客户端防御）。
+* `t` 缺席（孤立静态渲染）时仍渲染 chip，只是不带文案属性。
+*/
+function ArtifactChips(props) {
+	const paths = [...new Set(props.artifacts.filter((path) => path !== ""))];
+	if (paths.length === 0) return null;
+	const t = props.t;
+	return /* @__PURE__ */ react.createElement("div", {
+		className: "ta-artifacts",
+		role: "group",
+		"aria-label": t === void 0 ? void 0 : t("chat.artifacts.label")
+	}, paths.map((path) => {
+		const label = t === void 0 ? path : t("chat.artifact.copyAria", { path });
+		return /* @__PURE__ */ react.createElement("button", {
+			key: path,
+			type: "button",
+			className: "ta-artifact-chip",
+			"data-artifact-path": path,
+			title: label,
+			"aria-label": label,
+			onClick: () => {
+				props.onCopy?.(path);
+			}
+		}, /* @__PURE__ */ react.createElement("span", { className: "ta-artifact-name" }, artifactFileName(path)));
+	}));
+}
+/**
 * 一条群消息的气泡。四 kind 布局（设计 §11.3）：user 右侧主色（不署名——就是本用户）；
 * lead 左侧带 Lead 徽标；member 左侧带角色色边（角色色走 CSS 变量映射）；system 居中灰字。
 * M4-2：正文接 @解析器（文本节点高亮，代码块不解析）。
+* M8：非 system 气泡在 meta 小标之后渲染产物 chip（`meta.artifacts`）。
 */
 function MessageBubble(props) {
 	const { message, t } = props;
@@ -3900,6 +4081,10 @@ function MessageBubble(props) {
 		message,
 		t,
 		mentionLookup: props.mentionLookup
+	}), /* @__PURE__ */ react.createElement(ArtifactChips, {
+		artifacts: message.meta?.artifacts ?? [],
+		t,
+		onCopy: props.onCopyPath
 	})));
 }
 /**
@@ -4196,6 +4381,7 @@ function MentionDockView(props) {
 		onChange: () => props.onToggle(entry.name)
 	}), /* @__PURE__ */ react.createElement(ColorDot, { color: entry.color }), /* @__PURE__ */ react.createElement("span", { className: "ta-composer-picker-name" }, entry.name), /* @__PURE__ */ react.createElement(StatusBadge, {
 		status: entry.memberStatus,
+		lifecycle: entry.lifecycle,
 		t
 	})))), props.insertFailed && /* @__PURE__ */ react.createElement("p", {
 		className: "ta-composer-picker-error",
@@ -4328,7 +4514,7 @@ function createRoomTracker(options) {
 		if (left.length !== right.length) return false;
 		return left.every((entry, index) => {
 			const other = right[index];
-			return entry.roleId === other.roleId && entry.name === other.name && entry.description === other.description && entry.color === other.color && entry.memberStatus === other.memberStatus && entry.model === other.model;
+			return entry.roleId === other.roleId && entry.name === other.name && entry.description === other.description && entry.color === other.color && entry.memberStatus === other.memberStatus && entry.model === other.model && entry.lifecycle === other.lifecycle;
 		});
 	};
 	const applyRoomState = (sessionId, parsed) => {

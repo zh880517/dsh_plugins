@@ -131,11 +131,33 @@ describe('@按钮（composer.dock 条目）', () => {
     expect(html).toContain('将插入：@所有人（2 名成员，不含 Lead） @Dev');
   });
 
-  it('名册为空：快捷项仍可用 + 「名册读取中」提示', () => {
+  it('空名册：快捷项仍可用 + 「名册读取中」提示', () => {
     const html = markup(viewProps({ open: true, roster: [] }));
     expect(html).toContain('名册读取中');
     expect(html).toContain('全体成员（不含 Lead）');
     expect(html).not.toContain('ta-composer-picker-member');
+  });
+
+  it('M8：与成员栏同口径——名册里的一次性任务成员（ended + task）显示「已退场」', () => {
+    const html = markup(
+      viewProps({
+        open: true,
+        roster: [
+          entry({ roleId: 'role-one', name: 'OneShot', memberStatus: 'ended', lifecycle: 'task' }),
+          entry({ roleId: 'role-res', name: 'Reviewer', memberStatus: 'ended', lifecycle: 'resident' }),
+        ],
+      }),
+    );
+    expect(html).toContain('已退场');
+    expect(html).toContain('已结束');
+    // 逐段核对：只有 task 行是「已退场」
+    const segments = html.split('ta-composer-picker-member');
+    const taskSegment = segments.find((segment) => segment.includes('>OneShot<'));
+    const residentSegment = segments.find((segment) => segment.includes('>Reviewer<'));
+    expect(taskSegment).toContain('已退场');
+    expect(taskSegment).not.toContain('已结束');
+    expect(residentSegment).toContain('已结束');
+    expect(residentSegment).not.toContain('已退场');
   });
 
   it('插入失败：浮层内错误提示（role=alert）', () => {

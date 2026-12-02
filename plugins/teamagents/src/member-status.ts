@@ -13,10 +13,12 @@
 // - 详细错误摘要不在 end payload 里（无 diagnostic 字段）：由 M2-2 的 turn/end(error)
 //   投影消息承载；本模块的 system 文案给出结束原因的语义标签。
 //
-// 状态映射（Lead 已批准）：
-// - completed → idle + system「<名> 已完成当前任务」
+// 状态映射（Lead 已批准；M8/D30 按角色生命周期分叉）：
+// - completed + resident → idle + system「<名> 已完成当前任务」
+// - completed + task     → ended（退场）+ system「<名> 已完成任务并退场」
 // - aborted   → ended（M4 interrupt 接线时复用；不发系统消息）
 // - error / max-tokens / refusal / 未知 → error + system「<名> 执行出错：<标签>」
+// 生命周期从成员快照读（parseMemberSnapshot：v4 前旧快照回填 resident）。
 import { insertRoomMessage, parseMemberSnapshot } from './rooms.js';
 import type { SqlWriter } from './db.js';
 
@@ -44,12 +46,16 @@ function stopReasonLabel(stopReason: string): string {
 }
 
 /** 按 child_session_id 定位成员行（状态机唯一入口；未命中 = 非本插件子代理） */
-function findMemberByChild(db: SqlWriter, childSessionId: string): { roomId: string; roleId: string; name: string; memberStatus: string } | undefined {
+function findMemberByChild(
+  db: SqlWriter,
+  childSessionId: string,
+): { roomId: string; roleId: string; name: string; lifecycle: string; memberStatus: string } | undefined {
   const row = db
     .prepare('SELECT room_id, role_id, member_status, snapshot FROM room_members WHERE child_session_id = ? LIMIT 1')
     .get(childSessionId) as { room_id: string; role_id: string; member_status: string; snapshot: string } | undefined;
   if (row === undefined) return undefined;
-  return { roomId: row.room_id, roleId: row.role_id, name: parseMemberSnapshot(row).name, memberStatus: row.member_status };
+  const snapshot = parseMemberSnapshot(row);
+  return { roomId: row.room_id, roleId: row.role_id, name: snapshot.name, lifecycle: snapshot.lifecycle, memberStatus: row.member_status };
 }
 
 /**
@@ -69,9 +75,10 @@ export function applySubagentStart(db: SqlWriter, info: SubagentRunEventInfo): M
 }
 
 /**
- * subagent/end → 状态机收口（§4.3）：completed→idle+system；aborted→ended（M4 复用，
- * 无系统消息）；error/max-tokens/refusal/未知→error+system（含结束原因标签；详细
- * 错误摘要由 M2-2 的 turn/end(error) 投影消息承载）。幂等：状态已是目标值时只认第一次。
+ * subagent/end → 状态机收口（§4.3）：completed→resident 回 idle + system / task 置 ended
+ * （退场）+ system；aborted→ended（M4 复用，无系统消息）；error/max-tokens/refusal/未知→error
+ * +system（含结束原因标签；详细错误摘要由 M2-2 的 turn/end(error) 投影消息承载）。幂等：
+ * 状态已是目标值时只认第一次（task completed 后同 child 再来 end → 已是 ended → ignored）。
  * @returns updated / ignored（反查未命中=非本插件子代理、形态异常或状态未变）
  */
 export function applySubagentEnd(db: SqlWriter, info: SubagentRunEventInfo, ts: string): MemberStatusOutcome {
@@ -82,6 +89,16 @@ export function applySubagentEnd(db: SqlWriter, info: SubagentRunEventInfo, ts: 
   if (member === undefined) return 'ignored';
 
   if (stopReason === 'completed') {
+    // M8/D30：一次性任务成员完成即退场（ended，可再投递=下一轮新子会话）；常驻成员按原
+    // 语义回 idle（同一子会话继续 @ / 派发）。
+    if (member.lifecycle === 'task') {
+      if (member.memberStatus === 'ended') return 'ignored';
+      db.prepare(
+        "UPDATE room_members SET member_status = 'ended' WHERE room_id = ? AND role_id = ? AND child_session_id = ?",
+      ).run(member.roomId, member.roleId, childSessionId);
+      insertSystemMessage(db, member.roomId, `${member.name} 已完成任务并退场`, ts);
+      return 'updated';
+    }
     if (member.memberStatus === 'idle') return 'ignored';
     db.prepare(
       "UPDATE room_members SET member_status = 'idle' WHERE room_id = ? AND role_id = ? AND child_session_id = ?",

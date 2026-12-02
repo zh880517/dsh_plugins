@@ -243,6 +243,8 @@ function rosterTool(deps: LeadToolsDeps): LeadToolDefinition {
                 description: { type: 'string' },
                 color: { type: 'string' },
                 memberStatus: { type: 'string' },
+                // M8/D29：角色生命周期（resident 常驻 / task 一次性任务成员），房间内按 enable 快照固化
+                lifecycle: { type: 'string', enum: ['resident', 'task'], description: '角色生命周期：resident 常驻成员，task 一次性任务成员（完成即退场，可再派）' },
                 dispatchCount: { type: 'integer' },
                 lastMessage: {
                   oneOf: [
@@ -261,7 +263,7 @@ function rosterTool(deps: LeadToolsDeps): LeadToolDefinition {
                   ],
                 },
               },
-              required: ['roleId', 'name', 'description', 'color', 'memberStatus', 'dispatchCount', 'lastMessage'],
+              required: ['roleId', 'name', 'description', 'color', 'memberStatus', 'lifecycle', 'dispatchCount', 'lastMessage'],
               additionalProperties: false,
             },
           },
@@ -357,7 +359,7 @@ function dispatchTool(deps: LeadToolsDeps): LeadToolDefinition {
   return {
     name: 'teamagents_dispatch',
     description:
-      '把任务派发给群成员（首次派发会拉起该成员入群并收到章程+任务，空闲/出错的成员复用其会话追加任务）。用法：role 传名册角色名，task 传任务正文，context 可选补充上下文。',
+      '把任务派发给群成员（首次派发会拉起该成员入群并收到章程+任务；常驻成员空闲/出错时复用其会话追加任务，一次性任务成员每次派发都是新的子会话、完成即退场）。用法：role 传名册角色名，task 传任务正文，context 可选补充上下文。',
     parameters: {
       type: 'object',
       properties: {

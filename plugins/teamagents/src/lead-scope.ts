@@ -18,6 +18,16 @@ import { createPreStepRouter, type PreStepHandler, type PreStepRouteDeps } from 
 /** live Agent 的最小形状（ReactLoopAgent 有 id + agent-scoped ctx；宿主源码核实 dsh-agent-loop/src/agent.ts:112-149） */
 export interface LeadAgent {
   readonly id: string;
+  /**
+   * 宿主会话头（M8 / D32）：`header.cwd` 是会话工作区，Host 用它解析临时目录
+   * `<cwd>/.teamagents/<roomSessionId>/`。形状按宿主源码核实（bundle 内含
+   * `header.cwd`），**可选且全部字段 unknown**——fake ctx / 早期 Agent 可能没有。
+   */
+  readonly session?: {
+    readonly header?: {
+      readonly cwd?: unknown;
+    };
+  };
   readonly ctx: {
     effect(fn: () => unknown): () => void;
     on(event: 'agent/pre-step', handler: PreStepHandler, options?: { prepend?: boolean }): () => void;

@@ -89,7 +89,8 @@ export function MemberCardDialog(props: {
           {member === null ? (
             <LeadStatus t={t} useSession={props.useSession} messages={props.messages} />
           ) : (
-            <StatusBadge status={member.memberStatus} t={t} />
+            // M8：卡片与成员栏同口径——一次性任务成员 ended 显示「已退场」
+            <StatusBadge status={member.memberStatus} lifecycle={member.lifecycle} t={t} />
           )}
           <button type="button" className="ta-btn ta-btn-mini ta-membercard-close" onClick={props.onClose} aria-label={t('members.card.close')}>
             ×

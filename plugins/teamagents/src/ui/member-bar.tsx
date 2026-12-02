@@ -27,6 +27,7 @@
 // hero 的容器/视图拆分（TeamMemberBar 持状态 + MemberBarView 纯视图），静态渲染测试直测两形态。
 import * as React from 'react';
 
+import type { RoleLifecycle } from '../db.js';
 import { ColorDot } from './widgets.js';
 import type { Translate } from './i18n.js';
 import { insertMentionTokens, readDraft, type MentionInsertOutcome } from './mention-insert.js';
@@ -79,11 +80,17 @@ const selectSessionRunning = (state: unknown): unknown => {
   return typeof running === 'boolean' ? running : undefined;
 };
 
-/** 状态徽标：五态文案（locale）+ data-status 样式钩子（灰/绿/品牌色动态/暗/红）；成员卡片复用 */
-export function StatusBadge({ status, t }: { status: MemberStatus; t: Translate }): React.ReactElement {
+/**
+ * 状态徽标：五态文案（locale）+ data-status 样式钩子（灰/绿/品牌色动态/暗/红）；成员卡片复用。
+ * M8（§19.1 / D29）：`ended` 的含义按生命周期分叉——一次性任务成员是「已退场」（任务完成、
+ * 上下文不再保留，可再次投递开新子会话），常驻成员仍是「已结束」（中断/结束后可继续复用语境）。
+ * 生命周期缺省（旧房间/旧服务端）按 resident 文案。
+ */
+export function StatusBadge({ status, t, lifecycle }: { status: MemberStatus; t: Translate; lifecycle?: RoleLifecycle }): React.ReactElement {
+  const retired = status === 'ended' && lifecycle === 'task';
   return (
-    <span className="ta-memberbar-status" data-status={status}>
-      {t(`members.status.${status}`)}
+    <span className="ta-memberbar-status" data-status={status} data-lifecycle={retired ? 'task' : undefined}>
+      {retired ? t('members.status.retired') : t(`members.status.${status}`)}
     </span>
   );
 }
@@ -145,16 +152,29 @@ export const MemberRow = React.memo(function MemberRow(props: {
         role={onInsert === undefined ? undefined : 'button'}
         tabIndex={onInsert === undefined ? undefined : 0}
         title={entry.name}
-        aria-label={onInsert === undefined ? undefined : t('members.row.insertHint', { name: entry.name })}
+        // M8：一次性任务成员在读屏文案里也带上语义（视觉上靠名字旁的「一次性」小标，两者同口径）
+        aria-label={
+          onInsert === undefined
+            ? undefined
+            : entry.lifecycle === 'task'
+              ? t('members.row.insertHintTask', { name: entry.name })
+              : t('members.row.insertHint', { name: entry.name })
+        }
         onClick={insert}
         onKeyDown={insertKeyDown}
       >
         <span className="ta-memberbar-row-main">
           <ColorDot color={entry.color} />
           <span className="ta-memberbar-name" title={entry.name}>{entry.name}</span>
+          {/* M8：一次性任务成员小标（常驻成员不标注——缺省语义不额外占位；名字仍是第一行主项） */}
+          {entry.lifecycle === 'task' && (
+            <span className="ta-memberbar-task-badge" title={t('members.task.badgeHint')}>
+              {t('members.task.badge')}
+            </span>
+          )}
         </span>
         <span className="ta-memberbar-row-meta">
-          <StatusBadge status={status} t={t} />
+          <StatusBadge status={status} lifecycle={entry.lifecycle} t={t} />
           <ModelBadge model={entry.model} t={t} />
           {props.canStop && onStop !== undefined && (
             <button

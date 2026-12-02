@@ -3,6 +3,7 @@
 // subagents（不真拉 Agent）。宿主事件形状按 asar 原文核实结果伪造（UserMessage:
 // {id, role:'user', content:[{type:'text',text}], source:{kind}}；PreStepDecision:
 // {kind:'reject'} | {kind:'enter', messages, startsRequestSeries?}）。
+import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { NodeSqliteDb } from '../../plugins/teamagents/src/sqlite.js';
 import { createRole, migrateSchema, type IdGen, type SqlWriter } from '../../plugins/teamagents/src/db.js';
@@ -532,5 +533,48 @@ describe('代码 span 不参与 @ 解析（A2：展示与路由同边界）', ()
     expect(result).toEqual({ kind: 'reject' });
     expect(subagents.starts).toHaveLength(1);
     expect(subagents.starts[0]!.name).toBe('dev');
+  });
+});
+
+// ---- M8：被剔除 @ 消息自落投影的产物 artifacts（§19.3 / D34） -----------------------------
+
+const SCRATCH = 'C:\\Users\\dev\\project\\.teamagents\\session-art';
+
+describe('M8：被剔除 @ 消息投影 meta.artifacts', () => {
+  it('「写产物路径 + @成员」的投影同时带 mentions 与 artifacts（绝对 + 相对归一，去重保序）', async () => {
+    const db = openMemoryDb();
+    const gen = makeIdGen();
+    const dev = createRole(db, { name: 'Dev', description: '写代码' }, gen);
+    const roomId = 'session-art';
+    await enableRoom(db, { sessionId: roomId, roleIds: [dev.id], scratchDir: SCRATCH }, ALWAYS);
+    const subagents = fakeSubagents();
+    const router = createPreStepRouter(depsOf(subagents, db));
+
+    const text = `@Dev 看 ${SCRATCH}\\out\\report.md 和 .teamagents/session-art/notes.md，产物对一下`;
+    const result = await routeOnce(router, roomId, [userMessage('m-art', text)]);
+    expect(result).toEqual({ kind: 'reject' }); // 纯成员 @ → 剔除
+    expect(subagents.starts).toHaveLength(1); // 投递照常（正文含路径原文）
+
+    const projections = userMessages(db, roomId);
+    expect(projections).toHaveLength(1);
+    expect(projections[0]!.content).toBe(text);
+    expect(JSON.parse(projections[0]!.meta!)).toEqual({
+      mentions: ['Dev'],
+      artifacts: [`${SCRATCH}\\out\\report.md`, path.join(SCRATCH, 'notes.md')],
+    });
+  });
+
+  it('无产物路径的 @ 消息：meta 仍只有 mentions（不新增空 artifacts 键）', async () => {
+    const db = openMemoryDb();
+    const gen = makeIdGen();
+    const dev = createRole(db, { name: 'Dev', description: '写代码' }, gen);
+    const roomId = 'session-art-plain';
+    await enableRoom(db, { sessionId: roomId, roleIds: [dev.id], scratchDir: SCRATCH }, ALWAYS);
+    const router = createPreStepRouter(depsOf(fakeSubagents(), db));
+
+    await routeOnce(router, roomId, [userMessage('m-plain', '@Dev 先做这个')]);
+    const projections = userMessages(db, roomId);
+    expect(projections).toHaveLength(1);
+    expect(JSON.parse(projections[0]!.meta!)).toEqual({ mentions: ['Dev'] });
   });
 });

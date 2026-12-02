@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
-import { mkdirSync } from "node:fs";
+import path, { dirname, join } from "node:path";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 //#region
 /** 角色头像/气泡颜色 token allowlist（值即主题静态色族名） */
@@ -97,6 +97,16 @@ function readEnabled(object) {
 	return value;
 }
 /**
+* 角色生命周期（M8，D29）：只接受 `resident` / `task` 两个字面量；省略 = 调用方按缺省
+* resident 处理（readRoleInput 补默认、readRolePatch 不改原值）。
+*/
+function readLifecycle(object) {
+	if (!Object.hasOwn(object, "lifecycle")) return void 0;
+	const value = object.lifecycle;
+	if (value === "resident" || value === "task") return value;
+	fail("lifecycle", `lifecycle 必须是 resident 或 task 之一（收到 ${JSON.stringify(value)}）`, "lifecycle 传 \"resident\"（常驻成员：跨任务复用同一子会话、保留上下文）或 \"task\"（一次性任务成员：每次投递新开子会话，任务完成即退场）；省略该字段 = resident。");
+}
+/**
 * POST /teamagents/roles 的请求体 → 全量字段（缺省补默认）。
 * name 必填；其余可省略。
 */
@@ -113,7 +123,8 @@ function readRoleInput(body) {
 		reasoningEffort: readText(object, "reasoningEffort") ?? "",
 		color: readColor(object) ?? "blue",
 		sort: readSort(object) ?? 0,
-		enabled: readEnabled(object) ?? true
+		enabled: readEnabled(object) ?? true,
+		lifecycle: readLifecycle(object) ?? "resident"
 	};
 }
 /**
@@ -140,6 +151,8 @@ function readRolePatch(body) {
 	if (sort !== void 0) patch.sort = sort;
 	const enabled = readEnabled(object);
 	if (enabled !== void 0) patch.enabled = enabled;
+	const lifecycle = readLifecycle(object);
+	if (lifecycle !== void 0) patch.lifecycle = lifecycle;
 	return patch;
 }
 /** 分组名：必填非空，但允许空白与重名（分组名不参与 @ 解析） */
@@ -324,6 +337,14 @@ var MIGRATIONS = [
   -- 成员定位与 resolveRoomForSession 的成员子会话归属查询共用（M2-2 期间无索引全表
   -- 扫描的收口，报告已记录）。只追加，不改历史迁移。
   CREATE INDEX IF NOT EXISTS idx_room_members_child ON room_members(child_session_id);
+  `,
+	`
+  -- v4（M8）：一次性任务成员与会话临时目录（设计 §19 / D29、D32）。只追加，不改历史迁移。
+  -- roles.lifecycle：resident（缺省，常驻成员）/ task（一次性任务成员）；旧库升级后既有
+  -- 角色由 DEFAULT 回填成 resident。rooms.scratch_dir：<会话 cwd>/.teamagents/<roomSessionId>/
+  -- 的绝对路径，可空——cwd 解析不到或创建失败时降级为 NULL（enable 照常成功）。
+  ALTER TABLE roles ADD COLUMN lifecycle TEXT NOT NULL DEFAULT 'resident';
+  ALTER TABLE rooms ADD COLUMN scratch_dir TEXT;
   `
 ];
 /**
@@ -339,7 +360,11 @@ function migrateSchema(db) {
 		db.prepare("INSERT INTO ta_migrations (version, applied_at) VALUES (?, ?)").run(v + 1, (/* @__PURE__ */ new Date()).toISOString());
 	})();
 }
-var ROLE_COLUMNS = "id, name, description, prompt, provider, model, reasoning_effort, color, sort, enabled, created_at, updated_at";
+var ROLE_COLUMNS = "id, name, description, prompt, provider, model, reasoning_effort, color, sort, enabled, created_at, updated_at, lifecycle";
+/** 库列 → lifecycle：只认两个字面量，其它值（历史脏数据）退回缺省 resident，读路径不崩 */
+function toLifecycle(raw) {
+	return raw === "task" ? "task" : "resident";
+}
 function toRole(row) {
 	return {
 		id: row.id,
@@ -352,6 +377,7 @@ function toRole(row) {
 		color: row.color,
 		sort: row.sort,
 		enabled: row.enabled === 1,
+		lifecycle: toLifecycle(row.lifecycle),
 		createdAt: row.created_at,
 		updatedAt: row.updated_at
 	};
@@ -366,7 +392,8 @@ function toTeam(base, members) {
 			name: member.name,
 			description: member.description,
 			color: member.color,
-			sort: member.sort
+			sort: member.sort,
+			lifecycle: toLifecycle(member.lifecycle)
 		}))
 	};
 }
@@ -397,7 +424,7 @@ function createRole(db, input, gen) {
 	assertNameAvailable(db, fields.name, null);
 	const id = gen.roleId();
 	const now = gen.now();
-	db.prepare(`INSERT INTO roles (${ROLE_COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(id, fields.name, fields.description, fields.prompt, fields.provider, fields.model, fields.reasoningEffort, fields.color, fields.sort, fields.enabled ? 1 : 0, now, now);
+	db.prepare(`INSERT INTO roles (${ROLE_COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(id, fields.name, fields.description, fields.prompt, fields.provider, fields.model, fields.reasoningEffort, fields.color, fields.sort, fields.enabled ? 1 : 0, now, now, fields.lifecycle);
 	return getRole(db, id);
 }
 /**
@@ -415,7 +442,7 @@ function updateRole(db, id, input, gen) {
 		...patch
 	};
 	const now = gen.now();
-	db.prepare(`UPDATE roles SET name = ?, description = ?, prompt = ?, provider = ?, model = ?, reasoning_effort = ?, color = ?, sort = ?, enabled = ?, updated_at = ? WHERE id = ?`).run(next.name, next.description, next.prompt, next.provider, next.model, next.reasoningEffort, next.color, next.sort, next.enabled ? 1 : 0, now, id);
+	db.prepare(`UPDATE roles SET name = ?, description = ?, prompt = ?, provider = ?, model = ?, reasoning_effort = ?, color = ?, sort = ?, enabled = ?, updated_at = ?, lifecycle = ? WHERE id = ?`).run(next.name, next.description, next.prompt, next.provider, next.model, next.reasoningEffort, next.color, next.sort, next.enabled ? 1 : 0, now, next.lifecycle, id);
 	return {
 		...next,
 		updatedAt: now
@@ -438,7 +465,7 @@ function deleteRole(db, id) {
 function listTeams(db) {
 	const bases = db.prepare("SELECT id, name, description FROM teams ORDER BY created_at ASC, id ASC").all();
 	if (bases.length === 0) return [];
-	const members = db.prepare(`SELECT m.team_id, m.role_id, m.sort, r.name, r.description, r.color
+	const members = db.prepare(`SELECT m.team_id, m.role_id, m.sort, r.name, r.description, r.color, r.lifecycle
        FROM team_members m JOIN roles r ON r.id = m.role_id
        ORDER BY m.sort ASC, m.role_id ASC`).all();
 	return bases.map((base) => toTeam(base, members.filter((member) => member.team_id === base.id)));
@@ -455,7 +482,7 @@ function insertMembers(db, teamId, roleIds) {
 function getTeam(db, id) {
 	const base = db.prepare("SELECT id, name, description FROM teams WHERE id = ?").get(id);
 	if (base === void 0) return void 0;
-	return toTeam(base, db.prepare(`SELECT m.team_id, m.role_id, m.sort, r.name, r.description, r.color
+	return toTeam(base, db.prepare(`SELECT m.team_id, m.role_id, m.sort, r.name, r.description, r.color, r.lifecycle
        FROM team_members m JOIN roles r ON r.id = m.role_id
        WHERE m.team_id = ?
        ORDER BY m.sort ASC, m.role_id ASC`).all(id));
@@ -539,10 +566,15 @@ function snapshotOfRole(role) {
 		provider: role.provider,
 		model: role.model,
 		reasoningEffort: role.reasoningEffort,
-		color: role.color
+		color: role.color,
+		lifecycle: role.lifecycle
 	});
 }
-/** 快照 json → 成员视图（坏 json 不抛：缺字段退回空值，名册不崩）；导出给 member-status.ts 复用 */
+/**
+* 快照 json → 成员视图（坏 json 不抛：缺字段退回空值，名册不崩）；导出给 member-status.ts 复用。
+* `lifecycle` 对 v4 之前写入的旧快照（没有该字段）回填 `resident`——旧房间语义就是常驻成员，
+* 升级后不需要迁移历史快照（M8 / D29）。
+*/
 function parseMemberSnapshot(row) {
 	let parsed = {};
 	try {
@@ -555,11 +587,12 @@ function parseMemberSnapshot(row) {
 		provider: typeof parsed.provider === "string" ? parsed.provider : "",
 		model: typeof parsed.model === "string" ? parsed.model : "",
 		reasoningEffort: typeof parsed.reasoningEffort === "string" ? parsed.reasoningEffort : "",
-		color: typeof parsed.color === "string" ? parsed.color : ""
+		color: typeof parsed.color === "string" ? parsed.color : "",
+		lifecycle: parsed.lifecycle === "task" ? "task" : "resident"
 	};
 }
 function getRoomRow(db, sessionId) {
-	return db.prepare("SELECT id, team_id, team_name, status, enabled_at, last_activity FROM rooms WHERE id = ?").get(sessionId);
+	return db.prepare("SELECT id, team_id, team_name, status, enabled_at, last_activity, scratch_dir FROM rooms WHERE id = ?").get(sessionId);
 }
 function listRoomMemberRows(db, roomId) {
 	return db.prepare("SELECT room_id, role_id, snapshot, child_session_id, child_name, member_status, joined_at, last_active_at, dispatch_count FROM room_members WHERE room_id = ? ORDER BY role_id ASC").all(roomId);
@@ -575,11 +608,21 @@ function loadLeadRoom(db, sessionId) {
 	return {
 		sessionId: row.id,
 		teamName: row.team_name,
+		scratchDir: row.scratch_dir,
 		members: listRoomMemberRows(db, row.id).map((member) => ({
 			roleId: member.role_id,
 			...parseMemberSnapshot(member)
 		}))
 	};
+}
+/**
+* 落房间会话临时目录（M8 / D32；T2 的 enable 接线与 agent/created 兜底重试共用）。
+* 本层只负责存绝对路径——目录创建/`.gitignore` 由 Host 侧 src/scratch.ts 完成（rooms.ts 不 import node:）。
+* @returns 是否命中房间（false = 该会话没开启过 TeamAgents，调用方按需降级）
+*/
+function setScratchDir(db, sessionId, dir) {
+	const result = db.prepare("UPDATE rooms SET scratch_dir = ? WHERE id = ?").run(dir, sessionId);
+	return Number(result.changes) > 0;
 }
 /**
 * roleIds 里已停用的角色（M5 P1-6：Lead 裁定「enabled 真生效」）。
@@ -601,11 +644,14 @@ function raiseAlreadyEnabled(sessionId) {
 * 开启房间（校验链全 400 三段式，顺序固定：会话存在 → 空白 → 未开启过 → 分组/角色有效）。
 * M5 P1-6：角色的「启用」开关真生效——roleIds 含停用角色 → 400；按分组开启时跳过停用成员
 * （全停用 → 400）。已开启房间仍按快照运行（不受角色库后续改动影响）。
+* M8：成员快照同时固化角色的 `lifecycle`（D29，房间内稳定）；`scratchDir` 由 Host 解析并传入
+* （D32，本层只落库；未传/创建失败 = NULL，开启照常成功）。
 * 动作（单事务）：插 rooms 行 + room_members 快照（全员 not_started，**不拉起任何子代理**，
 * D13 惰性）+ 落一条 system 消息「群聊已开启，共 N 名成员」。
 */
 async function enableRoom(db, input, deps) {
 	const sessionId = input.sessionId;
+	const scratchDir = input.scratchDir ?? null;
 	const session = await deps.sessionCheck(sessionId);
 	if (!session.exists) throw new RoomError("session-not-found", sessionId, `会话 ${sessionId} 不存在`, "确认会话 id 无误（它必须是一个已存在的 DSH 会话）后再开启。");
 	if (!session.blank) throw new RoomError("session-not-blank", sessionId, `会话 ${sessionId} 不是空白会话（已有用户消息）`, "TeamAgents 只能在新建的空白会话上开启；请换一个新建会话操作。");
@@ -640,7 +686,7 @@ async function enableRoom(db, input, deps) {
 	const now = deps.gen.now();
 	return db.transaction(() => {
 		if (getRoomRow(db, sessionId) !== void 0) raiseAlreadyEnabled(sessionId);
-		db.prepare("INSERT INTO rooms (id, team_id, team_name, status, enabled_at, last_activity) VALUES (?, ?, ?, ?, ?, ?)").run(sessionId, teamId, teamName, "active", now, now);
+		db.prepare("INSERT INTO rooms (id, team_id, team_name, status, enabled_at, last_activity, scratch_dir) VALUES (?, ?, ?, ?, ?, ?, ?)").run(sessionId, teamId, teamName, "active", now, now, scratchDir);
 		const insertMember = db.prepare("INSERT INTO room_members (room_id, role_id, snapshot, child_session_id, child_name, member_status, joined_at, last_active_at, dispatch_count) VALUES (?, ?, ?, NULL, NULL, ?, NULL, NULL, 0)");
 		for (const roleId of roleIds) insertMember.run(sessionId, roleId, snapshotOfRole(getRole(db, roleId)), "not_started");
 		insertRoomMessage(db, {
@@ -657,7 +703,8 @@ async function enableRoom(db, input, deps) {
 		return {
 			sessionId,
 			teamName,
-			memberCount: roleIds.length
+			memberCount: roleIds.length,
+			scratchDir
 		};
 	})();
 }
@@ -685,6 +732,7 @@ function loadDispatchRoom(db, sessionId) {
 	return {
 		sessionId: row.id,
 		teamName: row.team_name,
+		scratchDir: row.scratch_dir,
 		members: listRoomMemberRows(db, row.id).map((member) => ({
 			roleId: member.role_id,
 			...parseMemberSnapshot(member),
@@ -725,6 +773,7 @@ function loadProjectionRoom(db, sessionId) {
 	if (row === void 0) return void 0;
 	return {
 		sessionId: row.id,
+		scratchDir: row.scratch_dir,
 		members: listRoomMemberRows(db, row.id).map((member) => {
 			const snapshot = parseMemberSnapshot(member);
 			return {
@@ -849,6 +898,7 @@ function getRoomState(db, sessionId) {
 	return {
 		enabled: true,
 		teamName: row.team_name,
+		scratchDir: row.scratch_dir,
 		roster: members.map((member) => {
 			const snapshot = parseMemberSnapshot(member);
 			return {
@@ -857,6 +907,7 @@ function getRoomState(db, sessionId) {
 				description: snapshot.description,
 				color: snapshot.color,
 				memberStatus: member.member_status,
+				lifecycle: snapshot.lifecycle,
 				model: modelBadgeOf(snapshot)
 			};
 		}),
@@ -904,8 +955,9 @@ function postLeadMessage(db, sessionId, content, gen, meta = null) {
 * - 本函数只服务 Lead 的 teamagents_roster 工具（按需调用，不在轮询热路径：REST state
 *   轮询走 getRoomState，只读 room_members；群聊页签轮询走 listRoomMessages，带游标）；
 * - 一次扫描是一张房间的小表 + 每行一次 Map set，千级消息仍是毫秒级；
-* - 要压成 O(名册) 需要 `(room_id, author_role_id, seq)` 索引（迁移 v4）。为一次低频工具
-*   调用的观感开 schema 迁移不划算（Task 14 brief 明确选注释方案），量级变化时再迁移。
+* - 要压成 O(名册) 需要 `(room_id, author_role_id, seq)` 索引（留待下一次迁移，v4 已被 M8
+*   的角色 lifecycle / 房间 scratch_dir 占用）。为一次低频工具调用的观感开 schema 迁移不划算
+*   （Task 14 brief 明确选注释方案），量级变化时再迁移。
 */
 function rosterSummary(db, sessionId) {
 	const row = getRoomRow(db, sessionId);
@@ -930,6 +982,7 @@ function rosterSummary(db, sessionId) {
 				description: snapshot.description,
 				color: snapshot.color,
 				memberStatus: member.member_status,
+				lifecycle: snapshot.lifecycle,
 				dispatchCount: member.dispatch_count,
 				lastMessage: last === void 0 ? null : {
 					seq: last.seq,
@@ -1009,7 +1062,8 @@ var ROLE_INPUT_FIELDS = [
 	"reasoningEffort",
 	"color",
 	"sort",
-	"enabled"
+	"enabled",
+	"lifecycle"
 ];
 /** 预分组输入字段（roleIds 有序即成员顺序） */
 var TEAM_INPUT_FIELDS = [
@@ -1029,6 +1083,11 @@ var ROLE_VIEW_SCHEMA = {
 		color: { type: "string" },
 		sort: { type: "integer" },
 		enabled: { type: "boolean" },
+		lifecycle: {
+			type: "string",
+			enum: ["resident", "task"],
+			description: "角色生命周期：resident 常驻成员（跨任务保留上下文）/ task 一次性任务成员（每次投递新开子会话，完成即退场）"
+		},
 		provider: {
 			type: "string",
 			description: "provider 原始值；空串 = 跟随 Lead"
@@ -1062,6 +1121,7 @@ var ROLE_VIEW_SCHEMA = {
 		"color",
 		"sort",
 		"enabled",
+		"lifecycle",
 		"provider",
 		"modelId",
 		"reasoningEffort",
@@ -1086,13 +1146,19 @@ var TEAM_VIEW_SCHEMA = {
 					id: { type: "string" },
 					name: { type: "string" },
 					color: { type: "string" },
-					enabled: { type: "boolean" }
+					enabled: { type: "boolean" },
+					lifecycle: {
+						type: "string",
+						enum: ["resident", "task"],
+						description: "成员生命周期：resident 常驻成员 / task 一次性任务成员（选阵容时区分）"
+					}
 				},
 				required: [
 					"id",
 					"name",
 					"color",
-					"enabled"
+					"enabled",
+					"lifecycle"
 				],
 				additionalProperties: false
 			}
@@ -1269,6 +1335,7 @@ function roleView(role, withPrompt, teams) {
 		color: role.color,
 		sort: role.sort,
 		enabled: role.enabled,
+		lifecycle: role.lifecycle,
 		provider: role.provider,
 		modelId: role.model,
 		reasoningEffort: role.reasoningEffort,
@@ -1282,13 +1349,14 @@ function roleView(role, withPrompt, teams) {
 function roleIndex(db) {
 	return new Map(listRoles(db).map((role) => [role.id, role]));
 }
-/** 预分组视图（成员顺序即 team.roles 顺序，不排序） */
+/** 预分组视图（成员顺序即 team.roles 顺序，不排序；lifecycle 来自角色库实时值） */
 function teamView(team, roles) {
 	const members = team.roles.map((entry) => ({
 		id: entry.roleId,
 		name: entry.name,
 		color: entry.color,
-		enabled: roles.get(entry.roleId)?.enabled ?? false
+		enabled: roles.get(entry.roleId)?.enabled ?? false,
+		lifecycle: entry.lifecycle
 	}));
 	return {
 		id: team.id,
@@ -1339,7 +1407,8 @@ function roleFields(role) {
 		reasoningEffort: role.reasoningEffort,
 		color: role.color,
 		sort: role.sort,
-		enabled: role.enabled
+		enabled: role.enabled,
+		lifecycle: role.lifecycle
 	};
 }
 /** 预分组 update 的前后比较投影（roleIds 顺序即成员顺序，顺序变化算改动） */
@@ -1402,6 +1471,11 @@ function roleTool(deps) {
 				enabled: {
 					type: "boolean",
 					description: "停用后不出现在选择器、不能编入新房间（已开启房间不受影响）"
+				},
+				lifecycle: {
+					type: "string",
+					enum: ["resident", "task"],
+					description: "角色生命周期：resident（常驻成员，缺省；跨任务复用同一子会话、保留上下文）/ task（一次性任务成员；每次投递新开子会话，任务完成即退场）"
 				},
 				includePrompt: {
 					type: "boolean",
@@ -1641,7 +1715,7 @@ function interruptMember(db, input, deps) {
 	if (room === void 0) throw new RoomError("room-not-enabled", input.sessionId, `会话 ${input.sessionId} 未开启 TeamAgents 群聊`, `只有在房间会话上才能停止成员；GET /teamagents/sessions/${input.sessionId} 确认状态。`);
 	const member = room.members.find((entry) => entry.roleId === input.roleId);
 	if (member === void 0) throw new InterruptError("member-not-found", `名册里没有成员 roleId「${input.roleId}」`, `GET /teamagents/sessions/${input.sessionId} 的 roster 里取成员的 roleId 再停止（成员栏停止按钮传的就是它）。`, roomState$1(room));
-	if (!STOPPABLE_STATUSES.has(member.memberStatus) || member.childSessionId === null) throw new InterruptError("member-not-stoppable", `成员 ${member.name} 当前状态是「${memberStatusText$2(member.memberStatus)}」，不可停止`, "只有「执行任务中」或「出错」的成员可停止；未入群成员尚未拉起，空闲成员无需停止。", roomState$1(room));
+	if (!STOPPABLE_STATUSES.has(member.memberStatus) || member.childSessionId === null) throw new InterruptError("member-not-stoppable", `成员 ${member.name} 当前状态是「${memberStatusText$2(member.memberStatus, member.lifecycle)}」，不可停止`, "只有「执行任务中」或「出错」的成员可停止；未入群成员尚未拉起，空闲成员无需停止。", roomState$1(room));
 	if (member.memberStatus === "running") {
 		if (typeof deps.subagents?.interrupt !== "function") throw new InterruptError("interrupt-failed", `停止成员 ${member.name} 失败：宿主 subagents 中断通道不可用`, "当前宿主组合缺少 subagents.interrupt；重启 DSH 或检查插件服务组合后重试。", "请求未被处理，成员状态未改动。");
 		try {
@@ -1669,16 +1743,21 @@ function interruptMember(db, input, deps) {
 /** 三段式 state 段：名册 + 各成员状态（照着改就能过） */
 function roomState$1(room) {
 	if (room.members.length === 0) return "当前名册为空。";
-	const entries = room.members.map((member) => `${member.name}（${memberStatusText$2(member.memberStatus)}）`).join("、");
+	const entries = room.members.map((member) => `${member.name}（${memberStatusText$2(member.memberStatus, member.lifecycle)}）`).join("、");
 	return `当前名册共 ${room.members.length} 名成员：${entries}。`;
 }
-/** member_status 的中文标签（state 段可读性；与 dispatch.ts/mention.ts 同口径） */
-function memberStatusText$2(status) {
+/**
+* member_status 的中文标签（state 段可读性；与 dispatch.ts/mention.ts 同口径）。
+* M8/D30：一次性任务成员（快照 lifecycle='task'）的 `ended` 是「退场」——它还能再投递
+* （下一轮新子会话），与常驻成员的停止语义不同。调用点都从成员快照拿 lifecycle；拿不到
+* lifecycle（如未来新增的弱形态调用）按常驻语义显示「已结束」，不猜测。
+*/
+function memberStatusText$2(status, lifecycle) {
 	switch (status) {
 		case "not_started": return "未入群";
 		case "running": return "执行任务中";
 		case "idle": return "空闲";
-		case "ended": return "已结束";
+		case "ended": return lifecycle === "task" ? "已退场" : "已结束";
 		case "error": return "出错";
 		default: return status;
 	}
@@ -1700,10 +1779,17 @@ function roomTitle(teamName) {
 function renderChatHead(room, sender, content, addressee = "你") {
 	return `[群聊] ${roomTitle(room.teamName)} · ${sender} @${addressee}：${content}`;
 }
-/** 名册段：每成员一行「名：一行描述」（设计 §7.1 同款格式） */
+/** 名册段：每成员一行「名：一行描述」，一次性（task）成员行尾标「（一次性）」（D29/§19.1） */
 function rosterLines(members) {
 	if (members.length === 0) return ["（名册为空）"];
-	return members.map((member) => `- ${member.name}：${member.description === "" ? "（无描述）" : member.description}`);
+	return members.map((member) => {
+		const oneOff = member.lifecycle === "task" ? "（一次性）" : "";
+		return `- ${member.name}：${member.description === "" ? "（无描述）" : member.description}${oneOff}`;
+	});
+}
+/** 房间会话临时目录是否就绪（非空字符串；旧 fixture 省略字段按未就绪处理，不渲染该段） */
+function scratchDirOf(room) {
+	return typeof room.scratchDir === "string" && room.scratchDir !== "" ? room.scratchDir : null;
 }
 /**
 * Lead 章程全文：身份声明 + 名册 + 派发协议 + 状态恢复通道 + 原生能力声明。
@@ -1711,27 +1797,18 @@ function rosterLines(members) {
 * room_context 恢复现场、你仍有全部原生能力。
 */
 function renderLeadCharter(room, members) {
-	return [
+	const scratchDir = scratchDirOf(room);
+	const lines = [
 		"[TeamAgents Lead 章程 · Host 注入]",
 		`你是群聊「${roomTitle(room.teamName)}」的 Lead（群主）：本会话就是这间房间，用户在原生输入框发言；你既是主答，也是这支角色团队的编排者。`,
 		"",
 		"群成员名册（开启时快照，群内人格稳定；@ 提及按名匹配）：",
 		...rosterLines(members),
-		`（共 ${members.length} 名成员；成员在首次被派发或首次被 @ 时才入群——未入群前显示「未入群」，期间用户消息由你正常应答。）`,
-		"",
-		"派发协议：",
-		"- 收到用户任务先判断「自己答」还是「派成员」：直接对话的问题就自己答；需要角色专属视角、并行推进或大量独立工作时派给成员。",
-		"- 用 teamagents_dispatch({role, task, context?}) 派发或追加任务；首次派发会把该成员拉起入群（惰性创建，不占闲余量）。",
-		"- 派发后在群里用 teamagents_post({content}) 汇报进度、澄清、汇总或收尾；成员完成会以原生结算通知回到你这里，由你决定下一步。",
-		"- 用户 @成员 的消息会直接转投给该成员处理，不需要你中转；无 @ 与 @Lead 的消息由你应答。",
-		"",
-		"状态恢复通道（你的外部记忆，比你的上下文更持久）：",
-		"- teamagents_roster：名册 + 各成员状态 + 每人最近一条消息摘要。",
-		"- teamagents_room_context({limit?})：最近 N 条群消息。",
-		"- 你的上下文被压缩后，先调 teamagents_room_context 恢复现场，再继续编排。",
-		"",
-		"你仍有全部原生能力：subagent、send_message、工具调用、文件读写照旧可用；TeamAgents 的派发协议是引导不是约束。"
-	].join("\n");
+		`（共 ${members.length} 名成员；成员在首次被派发或首次被 @ 时才入群——未入群前显示「未入群」，期间用户消息由你正常应答。）`
+	];
+	if (scratchDir !== null) lines.push("", `本会话临时目录（全群共享，产物与中间文件都放这里）：${scratchDir}`, "- 一次性成员（名册里标「（一次性）」）完成即退场：收到它的结算通知后，由你决定下游并 teamagents_dispatch，把产物路径写进 context；不要重复派发已退场的任务。");
+	lines.push("", "派发协议：", "- 收到用户任务先判断「自己答」还是「派成员」：直接对话的问题就自己答；需要角色专属视角、并行推进或大量独立工作时派给成员。", "- 用 teamagents_dispatch({role, task, context?}) 派发或追加任务；首次派发会把该成员拉起入群（惰性创建，不占闲余量）。", "- 派发后在群里用 teamagents_post({content}) 汇报进度、澄清、汇总或收尾；成员完成会以原生结算通知回到你这里，由你决定下一步。", "- 用户 @成员 的消息会直接转投给该成员处理，不需要你中转；无 @ 与 @Lead 的消息由你应答。", "", "状态恢复通道（你的外部记忆，比你的上下文更持久）：", "- teamagents_roster：名册 + 各成员状态 + 每人最近一条消息摘要。", "- teamagents_room_context({limit?})：最近 N 条群消息。", "- 你的上下文被压缩后，先调 teamagents_room_context 恢复现场，再继续编排。", "", "你仍有全部原生能力：subagent、send_message、工具调用、文件读写照旧可用；TeamAgents 的派发协议是引导不是约束。");
+	return lines.join("\n");
 }
 /**
 * 成员章程全文（M3-1，设计 §7.1 模板逐段落地）：身份声明 / 职责原文 / 工作方式 /
@@ -1739,26 +1816,207 @@ function renderLeadCharter(room, members) {
 * （可选）。dispatch / 用户 @ / 成员 @ 拉起子代理时的首 prompt 就是这份全文（一次
 * 模型调用完成入群+开工，D13）；任务段标题按触发源区分（dispatch=Lead 派发、
 * 用户 @、成员 @ 交接），正文不变。
+* M8 追加（§19.2 / §19.4 / D29–D31）：房间临时目录就绪时注入绝对路径段 +「收尾列出
+* 产物路径」约定；本人是 task 成员时注入退场语义行。
 */
 function renderMemberCharter(room, member, task, context, taskLabel = "Lead 派发的任务") {
 	const duty = member.prompt === "" ? "（角色未配置职责提示词）" : member.prompt;
+	const scratchDir = scratchDirOf(room);
+	const oneOff = member.lifecycle === "task";
 	const lines = [
 		"[TeamAgents 成员章程 · Host 注入]",
 		`你是群「${roomTitle(room.teamName)}」的成员 ${member.name}：${member.description === "" ? "（无身份描述）" : member.description}。`,
 		`你的职责章程：${duty}`,
 		"工作方式：独立上下文完成任务；你的最终回复会以你的名义进群展示给用户；",
-		"需要澄清时给出具体问题而不是猜测。",
-		"",
-		"群成员名册（@ 交接用）：",
-		...rosterLines(room.members),
-		"交接规则：任务完成即正常结束（Lead 会收到完成通知并决定下一步）；",
-		"只有当你确知下一步该谁做时才用 teamagents_mention @ 他（含 @Lead）；",
-		"不确定就收尾，不要为了交接而交接。",
-		`[${taskLabel}]`,
-		task === "" ? "（任务正文为空）" : task
+		"需要澄清时给出具体问题而不是猜测。"
 	];
+	if (oneOff) lines.push("你是一次性任务成员：本次任务完成即退场，上下文不跨任务保留。");
+	lines.push("", "群成员名册（@ 交接用）：", ...rosterLines(room.members), "交接规则：任务完成即正常结束（Lead 会收到完成通知并决定下一步）；", "只有当你确知下一步该谁做时才用 teamagents_mention @ 他（含 @Lead）；", "不确定就收尾，不要为了交接而交接。");
+	if (scratchDir !== null) lines.push("", `本会话临时目录（临时文件与中间产物写这里）：${scratchDir}`, "收尾时在回复末尾列出产物路径（每行一个绝对路径）；Lead 会把它们交给下游。");
+	lines.push(`[${taskLabel}]`, task === "" ? "（任务正文为空）" : task);
 	if (context !== void 0 && context !== "") lines.push("[补充上下文]", context);
 	return lines.join("\n");
+}
+//#endregion
+//#region
+/** relay 前缀（宿主 createAgentMessage 拼的首块：`Agent <名> sent a message: `） */
+var RELAY_PREFIX_PATTERN = /^Agent .+ sent a message: $/;
+var FENCE_OPEN = /^```[ \t]*([^\n`]*)[ \t]*$/;
+var FENCE_CLOSE = /^```[ \t]*$/;
+var INLINE_CODE = /`[^`\n]+`/g;
+/**
+* 剥掉一段正文里的围栏代码块与行内代码 span（@ 解析专用；不是通用 markdown 清理）。
+*
+* 只用于「是否 @ 了谁」的判定：展示层（ui/markdown.ts 的块/行内解析）天然不扫描代码段，
+* 路由若直接解析原文就会把代码里的 `@Dev` 当成提及投递出去（并 reject Lead step）——
+* 用户看不到 chip 却已被路由，是 A2 定义的边界不一致。剥完再 parseMentions 即与展示同边界；
+* 粗体不需要剥（token 以 `**` 开头，两侧天然都不认）。
+*
+* 被剥掉的片段替换为空格/空行（不删空），避免前后文字粘成一个 token。
+* @param text 消息纯文本（textOfMessageContent 的产物）
+* @returns 去掉代码 span 的文本（无代码时原样返回）
+*/
+function stripCodeSpans(text) {
+	if (!text.includes("`")) return text;
+	const lines = text.split("\n");
+	const kept = [];
+	let index = 0;
+	while (index < lines.length) {
+		const line = lines[index];
+		if (FENCE_OPEN.test(line)) {
+			let close = index + 1;
+			while (close < lines.length && !FENCE_CLOSE.test(lines[close])) close += 1;
+			kept.push("");
+			index = close < lines.length ? close + 1 : lines.length;
+			continue;
+		}
+		kept.push(line.replace(INLINE_CODE, " "));
+		index += 1;
+	}
+	return kept.join("\n");
+}
+/**
+* 从消息 content 块里抽纯文本。
+* @param content 宿主 UserMessage.content（unknown：投影/路由拿到的是事件原文）
+* @param options.stripRelayPrefix 是否剥掉首块 relay 前缀（agent-message 兜底映射用）
+* @returns text 块按 '\n' 拼接的正文；非数组/无 text 块返回 ''
+*/
+function textOfMessageContent(content, options = {}) {
+	if (!Array.isArray(content)) return "";
+	const blocks = [];
+	for (const block of content) {
+		const record = block;
+		if (record === null || typeof record !== "object") continue;
+		if (record.type !== "text" || typeof record.text !== "string") continue;
+		blocks.push(record.text);
+	}
+	if (options.stripRelayPrefix && blocks.length > 0 && RELAY_PREFIX_PATTERN.test(blocks[0])) blocks.shift();
+	return blocks.join("\n");
+}
+//#endregion
+//#region
+/**
+* token 终止字符：空白、引号（含全角引号/角引号「」『』）、中文标点、全角/半角括号类与
+* glob/表格符号。刻意**不含** `.`、`:`、`,`、`;`、`!`、`?`——Windows 路径里 `.`/`:` 是合法
+* 字符（`C:\`、`v1.2.md`），只可能在 token 尾部当标点剥掉（见 TRAILING_PUNCT）。
+*/
+var TOKEN_STOP = /[\s"'`“”‘’（）()\[\]{}<>【】《》〈〉「」『』〔〕》，。；：、！？…*|]/;
+/** token 尾部要剥掉的 ASCII 标点（`.`/`,`/`:` 等出现在路径内部是合法的，只可能在尾部当标点剥） */
+var TRAILING_PUNCT = /[.,;:!?…]+$/;
+/** 路径 token 的延续字符：前缀必须处在 token 起点（前面不能再接路径字符，防 `foo/x` 误认） */
+var PATH_CHAR = /[A-Za-z0-9_\-./\\]/;
+/** 路径分隔符（Windows 反斜杠 / POSIX 斜杠都算） */
+var SEPARATOR = /[\\/]/;
+/** 盘符前缀（`C:`）判定：Windows 盘符大小写不敏感，其余字符仍按原样比较 */
+var DRIVE_PREFIX = /^[A-Za-z]:/;
+/** 从一个 token 起点读到 token 结尾，并剥掉尾部标点与尾部路径分隔符 */
+function readToken(text, start) {
+	let end = start;
+	while (end < text.length && !TOKEN_STOP.test(text[end])) end += 1;
+	let token = text.slice(start, end).replace(TRAILING_PUNCT, "");
+	while (token.length > 0 && SEPARATOR.test(token[token.length - 1])) token = token.slice(0, -1);
+	return token;
+}
+/** 去重键：分隔符归一成 `/`（同一条路径被写成反斜杠/斜杠两种形态时只留第一次出现的原样值） */
+function dedupeKey(value) {
+	return value.replace(/\\/g, "/");
+}
+/** 相对路径归一后是否仍在临时目录内（`base` 已去尾分隔符；candidate 是 path.join 的产物） */
+function isWithinBase(base, candidate) {
+	const root = dedupeKey(base);
+	const value = dedupeKey(candidate);
+	return value.length > root.length && value.startsWith(`${root}/`);
+}
+/**
+* `text` 在 `at` 处是否以 `prefix` 开头：分隔符归一（`/` ↔ `\`）、盘符大小写不敏感
+* （其余字符区分大小写）。逐个字符比较，避免把 prefix 当正则拼（临时目录名可能含元字符）。
+*/
+function matchesPrefixAt(text, at, prefix) {
+	if (at + prefix.length > text.length) return false;
+	const drivePrefix = DRIVE_PREFIX.test(prefix);
+	for (let index = 0; index < prefix.length; index += 1) {
+		let actual = text[at + index];
+		let expected = prefix[index];
+		if (actual === "\\") actual = "/";
+		if (expected === "\\") expected = "/";
+		if (index === 0 && drivePrefix) {
+			if (actual.toLowerCase() !== expected.toLowerCase()) return false;
+		} else if (actual !== expected) return false;
+	}
+	return true;
+}
+/**
+* 扫描正文里所有「以绝对前缀 base 开头」的 token 起点（分隔符归一 + 盘符大小写不敏感）。
+* token 起点须满足：prefix 前一个字符不是路径延续字符（更长的 token 中间不算）。
+*/
+function scanAbsolutePrefix(stripped, base, onHit) {
+	for (let at = 0; at + base.length <= stripped.length; at += 1) {
+		if (!matchesPrefixAt(stripped, at, base)) continue;
+		const before = at === 0 ? "" : stripped[at - 1];
+		if (before !== "" && PATH_CHAR.test(before)) continue;
+		onHit(at);
+	}
+}
+/**
+* 扫描一段正文里所有「以 prefix 开头的 token 起点」并交给 onHit（相对前缀用：字面匹配，
+* 两种分隔符变体由调用方分别给出）。
+*/
+function scanPrefix(stripped, prefix, onHit) {
+	if (prefix === "") return;
+	let from = 0;
+	while (from <= stripped.length) {
+		const at = stripped.indexOf(prefix, from);
+		if (at < 0) return;
+		from = at + 1;
+		const before = at === 0 ? "" : stripped[at - 1];
+		if (before !== "" && PATH_CHAR.test(before)) continue;
+		onHit(at, readToken(stripped, at));
+	}
+}
+/**
+* 从消息正文里提取「本会话临时目录下的产物路径」（设计 §19.3 / D34）。
+* @param text 消息正文（textOfMessageContent 的产物；代码段在内部剥掉）
+* @param scratchDir 房间会话临时目录绝对路径（rooms.scratch_dir；NULL = 未就绪 → []）
+* @param roomSessionId 房间 Lead 会话 id（相对前缀 `.teamagents/<id>/` 的判别依据）
+* @returns 绝对形态、去重保序的产物路径（绝对写法保持原文 token，相对写法归一成绝对路径）；无命中 []
+*/
+function extractArtifacts(text, scratchDir, roomSessionId) {
+	if (typeof scratchDir !== "string" || scratchDir === "") return [];
+	const stripped = stripCodeSpans(text);
+	if (stripped === "") return [];
+	const base = scratchDir.replace(/[\\/]+$/, "");
+	if (base === "") return [];
+	/** 命中项：按正文出现位置排序后去重，保证「顺序 = 正文出现顺序」 */
+	const hits = [];
+	scanAbsolutePrefix(stripped, base, (at) => {
+		const token = readToken(stripped, at);
+		if (token.length > base.length && SEPARATOR.test(token[base.length])) hits.push({
+			at,
+			value: token
+		});
+	});
+	const relativePrefixes = [`.teamagents/${roomSessionId}`, `.teamagents\\${roomSessionId}`];
+	for (const prefix of relativePrefixes) scanPrefix(stripped, prefix, (at, token) => {
+		if (!SEPARATOR.test(token[prefix.length] ?? "")) return;
+		const segments = token.slice(prefix.length).replace(/^[\\/]+/, "").split(/[\\/]+/).filter((segment) => segment !== "");
+		if (segments.length === 0) return;
+		const value = path.join(base, ...segments);
+		if (!isWithinBase(base, value)) return;
+		hits.push({
+			at,
+			value
+		});
+	});
+	hits.sort((left, right) => left.at - right.at);
+	const seen = /* @__PURE__ */ new Set();
+	const out = [];
+	for (const hit of hits) {
+		const key = dedupeKey(hit.value);
+		if (seen.has(key) || key === dedupeKey(base)) continue;
+		seen.add(key);
+		out.push(hit.value);
+	}
+	return out;
 }
 //#endregion
 //#region
@@ -1796,9 +2054,13 @@ async function dispatchToMember(db, input, deps) {
 	if (input.context !== void 0 && typeof input.context !== "string") throw new DispatchError("task-invalid", input.sessionId, "context 必须是字符串（可选字段）", "context 传补充上下文文本，或直接省略。", "请求未被处理，数据未改动。");
 	const member = room.members.find((entry) => entry.name.toLowerCase() === input.role.toLowerCase());
 	if (member === void 0) throw new DispatchError("member-not-found", input.sessionId, `名册里没有角色「${input.role}」`, "role 传名册里的角色名（不区分大小写）；先用 teamagents_roster 查看当前名册。", rosterState(room));
-	if (member.memberStatus === "running") throw new DispatchError("member-running", input.sessionId, `成员 ${member.name} 当前正在执行任务`, "等待它的完成通知（任务结束后状态回空闲并在群里提示）或稍后重试；期间可先派发其他成员或自己推进。", rosterState(room));
+	if (member.memberStatus === "running") {
+		const oneShot = member.lifecycle === "task";
+		throw new DispatchError("member-running", input.sessionId, oneShot ? `成员 ${member.name} 正在执行上一个一次性任务` : `成员 ${member.name} 当前正在执行任务`, oneShot ? "等它退场（完成通知会发到群里）后再派，或先派发其他成员；一次性成员每次派发都是新的子会话，不要重复派同一个任务。" : "等待它的完成通知（任务结束后状态回空闲并在群里提示）或稍后重试；期间可先派发其他成员或自己推进。", rosterState(room));
+	}
 	const signal = input.signal ?? new AbortController().signal;
 	const context = input.context !== void 0 && input.context !== "" ? input.context : void 0;
+	const bubbleArtifacts = extractArtifacts(`${input.task}\n${context ?? ""}`, room.scratchDir, room.sessionId);
 	const receipt = await deliverToMember(db, {
 		room,
 		member,
@@ -1807,7 +2069,10 @@ async function dispatchToMember(db, input, deps) {
 		promptText: renderChatHead(room, "Lead", input.task) + (context === void 0 ? "" : `\n\n[补充上下文]\n${context}`),
 		parent: input.parent,
 		signal,
-		appendBubble: (writer) => postLeadMessage(writer, room.sessionId, `@${member.name} ${input.task}`, deps.gen, JSON.stringify({ to_role: member.name }))
+		appendBubble: (writer) => postLeadMessage(writer, room.sessionId, `@${member.name} ${input.task}`, deps.gen, JSON.stringify({
+			to_role: member.name,
+			...bubbleArtifacts.length > 0 ? { artifacts: bubbleArtifacts } : {}
+		}))
 	}, deliveryDepsOf(deps));
 	return {
 		ok: true,
@@ -1830,11 +2095,14 @@ function deliveryDepsOf(deps) {
 	};
 }
 /**
-* 成员投递矩阵（M4 三处共用；§9.4 统一视图）：
-* - 子会话在群且状态可续投（idle / running / error）→ 复用 `subagents.prompt`（delivery:'queue'；
-*   running 成员本轮忙，queue 天然排到它下一回合；error 可重试→running）；
-* - not_started / ended（及 child 缺失的自愈兜底）→ `startActivation` 拉起（ended 重拉 =
+* 成员投递矩阵（M4 三处共用；§9.4 统一视图 + M8/D30 生命周期分支）：
+* - resident（缺省）：子会话在群且状态可续投（idle / running / error）→ 复用 `subagents.prompt`
+*   （delivery:'queue'；running 成员本轮忙，queue 天然排到它下一回合；error 可重试→running）；
+*   not_started / ended（及 child 缺失的自愈兜底）→ `startActivation` 拉起（ended 重拉 =
 *   新 childId 覆盖），首 prompt = 成员章程 + 任务；拉起成功落「已入群」system 消息。
+* - task（一次性任务成员）：**只有 running 复用** prompt（同一 run 内追加）；其余任何状态
+*   （not_started / ended / error / 残留 idle）都 `startActivation` 新开子会话——上下文不跨
+*   任务，`ended` 是对外可见的「已退场」终态，再投递即下一轮任务。
 * dispatch 工具在调用本函数前先拦 running（三段式：等完成通知或稍后重试）——那是「派任务」
 * 的编排语义；用户 @ 与成员 @ 走同一矩阵的 queue 语义（设计 §9.2「忙碌排队下一回合」）。
 * 成员行落库与 caller 追加的房内消息（appendBubble）在同一事务里提交；失败映射三段式
@@ -1842,7 +2110,7 @@ function deliveryDepsOf(deps) {
 */
 async function deliverToMember(db, delivery, deps) {
 	const { room, member, signal } = delivery;
-	if (member.childSessionId !== null && member.memberStatus !== "not_started" && member.memberStatus !== "ended") {
+	if (member.lifecycle === "task" ? member.memberStatus === "running" && member.childSessionId !== null : member.childSessionId !== null && member.memberStatus !== "not_started" && member.memberStatus !== "ended") {
 		const childSessionId = member.childSessionId;
 		try {
 			await deps.subagents.prompt({
@@ -1996,14 +2264,15 @@ async function preflightRoute(deps, sessionId, member, agentOptions, parent, sig
 /** 拉起失败 → 三段式映射（限值含 §7.3 指引；其余带原始错误摘要） */
 function dispatchSpawnFailure(error, sessionId, member) {
 	const code = errorCodeOf(error);
-	if (code === "ACTIVATION_LIMIT_REACHED") return new DispatchError("subagent-limit", sessionId, `并发子代理容量已满，无法拉起成员 ${member.name}`, "等待在跑成员结束释放容量后重试；或在 DSH 设置调高 maxActiveSubagents（默认 8，已拉起成员常驻即占槽）；或停用未用成员后重试。", "请求未被处理，成员未拉起。");
+	if (code === "ACTIVATION_LIMIT_REACHED") return new DispatchError("subagent-limit", sessionId, `并发子代理容量已满，无法拉起成员 ${member.name}`, "等待在跑成员结束（空闲成员不占槽，先跑完的会自动释放容量）后重试；或在 DSH 设置调高 maxActiveSubagents（默认 8）；或分批派发 / 改 @单人。", "请求未被处理，成员未拉起。");
 	if (isDepthError(error)) return new DispatchError("subagent-limit", sessionId, `派发深度超限，无法拉起成员 ${member.name}（${errorText$2(error)}）`, "在 DSH 设置调高 maxDepth（默认 1），或换用顶层的普通会话做 Lead 房间。", "请求未被处理，成员未拉起。");
 	if (code === "DUPLICATE_AGENT_NAME") return new DispatchError("name-conflict", sessionId, `成员 ${member.name} 的子代理名反复撞名（Lead 会话已有多名同名子代理）`, "用 teamagents_roster 查看已拉起的成员；或重命名角色（PUT /teamagents/roles/<id> 的 name）后重新派发。", "请求未被处理，成员未拉起。");
 	return new DispatchError("subagent-failed", sessionId, `拉起成员 ${member.name} 失败：${errorText$2(error)}`, "稍后重试；若持续失败，检查角色配置与宿主 subagents 服务状态后重试。", "请求未被处理，成员未拉起。");
 }
 /** 投递失败 → 三段式映射（prompt 通道：冷恢复不可达/权限/容量等 RemoteError 家族） */
 function dispatchFailure(error, sessionId, member) {
-	return new DispatchError("subagent-failed", sessionId, `向成员 ${member.name} 投递任务失败：${errorText$2(error)}`, "稍后重试；若持续失败，用 teamagents_roster 查看成员状态。子会话可能已失效：在群里 @ 该成员触发重新拉起，或等其置「已结束」后重新派发（ended 会重拉新子会话）；房间尚未锁定时也可 disable 后重新 enable 重建名册。", "请求未被处理，成员状态未改动。");
+	const oneShot = member.lifecycle === "task";
+	return new DispatchError("subagent-failed", sessionId, `向成员 ${member.name} 投递任务失败：${errorText$2(error)}`, oneShot ? "稍后重试；若持续失败，等它退场（完成通知）后用 teamagents_dispatch 重新派发（一次性成员会新开子会话），或用 teamagents_roster 查看成员状态；房间尚未锁定时也可 disable 后重新 enable 重建名册。" : "稍后重试；若持续失败，用 teamagents_roster 查看成员状态。子会话可能已失效：在群里 @ 该成员触发重新拉起，或等其置「已结束」后重新派发（ended 会重拉新子会话）；房间尚未锁定时也可 disable 后重新 enable 重建名册。", "请求未被处理，成员状态未改动。");
 }
 /** 宿主 SubagentError 的 code 读取（typed 错误判定；非 typed 返回 undefined） */
 function errorCodeOf(error) {
@@ -2018,16 +2287,19 @@ function isDepthError(error) {
 /** 三段式的 state 段：名册 + 各成员状态（照着改就能过） */
 function rosterState(room) {
 	if (room.members.length === 0) return "当前名册为空。";
-	const entries = room.members.map((member) => `${member.name}（${memberStatusText$1(member.memberStatus)}）`).join("、");
+	const entries = room.members.map((member) => `${member.name}（${memberStatusText$1(member.memberStatus, member.lifecycle)}）`).join("、");
 	return `当前名册共 ${room.members.length} 名成员：${entries}。`;
 }
-/** member_status 的中文标签（state 段可读性） */
-function memberStatusText$1(status) {
+/**
+* member_status 的中文标签（state 段可读性）。M8/D30：一次性成员的 `ended` 是「退场」
+* 而不是「已结束」——它还能再投递（下一轮新子会话），与常驻成员的停止语义不同。
+*/
+function memberStatusText$1(status, lifecycle) {
 	switch (status) {
 		case "not_started": return "未入群";
 		case "running": return "执行任务中";
 		case "idle": return "空闲";
-		case "ended": return "已结束";
+		case "ended": return lifecycle === "task" ? "已退场" : "已结束";
 		case "error": return "出错";
 		default: return status;
 	}
@@ -2075,62 +2347,6 @@ function parseMentions(text, rosterNames) {
 		}
 	}
 	return mentions;
-}
-//#endregion
-//#region
-/** relay 前缀（宿主 createAgentMessage 拼的首块：`Agent <名> sent a message: `） */
-var RELAY_PREFIX_PATTERN = /^Agent .+ sent a message: $/;
-var FENCE_OPEN = /^```[ \t]*([^\n`]*)[ \t]*$/;
-var FENCE_CLOSE = /^```[ \t]*$/;
-var INLINE_CODE = /`[^`\n]+`/g;
-/**
-* 剥掉一段正文里的围栏代码块与行内代码 span（@ 解析专用；不是通用 markdown 清理）。
-*
-* 只用于「是否 @ 了谁」的判定：展示层（ui/markdown.ts 的块/行内解析）天然不扫描代码段，
-* 路由若直接解析原文就会把代码里的 `@Dev` 当成提及投递出去（并 reject Lead step）——
-* 用户看不到 chip 却已被路由，是 A2 定义的边界不一致。剥完再 parseMentions 即与展示同边界；
-* 粗体不需要剥（token 以 `**` 开头，两侧天然都不认）。
-*
-* 被剥掉的片段替换为空格/空行（不删空），避免前后文字粘成一个 token。
-* @param text 消息纯文本（textOfMessageContent 的产物）
-* @returns 去掉代码 span 的文本（无代码时原样返回）
-*/
-function stripCodeSpans(text) {
-	if (!text.includes("`")) return text;
-	const lines = text.split("\n");
-	const kept = [];
-	let index = 0;
-	while (index < lines.length) {
-		const line = lines[index];
-		if (FENCE_OPEN.test(line)) {
-			let close = index + 1;
-			while (close < lines.length && !FENCE_CLOSE.test(lines[close])) close += 1;
-			kept.push("");
-			index = close < lines.length ? close + 1 : lines.length;
-			continue;
-		}
-		kept.push(line.replace(INLINE_CODE, " "));
-		index += 1;
-	}
-	return kept.join("\n");
-}
-/**
-* 从消息 content 块里抽纯文本。
-* @param content 宿主 UserMessage.content（unknown：投影/路由拿到的是事件原文）
-* @param options.stripRelayPrefix 是否剥掉首块 relay 前缀（agent-message 兜底映射用）
-* @returns text 块按 '\n' 拼接的正文；非数组/无 text 块返回 ''
-*/
-function textOfMessageContent(content, options = {}) {
-	if (!Array.isArray(content)) return "";
-	const blocks = [];
-	for (const block of content) {
-		const record = block;
-		if (record === null || typeof record !== "object") continue;
-		if (record.type !== "text" || typeof record.text !== "string") continue;
-		blocks.push(record.text);
-	}
-	if (options.stripRelayPrefix && blocks.length > 0 && RELAY_PREFIX_PATTERN.test(blocks[0])) blocks.shift();
-	return blocks.join("\n");
 }
 //#endregion
 //#region
@@ -2226,7 +2442,7 @@ async function routeDecision(deps, routed, payload, decision) {
 		}
 		if (targets.length === 0) continue;
 		if (!routed.has(messageId)) {
-			if (!keepForLead) insertDroppedUserProjection(db, room.sessionId, text, mentions, deps.delivery.gen);
+			if (!keepForLead) insertDroppedUserProjection(db, room, text, mentions, deps.delivery.gen);
 			for (const target of targets) await deliverToTarget(deps, db, room, target, text, payload.agent, payload.signal);
 			routed.add(messageId);
 		}
@@ -2248,10 +2464,16 @@ async function routeDecision(deps, routed, payload, decision) {
 * 被剔除用户消息的群聊投影（审查 C1）：kind=user、meta.mentions 与 M2-2 投影同口径；
 * source 空 → 不参与 (source_session, source_seq) 去重键（插件自产行的既有口径）。
 * 只在 route 的 messageId 幂等门内调用，同 id 不会重复落行。
+*
+* M8 / §19.3（D34）：这条消息被剔除后宿主不会再产生 user/message 会话事件，因此 meta
+* 里的 `artifacts` 只能由这里自己算——否则「写产物路径 + @成员」这类主流程会丢产物 chip，
+* 而同句不带 @ 时（走 M2-2 投影）却有。口径与 project.ts 完全一致：仅非空时并入，
+* mentions 语义不变。
 */
-function insertDroppedUserProjection(db, roomId, text, mentions, gen) {
+function insertDroppedUserProjection(db, room, text, mentions, gen) {
+	const artifacts = extractArtifacts(text, room.scratchDir, room.sessionId);
 	db.transaction(() => insertRoomMessage(db, {
-		roomId,
+		roomId: room.sessionId,
 		kind: "user",
 		authorRoleId: null,
 		authorName: "用户",
@@ -2259,7 +2481,10 @@ function insertDroppedUserProjection(db, roomId, text, mentions, gen) {
 		ts: gen.now(),
 		sourceSession: null,
 		sourceSeq: null,
-		meta: JSON.stringify({ mentions })
+		meta: JSON.stringify({
+			mentions,
+			...artifacts.length > 0 ? { artifacts } : {}
+		})
 	}))();
 }
 /** 投递一条用户 @ 消息给一个成员（失败落 system 错误消息自愈，消息仍不回退 Lead——§5.2）。 */
@@ -2358,10 +2583,12 @@ function stopReasonLabel(stopReason) {
 function findMemberByChild(db, childSessionId) {
 	const row = db.prepare("SELECT room_id, role_id, member_status, snapshot FROM room_members WHERE child_session_id = ? LIMIT 1").get(childSessionId);
 	if (row === void 0) return void 0;
+	const snapshot = parseMemberSnapshot(row);
 	return {
 		roomId: row.room_id,
 		roleId: row.role_id,
-		name: parseMemberSnapshot(row).name,
+		name: snapshot.name,
+		lifecycle: snapshot.lifecycle,
 		memberStatus: row.member_status
 	};
 }
@@ -2379,9 +2606,10 @@ function applySubagentStart(db, info) {
 	return "updated";
 }
 /**
-* subagent/end → 状态机收口（§4.3）：completed→idle+system；aborted→ended（M4 复用，
-* 无系统消息）；error/max-tokens/refusal/未知→error+system（含结束原因标签；详细
-* 错误摘要由 M2-2 的 turn/end(error) 投影消息承载）。幂等：状态已是目标值时只认第一次。
+* subagent/end → 状态机收口（§4.3）：completed→resident 回 idle + system / task 置 ended
+* （退场）+ system；aborted→ended（M4 复用，无系统消息）；error/max-tokens/refusal/未知→error
+* +system（含结束原因标签；详细错误摘要由 M2-2 的 turn/end(error) 投影消息承载）。幂等：
+* 状态已是目标值时只认第一次（task completed 后同 child 再来 end → 已是 ended → ignored）。
 * @returns updated / ignored（反查未命中=非本插件子代理、形态异常或状态未变）
 */
 function applySubagentEnd(db, info, ts) {
@@ -2391,6 +2619,12 @@ function applySubagentEnd(db, info, ts) {
 	const member = findMemberByChild(db, childSessionId);
 	if (member === void 0) return "ignored";
 	if (stopReason === "completed") {
+		if (member.lifecycle === "task") {
+			if (member.memberStatus === "ended") return "ignored";
+			db.prepare("UPDATE room_members SET member_status = 'ended' WHERE room_id = ? AND role_id = ? AND child_session_id = ?").run(member.roomId, member.roleId, childSessionId);
+			insertSystemMessage(db, member.roomId, `${member.name} 已完成任务并退场`, ts);
+			return "updated";
+		}
 		if (member.memberStatus === "idle") return "ignored";
 		db.prepare("UPDATE room_members SET member_status = 'idle' WHERE room_id = ? AND role_id = ? AND child_session_id = ?").run(member.roomId, member.roleId, childSessionId);
 		insertSystemMessage(db, member.roomId, `${member.name} 已完成当前任务`, ts);
@@ -2485,6 +2719,7 @@ function foldEvent(db, input) {
 		if (isLead) {
 			if (USER_SOURCE_KINDS.has(sourceKind)) {
 				const text = textOfMessageContent(data?.content);
+				const artifacts = artifactsOf(room, text);
 				return insertProjection(db, room, {
 					roomId: room.sessionId,
 					kind: "user",
@@ -2494,44 +2729,61 @@ function foldEvent(db, input) {
 					ts: eventTime(event),
 					sourceSession: sessionId,
 					sourceSeq: event.seq,
-					meta: JSON.stringify({ mentions: parseMentions(stripCodeSpans(text), room.members.map((entry) => entry.name)) })
+					meta: JSON.stringify({
+						mentions: parseMentions(stripCodeSpans(text), room.members.map((entry) => entry.name)),
+						...artifacts.length > 0 ? { artifacts } : {}
+					})
 				});
 			}
 			if (sourceKind === "subagent-settled") return { action: "skipped" };
 			if (sourceKind === "agent-message") {
 				const sender = senderSessionId === void 0 ? void 0 : room.members.find((entry) => entry.childSessionId === senderSessionId);
 				if (sender === void 0) return { action: "skipped" };
+				const content = textOfMessageContent(data?.content, { stripRelayPrefix: true });
+				const artifacts = artifactsOf(room, content);
 				return insertProjection(db, room, {
 					roomId: room.sessionId,
 					kind: "member",
 					authorRoleId: sender.roleId,
 					authorName: sender.name,
-					content: textOfMessageContent(data?.content, { stripRelayPrefix: true }),
+					content,
 					ts: eventTime(event),
 					sourceSession: sessionId,
 					sourceSeq: event.seq,
-					meta: JSON.stringify({ to_role: "Lead" })
+					meta: JSON.stringify({
+						to_role: "Lead",
+						...artifacts.length > 0 ? { artifacts } : {}
+					})
 				});
 			}
 			return { action: "skipped" };
 		}
-		if (sourceKind === "agent-message" && senderSessionId === room.sessionId) return insertProjection(db, room, {
-			roomId: room.sessionId,
-			kind: "lead",
-			authorRoleId: null,
-			authorName: "Lead",
-			content: textOfMessageContent(data?.content, { stripRelayPrefix: true }),
-			ts: eventTime(event),
-			sourceSession: sessionId,
-			sourceSeq: event.seq,
-			meta: JSON.stringify({ to_role: member.name })
-		});
+		if (sourceKind === "agent-message" && senderSessionId === room.sessionId) {
+			const content = textOfMessageContent(data?.content, { stripRelayPrefix: true });
+			const artifacts = artifactsOf(room, content);
+			return insertProjection(db, room, {
+				roomId: room.sessionId,
+				kind: "lead",
+				authorRoleId: null,
+				authorName: "Lead",
+				content,
+				ts: eventTime(event),
+				sourceSession: sessionId,
+				sourceSeq: event.seq,
+				meta: JSON.stringify({
+					to_role: member.name,
+					...artifacts.length > 0 ? { artifacts } : {}
+				})
+			});
+		}
 		return { action: "skipped" };
 	}
 	if (event.type === "assistant/message") {
 		const rawContent = event.data?.message?.content;
 		if (!Array.isArray(rawContent)) return { action: "skipped" };
 		const content = textOfMessageContent(rawContent);
+		const artifacts = artifactsOf(room, content);
+		const meta = artifacts.length > 0 ? JSON.stringify({ artifacts }) : null;
 		if (isLead) return insertProjection(db, room, {
 			roomId: room.sessionId,
 			kind: "lead",
@@ -2541,7 +2793,7 @@ function foldEvent(db, input) {
 			ts: eventTime(event),
 			sourceSession: sessionId,
 			sourceSeq: event.seq,
-			meta: null
+			meta
 		});
 		return insertProjection(db, room, {
 			roomId: room.sessionId,
@@ -2552,10 +2804,14 @@ function foldEvent(db, input) {
 			ts: eventTime(event),
 			sourceSession: sessionId,
 			sourceSeq: event.seq,
-			meta: null
+			meta
 		});
 	}
 	return { action: "skipped" };
+}
+/** 这一条正文命中的产物路径（房间临时目录未就绪 → artifacts.ts 直接返回 []） */
+function artifactsOf(room, text) {
+	return extractArtifacts(text, room.scratchDir, room.sessionId);
 }
 /** 投影落库：先查去重键（单连接同步段，查后即插无窗口），冲突=已投影；约束错误兜底成 duplicate */
 function insertProjection(db, room, message) {
@@ -2593,6 +2849,49 @@ function eventTime(event) {
 /** 是否带 replace surfaceOp（压缩摘要/剪枝替换的表面事件；SurfaceOp 的对象分支） */
 function isReplaceSurfaceOp(surfaceOp) {
 	return typeof surfaceOp === "object" && surfaceOp !== null && surfaceOp.op === "replace";
+}
+//#endregion
+//#region
+/**
+* 会话临时目录的绝对路径：`<cwd>/.teamagents/<roomSessionId>`（设计 §19.2）。
+* `roomSessionId` 必须是**单段** id（同时用作目录名与路径片段）：空串、`.`、`..`、含
+* `/` 或 `\` 的形态会让目录逃出 `.teamagents/` 或指向父级，一律抛错——调用方
+* （host.ts 的 `ensureRoomScratch`）捕获后按「临时目录不可用」降级。
+*/
+function scratchDirFor(cwd, roomSessionId) {
+	if (roomSessionId === "" || roomSessionId === "." || roomSessionId === "..") throw new Error(`会话 id 不能用作临时目录名（收到 ${JSON.stringify(roomSessionId)}）`);
+	if (roomSessionId.includes("/") || roomSessionId.includes("\\")) throw new Error(`会话 id 不能含路径分隔符（收到 ${JSON.stringify(roomSessionId)}）`);
+	return join(cwd, ".teamagents", roomSessionId);
+}
+/**
+* 确保临时目录与其 `.teamagents/.gitignore` 就位（幂等：已存在视为成功并补齐 .gitignore）。
+* 失败只返回 `{ ok:false, reason }`——reason 含原始错误摘要，便于诊断日志与降级提示。
+* @param dir - `scratchDirFor` 产出的绝对路径。
+*/
+function ensureScratchDir(dir) {
+	try {
+		mkdirSync(dir, { recursive: true });
+	} catch (error) {
+		return {
+			ok: false,
+			reason: `会话临时目录创建失败（${dir}）：${describeError(error)}`
+		};
+	}
+	const ignoreDir = dirname(dir);
+	try {
+		writeFileSync(join(ignoreDir, ".gitignore"), "*\n");
+	} catch (error) {
+		return {
+			ok: false,
+			reason: `会话临时目录的 .gitignore 写入失败（${ignoreDir}）：${describeError(error)}`
+		};
+	}
+	return { ok: true };
+}
+/** 错误文本摘要（非 Error 也给出可读形态） */
+function describeError(error) {
+	if (error instanceof Error) return error.message;
+	return String(error);
 }
 //#endregion
 //#region
@@ -2747,6 +3046,7 @@ async function mentionInRoom(db, input, deps) {
 	const pairCount = consecutivePairCount(db, room.sessionId, callerMember.roleId, target.name);
 	if (pairCount >= 4) throw new MentionError("ping-pong", `与 ${target.name} 的同向 @ 已连续 ${pairCount} 次（无用户/Lead 介入），触发防乒乓上限。`, `不要再 @ ${target.name}：把进展与建议的下一步 @Lead 汇报，让 Lead 决定；或直接收尾等用户/Lead 介入。`, state);
 	const head = renderChatHead(room, callerMember.name, content);
+	const artifacts = extractArtifacts(content, room.scratchDir, room.sessionId);
 	const leadAgent = deps.leadAgentOf(room.sessionId);
 	try {
 		const receipt = await deliverToMember(db, {
@@ -2766,7 +3066,10 @@ async function mentionInRoom(db, input, deps) {
 				ts: deps.delivery.gen.now(),
 				sourceSession: null,
 				sourceSeq: null,
-				meta: JSON.stringify({ to_role: target.name })
+				meta: JSON.stringify({
+					to_role: target.name,
+					...artifacts.length > 0 ? { artifacts } : {}
+				})
 			})
 		}, deps.delivery);
 		return {
@@ -2840,16 +3143,20 @@ function toRoleOf(meta) {
 /** 三段式 state 段：名册 + 各成员状态（照着改就能过） */
 function roomState(room) {
 	if (room.members.length === 0) return "当前名册为空。";
-	const entries = room.members.map((member) => `${member.name}（${memberStatusText(member.memberStatus)}）`).join("、");
+	const entries = room.members.map((member) => `${member.name}（${memberStatusText(member.memberStatus, member.lifecycle)}）`).join("、");
 	return `当前名册共 ${room.members.length} 名成员：${entries}。`;
 }
-/** member_status 的中文标签（state 段可读性；与 dispatch.ts 同口径） */
-function memberStatusText(status) {
+/**
+* member_status 的中文标签（state 段可读性；与 dispatch.ts/interrupt.ts 同口径）。
+* M8/D30：一次性任务成员的 `ended` 是「退场」（可再投递），常驻成员仍是「已结束」。
+* 拿不到 lifecycle 时按常驻语义显示「已结束」，不猜测。
+*/
+function memberStatusText(status, lifecycle) {
 	switch (status) {
 		case "not_started": return "未入群";
 		case "running": return "执行任务中";
 		case "idle": return "空闲";
-		case "ended": return "已结束";
+		case "ended": return lifecycle === "task" ? "已退场" : "已结束";
 		case "error": return "出错";
 		default: return status;
 	}
@@ -3021,6 +3328,11 @@ function rosterTool(deps) {
 								description: { type: "string" },
 								color: { type: "string" },
 								memberStatus: { type: "string" },
+								lifecycle: {
+									type: "string",
+									enum: ["resident", "task"],
+									description: "角色生命周期：resident 常驻成员，task 一次性任务成员（完成即退场，可再派）"
+								},
 								dispatchCount: { type: "integer" },
 								lastMessage: { oneOf: [{
 									type: "object",
@@ -3045,6 +3357,7 @@ function rosterTool(deps) {
 								"description",
 								"color",
 								"memberStatus",
+								"lifecycle",
 								"dispatchCount",
 								"lastMessage"
 							],
@@ -3154,7 +3467,7 @@ var DISPATCH_TASK_MAX_CHARS = 8e3;
 function dispatchTool(deps) {
 	return {
 		name: "teamagents_dispatch",
-		description: "把任务派发给群成员（首次派发会拉起该成员入群并收到章程+任务，空闲/出错的成员复用其会话追加任务）。用法：role 传名册角色名，task 传任务正文，context 可选补充上下文。",
+		description: "把任务派发给群成员（首次派发会拉起该成员入群并收到章程+任务；常驻成员空闲/出错时复用其会话追加任务，一次性任务成员每次派发都是新的子会话、完成即退场）。用法：role 传名册角色名，task 传任务正文，context 可选补充上下文。",
 		parameters: {
 			type: "object",
 			properties: {
@@ -3436,6 +3749,45 @@ function leadRouteDeps() {
 		...logger === void 0 ? {} : { logger }
 	};
 }
+/**
+* live Agent 的会话工作区（M8 / D32）：`agent.session.header.cwd` 防御式读取——
+* fake ctx / 早期 Agent / 其它宿主组合里都可能没有这段（或不是字符串），一律返回 null。
+*/
+function sessionCwdOf(agent) {
+	try {
+		const cwd = agent?.session?.header?.cwd;
+		if (typeof cwd !== "string" || cwd.trim() === "") return null;
+		return cwd;
+	} catch {
+		return null;
+	}
+}
+/**
+* 解析并创建房间会话临时目录（M8 / D32，设计 §19.2）：读 live Agent 的会话工作区 →
+* `<cwd>/.teamagents/<roomId>/` → mkdir + `.gitignore`。**绝不抛错**：
+* cwd 读不到/创建失败 → null（原因记诊断），调用方把 scratch_dir 置 NULL，开启照常成功。
+* @returns 临时目录绝对路径；不可用 = null。
+*/
+function ensureRoomScratch(agent, roomId) {
+	const cwd = sessionCwdOf(agent);
+	if (cwd === null) {
+		warnDiagnostic(`房间 ${roomId} 的会话工作区未知，跳过临时目录创建`, void 0);
+		return null;
+	}
+	let dir;
+	try {
+		dir = scratchDirFor(cwd, roomId);
+	} catch (error) {
+		warnDiagnostic(`房间 ${roomId} 的会话临时目录不可用`, error);
+		return null;
+	}
+	const result = ensureScratchDir(dir);
+	if (!result.ok) {
+		warnDiagnostic(`房间 ${roomId} 的会话临时目录不可用`, new Error(result.reason));
+		return null;
+	}
+	return dir;
+}
 /** enable 成功后立即挂章程 + pre-step 路由：拿 live Agent 直接挂；拿不到（未 live）等 agent/created 兜底 */
 function attachToLiveAgent(sessionId) {
 	try {
@@ -3446,6 +3798,49 @@ function attachToLiveAgent(sessionId) {
 			route: leadRouteDeps()
 		});
 	} catch {}
+}
+/**
+* agent/created 的临时目录兜底（M8 / D32）：enable 时 live Agent 还没起来的房间，等它的
+* Agent 创建公告到了再补一次——
+* - 房间 `scratch_dir` 仍为空：重试解析 + 创建 + `setScratchDir`，成功落一条 system 消息
+*   「本会话临时目录已就绪：<path>」；失败静默（诊断日志已有）；
+* - 已有路径：幂等 `ensureScratchDir` 补齐目录（被用户/系统删掉也能恢复），失败静默。
+* 监听器纪律：**绝不抛错**（宿主 serial 模式，抛错会让 agent 创建公告失败）。
+*/
+function ensureScratchOnAgentCreated(agent) {
+	let db;
+	try {
+		db = openDb();
+	} catch {
+		return;
+	}
+	const room = loadLeadRoom(db, agent.id);
+	if (room === void 0) return;
+	if (room.scratchDir !== null) {
+		const result = ensureScratchDir(room.scratchDir);
+		if (!result.ok) warnDiagnostic(`房间 ${room.sessionId} 的临时目录幂等补齐失败`, new Error(result.reason));
+		return;
+	}
+	const dir = ensureRoomScratch(agent, room.sessionId);
+	if (dir === null) return;
+	if (!setScratchDir(db, room.sessionId, dir)) return;
+	try {
+		postSystemMessage(db, room.sessionId, `本会话临时目录已就绪：${dir}`, idGen);
+	} catch (error) {
+		warnDiagnostic(`房间 ${room.sessionId} 的临时目录就绪消息未能落库`, error);
+	}
+}
+/**
+* enable 的临时目录降级提示（M8 / D32）：cwd 读不到/创建失败时 scratch_dir 为 NULL，开启照常
+* 成功——落一条 system 消息告诉用户「为什么没有」与「其它功能正常」，稍后 agent/created 会自动
+* 重试。提示落库失败只记诊断，绝不影响 enable 的 200。
+*/
+function postScratchUnavailableNotice(sessionId) {
+	try {
+		postSystemMessage(openDb(), sessionId, "本会话临时目录暂不可用（会话工作区未知或目录创建失败）：群聊其它功能不受影响，稍后 Agent 重新加载时会自动重试。", idGen);
+	} catch (error) {
+		warnDiagnostic(`房间 ${sessionId} 的临时目录降级提示未能落库`, error);
+	}
 }
 function apply(ctx) {
 	pluginCtx = ctx;
@@ -3479,6 +3874,9 @@ function apply(ctx) {
 			const agent = payload?.agent;
 			if (agent === void 0 || typeof agent?.id !== "string" || agent.ctx === void 0) return;
 			try {
+				ensureScratchOnAgentCreated(agent);
+			} catch {}
+			try {
 				attachAgentIfRoom(agent, {
 					loadRoom: loadRoomForCharter,
 					registry: leadScopes,
@@ -3490,6 +3888,9 @@ function apply(ctx) {
 			const agents = ctx.agents?.list?.();
 			if (Array.isArray(agents)) for (const agent of agents) {
 				if (typeof agent?.id !== "string" || agent.ctx === void 0) continue;
+				try {
+					ensureScratchOnAgentCreated(agent);
+				} catch {}
 				try {
 					attachAgentIfRoom(agent, {
 						loadRoom: loadRoomForCharter,
@@ -3777,14 +4178,23 @@ async function handleRequest(req, res) {
 				const sessionId = decodeSegment(parts[1]);
 				if (parts[2] === "enable") {
 					const input = readRoomEnableInput(await readJsonBody(req));
+					let liveAgent;
+					try {
+						liveAgent = pluginCtx?.agents?.get?.(sessionId);
+					} catch {
+						liveAgent = void 0;
+					}
+					const scratchDir = ensureRoomScratch(liveAgent, sessionId);
 					const room = await enableRoom(openDb(), {
 						sessionId,
-						...input
+						...input,
+						scratchDir
 					}, {
 						sessionCheck,
 						gen: idGen
 					});
 					attachToLiveAgent(room.sessionId);
+					if (room.scratchDir === null) postScratchUnavailableNotice(room.sessionId);
 					send(res, 200, { room: {
 						sessionId: room.sessionId,
 						teamName: room.teamName,

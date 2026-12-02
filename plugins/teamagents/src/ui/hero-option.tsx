@@ -273,6 +273,9 @@ export function HeroTeamsList(props: {
         // I2：卡片按「enable 实际会编入的成员」渲染色点与计数（停用成员会被 Host 跳过），
         // 另标注被跳过的数量，避免「卡片 2 人、房间 1 人」的静默不一致。
         const { enabled, disabledCount } = splitEnabledMembers(team.roles, enabledIds);
+        // M8：名册里的成员名是「逗号分隔的一行」（CSS 单行截断），逐人插徽标会破坏 ellipsis 布局，
+        // 故用与「已停用」同款的计数 chip 提示阵容里有几个一次性任务成员（逐人标签见手选列表）。
+        const taskCount = enabled.filter((entry) => entry.lifecycle === 'task').length;
         // P1-9：色点之外给一行成员名（逗号分隔 + ellipsis + title 全文）——选组时不靠悬停猜人。
         const names = enabled.map((entry) => entry.name).join(', ');
         return (
@@ -291,6 +294,9 @@ export function HeroTeamsList(props: {
                 ))}
               </span>
               <span className="ta-hero-team-count">{t('teams.members', { count: enabled.length })}</span>
+              {taskCount > 0 && (
+                <span className="ta-hero-team-count">{t('teams.members.task', { count: taskCount })}</span>
+              )}
               {disabledCount > 0 && (
                 <span className="ta-hero-team-count">{t('teams.members.disabled', { count: disabledCount })}</span>
               )}
@@ -345,6 +351,12 @@ export function HeroManualList(props: {
           <input type="checkbox" checked={props.selected.has(role.id)} onChange={() => props.onToggle(role.id)} disabled={props.busy} />
           <ColorDot color={role.color} title={role.name} />
           <span className="ta-hero-role-name">{role.name}</span>
+          {/* M8：手选列表逐条列出角色 → 一次性任务成员给与成员栏/角色卡同一个徽标与 key */}
+          {role.lifecycle === 'task' && (
+            <span className="ta-badge" data-kind="task" title={t('roles.lifecycle.task')}>
+              {t('roles.task.badge')}
+            </span>
+          )}
           {role.description !== '' && <span className="ta-hero-role-desc">{role.description}</span>}
         </label>
       ))}

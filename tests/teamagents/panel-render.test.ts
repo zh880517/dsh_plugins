@@ -33,6 +33,7 @@ function role(overrides: Partial<Role> = {}): Role {
     color: 'blue',
     sort: 10,
     enabled: true,
+    lifecycle: 'resident',
     createdAt: '2026-12-01T00:00:00.000Z',
     updatedAt: '2026-12-01T00:00:00.000Z',
     ...overrides,
@@ -45,8 +46,8 @@ function team(overrides: Partial<Team> = {}): Team {
     name: '评审组',
     description: '代码评审阵容',
     roles: [
-      { roleId: 'role-a', name: 'Reviewer', description: '', color: 'blue', sort: 0 },
-      { roleId: 'role-b', name: 'Dev', description: '', color: 'green', sort: 1 },
+      { roleId: 'role-a', name: 'Reviewer', description: '', color: 'blue', sort: 0, lifecycle: 'resident' },
+      { roleId: 'role-b', name: 'Dev', description: '', color: 'green', sort: 1, lifecycle: 'resident' },
     ],
     ...overrides,
   };
@@ -344,6 +345,53 @@ describe('预分组表单（成员有序多选 + 上移/下移）', () => {
     expect(html).toContain('没有启用的角色可以加入');
     expect(html).not.toContain('全部角色都已加入');
     expect(html).not.toContain('还没有可选角色');
+  });
+
+  // ———————————— M8：一次性任务成员标签（与角色卡/成员栏同徽标同 key） ————————————
+  it('成员行：一次性任务成员名字旁有「一次性」标签，常驻成员不标', () => {
+    const roles = [
+      role({ id: 'role-a', name: 'Reviewer', color: 'blue', sort: 0 }),
+      role({ id: 'role-b', name: 'OneShot', color: 'amber', sort: 1, lifecycle: 'task' }),
+    ];
+    const html = render(
+      React.createElement(TeamForm, {
+        t: tr(),
+        roles,
+        initial: team({
+          roles: [
+            { roleId: 'role-a', name: 'Reviewer', description: '', color: 'blue', sort: 0, lifecycle: 'resident' },
+            { roleId: 'role-b', name: 'OneShot', description: '', color: 'amber', sort: 1, lifecycle: 'task' },
+          ],
+        }),
+        onSubmit: async () => true,
+        onCancel: () => undefined,
+      }),
+    );
+    // 按成员行（<li class="ta-member" …>）切段核对，避免被表单其它文案命中
+    const segments = html.split('class="ta-member"');
+    const reviewer = segments.find((segment) => segment.includes('>Reviewer<'));
+    const oneShot = segments.find((segment) => segment.includes('>OneShot<'));
+    expect(oneShot).toContain('data-kind="task"');
+    expect(oneShot).toContain('一次性');
+    expect(reviewer).not.toContain('data-kind="task"');
+    expect(reviewer).not.toContain('一次性');
+    // 英文界面：One-shot（走 en 字典）
+    const en = render(
+      React.createElement(TeamForm, {
+        t: tr('en'),
+        roles,
+        initial: team({
+          roles: [
+            { roleId: 'role-a', name: 'Reviewer', description: '', color: 'blue', sort: 0, lifecycle: 'resident' },
+            { roleId: 'role-b', name: 'OneShot', description: '', color: 'amber', sort: 1, lifecycle: 'task' },
+          ],
+        }),
+        onSubmit: async () => true,
+        onCancel: () => undefined,
+      }),
+    );
+    expect(en).toContain('One-shot');
+    expect(en).not.toContain('一次性');
   });
 });
 

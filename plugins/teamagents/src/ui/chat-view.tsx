@@ -17,6 +17,9 @@
 //   改为浮出「有新消息 ↓」按钮（规则在 chat-scroll.ts，纯逻辑直测）；
 // - 文件链接（M5 P1-11，设计 §11.3）：正文里的路径 token 渲染成 `ta-md-path` 按钮，点击复制
 //   路径并 toast（clipboard 不可用/被拒 → 「复制失败，请手动选中」；见 clipboard.ts）；
+// - M8 产物 chip（设计 §19.3 / D34）：Host 把「本会话临时目录下的产物路径」写进 `meta.artifacts`，
+//   这里在气泡下方渲染 chip 列表——chip 文案是路径末段文件名（完整路径在 title/aria-label），
+//   点击复用上一条路径复制能力（copyTextToClipboard + 同一个 toast，不新造一套交互）；
 // - 连续失败 ≥3 轮显示 ErrorBanner（成功即消）；空态 = 房间已开启但尚无群消息的窗口期。
 import * as React from 'react';
 
@@ -191,9 +194,61 @@ export function MessageMetaChips(props: {
 }
 
 /**
+ * 产物 chip 的展示文案：路径末段文件名（`F:\mltrunk\.teamagents\s1\report.md` → `report.md`）。
+ * 尾部分隔符先剥掉（`/tmp/out/` 这类目录路径不至于只剩空串）；整串没有分隔符时原样返回。
+ */
+export function artifactFileName(path: string): string {
+  const trimmed = path.replace(/[\\/]+$/, '');
+  const cut = Math.max(trimmed.lastIndexOf('/'), trimmed.lastIndexOf('\\'));
+  if (cut === -1) return trimmed === '' ? path : trimmed;
+  const name = trimmed.slice(cut + 1);
+  return name === '' ? path : name;
+}
+
+/**
+ * 产物 chip 行（M8，设计 §19.3 / D34）：气泡下方按 Host 给的顺序列出 `meta.artifacts`。
+ * - chip 文案 = 路径末段文件名（完整路径在 title/aria-label——窄气泡里放不下长路径）；
+ * - 点击 = 复制该产物路径（与正文文件链接同一个 `onCopyPath`，复用 clipboard.ts + toast）；
+ * - 空数组（绝大多数消息）返回 null，不占位；同一路径重复出现去重保序（Host 已去重，客户端防御）。
+ * `t` 缺席（孤立静态渲染）时仍渲染 chip，只是不带文案属性。
+ */
+export function ArtifactChips(props: {
+  artifacts: readonly string[];
+  t?: Translate;
+  onCopy?: (path: string) => void;
+}): React.ReactElement | null {
+  const paths = [...new Set(props.artifacts.filter((path) => path !== ''))];
+  if (paths.length === 0) return null;
+  const t = props.t;
+  return (
+    <div className="ta-artifacts" role="group" aria-label={t === undefined ? undefined : t('chat.artifacts.label')}>
+      {paths.map((path) => {
+        const label = t === undefined ? path : t('chat.artifact.copyAria', { path });
+        return (
+          <button
+            key={path}
+            type="button"
+            className="ta-artifact-chip"
+            data-artifact-path={path}
+            title={label}
+            aria-label={label}
+            onClick={() => {
+              props.onCopy?.(path);
+            }}
+          >
+            <span className="ta-artifact-name">{artifactFileName(path)}</span>
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+/**
  * 一条群消息的气泡。四 kind 布局（设计 §11.3）：user 右侧主色（不署名——就是本用户）；
  * lead 左侧带 Lead 徽标；member 左侧带角色色边（角色色走 CSS 变量映射）；system 居中灰字。
  * M4-2：正文接 @解析器（文本节点高亮，代码块不解析）。
+ * M8：非 system 气泡在 meta 小标之后渲染产物 chip（`meta.artifacts`）。
  */
 export function MessageBubble(props: {
   message: RoomMessage;
@@ -203,7 +258,7 @@ export function MessageBubble(props: {
   mentionLookup?: MentionLookup;
   /** 点击 @chip 开成员卡片 */
   onMentionOpen?: (target: MentionTarget, text: string) => void;
-  /** 点击路径 token → 复制路径（缺省按钮只渲染不动作） */
+  /** 点击路径 token / 产物 chip → 复制路径（缺省按钮只渲染不动作） */
   onCopyPath?: (path: string) => void;
 }): React.ReactElement {
   const { message, t } = props;
@@ -225,6 +280,7 @@ export function MessageBubble(props: {
       <div className={`ta-bubble ta-bubble-${message.kind}`} data-color={message.kind === 'member' ? message.authorColor : undefined}>
         <MessageContent content={message.content} mentionLookup={props.mentionLookup} onMentionOpen={props.onMentionOpen} t={t} onCopyPath={props.onCopyPath} />
         <MessageMetaChips message={message} t={t} mentionLookup={props.mentionLookup} />
+        <ArtifactChips artifacts={message.meta?.artifacts ?? []} t={t} onCopy={props.onCopyPath} />
       </div>
     </div>
   );

@@ -6,6 +6,7 @@
 // - GET  /teamagents/sessions/:id              → {enabled:false} | {enabled:true, teamName(=null 手选), roster, locked, counts}
 // - GET  /teamagents/sessions/:id/messages?after → {messages, lastSeq, dropped?}（dropped 条件字段 ?? 0）
 // - POST /teamagents/sessions/:id/enable       → {room:{sessionId, teamName, memberCount}}
+import type { RoleLifecycle } from '../db.js';
 import type { RoomMessageKind } from '../rooms.js';
 import { classifyTaError, type ErrorView } from './logic.js';
 
@@ -20,6 +21,8 @@ const MEMBER_STATUSES: ReadonlySet<string> = new Set(['not_started', 'running', 
 /**
  * 成员栏名册行（M3-2 消费的 roster 契约形状）：M2 五字段 + `model`（M3-1 起 REST 独有
  * 扩展——`provider/model` 合成行，空串=跟随 Lead）；memberStatus 收敛到五态联合。
+ * M8：`lifecycle` 来自 enable 时的成员快照（REST roster 行带出，D29）；旧房间/旧服务端缺字段，
+ * 缺省 undefined 一律按常驻成员展示（只有 `task` 才额外标注「一次性」/「已退场」）。
  */
 export interface MemberBarEntry {
   roleId: string;
@@ -29,12 +32,14 @@ export interface MemberBarEntry {
   memberStatus: MemberStatus;
   /** `provider/model` 合成显示行；空串 = 跟随 Lead（显示文案在客户端） */
   model: string;
+  /** 角色生命周期快照（M8）；undefined = 未提供（按 resident 处理） */
+  lifecycle?: RoleLifecycle;
 }
 
 /** Lead 置顶行的两态（会话运行态：执行任务中 / 空闲） */
 export type LeadRowStatus = 'running' | 'idle';
 
-/** 群消息（轮询响应条目；meta 形状 {mentions?:string[], to_role?:string}） */
+/** 群消息（轮询响应条目；meta 形状 {mentions?, to_role?, artifacts?}） */
 export interface RoomMessage {
   seq: number;
   kind: RoomMessageKind;
@@ -48,6 +53,11 @@ export interface RoomMessage {
 export interface RoomMessageMeta {
   mentions?: string[];
   to_role?: string;
+  /**
+   * M8（设计 §19.3 / D34）：消息里识别到的产物路径（本会话临时目录下的文件，绝对路径形态）。
+   * Host 只在非空时下发；客户端按数组顺序展示为气泡下方的产物 chip。
+   */
+  artifacts?: string[];
 }
 
 /** 房间状态两态（hero chip 与页签条件注册的数据源） */
@@ -105,8 +115,8 @@ function parseRoomMessage(raw: unknown): RoomMessage | null {
 }
 
 /**
- * meta 列的严格读取：undefined = 出现但形状不合法（mentions 非字符串数组 / to_role 非字符串，
- * 上层据此拒绝整条消息）；null = 没有 meta；对象 = 合法 meta。
+ * meta 列的严格读取：undefined = 出现但形状不合法（mentions / artifacts 非字符串数组、
+ * to_role 非字符串，上层据此拒绝整条消息）；null = 没有 meta；对象 = 合法 meta。
  */
 function readMeta(raw: unknown): RoomMessageMeta | null | undefined {
   if (raw === null || raw === undefined) return null;
@@ -126,7 +136,22 @@ function readMeta(raw: unknown): RoomMessageMeta | null | undefined {
     if (typeof raw.to_role !== 'string') return undefined;
     toRole = raw.to_role;
   }
-  return mentions === undefined && toRole === undefined ? {} : { ...(mentions === undefined ? {} : { mentions }), ...(toRole === undefined ? {} : { to_role: toRole }) };
+  // M8：artifacts 与 mentions 同口径——必须是字符串数组，任一元素非字符串即视为契约不符。
+  let artifacts: string[] | undefined;
+  if (raw.artifacts !== undefined) {
+    if (!Array.isArray(raw.artifacts)) return undefined;
+    const paths: string[] = [];
+    for (const item of raw.artifacts) {
+      if (typeof item !== 'string') return undefined;
+      paths.push(item);
+    }
+    artifacts = paths;
+  }
+  const meta: RoomMessageMeta = {};
+  if (mentions !== undefined) meta.mentions = mentions;
+  if (toRole !== undefined) meta.to_role = toRole;
+  if (artifacts !== undefined) meta.artifacts = artifacts;
+  return meta;
 }
 
 function parseRosterEntry(raw: unknown): MemberBarEntry | null {
@@ -146,7 +171,13 @@ function parseRosterEntry(raw: unknown): MemberBarEntry | null {
   const model = readString(raw.model);
   // 行数据契约不符（缺 model / 类型不对）：这一行没法如实渲染（不能假装「跟随 Lead」），跳过。
   if (model === null) return null;
-  return { roleId, name, description, color, memberStatus, model };
+  // M8：lifecycle 只做展示增强——未知/缺失/旧服务端一律当「没提供」（按 resident 展示），
+  // 不因此丢整行（与 memberStatus 的容错口径一致，D22 名册容错）。
+  const rawLifecycle = readString(raw.lifecycle);
+  const lifecycle: RoleLifecycle | undefined = rawLifecycle === 'task' || rawLifecycle === 'resident' ? rawLifecycle : undefined;
+  const entry: MemberBarEntry = { roleId, name, description, color, memberStatus, model };
+  if (lifecycle !== undefined) entry.lifecycle = lifecycle;
+  return entry;
 }
 
 /**

@@ -45,6 +45,12 @@ const ZH: Record<string, string> = {
   'roles.empty.hint': '空库起步，没有预置数据。创建第一个角色：填写身份描述与职责提示词，保存后就能在预分组里编排它。',
   'roles.badge.enabled': '启用',
   'roles.badge.disabled': '已停用',
+  // M8（§19.1 / D29）：角色生命周期——常驻成员跨任务复用子会话；一次性任务成员每次投递新开
+  'roles.lifecycle': '生命周期',
+  'roles.lifecycle.hint': '常驻成员跨任务复用同一子会话；一次性任务成员每次投递都新开子会话，任务完成即退场。修改只影响此后开启的群聊（已开启房间按开启时的快照）。',
+  'roles.lifecycle.resident': '常驻成员',
+  'roles.lifecycle.task': '一次性任务成员',
+  'roles.task.badge': '一次性',
   'roles.model.followLead': '模型：跟随 Lead',
   'roles.model.line': '模型：{line}',
   'roles.sort': '排序 {sort}',
@@ -62,6 +68,8 @@ const ZH: Record<string, string> = {
   'teams.empty.hint': '预分组是预先编好的角色阵容：新建会话时选一个，该会话就成为 TeamAgents 群聊房间。',
   'teams.members': '{count} 名成员',
   'teams.members.disabled': '{count} 名已停用（开启时跳过）',
+  // M8：阵容里有几个一次性任务成员（hero 分组卡用计数，逐人标签见成员行/手选列表）
+  'teams.members.task': '{count} 名一次性成员',
   'teams.noMembers': '未选成员',
   'teams.delete.title': '删除预分组「{name}」？',
   'teams.delete.body': '删除仅影响此后开启的会话；已开启的房间继续使用启用时的快照。',
@@ -109,6 +117,9 @@ const ZH: Record<string, string> = {
   'chat.path.copyAria': '复制路径：{path}',
   'chat.path.copied': '已复制路径',
   'chat.path.copyFailed': '复制失败，请手动选中路径',
+  // M8（§19.3 / D34）：消息产物 chip——文案是路径末段文件名，完整路径在 title/aria-label
+  'chat.artifacts.label': '产物文件',
+  'chat.artifact.copyAria': '复制产物路径：{path}',
 
   // —— 成员栏（M3-2：群聊页签右侧，可折叠）——
   'members.title': '成员',
@@ -122,8 +133,14 @@ const ZH: Record<string, string> = {
   'members.status.running': '执行任务中',
   'members.status.ended': '已结束',
   'members.status.error': '出错',
+  // M8（§19.1）：一次性任务成员完成即退场——与常驻成员的「已结束」区分（ended 词表共用）
+  'members.status.retired': '已退场',
+  'members.task.badge': '一次性',
+  'members.task.badgeHint': '一次性任务成员：本次任务完成即退场，上下文不跨任务保留',
   'members.model.follow': '跟随 Lead',
   'members.row.insertHint': '点击插入 @{name} 到输入框',
+  // M8：一次性任务成员的读屏文案带上生命周期（与名字旁的「一次性」小标同口径）
+  'members.row.insertHintTask': '点击插入 @{name} 到输入框（一次性任务成员）',
   'members.stop': '停止',
   'members.stopping': '停止中…',
   'members.stop.title': '停止 {name}',
@@ -242,6 +259,14 @@ const EN: Record<string, string> = {
     'The library starts empty on purpose. Create the first role: fill in the identity description and duty prompt, then compose it into teams.',
   'roles.badge.enabled': 'Enabled',
   'roles.badge.disabled': 'Disabled',
+  // M8 (§19.1 / D29): role lifecycle — resident reuses its sub-session across tasks;
+  // task members get a fresh sub-session per delivery and retire when done
+  'roles.lifecycle': 'Lifecycle',
+  'roles.lifecycle.hint':
+    'Resident members reuse the same sub-session across tasks; one-shot task members get a fresh sub-session per delivery and retire when the task is done. Changes only affect group chats started afterwards (open rooms keep their snapshot).',
+  'roles.lifecycle.resident': 'Resident member',
+  'roles.lifecycle.task': 'One-shot task member',
+  'roles.task.badge': 'One-shot',
   'roles.model.followLead': 'Model: follow Lead',
   'roles.model.line': 'Model: {line}',
   'roles.sort': 'Order {sort}',
@@ -262,6 +287,8 @@ const EN: Record<string, string> = {
     'A team is a prebuilt role line-up: pick one when starting a conversation and it becomes a TeamAgents group chat room.',
   'teams.members': 'Members: {count}',
   'teams.members.disabled': '{count} disabled (skipped on enable)',
+  // M8: how many one-shot task members a line-up has (hero team card uses a count; per-role badges in lists)
+  'teams.members.task': '{count} one-shot',
   'teams.noMembers': 'No members',
   'teams.delete.title': 'Delete team “{name}”?',
   'teams.delete.body': 'Deletion only affects conversations started afterwards; open rooms keep their snapshot.',
@@ -312,6 +339,9 @@ const EN: Record<string, string> = {
   'chat.path.copyAria': 'Copy path: {path}',
   'chat.path.copied': 'Path copied',
   'chat.path.copyFailed': 'Copy failed; select the path manually.',
+  // M8 (§19.3 / D34): artifact chips under a message — label is the file name, full path in title/aria-label
+  'chat.artifacts.label': 'Artifact files',
+  'chat.artifact.copyAria': 'Copy artifact path: {path}',
 
   // —— member bar (M3-2: collapsible right rail of the team chat tab) ——
   'members.title': 'Members',
@@ -325,8 +355,14 @@ const EN: Record<string, string> = {
   'members.status.running': 'Working',
   'members.status.ended': 'Ended',
   'members.status.error': 'Error',
+  // M8 (§19.1): one-shot task members retire when done — distinct from a resident member's "Ended"
+  'members.status.retired': 'Retired',
+  'members.task.badge': 'One-shot',
+  'members.task.badgeHint': 'One-shot task member: retires when this task is done; context is not kept across tasks',
   'members.model.follow': 'Follows Lead',
   'members.row.insertHint': 'Click to insert @{name} into the composer',
+  // M8: screen-reader label names the lifecycle for one-shot task members (matches the visible badge)
+  'members.row.insertHintTask': 'Click to insert @{name} into the composer (one-shot task member)',
   'members.stop': 'Stop',
   'members.stopping': 'Stopping…',
   'members.stop.title': 'Stop {name}',

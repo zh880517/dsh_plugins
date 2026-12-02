@@ -50,6 +50,7 @@ function role(overrides: Partial<Role> = {}): Role {
     color: 'blue',
     sort: 0,
     enabled: true,
+    lifecycle: 'resident',
     createdAt: '2026-12-01T00:00:00.000Z',
     updatedAt: '2026-12-01T00:00:00.000Z',
     ...overrides,
@@ -418,7 +419,7 @@ describe('splitEnabledMembers（I2：卡片计数与 enable 实际编入一致�
 // ———————————————— M5-2 P1-7：切换编辑对象前的脏检查 ————————————————
 
 describe('角色表单脏检查（P1-7）', () => {
-  it('初值：新建/编辑两形态与 RoleForm 的 useState 初值同源（排序是字符串、颜色有缺省）', () => {
+  it('初值：新建/编辑两形态与 RoleForm 的 useState 初值同源（排序是字符串、颜色有缺省、生命周期缺省 resident）', () => {
     expect(roleFormValues(null)).toEqual({
       name: '',
       description: '',
@@ -429,6 +430,7 @@ describe('角色表单脏检查（P1-7）', () => {
       color: 'blue',
       sortText: '0',
       enabled: true,
+      lifecycle: 'resident',
     });
     expect(roleFormValues(role())).toEqual({
       name: 'Reviewer',
@@ -440,10 +442,15 @@ describe('角色表单脏检查（P1-7）', () => {
       color: 'blue',
       sortText: '0',
       enabled: true,
+      lifecycle: 'resident',
     });
+    // M8：编辑一次性任务成员时初值带出 task（脏检查不会把它当「改动」）
+    const oneShot = role({ lifecycle: 'task' });
+    expect(roleFormValues(oneShot).lifecycle).toBe('task');
+    expect(isRoleFormDirty(oneShot, roleFormValues(oneShot))).toBe(false);
   });
 
-  it('逐字段判定：名称/描述/提示词/模型三项/颜色/排序文本/启用开关任一改动即脏', () => {
+  it('逐字段判定：名称/描述/提示词/模型三项/颜色/排序文本/启用开关/生命周期任一改动即脏', () => {
     const initial = role();
     const base = roleFormValues(initial);
     expect(isRoleFormDirty(initial, base)).toBe(false);
@@ -457,6 +464,7 @@ describe('角色表单脏检查（P1-7）', () => {
       { color: 'red' },
       { sortText: '10' },
       { enabled: false },
+      { lifecycle: 'task' },
     ];
     for (const change of changes) {
       expect(isRoleFormDirty(initial, { ...base, ...change }), JSON.stringify(change)).toBe(true);

@@ -37,6 +37,7 @@
 //   （cordis/src/events.ts:246-261 → agent-loop/src/agent.ts:302-322/408-424 记 agent/error）。
 //   本模块所有自身失败都降级放行（消息给 Lead，宁可多看一条也不吞消息）。
 import { renderChatHead } from './charter.js';
+import { extractArtifacts } from './artifacts.js';
 import { USER_MESSAGE_SOURCE_KINDS } from './constants.js';
 import type { IdGen, SqlWriter } from './db.js';
 import {
@@ -204,7 +205,7 @@ async function routeDecision(
     if (!routed.has(messageId)) {
       // C1：被剔除的消息永远不会有 user/message 会话事件（宿主只按 decision.messages 在 step
       // 准入时追加），群聊投影与 locked 只能由这里自己落——先落 user 行（保持气泡先于「已入群」）。
-      if (!keepForLead) insertDroppedUserProjection(db, room.sessionId, text, mentions, deps.delivery.gen);
+      if (!keepForLead) insertDroppedUserProjection(db, room, text, mentions, deps.delivery.gen);
       for (const target of targets) {
         // payload.agent 即提出 step 的 live Lead Agent——startActivation 的精确 parent。
         await deliverToTarget(deps, db, room, target, text, payload.agent, payload.signal);
@@ -233,17 +234,23 @@ async function routeDecision(
  * 被剔除用户消息的群聊投影（审查 C1）：kind=user、meta.mentions 与 M2-2 投影同口径；
  * source 空 → 不参与 (source_session, source_seq) 去重键（插件自产行的既有口径）。
  * 只在 route 的 messageId 幂等门内调用，同 id 不会重复落行。
+ *
+ * M8 / §19.3（D34）：这条消息被剔除后宿主不会再产生 user/message 会话事件，因此 meta
+ * 里的 `artifacts` 只能由这里自己算——否则「写产物路径 + @成员」这类主流程会丢产物 chip，
+ * 而同句不带 @ 时（走 M2-2 投影）却有。口径与 project.ts 完全一致：仅非空时并入，
+ * mentions 语义不变。
  */
 function insertDroppedUserProjection(
   db: SqlWriter,
-  roomId: string,
+  room: DispatchRoom,
   text: string,
   mentions: readonly Mention[],
   gen: IdGen,
 ): void {
+  const artifacts = extractArtifacts(text, room.scratchDir, room.sessionId);
   db.transaction(() =>
     insertRoomMessage(db, {
-      roomId,
+      roomId: room.sessionId,
       kind: 'user',
       authorRoleId: null,
       authorName: '用户',
@@ -251,7 +258,7 @@ function insertDroppedUserProjection(
       ts: gen.now(),
       sourceSession: null,
       sourceSeq: null,
-      meta: JSON.stringify({ mentions }),
+      meta: JSON.stringify({ mentions, ...(artifacts.length > 0 ? { artifacts } : {}) }),
     }),
   )();
 }

@@ -11,6 +11,7 @@ import {
   getTeam,
   type IdGen,
   type Role,
+  type RoleLifecycle,
   type SqlDatabase,
   type SqlWriter,
   type Team,
@@ -25,6 +26,8 @@ export interface RoomMemberSnapshot {
   model: string;
   reasoningEffort: string;
   color: string;
+  /** 角色生命周期（M8，D29）：enable 时固化；旧快照缺字段由 parseMemberSnapshot 回填 resident */
+  lifecycle: RoleLifecycle;
 }
 
 /** REST/工具输出的名册行（GET /teamagents/sessions/:id 的 roster 契约形状） */
@@ -34,6 +37,7 @@ export interface RoomRosterEntry {
   description: string;
   color: string;
   memberStatus: string;
+  lifecycle: RoomMemberSnapshot['lifecycle'];
 }
 
 /** enable 成功后回给路由的房间摘要 */
@@ -41,12 +45,15 @@ export interface EnabledRoom {
   sessionId: string;
   teamName: string | null;
   memberCount: number;
+  /** 会话临时目录绝对路径（M8，D32）；未传/创建失败 = null（降级不阻塞开启） */
+  scratchDir: string | null;
 }
 
 /** 章程渲染所需的房间输入（lead-scope.ts / charter.ts 消费） */
 export interface LeadRoom {
   sessionId: string;
   teamName: string | null;
+  scratchDir: string | null;
   members: Array<RoomMemberSnapshot & { roleId: string }>;
 }
 
@@ -95,6 +102,7 @@ interface RoomRow {
   status: string;
   enabled_at: string;
   last_activity: string;
+  scratch_dir: string | null;
 }
 
 interface RoomMemberRow {
@@ -132,10 +140,15 @@ function snapshotOfRole(role: Role): string {
     model: role.model,
     reasoningEffort: role.reasoningEffort,
     color: role.color,
+    lifecycle: role.lifecycle,
   });
 }
 
-/** 快照 json → 成员视图（坏 json 不抛：缺字段退回空值，名册不崩）；导出给 member-status.ts 复用 */
+/**
+ * 快照 json → 成员视图（坏 json 不抛：缺字段退回空值，名册不崩）；导出给 member-status.ts 复用。
+ * `lifecycle` 对 v4 之前写入的旧快照（没有该字段）回填 `resident`——旧房间语义就是常驻成员，
+ * 升级后不需要迁移历史快照（M8 / D29）。
+ */
 export function parseMemberSnapshot(row: { snapshot: string }): RoomMemberSnapshot {
   let parsed: Partial<RoomMemberSnapshot> = {};
   try {
@@ -151,13 +164,14 @@ export function parseMemberSnapshot(row: { snapshot: string }): RoomMemberSnapsh
     model: typeof parsed.model === 'string' ? parsed.model : '',
     reasoningEffort: typeof parsed.reasoningEffort === 'string' ? parsed.reasoningEffort : '',
     color: typeof parsed.color === 'string' ? parsed.color : '',
+    lifecycle: parsed.lifecycle === 'task' ? 'task' : 'resident',
   };
 }
 
 function getRoomRow(db: SqlDatabase, sessionId: string): RoomRow | undefined {
-  return db.prepare('SELECT id, team_id, team_name, status, enabled_at, last_activity FROM rooms WHERE id = ?').get(
-    sessionId,
-  ) as RoomRow | undefined;
+  return db
+    .prepare('SELECT id, team_id, team_name, status, enabled_at, last_activity, scratch_dir FROM rooms WHERE id = ?')
+    .get(sessionId) as RoomRow | undefined;
 }
 
 function listRoomMemberRows(db: SqlDatabase, roomId: string): RoomMemberRow[] {
@@ -178,11 +192,22 @@ export function loadLeadRoom(db: SqlDatabase, sessionId: string): LeadRoom | und
   return {
     sessionId: row.id,
     teamName: row.team_name,
+    scratchDir: row.scratch_dir,
     members: listRoomMemberRows(db, row.id).map((member) => ({
       roleId: member.role_id,
       ...parseMemberSnapshot(member),
     })),
   };
+}
+
+/**
+ * 落房间会话临时目录（M8 / D32；T2 的 enable 接线与 agent/created 兜底重试共用）。
+ * 本层只负责存绝对路径——目录创建/`.gitignore` 由 Host 侧 src/scratch.ts 完成（rooms.ts 不 import node:）。
+ * @returns 是否命中房间（false = 该会话没开启过 TeamAgents，调用方按需降级）
+ */
+export function setScratchDir(db: SqlDatabase, sessionId: string, dir: string): boolean {
+  const result = db.prepare('UPDATE rooms SET scratch_dir = ? WHERE id = ?').run(dir, sessionId);
+  return Number(result.changes) > 0;
 }
 
 /**
@@ -212,15 +237,18 @@ function raiseAlreadyEnabled(sessionId: string): never {
  * 开启房间（校验链全 400 三段式，顺序固定：会话存在 → 空白 → 未开启过 → 分组/角色有效）。
  * M5 P1-6：角色的「启用」开关真生效——roleIds 含停用角色 → 400；按分组开启时跳过停用成员
  * （全停用 → 400）。已开启房间仍按快照运行（不受角色库后续改动影响）。
+ * M8：成员快照同时固化角色的 `lifecycle`（D29，房间内稳定）；`scratchDir` 由 Host 解析并传入
+ * （D32，本层只落库；未传/创建失败 = NULL，开启照常成功）。
  * 动作（单事务）：插 rooms 行 + room_members 快照（全员 not_started，**不拉起任何子代理**，
  * D13 惰性）+ 落一条 system 消息「群聊已开启，共 N 名成员」。
  */
 export async function enableRoom(
   db: SqlWriter,
-  input: { sessionId: string; teamId?: string; roleIds?: string[] },
+  input: { sessionId: string; teamId?: string; roleIds?: string[]; scratchDir?: string | null },
   deps: RoomEnableDeps,
 ): Promise<EnabledRoom> {
   const sessionId = input.sessionId;
+  const scratchDir = input.scratchDir ?? null;
   // M5-2 #13：一次日志读取同时拿到「存在 / 空白」两个结论（Host 的 sessionCheck 只调一次
   // listEvents）；两条 400 的错误优先级与三段式文案不变（存在 > 空白 > 已开启 > 分组/角色）。
   const session = await deps.sessionCheck(sessionId);
@@ -323,14 +351,9 @@ export async function enableRoom(
     // 并发兜底复查：两个 enable 在 await 边界交错、都通过外层检查时（未来在检查与
     // 事务之间插入 await 即可出现），输家在这里得到 400 三段式，而不是撞 PRIMARY KEY。
     if (getRoomRow(db, sessionId) !== undefined) raiseAlreadyEnabled(sessionId);
-    db.prepare('INSERT INTO rooms (id, team_id, team_name, status, enabled_at, last_activity) VALUES (?, ?, ?, ?, ?, ?)').run(
-      sessionId,
-      teamId,
-      teamName,
-      'active',
-      now,
-      now,
-    );
+    db.prepare(
+      'INSERT INTO rooms (id, team_id, team_name, status, enabled_at, last_activity, scratch_dir) VALUES (?, ?, ?, ?, ?, ?, ?)',
+    ).run(sessionId, teamId, teamName, 'active', now, now, scratchDir);
     const insertMember = db.prepare(
       'INSERT INTO room_members (room_id, role_id, snapshot, child_session_id, child_name, member_status, joined_at, last_active_at, dispatch_count) VALUES (?, ?, ?, NULL, NULL, ?, NULL, NULL, 0)',
     );
@@ -348,7 +371,7 @@ export async function enableRoom(
       sourceSeq: null,
       meta: null,
     });
-    return { sessionId, teamName, memberCount: roleIds.length };
+    return { sessionId, teamName, memberCount: roleIds.length, scratchDir };
   })();
 }
 
@@ -402,6 +425,8 @@ export interface DispatchMember extends RoomMemberSnapshot {
 export interface DispatchRoom {
   sessionId: string;
   teamName: string | null;
+  /** 会话临时目录绝对路径（M8 / D32；null = 未就绪/降级，产物识别按无临时目录处理） */
+  scratchDir: string | null;
   members: DispatchMember[];
 }
 
@@ -412,6 +437,7 @@ export function loadDispatchRoom(db: SqlDatabase, sessionId: string): DispatchRo
   return {
     sessionId: row.id,
     teamName: row.team_name,
+    scratchDir: row.scratch_dir,
     members: listRoomMemberRows(db, row.id).map((member) => ({
       roleId: member.role_id,
       ...parseMemberSnapshot(member),
@@ -476,6 +502,8 @@ export interface ProjectionMember {
 /** 投影用的房间：Lead 会话 id + 成员名册（foldEvent 的 room 入参，设计 §8.3） */
 export interface ProjectionRoom {
   sessionId: string;
+  /** 会话临时目录绝对路径（M8 / D32；产物识别 T3 消费） */
+  scratchDir: string | null;
   members: readonly ProjectionMember[];
 }
 
@@ -485,6 +513,7 @@ export function loadProjectionRoom(db: SqlDatabase, sessionId: string): Projecti
   if (row === undefined) return undefined;
   return {
     sessionId: row.id,
+    scratchDir: row.scratch_dir,
     members: listRoomMemberRows(db, row.id).map((member) => {
       const snapshot = parseMemberSnapshot(member);
       return { roleId: member.role_id, name: snapshot.name, color: snapshot.color, childSessionId: member.child_session_id };
@@ -648,6 +677,8 @@ export interface RoomStateRosterEntry extends RoomRosterEntry {
 export interface RoomStateEnabled {
   enabled: true;
   teamName: string | null;
+  /** 会话临时目录绝对路径（M8 / D32；null = 未就绪/降级） */
+  scratchDir: string | null;
   roster: RoomStateRosterEntry[];
   locked: boolean;
   counts: { messages: number };
@@ -666,6 +697,7 @@ export function getRoomState(db: SqlDatabase, sessionId: string): RoomState {
   return {
     enabled: true,
     teamName: row.team_name,
+    scratchDir: row.scratch_dir,
     roster: members.map((member) => {
       const snapshot = parseMemberSnapshot(member);
       return {
@@ -674,6 +706,7 @@ export function getRoomState(db: SqlDatabase, sessionId: string): RoomState {
         description: snapshot.description,
         color: snapshot.color,
         memberStatus: member.member_status,
+        lifecycle: snapshot.lifecycle,
         model: modelBadgeOf(snapshot),
       };
     }),
@@ -771,8 +804,9 @@ export interface RosterSummaryEntry extends RoomRosterEntry {
  * - 本函数只服务 Lead 的 teamagents_roster 工具（按需调用，不在轮询热路径：REST state
  *   轮询走 getRoomState，只读 room_members；群聊页签轮询走 listRoomMessages，带游标）；
  * - 一次扫描是一张房间的小表 + 每行一次 Map set，千级消息仍是毫秒级；
- * - 要压成 O(名册) 需要 `(room_id, author_role_id, seq)` 索引（迁移 v4）。为一次低频工具
- *   调用的观感开 schema 迁移不划算（Task 14 brief 明确选注释方案），量级变化时再迁移。
+ * - 要压成 O(名册) 需要 `(room_id, author_role_id, seq)` 索引（留待下一次迁移，v4 已被 M8
+ *   的角色 lifecycle / 房间 scratch_dir 占用）。为一次低频工具调用的观感开 schema 迁移不划算
+ *   （Task 14 brief 明确选注释方案），量级变化时再迁移。
  */
 export function rosterSummary(db: SqlDatabase, sessionId: string): {
   room: { sessionId: string; teamName: string | null; memberCount: number };
@@ -808,6 +842,7 @@ export function rosterSummary(db: SqlDatabase, sessionId: string): {
         description: snapshot.description,
         color: snapshot.color,
         memberStatus: member.member_status,
+        lifecycle: snapshot.lifecycle,
         dispatchCount: member.dispatch_count,
         lastMessage:
           last === undefined

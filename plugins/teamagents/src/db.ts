@@ -32,6 +32,14 @@ export interface IdGen {
   now(): string;
 }
 
+/**
+ * 角色生命周期（M8，设计 §19.1 / D29）：
+ * - `resident`（缺省）= 常驻对话成员：@ / 派发即答，跨任务复用同一子会话保留上下文；
+ * - `task` = 一次性任务成员：每次投递新开子会话，任务完成即退场（上下文不跨任务）。
+ * enable 时固化进房间成员快照（房间内稳定，同 D3 快照语义）。
+ */
+export type RoleLifecycle = 'resident' | 'task';
+
 /** 角色（REST 契约的 JSON 形态；provider/model/reasoningEffort 为空串 = 跟随 Lead） */
 export interface Role {
   id: string;
@@ -44,6 +52,7 @@ export interface Role {
   color: string;
   sort: number;
   enabled: boolean;
+  lifecycle: RoleLifecycle;
   createdAt: string;
   updatedAt: string;
 }
@@ -55,6 +64,8 @@ export interface TeamRoleEntry {
   description: string;
   color: string;
   sort: number;
+  /** 角色生命周期（M8，D29）：选阵容时区分常驻 / 一次性任务成员（随角色库实时值，非快照） */
+  lifecycle: RoleLifecycle;
 }
 
 /** 预分组（roles 即有序名册；不暴露 roleIds，名册就是排序本身） */
@@ -182,6 +193,14 @@ export const MIGRATIONS: readonly string[] = [
   -- 扫描的收口，报告已记录）。只追加，不改历史迁移。
   CREATE INDEX IF NOT EXISTS idx_room_members_child ON room_members(child_session_id);
   `,
+  `
+  -- v4（M8）：一次性任务成员与会话临时目录（设计 §19 / D29、D32）。只追加，不改历史迁移。
+  -- roles.lifecycle：resident（缺省，常驻成员）/ task（一次性任务成员）；旧库升级后既有
+  -- 角色由 DEFAULT 回填成 resident。rooms.scratch_dir：<会话 cwd>/.teamagents/<roomSessionId>/
+  -- 的绝对路径，可空——cwd 解析不到或创建失败时降级为 NULL（enable 照常成功）。
+  ALTER TABLE roles ADD COLUMN lifecycle TEXT NOT NULL DEFAULT 'resident';
+  ALTER TABLE rooms ADD COLUMN scratch_dir TEXT;
+  `,
 ];
 
 /**
@@ -213,12 +232,18 @@ interface RoleRow {
   color: string;
   sort: number;
   enabled: number;
+  lifecycle: string;
   created_at: string;
   updated_at: string;
 }
 
 const ROLE_COLUMNS =
-  'id, name, description, prompt, provider, model, reasoning_effort, color, sort, enabled, created_at, updated_at';
+  'id, name, description, prompt, provider, model, reasoning_effort, color, sort, enabled, created_at, updated_at, lifecycle';
+
+/** 库列 → lifecycle：只认两个字面量，其它值（历史脏数据）退回缺省 resident，读路径不崩 */
+function toLifecycle(raw: string): RoleLifecycle {
+  return raw === 'task' ? 'task' : 'resident';
+}
 
 function toRole(row: RoleRow): Role {
   return {
@@ -232,6 +257,7 @@ function toRole(row: RoleRow): Role {
     color: row.color,
     sort: row.sort,
     enabled: row.enabled === 1,
+    lifecycle: toLifecycle(row.lifecycle),
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
@@ -244,6 +270,7 @@ interface MemberRow {
   name: string;
   description: string;
   color: string;
+  lifecycle: string;
 }
 
 function toTeam(base: { id: string; name: string; description: string }, members: MemberRow[]): Team {
@@ -257,6 +284,7 @@ function toTeam(base: { id: string; name: string; description: string }, members
       description: member.description,
       color: member.color,
       sort: member.sort,
+      lifecycle: toLifecycle(member.lifecycle),
     })),
   };
 }
@@ -299,7 +327,7 @@ export function createRole(db: SqlWriter, input: unknown, gen: IdGen): Role {
   const id = gen.roleId();
   const now = gen.now();
   db.prepare(
-    `INSERT INTO roles (${ROLE_COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO roles (${ROLE_COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   ).run(
     id,
     fields.name,
@@ -313,6 +341,7 @@ export function createRole(db: SqlWriter, input: unknown, gen: IdGen): Role {
     fields.enabled ? 1 : 0,
     now,
     now,
+    fields.lifecycle,
   );
   return getRole(db, id)!;
 }
@@ -330,7 +359,7 @@ export function updateRole(db: SqlWriter, id: string, input: unknown, gen: IdGen
   const next: Role = { ...current, ...patch };
   const now = gen.now();
   db.prepare(
-    `UPDATE roles SET name = ?, description = ?, prompt = ?, provider = ?, model = ?, reasoning_effort = ?, color = ?, sort = ?, enabled = ?, updated_at = ? WHERE id = ?`,
+    `UPDATE roles SET name = ?, description = ?, prompt = ?, provider = ?, model = ?, reasoning_effort = ?, color = ?, sort = ?, enabled = ?, updated_at = ?, lifecycle = ? WHERE id = ?`,
   ).run(
     next.name,
     next.description,
@@ -342,6 +371,7 @@ export function updateRole(db: SqlWriter, id: string, input: unknown, gen: IdGen
     next.sort,
     next.enabled ? 1 : 0,
     now,
+    next.lifecycle,
     id,
   );
   return { ...next, updatedAt: now };
@@ -373,7 +403,7 @@ export function listTeams(db: SqlDatabase): Team[] {
   if (bases.length === 0) return [];
   const members = db
     .prepare(
-      `SELECT m.team_id, m.role_id, m.sort, r.name, r.description, r.color
+      `SELECT m.team_id, m.role_id, m.sort, r.name, r.description, r.color, r.lifecycle
        FROM team_members m JOIN roles r ON r.id = m.role_id
        ORDER BY m.sort ASC, m.role_id ASC`,
     )
@@ -405,7 +435,7 @@ export function getTeam(db: SqlDatabase, id: string): Team | undefined {
   if (base === undefined) return undefined;
   const members = db
     .prepare(
-      `SELECT m.team_id, m.role_id, m.sort, r.name, r.description, r.color
+      `SELECT m.team_id, m.role_id, m.sort, r.name, r.description, r.color, r.lifecycle
        FROM team_members m JOIN roles r ON r.id = m.role_id
        WHERE m.team_id = ?
        ORDER BY m.sort ASC, m.role_id ASC`,

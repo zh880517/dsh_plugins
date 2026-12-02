@@ -3,7 +3,7 @@
 //
 // 类型来源：Role/Team 直接 `import type` 自 Host 的 db.ts（REST 契约的 JSON 形态，
 // 编译期擦除、不进 client bundle）——单一事实源，避免两份字段漂移。
-import type { Role, Team } from '../db.js';
+import type { Role, RoleLifecycle, Team } from '../db.js';
 import { DEFAULT_ROLE_COLOR } from '../constants.js';
 import { TaHttpError } from './ta-fetch.js';
 
@@ -27,6 +27,8 @@ export interface RoleDraft {
   color: string;
   sort: number;
   enabled: boolean;
+  /** M8（设计 §19.1 / D29）：常驻成员 / 一次性任务成员；与 Role.lifecycle 同源 */
+  lifecycle: RoleLifecycle;
 }
 
 /** 预分组表单的提交草稿（roleIds 有序即 team_members.sort） */
@@ -247,6 +249,48 @@ export function teamMemberIds(team: Pick<Team, 'roles'>): string[] {
   return [...team.roles].sort((left, right) => left.sort - right.sort).map((entry) => entry.roleId);
 }
 
+// ———————— 角色生命周期（M8，设计 §19.1 / D29） ————————
+//
+// `lifecycle` 是角色的运行时语义（不是展示偏好）：`resident` 常驻成员跨任务复用同一子会话；
+// `task` 一次性任务成员每次投递新开子会话、任务完成即退场。表单/卡片/成员栏共用同一套
+// 取值与文案 key（`roles.lifecycle.<value>`），避免三处各拼一遍字符串。
+
+/** 生命周期选项顺序（表单 radio：常驻在前 = 缺省值在前） */
+export const ROLE_LIFECYCLES: readonly RoleLifecycle[] = ['resident', 'task'];
+
+/** 生命周期 → 文案（`roles.lifecycle.resident` / `roles.lifecycle.task`） */
+export function lifecycleLabel(lifecycle: RoleLifecycle, t: (key: string) => string): string {
+  return t(`roles.lifecycle.${lifecycle}`);
+}
+
+/**
+ * 表单生命周期选项（value + 已翻译 label 一次给渲染层，照 providerOptions 的「纯函数出选项」
+ * 风格——视图只 map，不在 JSX 里拼文案）。
+ */
+export function lifecycleOptions(t: (key: string) => string): Array<{ value: RoleLifecycle; label: string }> {
+  return ROLE_LIFECYCLES.map((value) => ({ value, label: lifecycleLabel(value, t) }));
+}
+
+/**
+ * 表单当前值 → 提交草稿（provider/model/effort 去首尾空白；sort 由调用方解析后传入）。
+ * 抽成纯函数：提交 payload 的字段集合与 RoleFormValues 一一对应，测试可直测——否则
+ * 「表单加了 lifecycle、提交 payload 忘了带」这类漏字段只能靠渲染测试猜。
+ */
+export function roleDraftOf(values: RoleFormValues, sort: number): RoleDraft {
+  return {
+    name: values.name,
+    description: values.description,
+    prompt: values.prompt,
+    provider: values.provider.trim(),
+    model: values.model.trim(),
+    reasoningEffort: values.reasoningEffort.trim(),
+    color: values.color,
+    sort,
+    enabled: values.enabled,
+    lifecycle: values.lifecycle,
+  };
+}
+
 // ———————— 表单脏检查（M5-2 P1-7：切换编辑对象前确认是否丢弃未保存修改） ————————
 //
 // 两个视图的表单都用 `key={编辑对象 id}` 重挂载来刷新 useState 初值（否则旧值会残留并提交到
@@ -265,6 +309,8 @@ export interface RoleFormValues {
   color: string;
   sortText: string;
   enabled: boolean;
+  /** M8：生命周期（缺省 resident，与 RoleForm 的 useState 初值同源） */
+  lifecycle: RoleLifecycle;
 }
 
 /** 角色表单初值（新建/编辑统一；与 RoleForm 的 useState 初值逐字段同源） */
@@ -279,6 +325,7 @@ export function roleFormValues(initial?: Role | null): RoleFormValues {
     color: initial?.color ?? DEFAULT_ROLE_COLOR,
     sortText: String(initial?.sort ?? 0),
     enabled: initial?.enabled ?? true,
+    lifecycle: initial?.lifecycle ?? 'resident',
   };
 }
 
