@@ -8,6 +8,7 @@ import { Styles } from '../styles.js';
 import type { Translate } from './i18n.js';
 import {
   classifyTaError,
+  isLatestLoad,
   type ApiResult,
   type ConfigApi,
   type DeleteRoleResult,
@@ -64,6 +65,11 @@ export function TeamAgentsConfigPage(props: { t: Translate }): React.ReactElemen
   const [models, setModels] = React.useState<ModelCatalogEntry[]>([]);
   const [view, setView] = React.useState<'roles' | 'teams'>('roles');
   const [loadError, setLoadError] = React.useState<unknown>(null);
+  /** 手动刷新的 in-flight 标记（M5-2 P2 #7：ready 态连点「刷新」不再交错两批 allSettled） */
+  const [refreshing, setRefreshing] = React.useState(false);
+  const refreshInFlight = React.useRef(false);
+  /** 装载轮次序号：只有最新一轮的响应允许落地（过期批次丢弃，防混批） */
+  const loadSeq = React.useRef(0);
 
   /**
    * 装载：四路并发（allSettled，一路失败不拖垮其余的诊断）。
@@ -71,6 +77,7 @@ export function TeamAgentsConfigPage(props: { t: Translate }): React.ReactElemen
    * @param initial - true = 首载（显示 loading 相位）；false = 刷新（保留现有数据，静默换新）
    */
   const load = React.useCallback(async (initial: boolean): Promise<void> => {
+    const seq = ++loadSeq.current;
     if (initial) setPhase('loading');
     const [stateRes, rolesRes, teamsRes, modelsRes] = await Promise.allSettled([
       taJson<StatePayload>('/state'),
@@ -78,6 +85,8 @@ export function TeamAgentsConfigPage(props: { t: Translate }): React.ReactElemen
       taJson<{ teams: Team[] }>('/teams'),
       taJson<{ models: ModelCatalogEntry[] }>('/models'),
     ]);
+    // M5-2 #7：期间又发起了新一轮装载 → 本批 allSettled 已过期，丢弃（否则会把新数据盖回旧值）
+    if (!isLatestLoad(seq, loadSeq.current)) return;
     if (stateRes.status === 'rejected') {
       setLoadError(stateRes.reason);
       setPhase('failed');
@@ -110,6 +119,19 @@ export function TeamAgentsConfigPage(props: { t: Translate }): React.ReactElemen
 
   React.useEffect(() => {
     void load(true);
+  }, [load]);
+
+  /** 手动刷新（工具栏按钮）：in-flight 标记 + 连点守卫（M5-2 #7） */
+  const refresh = React.useCallback(async (): Promise<void> => {
+    if (refreshInFlight.current) return;
+    refreshInFlight.current = true;
+    setRefreshing(true);
+    try {
+      await load(false);
+    } finally {
+      refreshInFlight.current = false;
+      setRefreshing(false);
+    }
   }, [load]);
 
   /** 变更入口：成功后静默刷新列表；失败原样带回错误（视图层分类成三段式/兜底文案） */
@@ -160,8 +182,14 @@ export function TeamAgentsConfigPage(props: { t: Translate }): React.ReactElemen
               {t('page.statLine', { roles: stateInfo.counts.roles, teams: stateInfo.counts.teams })}
             </span>
           )}
-          <button type="button" className="ta-btn" onClick={() => void load(false)} disabled={phase === 'loading'}>
-            {t('page.refresh')}
+          <button
+            type="button"
+            className="ta-btn"
+            onClick={() => void refresh()}
+            disabled={phase === 'loading' || refreshing}
+            aria-busy={refreshing}
+          >
+            {refreshing ? t('page.refreshing') : t('page.refresh')}
           </button>
         </div>
       </header>

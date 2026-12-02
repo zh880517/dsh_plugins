@@ -28,6 +28,21 @@ export function openMentionDock(state: MentionDockState): MentionDockState {
   return { open: true, selected: [], insertFailed: false };
 }
 
+/**
+ * 打开浮层 + 刷新名册（M5-2 P2「@浮层里的状态徽标会长期冻结」）：
+ * 状态轮询只在群聊页签打开时发生（room-store 的 setViewOpen），而 @按钮在 composer 常驻——
+ * 在「对话」页签打开 @浮层时名册状态可能是开场快照。打开瞬间强制一轮状态探测
+ * （tracker.refresh()：forceState 立即拉一轮），浮层里的徽标随快照刷新。
+ * 刷新与状态迁移解耦成纯函数，容器只做接线（与 mention-dock 其它状态迁移同法直测）。
+ */
+export function openMentionDockWithRefresh(
+  state: MentionDockState,
+  tracker: { refresh(): void },
+): MentionDockState {
+  tracker.refresh();
+  return openMentionDock(state);
+}
+
 /** 关闭浮层（保留选中集：再次打开会重置，这里只关） */
 export function closeMentionDock(state: MentionDockState): MentionDockState {
   return state.open ? { ...state, open: false } : state;

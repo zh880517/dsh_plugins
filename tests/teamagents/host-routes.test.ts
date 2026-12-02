@@ -407,13 +407,18 @@ describe('teams 路由与角色级联', () => {
   });
 });
 
-/** fake sessionQuery（宿主只读面）：known 映射会话 → 事件序列；未知会话抛 NOT_FOUND */
-function fakeSessionQuery(known: Record<string, Array<{ type: string }>>): {
+/** fake sessionQuery（宿主只读面）：known 映射会话 → 事件序列；未知会话抛 NOT_FOUND。
+ *  M5-2 #13：可传 calls 记录 listEvents 调用（断言 enable 只读一次会话日志）。 */
+function fakeSessionQuery(
+  known: Record<string, Array<{ type: string }>>,
+  calls?: string[],
+): {
   listEvents: (id: string) => Promise<Array<{ type: string }>>;
   readSession: (id: string) => Promise<{ session: { id: string }; events: Array<{ type: string }> }>;
 } {
   return {
     async listEvents(id: string) {
+      calls?.push(id);
       if (!Object.hasOwn(known, id)) {
         const error = new Error(`session "${id}" not found`) as Error & { code: string };
         error.code = 'SESSION_QUERY_SESSION_NOT_FOUND';
@@ -537,6 +542,15 @@ describe('sessions 房间路由（M2-1）', () => {
     mounted.sessionQuery.value = blankSessions('sess-badroles');
     const badRoles = expectSelfHealing(await call(mounted, 'POST', '/teamagents/sessions/sess-badroles/enable', { roleIds: [role.id, 'role-missing'] }), 400);
     expect(badRoles.summary).toContain('role-missing');
+  });
+
+  it('M5-2 #13：enable 只读一次会话日志（存在 / 空白由同一次 listEvents 回答）', async () => {
+    const role = await createRole('OnceRole');
+    const calls: string[] = [];
+    mounted.sessionQuery.value = fakeSessionQuery({ 'sess-once': [] }, calls);
+    const { status } = await call(mounted, 'POST', '/teamagents/sessions/sess-once/enable', { roleIds: [role.id] });
+    expect(status).toBe(200);
+    expect(calls).toEqual(['sess-once']); // 旧实现是 ['sess-once','sess-once']
   });
 
   it('enable 请求体校验：缺选组方式/两者同给 → 400 三段式', async () => {

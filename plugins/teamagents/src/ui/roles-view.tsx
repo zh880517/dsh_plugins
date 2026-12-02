@@ -9,10 +9,13 @@ import type { Translate } from './i18n.js';
 import {
   catalogEmpty,
   classifyTaError,
+  editSwitchNeedsConfirm,
   effortOptionsFor,
+  isRoleFormDirty,
   modelOptionsFor,
   parseSortInput,
   providerOptions,
+  roleFormValues,
   roleModelLine,
   roleNameIssueText,
   sortIssueText,
@@ -33,6 +36,8 @@ export function RoleForm(props: {
   /** 提交：返回 true = 保存成功（父层关闭表单）；false = 失败（父层展示错误横幅） */
   onSubmit: (draft: RoleDraft) => Promise<boolean>;
   onCancel: () => void;
+  /** 脏状态上报（P1-7：父层切换编辑对象前据此决定是否确认丢弃） */
+  onDirtyChange?: (dirty: boolean) => void;
 }): React.ReactElement {
   const { t, initial } = props;
   const [name, setName] = React.useState(initial?.name ?? '');
@@ -52,6 +57,25 @@ export function RoleForm(props: {
   const nameError: IssueText | null = attempted && nameIssue !== null ? roleNameIssueText(nameIssue, t) : null;
   const sortValue = parseSortInput(sortText);
   const sortError: IssueText | null = attempted && sortValue === null ? sortIssueText(t) : null;
+
+  // P1-7：把「表单是否改过」报给父层（切换编辑对象前据此弹「放弃未保存的修改？」）。
+  // 只依赖布尔量，不因每次键入新建函数引用而反复触发 effect。
+  const dirty = isRoleFormDirty(initial, {
+    ...roleFormValues(initial),
+    name,
+    description,
+    prompt,
+    provider,
+    model,
+    reasoningEffort,
+    color,
+    sortText,
+    enabled,
+  });
+  const reportDirty = props.onDirtyChange;
+  React.useEffect(() => {
+    reportDirty?.(dirty);
+  }, [dirty, reportDirty]);
 
   const freeText = catalogEmpty(props.models);
   const providerChoices = providerOptions(props.models, provider);
@@ -93,7 +117,6 @@ export function RoleForm(props: {
           onChange={(event) => setName(event.target.value)}
           disabled={busy}
           autoComplete="off"
-          maxLength={64}
         />
         <span className="ta-field-hint">{t('form.name.hint')}</span>
         {nameError !== null && (
@@ -111,7 +134,6 @@ export function RoleForm(props: {
           value={description}
           onChange={(event) => setDescription(event.target.value)}
           disabled={busy}
-          maxLength={200}
         />
         <span className="ta-field-hint">{t('form.description.hint')}</span>
       </label>
@@ -233,21 +255,28 @@ export function RoleForm(props: {
 
       <div className="ta-field">
         <span className="ta-field-label">{t('form.color')}</span>
+        {/* P1-10：每个单选项有可读名字（aria-label/title 走 locale，不再把 token 甩给用户）；
+            颜色语义在 hint 里说明用途；键盘聚焦可见由 .ta-swatch:has(input:focus-visible) 兜住 */}
         <div className="ta-swatches" role="radiogroup" aria-label={t('form.color')}>
-          {ROLE_COLORS.map((token) => (
-            <label key={token} className="ta-swatch" title={token}>
-              <input
-                type="radio"
-                name="ta-role-color"
-                value={token}
-                checked={color === token}
-                onChange={() => setColor(token)}
-                disabled={busy}
-              />
-              <span className="ta-swatch-dot" data-color={token} aria-hidden="true" />
-            </label>
-          ))}
+          {ROLE_COLORS.map((token) => {
+            const label = t(`role.color.${token}`);
+            return (
+              <label key={token} className="ta-swatch" title={label}>
+                <input
+                  type="radio"
+                  name="ta-role-color"
+                  value={token}
+                  checked={color === token}
+                  onChange={() => setColor(token)}
+                  disabled={busy}
+                  aria-label={label}
+                />
+                <span className="ta-swatch-dot" data-color={token} aria-hidden="true" />
+              </label>
+            );
+          })}
         </div>
+        <span className="ta-field-hint">{t('form.color.hint')}</span>
       </div>
 
       <div className="ta-form-row">
@@ -307,10 +336,29 @@ export function RolesView(props: {
   const [error, setError] = React.useState<unknown>(null);
   // P2：删除成功的 notice 3s 自动清（不再永久占位，也不再靠下一次操作覆盖）
   const [notice, setNotice] = useTransientNotice();
+  // P1-7：切换编辑对象前的脏检查——表单把「改过没有」报到 dirtyRef，
+  // 有未保存修改时先弹确认（取消则维持原编辑对象，不静默丢弃）。
+  const dirtyRef = React.useRef(false);
+  const [pendingEdit, setPendingEdit] = React.useState<{ role: Role | null } | null>(null);
+  const onDirtyChange = React.useCallback((dirty: boolean) => {
+    dirtyRef.current = dirty;
+  }, []);
 
   const closeForm = (): void => {
     setEditing(null);
     setError(null);
+  };
+
+  /** 切换编辑对象（新建/编辑都走这里）：脏则先确认 */
+  const requestEdit = (next: { role: Role | null }): void => {
+    const currentId = editing === null ? undefined : editing.role?.id ?? null;
+    if (editSwitchNeedsConfirm(currentId, next.role?.id ?? null, dirtyRef.current)) {
+      setPendingEdit(next);
+      return;
+    }
+    setNotice(null);
+    setError(null);
+    setEditing(next);
   };
 
   const submitRole = async (draft: RoleDraft): Promise<boolean> => {
@@ -351,9 +399,7 @@ export function RolesView(props: {
           type="button"
           className="ta-btn ta-btn-primary"
           onClick={() => {
-            setNotice(null);
-            setError(null);
-            setEditing({ role: null });
+            requestEdit({ role: null });
           }}
         >
           {t('roles.new')}
@@ -365,7 +411,8 @@ export function RolesView(props: {
 
       {editing !== null && (
         // key 按编辑对象切换：换编辑目标（或新建 ↔ 编辑互切）时表单整体重挂，
-        // useState 初值随之刷新——否则旧字段值会残留并提交到新 id 上
+        // useState 初值随之刷新——否则旧字段值会残留并提交到新 id 上。
+        // P1-7：重挂前由 requestEdit 做脏检查（有改动先确认，取消则维持原编辑对象）。
         <RoleForm
           key={editing.role?.id ?? 'new'}
           t={t}
@@ -373,6 +420,25 @@ export function RolesView(props: {
           initial={editing.role}
           onSubmit={submitRole}
           onCancel={closeForm}
+          onDirtyChange={onDirtyChange}
+        />
+      )}
+
+      {pendingEdit !== null && (
+        <ConfirmDialog
+          title={t('form.discard.title')}
+          body={t('form.discard.body')}
+          confirmLabel={t('form.discard.confirm')}
+          cancelLabel={t('form.discard.cancel')}
+          onConfirm={() => {
+            const next = pendingEdit;
+            setPendingEdit(null);
+            dirtyRef.current = false;
+            setNotice(null);
+            setError(null);
+            setEditing(next);
+          }}
+          onCancel={() => setPendingEdit(null)}
         />
       )}
 
@@ -381,7 +447,7 @@ export function RolesView(props: {
           title={t('roles.empty.title')}
           hint={t('roles.empty.hint')}
           actionLabel={t('roles.new')}
-          onAction={() => setEditing({ role: null })}
+          onAction={() => requestEdit({ role: null })}
         />
       ) : (
         <ul className="ta-cards">
@@ -395,7 +461,7 @@ export function RolesView(props: {
                 </span>
                 <span className="ta-card-sort">{t('roles.sort', { sort: role.sort })}</span>
                 <span className="ta-card-actions">
-                  <button type="button" className="ta-btn" onClick={() => { setNotice(null); setError(null); setEditing({ role }); }}>
+                  <button type="button" className="ta-btn" onClick={() => requestEdit({ role })}>
                     {t('roles.edit')}
                   </button>
                   <button type="button" className="ta-btn ta-btn-ghost-danger" onClick={() => { setNotice(null); setError(null); setDeleting(role); }}>

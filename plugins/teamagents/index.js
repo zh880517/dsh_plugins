@@ -294,6 +294,9 @@ var MIGRATIONS = [
     member_status TEXT NOT NULL DEFAULT 'not_started',
     joined_at TEXT,
     last_active_at TEXT,
+    -- dispatch_count（M5-2 #32）：投递到该成员的**总次数**——Lead 派发（teamagents_dispatch）、
+    -- 用户输入里的 @成员（pre-step 路由）、成员之间的 teamagents_mention 三条通道共用
+    -- deliverToMember 累加（recordDispatchSpawn/Reuse）；不是「Lead 派发次数」。
     dispatch_count INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (room_id, role_id)
   );
@@ -599,8 +602,9 @@ function raiseAlreadyEnabled(sessionId) {
 */
 async function enableRoom(db, input, deps) {
 	const sessionId = input.sessionId;
-	if (!await deps.sessionLookup(sessionId)) throw new RoomError("session-not-found", sessionId, `会话 ${sessionId} 不存在`, "确认会话 id 无误（它必须是一个已存在的 DSH 会话）后再开启。");
-	if (!await deps.sessionBlankCheck(sessionId)) throw new RoomError("session-not-blank", sessionId, `会话 ${sessionId} 不是空白会话（已有用户消息）`, "TeamAgents 只能在新建的空白会话上开启；请换一个新建会话操作。");
+	const session = await deps.sessionCheck(sessionId);
+	if (!session.exists) throw new RoomError("session-not-found", sessionId, `会话 ${sessionId} 不存在`, "确认会话 id 无误（它必须是一个已存在的 DSH 会话）后再开启。");
+	if (!session.blank) throw new RoomError("session-not-blank", sessionId, `会话 ${sessionId} 不是空白会话（已有用户消息）`, "TeamAgents 只能在新建的空白会话上开启；请换一个新建会话操作。");
 	if (getRoomRow(db, sessionId) !== void 0) raiseAlreadyEnabled(sessionId);
 	let teamId;
 	let teamName;
@@ -691,11 +695,19 @@ function loadDispatchRoom(db, sessionId) {
 * 拉起成功的成员行落库：child_session_id/child_name 覆盖（ended 重拉 = 新 childId
 * 覆盖，旧会话留投影历史，§5.4）、member_status=running、dispatch_count+1；
 * joined_at 仅首次入群（NULL → now）时落，重拉保留原入群时间。
+*
+* dispatch_count 语义（M5-2 #32）：**投递到该成员的总次数**，不是「Lead 派发了多少次」。
+* 三条通道共用 deliverToMember → 本函数/recordDispatchReuse：Lead 的 teamagents_dispatch、
+* 用户输入里的 @成员（pre-step 路由）、以及成员之间的 teamagents_mention。展示/读取方
+* （teamagents_roster 的 dispatchCount）按「总投递次数」理解，别当「Lead 派发数」用。
 */
 function recordDispatchSpawn(db, input) {
 	db.prepare("UPDATE room_members SET child_session_id = ?, child_name = ?, member_status = 'running', dispatch_count = dispatch_count + 1, joined_at = COALESCE(joined_at, ?) WHERE room_id = ? AND role_id = ?").run(input.childSessionId, input.childName, input.ts, input.roomId, input.roleId);
 }
-/** 复用派发（idle 成员 subagents.prompt 成功）的成员行落库：running + dispatch_count+1 */
+/**
+* 复用派发（idle 成员 subagents.prompt 成功）的成员行落库：running + dispatch_count+1。
+* dispatch_count 语义同 recordDispatchSpawn：三条投递通道（Lead 派发 / 用户 @ / 成员 @）的总次数。
+*/
 function recordDispatchReuse(db, input) {
 	db.prepare("UPDATE room_members SET member_status = 'running', dispatch_count = dispatch_count + 1 WHERE room_id = ? AND role_id = ?").run(input.roomId, input.roleId);
 }
@@ -879,7 +891,18 @@ function postLeadMessage(db, sessionId, content, gen, meta = null) {
 		meta
 	}))();
 }
-/** teamagents_roster 的数据面：名册 + 状态 + 每人最近一条消息摘要（内容截断到摘要长度） */
+/**
+* teamagents_roster 的数据面：名册 + 状态 + 每人最近一条消息摘要（内容截断到摘要长度）。
+*
+* 量级说明（M5-2 #12，刻意不加索引、不开迁移）：下面按 seq 升序全量扫一个房间的
+* room_messages，复杂度 O(房间消息数)——房间消息随历史增长，没有硬上限（客户端只渲染
+* 最近 MESSAGE_BUFFER_LIMIT 条，但 Host 表保留全部投影）。这是可接受的：
+* - 本函数只服务 Lead 的 teamagents_roster 工具（按需调用，不在轮询热路径：REST state
+*   轮询走 getRoomState，只读 room_members；群聊页签轮询走 listRoomMessages，带游标）；
+* - 一次扫描是一张房间的小表 + 每行一次 Map set，千级消息仍是毫秒级；
+* - 要压成 O(名册) 需要 `(room_id, author_role_id, seq)` 索引（迁移 v4）。为一次低频工具
+*   调用的观感开 schema 迁移不划算（Task 14 brief 明确选注释方案），量级变化时再迁移。
+*/
 function rosterSummary(db, sessionId) {
 	const row = getRoomRow(db, sessionId);
 	if (row === void 0) throw new RoomError("room-not-enabled", sessionId, `会话 ${sessionId} 未开启 TeamAgents 群聊`, "只有房间的 Lead 能查看名册；先在该会话上开启群聊。");
@@ -1747,7 +1770,9 @@ function insertSystemMessage(db, roomId, content, ts) {
 //#region
 /** 矩阵里会投影成 kind=user 的 user/message 来源（真实用户发言：composer/重试；常量与 M4 路由共用） */
 var USER_SOURCE_KINDS = new Set(USER_MESSAGE_SOURCE_KINDS);
-/** 压缩 system 消息文案（Lead 会话用规范原文；成员会话换成成员名，§5.5「成员子会话同理」） */
+/** 压缩 system 消息文案（Lead 会话用规范原文；成员会话换成成员名，§5.5「成员子会话同理」）。
+*  拼接处刻意留一个空格（M5-2 #15）：「Lead上下文已压缩」在中文里也读不通，成员名是英文
+*  时更需要分隔；两种主体统一 `${subject} ${suffix}`。 */
 var COMPACTION_NOTICE_SUFFIX = "上下文已压缩（群聊记录不受影响）";
 /**
 * 折叠一条会话事件（§8.3 矩阵全表）。不抛错：库约束冲突按 duplicate 归一，事件形态
@@ -1769,7 +1794,7 @@ function foldEvent(db, input) {
 			kind: "system",
 			authorRoleId: null,
 			authorName: "TeamAgents",
-			content: `${subject}${COMPACTION_NOTICE_SUFFIX}`,
+			content: `${subject} ${COMPACTION_NOTICE_SUFFIX}`,
 			ts: eventTime(event),
 			sourceSession: sessionId,
 			sourceSeq: event.seq,
@@ -2023,8 +2048,6 @@ function errorText$1(error) {
 }
 /** mention 正文上限（与 post/dispatch 同口径：群消息是短交接，不是文档搬运） */
 var MENTION_CONTENT_MAX_CHARS = 8e3;
-/** 判定 ping-pong 时回看的房内消息条数上限（房间规模下足够覆盖一次乒乓链） */
-var PINGPONG_WINDOW = 200;
 /** 成员 mention 失败（三段式在本层完整产出：工具层直接拼接抛出） */
 var MentionError = class extends Error {
 	code;
@@ -2130,14 +2153,19 @@ async function mentionLead(db, room, callerMember, content, input, deps, state) 
 	};
 }
 /**
-* 同向 pair 的连续计数：从最新消息往前扫，直到遇到 user/lead 消息（用户/Lead 介入 = 清零）；
+* 同向 pair 的连续计数（M5-2 #31 改法）：「自最近一条 user/lead 消息（按 seq）起全量扫描」——
+* 查询只取**用户/Lead 最后一次介入之后**的消息，因此不受房间总消息数影响。
+* 旧实现回看固定窗口（PINGPONG_WINDOW=200）：若最近 200 条里有大量 system/旁人气泡把
+* 同向 pair 挤出窗口，计数会从 0 重来——阈值形同虚设（窗口耗尽风险）。
 * system 消息与第三人气泡不打断计数（设计「无用户/Lead 介入」口径）。
 */
 function consecutivePairCount(db, roomId, callerRoleId, targetName) {
-	const rows = db.prepare("SELECT kind, author_role_id, meta FROM room_messages WHERE room_id = ? ORDER BY seq DESC LIMIT ?").all(roomId, PINGPONG_WINDOW);
+	const rows = db.prepare(`SELECT kind, author_role_id, meta FROM room_messages
+       WHERE room_id = ? AND seq > COALESCE((
+         SELECT MAX(seq) FROM room_messages WHERE room_id = ? AND kind IN ('user','lead')
+       ), 0) ORDER BY seq DESC`).all(roomId, roomId);
 	let count = 0;
 	for (const row of rows) {
-		if (row.kind === "user" || row.kind === "lead") break;
 		if (row.kind !== "member" || row.author_role_id !== callerRoleId) continue;
 		if (toRoleOf(row.meta) === targetName) count += 1;
 	}
@@ -2213,9 +2241,17 @@ function textResult(value) {
 		text: typeof value === "string" ? value : JSON.stringify(value, null, 2)
 	}];
 }
-/** 三段式拼接成工具错误 message（宿主把 Error message 原样回给模型） */
+/**
+* 三段式拼接成工具错误 message（宿主把 Error message 原样回给模型）。
+* M5-2 #14：段间用换行分隔而不是直接拼接——长 hint / state 首尾相连时模型与日志都难读；
+* 空段跳过（state 段理论上总有值，防御空串不产生空行）。
+*/
 function toolError(summary, hint, state) {
-	throw new Error(`${summary}${hint}${state}`);
+	throw new Error([
+		summary,
+		hint,
+		state
+	].filter((part) => part !== "").join("\n"));
 }
 /** rooms/dispatch 层错误 → 工具三段式；数据库故障 → 自描述错误；未知错误原样抛 */
 function adaptError(error) {
@@ -2689,37 +2725,30 @@ function openDb() {
 	}
 }
 /**
-* 会话存在核验（注入给 enableRoom 的 sessionLookup）：宿主官方只读面 sessionQuery。
-* listEvents 对未知会话抛 SessionQueryError(SESSION_QUERY_SESSION_NOT_FOUND)——
-* 它就是存在性判定的权威口径（dsh-session-query/src/corpus.ts:317-319）。
+* 会话核验（注入给 enableRoom 的 sessionCheck，M5-2 #13）：宿主官方只读面 sessionQuery 的
+* *一次* listEvents 同时回答「存在」与「空白」——
+* - 未知会话抛 SessionQueryError(SESSION_QUERY_SESSION_NOT_FOUND)（存在性判定的权威口径，
+*   dsh-session-query/src/corpus.ts:317-319）→ { exists:false }；
+* - 存在则检查是否有 user/message 事件（用原始日志而非 surface 快照——日志 append-only，
+*   压缩不会抹掉历史 user 消息，surface replace 会，那里判空白会误报）。
 */
-async function sessionExists(sessionId) {
-	const sessionQuery = pluginCtx?.get?.("sessionQuery");
-	if (sessionQuery === void 0 || typeof sessionQuery.listEvents !== "function") throw new SessionCheckUnavailableError(/* @__PURE__ */ new Error("sessionQuery 服务不可用"));
-	try {
-		await sessionQuery.listEvents(sessionId);
-		return true;
-	} catch (error) {
-		if (isSessionNotFound(error)) return false;
-		throw new SessionCheckUnavailableError(error);
-	}
-}
-/**
-* 空白会话核验（注入给 enableRoom 的 sessionBlankCheck）：该会话的完整会话日志里
-* 没有任何 user/message 事件。用原始日志而非 surface 快照——日志 append-only，
-* 压缩不会抹掉历史 user 消息（surface replace 会，那里判空白会误报）。
-*/
-async function sessionIsBlank(sessionId) {
+async function sessionCheck(sessionId) {
 	const sessionQuery = pluginCtx?.get?.("sessionQuery");
 	if (sessionQuery === void 0 || typeof sessionQuery.listEvents !== "function") throw new SessionCheckUnavailableError(/* @__PURE__ */ new Error("sessionQuery 服务不可用"));
 	let events;
 	try {
 		events = await sessionQuery.listEvents(sessionId);
 	} catch (error) {
-		if (isSessionNotFound(error)) throw new RoomError("session-not-found", sessionId, `会话 ${sessionId} 不存在`, "确认会话 id 无误（它必须是一个已存在的 DSH 会话）后再开启。");
+		if (isSessionNotFound(error)) return {
+			exists: false,
+			blank: false
+		};
 		throw new SessionCheckUnavailableError(error);
 	}
-	return !events.some((event) => event?.type === "user/message");
+	return {
+		exists: true,
+		blank: !events.some((event) => event?.type === "user/message")
+	};
 }
 /** SessionQueryError 的 NOT_FOUND 判定（code 是封闭枚举 SESSION_QUERY_SESSION_NOT_FOUND） */
 function isSessionNotFound(error) {
@@ -3085,8 +3114,7 @@ async function handleRequest(req, res) {
 						sessionId,
 						...input
 					}, {
-						sessionLookup: sessionExists,
-						sessionBlankCheck: sessionIsBlank,
+						sessionCheck,
 						gen: idGen
 					});
 					attachToLiveAgent(room.sessionId);

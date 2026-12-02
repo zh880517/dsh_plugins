@@ -10,9 +10,10 @@ import * as React from 'react';
 
 import { Styles } from '../styles.js';
 import type { Role, Team } from '../db.js';
-import { ColorDot, ErrorBanner } from './widgets.js';
+import { ColorDot, ConfirmDialog, ErrorBanner } from './widgets.js';
 import type { Translate } from './i18n.js';
 import { classifyTaError, enabledRoles, splitEnabledMembers } from './logic.js';
+import { useOverlayFocus } from './overlay-focus.js';
 import {
   heroChipText,
   heroPhaseOf,
@@ -56,6 +57,8 @@ export function HeroOption(props: {
   const [loadError, setLoadError] = React.useState<unknown>(null);
   const [actionError, setActionError] = React.useState<unknown>(null);
   const [pickerOpen, setPickerOpen] = React.useState(false);
+  /** 取消群聊的确认（M5-2 P2：取消会删房间与群聊记录，此前直接执行） */
+  const [cancelConfirmOpen, setCancelConfirmOpen] = React.useState(false);
   const [busy, setBusy] = React.useState(false);
 
   // 迟到响应守卫的「当前会话」锚（渲染期同步刷新，异步回调里读）：
@@ -80,6 +83,7 @@ export function HeroOption(props: {
     setSummary(null);
     setActionError(null);
     setPickerOpen(false);
+    setCancelConfirmOpen(false);
     void load();
   }, [load]);
 
@@ -139,9 +143,15 @@ export function HeroOption(props: {
       api={api}
       onRetry={() => void load()}
       onOpenPicker={() => setPickerOpen(true)}
-      onCancelRoom={() => void cancelRoom()}
+      onCancelRoom={() => setCancelConfirmOpen(true)}
       onSubmit={(body) => void submit(body)}
       onClosePicker={() => setPickerOpen(false)}
+      cancelConfirmOpen={cancelConfirmOpen}
+      onConfirmCancelRoom={() => {
+        setCancelConfirmOpen(false);
+        void cancelRoom();
+      }}
+      onDismissCancelRoom={() => setCancelConfirmOpen(false)}
     />
   );
 }
@@ -166,6 +176,10 @@ export function HeroOptionView(props: {
   onCancelRoom: () => void;
   onSubmit: (body: RoomEnableBody) => void;
   onClosePicker: () => void;
+  /** 取消群聊的确认对话框是否打开（M5-2 P2：取消 = 删房间 + 群聊记录，需要复核） */
+  cancelConfirmOpen: boolean;
+  onConfirmCancelRoom: () => void;
+  onDismissCancelRoom: () => void;
 }): React.ReactElement {
   const { t, phase, summary } = props;
   return (
@@ -218,6 +232,17 @@ export function HeroOptionView(props: {
           onCancel={props.onClosePicker}
         />
       )}
+      {props.cancelConfirmOpen && (
+        <ConfirmDialog
+          title={t('hero.cancel.title')}
+          body={t('hero.cancel.body')}
+          confirmLabel={t('hero.chip.disable')}
+          cancelLabel={t('form.cancel')}
+          busy={props.busy}
+          onConfirm={props.onConfirmCancelRoom}
+          onCancel={props.onDismissCancelRoom}
+        />
+      )}
     </div>
   );
 }
@@ -248,6 +273,8 @@ export function HeroTeamsList(props: {
         // I2：卡片按「enable 实际会编入的成员」渲染色点与计数（停用成员会被 Host 跳过），
         // 另标注被跳过的数量，避免「卡片 2 人、房间 1 人」的静默不一致。
         const { enabled, disabledCount } = splitEnabledMembers(team.roles, enabledIds);
+        // P1-9：色点之外给一行成员名（逗号分隔 + ellipsis + title 全文）——选组时不靠悬停猜人。
+        const names = enabled.map((entry) => entry.name).join(', ');
         return (
           <button
             type="button"
@@ -268,6 +295,13 @@ export function HeroTeamsList(props: {
                 <span className="ta-hero-team-count">{t('teams.members.disabled', { count: disabledCount })}</span>
               )}
             </span>
+            {enabled.length > 0 ? (
+              <span className="ta-hero-team-members" title={names}>
+                {names}
+              </span>
+            ) : team.roles.length === 0 ? (
+              <span className="ta-hero-team-members ta-hero-team-members-empty">{t('teams.noMembers')}</span>
+            ) : null}
             {team.description !== '' && <span className="ta-hero-team-desc">{team.description}</span>}
           </button>
         );
@@ -345,6 +379,9 @@ export function HeroPickerDialog(props: {
   const [loadError, setLoadError] = React.useState<unknown>(null);
   const [manual, setManual] = React.useState(false);
   const [selected, setSelected] = React.useState<ReadonlySet<string>>(new Set<string>());
+  // P1-8：Esc 关闭 / 焦点进浮层 / Tab 循环 / 关闭后焦点回归触发按钮（busy 期间 Esc 不动作）
+  const dialogRef = React.useRef<HTMLDivElement | null>(null);
+  useOverlayFocus({ active: true, rootRef: dialogRef, onClose: props.busy ? undefined : props.onCancel });
 
   const load = React.useCallback(async (): Promise<void> => {
     setLoadError(null);
@@ -382,7 +419,16 @@ export function HeroPickerDialog(props: {
 
   return (
     <div className="ta-dialog-mask" onClick={props.busy ? undefined : props.onCancel}>
-      <div className="ta-dialog ta-hero-dialog" role="dialog" aria-modal="true" aria-label={t('hero.picker.title')} onClick={(event) => { event.stopPropagation(); }}>
+      <div
+        ref={dialogRef}
+        className="ta-dialog ta-hero-dialog"
+        role="dialog"
+        aria-modal="true"
+        aria-label={t('hero.picker.title')}
+        onClick={(event) => {
+          event.stopPropagation();
+        }}
+      >
         <h3 className="ta-dialog-title">{t('hero.picker.title')}</h3>
         <p className="ta-hero-dialog-sub">{t('hero.picker.subtitle')}</p>
 

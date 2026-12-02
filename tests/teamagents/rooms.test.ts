@@ -1,7 +1,7 @@
 // 房间服务守门（M2-1）：enable 校验矩阵 × 三段式、快照固化、全员 not_started、enable 落
 // system 消息、disable 未锁定成功/锁定后拒绝、getRoomState 两态、三件工具的数据面
-// （post/roster/context）。纯逻辑直测：内存 node:sqlite + 注入的 sessionLookup/
-// sessionBlankCheck 假件 + IdGen 假件——不碰 TEAMAGENTS_HOME，不碰宿主。
+// （post/roster/context）。纯逻辑直测：内存 node:sqlite + 注入的 sessionCheck
+// 假件 + IdGen 假件——不碰 TEAMAGENTS_HOME，不碰宿主。
 import { describe, expect, it } from 'vitest';
 import { NodeSqliteDb } from '../../plugins/teamagents/src/sqlite.js';
 import {
@@ -49,18 +49,17 @@ function makeIdGen(): IdGen {
   };
 }
 
-/** 可控的会话存在/空白假件：known = 宿主里存在的会话；blank = 尚无用户消息的会话 */
+/** 可控的会话核验假件（M5-2 #13：一次读取同时给「存在 / 空白」）：
+ *  known = 宿主里存在的会话；blank = 尚无用户消息的会话 */
 function makeSessionChecks(known: string[], blank: string[]): RoomEnableDeps {
   return {
-    sessionLookup: async (sessionId) => known.includes(sessionId),
-    sessionBlankCheck: async (sessionId) => blank.includes(sessionId),
+    sessionCheck: async (sessionId) => ({ exists: known.includes(sessionId), blank: blank.includes(sessionId) }),
     gen: makeIdGen(),
   };
 }
 
 const ALWAYS: RoomEnableDeps = {
-  sessionLookup: async () => true,
-  sessionBlankCheck: async () => true,
+  sessionCheck: async () => ({ exists: true, blank: true }),
   gen: makeIdGen(),
 };
 

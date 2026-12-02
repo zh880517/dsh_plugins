@@ -17,6 +17,7 @@ import {
   mentionPreviewText,
   mentionPreviewTokens,
   openMentionDock,
+  openMentionDockWithRefresh,
   toggleMentionToken,
 } from '../../plugins/teamagents/src/ui/mention-dock-logic.js';
 import { mentionSequence } from '../../plugins/teamagents/src/ui/mention-insert.js';
@@ -90,6 +91,14 @@ describe('@按钮（composer.dock 条目）', () => {
     expect(html).toContain('aria-expanded="false"');
     expect(html).toContain('提及成员');
     expect(html).not.toContain('ta-composer-picker');
+  });
+
+  it('P1-8：展开态触发按钮不再 disabled（禁用会让焦点关闭后无处可回），aria-expanded=true', () => {
+    const html = markup(viewProps({ open: true }));
+    const start = html.indexOf('ta-composer-mention');
+    const trigger = html.slice(html.lastIndexOf('<button', start), html.indexOf('>', start) + 1);
+    expect(trigger).toContain('aria-expanded="true"');
+    expect(trigger).not.toContain('disabled');
   });
 
   it('展开态：标题/说明 + 快捷项（全体成员（不含 Lead）、Lead）+ 名册复选（色点/名字/状态徽标）+ 取消/插入', () => {
@@ -227,6 +236,19 @@ describe('@按钮浮层状态机（mention-dock-logic）', () => {
     const clean = CLOSED_MENTION_DOCK;
     const opened = openMentionDock(clean);
     expect(openMentionDock(opened)).toBe(opened);
+  });
+
+  it('M5-2 P2：打开浮层同时刷新一次名册（tracker.refresh），状态复位与 openMentionDock 一致', () => {
+    const refresh = vi.fn();
+    const dirty = { open: false, selected: ['Dev'], insertFailed: true };
+    expect(openMentionDockWithRefresh(dirty, { refresh })).toEqual(openMentionDock(dirty));
+    expect(refresh).toHaveBeenCalledTimes(1); // 每次打开只刷一次
+    expect(openMentionDockWithRefresh(CLOSED_MENTION_DOCK, { refresh })).toEqual({
+      open: true,
+      selected: [],
+      insertFailed: false,
+    });
+    expect(refresh).toHaveBeenCalledTimes(2);
   });
 
   it('复选保序（= 插入顺序）且可取消；关闭只改 open', () => {

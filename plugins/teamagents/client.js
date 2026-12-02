@@ -77,6 +77,7 @@ var ZH = {
 	"page.title": "TeamAgents · 角色与预分组",
 	"page.subtitle": "角色是预定义的 Agent 人格，预分组是预先编好的阵容；新建会话时选一个预分组即组建群聊。这里只做配置，不影响已开启的房间。",
 	"page.refresh": "刷新",
+	"page.refreshing": "刷新中…",
 	"page.loading": "读取中…",
 	"page.retry": "重试",
 	"page.statLine": "角色 {roles} · 预分组 {teams}",
@@ -134,6 +135,8 @@ var ZH = {
 	"hero.picker.noEnabledRoles": "角色都处于停用状态：先在 TeamAgents 配置页的「角色」视图里启用至少一个，再手选。",
 	"hero.picker.back": "返回分组列表",
 	"hero.picker.submit": "开启群聊",
+	"hero.cancel.title": "取消角色群组？",
+	"hero.cancel.body": "取消后会删除该会话的房间与群聊记录（仅首条用户消息前可取消）。",
 	"chat.tab.label": "群聊",
 	"chat.loading": "读取群消息…",
 	"chat.empty.title": "群里还没有对话",
@@ -149,6 +152,7 @@ var ZH = {
 	"members.count.title": "共 {count} 名成员（不含 Lead）",
 	"members.collapse": "收起成员栏",
 	"members.expand": "展开成员栏",
+	"members.running.count": "{count} 名成员执行任务中",
 	"members.status.not_started": "未入群",
 	"members.status.idle": "空闲",
 	"members.status.running": "执行任务中",
@@ -178,7 +182,14 @@ var ZH = {
 	"form.name": "名称",
 	"form.name.hint": "群里 @ 提及用的名字：不能含空格、全角空格、Tab、换行等空白字符。",
 	"form.description": "身份描述",
-	"form.description.hint": "一句话身份描述（名册与子代理名片展示）。",
+	"form.description.hint": "一句话身份描述（名册与子代理名片展示），建议简短。",
+	"role.color.blue": "蓝色",
+	"role.color.violet": "紫色",
+	"role.color.green": "绿色",
+	"role.color.amber": "琥珀色",
+	"role.color.red": "红色",
+	"role.color.deepseek": "DeepSeek 蓝",
+	"form.color.hint": "用于成员栏色点与消息气泡边的颜色。",
 	"form.prompt": "职责提示词",
 	"form.prompt.hint": "角色章程：这个角色负责什么、按什么方式干活。",
 	"form.provider": "模型提供方",
@@ -194,6 +205,10 @@ var ZH = {
 	"form.save": "保存",
 	"form.cancel": "取消",
 	"form.saving": "保存中…",
+	"form.discard.title": "放弃未保存的修改？",
+	"form.discard.body": "当前表单里有尚未保存的内容；切换到另一个编辑对象会丢弃这些修改。",
+	"form.discard.confirm": "放弃修改",
+	"form.discard.cancel": "继续编辑",
 	"form.nameError.required.summary": "角色名不能为空",
 	"form.nameError.required.hint": "名字至少填一个字，例如「Reviewer」。",
 	"form.nameError.whitespace.summary": "角色名含空白字符（空格/全角空格/Tab/换行等）",
@@ -213,6 +228,8 @@ var ZH = {
 	"team.members.up": "上移",
 	"team.members.down": "下移",
 	"team.members.remove": "移除",
+	"team.name.hint": "建议简短：配置页与选择浮层里长名字会被截断。",
+	"team.description.hint": "建议简短：显示在预分组卡片上。",
 	"team.nameError.required.summary": "分组名不能为空",
 	"team.nameError.required.hint": "名字至少填一个字（可以含空格、可以重名）。"
 };
@@ -221,6 +238,7 @@ var EN = {
 	"page.title": "TeamAgents · Roles & teams",
 	"page.subtitle": "Roles are predefined agent personas and teams are prebuilt line-ups; pick a team when starting a conversation to turn it into a group chat. This page is configuration only and never touches open rooms.",
 	"page.refresh": "Refresh",
+	"page.refreshing": "Refreshing…",
 	"page.loading": "Loading…",
 	"page.retry": "Retry",
 	"page.statLine": "Roles: {roles} · Teams: {teams}",
@@ -278,6 +296,8 @@ var EN = {
 	"hero.picker.noEnabledRoles": "All roles are disabled: enable at least one in the “Roles” view of the TeamAgents config page, then hand-pick.",
 	"hero.picker.back": "Back to teams",
 	"hero.picker.submit": "Start group chat",
+	"hero.cancel.title": "Turn off the role group?",
+	"hero.cancel.body": "Turning it off deletes this conversation’s room and its group chat history (only possible before the first user message).",
 	"chat.tab.label": "Team Chat",
 	"chat.loading": "Loading team messages…",
 	"chat.empty.title": "No messages in this group yet",
@@ -293,6 +313,7 @@ var EN = {
 	"members.count.title": "Members: {count} (Lead excluded)",
 	"members.collapse": "Collapse member list",
 	"members.expand": "Expand member list",
+	"members.running.count": "{count} working",
 	"members.status.not_started": "Not joined",
 	"members.status.idle": "Idle",
 	"members.status.running": "Working",
@@ -322,7 +343,14 @@ var EN = {
 	"form.name": "Name",
 	"form.name.hint": "The name used to @-mention in group chat: no spaces, full-width spaces, tabs or line breaks.",
 	"form.description": "Identity description",
-	"form.description.hint": "One-line identity (shown in rosters and subagent cards).",
+	"form.description.hint": "One-line identity (shown in rosters and subagent cards); keep it short.",
+	"role.color.blue": "Blue",
+	"role.color.violet": "Violet",
+	"role.color.green": "Green",
+	"role.color.amber": "Amber",
+	"role.color.red": "Red",
+	"role.color.deepseek": "DeepSeek blue",
+	"form.color.hint": "Used for the member-bar dot and the message bubble border.",
 	"form.prompt": "Duty prompt",
 	"form.prompt.hint": "The role charter: what this role is responsible for and how it works.",
 	"form.provider": "Model provider",
@@ -338,6 +366,10 @@ var EN = {
 	"form.save": "Save",
 	"form.cancel": "Cancel",
 	"form.saving": "Saving…",
+	"form.discard.title": "Discard unsaved changes?",
+	"form.discard.body": "The form has unsaved changes; switching to another item will discard them.",
+	"form.discard.confirm": "Discard",
+	"form.discard.cancel": "Keep editing",
 	"form.nameError.required.summary": "Role name cannot be empty",
 	"form.nameError.required.hint": "Enter at least one character, for example “Reviewer”.",
 	"form.nameError.whitespace.summary": "Role name contains whitespace (space / full-width space / tab / line break)",
@@ -357,6 +389,8 @@ var EN = {
 	"team.members.up": "Move up",
 	"team.members.down": "Move down",
 	"team.members.remove": "Remove",
+	"team.name.hint": "Keep it short: long names are truncated in the config page and picker.",
+	"team.description.hint": "Keep it short: shown on the team card.",
 	"team.nameError.required.summary": "Team name cannot be empty",
 	"team.nameError.required.hint": "Enter at least one character (spaces and duplicates are allowed)."
 };
@@ -517,6 +551,14 @@ var css = `
 .ta-swatch{position:relative;display:inline-grid;place-items:center;flex:none;
   width:26px;height:26px;border:1px solid var(--dsw-alias-border-l2);border-radius:8px;cursor:pointer}
 .ta-swatch:hover{border-color:var(--dsw-alias-brand-primary)}
+/* P1-10：键盘聚焦可见（隐藏的 radio 自身不可见，焦点环画在 label 上）。
+   主路径用 :has(input:focus-visible)（只键盘聚焦才画，鼠标点击不额外加环）；
+   不支持 :has 的旧浏览器退回 :focus-within（会多一圈，但至少键盘可用）。 */
+.ta-swatch:has(input:focus-visible){outline:2px solid var(--dsw-alias-brand-primary);outline-offset:2px}
+@supports not selector(:has(*)){
+  .ta-swatch:focus-within{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:2px}
+}
+.ta-swatch:has(input:disabled){cursor:default;opacity:.55}
 .ta-swatch input{position:absolute;inset:0;width:100%;height:100%;margin:0;opacity:0;cursor:pointer}
 .ta-swatch input:checked + .ta-swatch-dot{box-shadow:0 0 0 2px var(--dsw-alias-bg-layer-1),0 0 0 4px var(--dsw-alias-brand-primary)}
 .ta-swatch-dot{width:13px;height:13px;border-radius:50%;background:var(--dsw-alias-label-secondary)}
@@ -563,6 +605,9 @@ var css = `
 /* ---- 预分组卡片的成员色点序列 ---- */
 .ta-team-members{display:flex;align-items:center;gap:7px;min-width:0;flex-wrap:wrap}
 .ta-team-dots{display:inline-flex;align-items:center;gap:3px;flex:none;flex-wrap:wrap}
+/* P1-9：成员名一行（色点之后；CSS 截断 + title 全文，卡片上能确认选的是哪几个人） */
+.ta-team-names{flex:1 1 100%;min-width:0;font-size:10.5px;line-height:1.45;
+  color:var(--dsw-alias-label-secondary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .ta-team-count{font-size:10.5px;color:var(--dsw-alias-label-secondary);white-space:nowrap}
 .ta-team-members-empty{font-size:10.5px;color:var(--dsw-alias-label-secondary)}
 
@@ -629,6 +674,10 @@ var css = `
 .ta-hero-team-main{display:flex;align-items:center;gap:8px;min-width:0;flex-wrap:wrap}
 .ta-hero-team-name{font-size:12.5px;font-weight:600;line-height:1.35;word-break:break-word}
 .ta-hero-team-count{font-size:10.5px;color:var(--dsw-alias-label-secondary);white-space:nowrap}
+/* P1-9：预分组卡片补一行成员名（此前只有色点 + 计数，选择时无法确认人选） */
+.ta-hero-team-members{min-width:0;font-size:10.5px;line-height:1.45;
+  color:var(--dsw-alias-label-secondary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ta-hero-team-members-empty{font-style:italic}
 .ta-hero-team-desc{font-size:11px;line-height:1.45;color:var(--dsw-alias-label-secondary);
   word-break:break-word}
 .ta-hero-manual-entry{display:flex;align-items:center;justify-content:center;gap:6px;
@@ -738,11 +787,18 @@ var css = `
 .ta-memberbar-name{flex:1;min-width:6em;font-size:12px;line-height:1.35;
   overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .ta-memberbar-lead{cursor:default}
+/* M5-2 P2：折叠态「N 运行中」计数点（30px 窄条只放得下圆点 + 数字，全文在 title/aria-label） */
+.ta-memberbar-collapsed-running{display:inline-flex;align-items:center;gap:2px;flex:none;
+  padding:1px 3px;border-radius:999px;font-size:9.5px;line-height:1.3;
+  color:var(--dsw-alias-brand-primary);font-variant-numeric:tabular-nums;
+  border:1px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-layer-1)}
+.ta-memberbar-collapsed-dot{width:5px;height:5px;flex:none;border-radius:50%;
+  background:var(--dsw-alias-brand-primary)}
 /* 停止按钮：running/error 行右端；busy 时 disabled（防双击） */
 .ta-memberbar-stop{flex:none;min-height:18px;padding:0 5px;font-size:10px}
-/* 行内错误小字：一句话 + title 全文（不阻塞其余行） */
+/* 行内错误小字：可折行的小字（M5-2：停止失败给 summary+hint 两行，不再只截一句） */
 .ta-memberbar-row-error{margin:0;padding:0 6px 2px;font-size:10px;line-height:1.4;
-  color:var(--dsw-alias-state-error-primary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  color:var(--dsw-alias-state-error-primary);white-space:pre-wrap;overflow-wrap:anywhere}
 .ta-memberbar-lead-badge{flex:0 0 auto;margin-right:auto;display:inline-flex;padding:1px 7px;border-radius:999px;
   border:1px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-layer-1);
   font-size:10px;line-height:1.3;font-weight:600;color:var(--dsw-alias-label-secondary);
@@ -826,6 +882,11 @@ var css = `
 button.ta-md-mention{cursor:pointer}
 button.ta-md-mention:hover{background:color-mix(in srgb, var(--dsw-alias-brand-primary) 14%, transparent)}
 button.ta-md-mention:focus-visible{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:0}
+/* M5-2 P2：@所有人 是组提及（没有单人卡片）——不做可点观感：中性静态标签，无下划线/指针 */
+.ta-md-mention[data-kind="all"]{color:var(--dsw-alias-label-secondary);cursor:default;
+  background:color-mix(in srgb, var(--dsw-alias-label-secondary) 10%, transparent);text-decoration:none}
+.ta-bubble-user .ta-md-mention[data-kind="all"]{color:var(--dsw-alias-bg-base);
+  background:color-mix(in srgb, var(--dsw-alias-bg-base) 18%, transparent);text-decoration:none}
 .ta-bubble-user .ta-md-mention{color:var(--dsw-alias-bg-base);text-decoration:underline;text-underline-offset:2px}
 
 /* ---- M4-2 成员卡片浮层（@chip 点击；成员栏 Badge 复用） ---- */
@@ -887,8 +948,11 @@ var TaHttpError = class extends Error {
 	}
 };
 /**
-* 契约错误体 → 三段式：`{ error: { summary, hint, state } }` 三项都必须是非空字符串才采信；
-* 任何缺项/类型不对/非对象都返回 null（宁可回退文案，不渲染半截结构）。
+* 契约错误体 → 三段式：`{ error: { summary, hint, state } }`。
+* 采信口径（M5-2 #8 更正注释，此前写成「三项都必须非空」是误记）：
+* - `summary` 必须是**非空**字符串（缺了它就没有「错在哪」，不能采信）；
+* - `hint` / `state` 必须是字符串但**允许空串**（服务端确实可能只给 summary）；
+* - 其余缺项/类型不对/非对象一律返回 null（宁可回退 locale 文案，不渲染半截结构）。
 */
 function parseErrorTriple(body) {
 	if (body === null || typeof body !== "object") return null;
@@ -1103,6 +1167,62 @@ function roleModelLine(role) {
 function teamMemberIds(team) {
 	return [...team.roles].sort((left, right) => left.sort - right.sort).map((entry) => entry.roleId);
 }
+/** 角色表单初值（新建/编辑统一；与 RoleForm 的 useState 初值逐字段同源） */
+function roleFormValues(initial) {
+	return {
+		name: initial?.name ?? "",
+		description: initial?.description ?? "",
+		prompt: initial?.prompt ?? "",
+		provider: initial?.provider ?? "",
+		model: initial?.model ?? "",
+		reasoningEffort: initial?.reasoningEffort ?? "",
+		color: initial?.color ?? "blue",
+		sortText: String(initial?.sort ?? 0),
+		enabled: initial?.enabled ?? true
+	};
+}
+/** 角色表单是否被改动（与初值逐字段比较；颜色/启用开关/排序输入都算改动） */
+function isRoleFormDirty(initial, values) {
+	const base = roleFormValues(initial);
+	for (const key of Object.keys(base)) if (base[key] !== values[key]) return true;
+	return false;
+}
+/** 预分组表单初值（成员按 team_members.sort 归一，与 TeamForm 的 useState 初值同源） */
+function teamFormValues(initial) {
+	return {
+		name: initial?.name ?? "",
+		description: initial?.description ?? "",
+		memberIds: initial === null || initial === void 0 ? [] : teamMemberIds(initial)
+	};
+}
+/** 预分组表单是否被改动 */
+function isTeamFormDirty(initial, values) {
+	const base = teamFormValues(initial);
+	if (base.name !== values.name || base.description !== values.description) return true;
+	if (base.memberIds.length !== values.memberIds.length) return true;
+	return base.memberIds.some((id, index) => id !== values.memberIds[index]);
+}
+/**
+* 切换编辑对象是否需要先确认（M5-2 P1-7）：
+* - currentId=undefined：当前没在编辑 → 直接切；
+* - 表单没改 → 直接切；
+* - 点的就是当前正在编辑的对象（同 id / 同为「新建」）→ 直接切（不打扰）；
+* - 其余（编辑 A 时点 B / 点「新建」）→ 需要确认。
+* @param currentId 当前编辑对象 id（null = 新建表单；undefined = 没在编辑）
+* @param nextId 目标编辑对象 id（null = 新建）
+* @param dirty 当前表单是否有未保存修改
+*/
+function editSwitchNeedsConfirm(currentId, nextId, dirty) {
+	if (currentId === void 0 || !dirty) return false;
+	return currentId !== nextId;
+}
+/**
+* 只有最新一轮装载允许写 state：连续点「刷新」会交错两批 allSettled，先发的若后落地会把
+* 新数据盖回旧值（混批）。装载时自增序号，落地前用它在 ui 层判定丢弃过期结果。
+*/
+function isLatestLoad(seq, latest) {
+	return seq === latest;
+}
 /** 角色名问题 → 三段式前两段文案（key 前缀 form.nameError.<rule>） */
 function roleNameIssueText(issue, t) {
 	return {
@@ -1123,6 +1243,72 @@ function sortIssueText(t) {
 		summary: t("form.sortError.summary"),
 		hint: t("form.sortError.hint")
 	};
+}
+//#endregion
+//#region
+/** 浮层内的可聚焦元素选择器（禁用项与 aria-hidden 由 overlayFocusables 再过滤） */
+var OVERLAY_FOCUSABLE_SELECTOR = "a[href],button:not([disabled]),input:not([disabled]),select:not([disabled]),textarea:not([disabled]),[tabindex]:not([tabindex=\"-1\"])";
+/** 浮层内当前可聚焦的元素（文档顺序） */
+function overlayFocusables(root) {
+	if (root === null) return [];
+	const nodes = root.querySelectorAll(OVERLAY_FOCUSABLE_SELECTOR);
+	const focusable = [];
+	for (const node of nodes) {
+		if (node.hasAttribute("disabled")) continue;
+		if (node.getAttribute("aria-hidden") === "true") continue;
+		focusable.push(node);
+	}
+	return focusable;
+}
+/**
+* Tab 循环决策（纯函数，固定矩阵见测试）：
+* @returns null = 让浏览器按默认行为移动（当前在中间位置）；数字 = 要聚焦的元素下标（回绕）
+* - 空浮层：null（无可聚焦元素，不拦截）；
+* - 焦点不在浮层内（currentIndex < 0）：Tab → 首个，Shift+Tab → 末个；
+* - 正向在末个 → 首个；反向在首个 → 末个。
+*/
+function tabWrapTarget(count, currentIndex, shiftKey) {
+	if (count === 0) return null;
+	if (currentIndex < 0 || currentIndex >= count) return shiftKey ? count - 1 : 0;
+	if (shiftKey) return currentIndex === 0 ? count - 1 : null;
+	return currentIndex === count - 1 ? 0 : null;
+}
+/**
+* 浮层焦点管理 hook（见文件头）。调用方负责把 rootRef 挂到浮层根节点上
+* （`<div className="ta-dialog" ref={rootRef} …>`）。
+*/
+function useOverlayFocus(options) {
+	const { active, rootRef, onClose } = options;
+	const closeRef = react.useRef(onClose);
+	closeRef.current = onClose;
+	react.useEffect(() => {
+		if (!active) return;
+		const root = rootRef.current;
+		if (root === null || typeof document === "undefined") return;
+		const previous = document.activeElement;
+		overlayFocusables(root)[0]?.focus();
+		const onKeyDown = (event) => {
+			if (event.key === "Escape") {
+				const close = closeRef.current;
+				if (close === void 0) return;
+				event.stopPropagation();
+				close();
+				return;
+			}
+			if (event.key !== "Tab") return;
+			const items = overlayFocusables(root);
+			const currentIndex = items.indexOf(document.activeElement);
+			const target = tabWrapTarget(items.length, currentIndex, event.shiftKey);
+			if (target === null) return;
+			event.preventDefault();
+			items[target]?.focus();
+		};
+		document.addEventListener("keydown", onKeyDown, true);
+		return () => {
+			document.removeEventListener("keydown", onKeyDown, true);
+			if (previous !== null && previous.isConnected && typeof previous.focus === "function") previous.focus();
+		};
+	}, [active, rootRef]);
 }
 //#endregion
 //#region
@@ -1190,13 +1376,21 @@ function useTransientNotice(timeoutMs = NOTICE_CLEAR_MS) {
 }
 /**
 * 确认对话框：遮罩 + 卡片 + 取消/确认。确认按钮可置 busy（删除请求在飞时防双击）。
-* 点击遮罩或取消即退出；Esc 键盘管理不在 M1 范围（打磨阶段再说）。
+* 点击遮罩或取消即退出；键盘/焦点（Esc 关闭、聚焦首个按钮、Tab 循环、关闭后焦点回归
+* 触发元素）由 P1-8 的 useOverlayFocus 统一接管——busy 期间 Esc 不动作（与遮罩点击同口径）。
 */
 function ConfirmDialog(props) {
+	const dialogRef = react.useRef(null);
+	useOverlayFocus({
+		active: true,
+		rootRef: dialogRef,
+		onClose: props.busy === true ? void 0 : props.onCancel
+	});
 	return /* @__PURE__ */ react.createElement("div", {
 		className: "ta-dialog-mask",
 		onClick: props.busy === true ? void 0 : props.onCancel
 	}, /* @__PURE__ */ react.createElement("div", {
+		ref: dialogRef,
 		className: "ta-dialog",
 		role: "alertdialog",
 		"aria-modal": "true",
@@ -1255,6 +1449,22 @@ function RoleForm(props) {
 	const nameError = attempted && nameIssue !== null ? roleNameIssueText(nameIssue, t) : null;
 	const sortValue = parseSortInput(sortText);
 	const sortError = attempted && sortValue === null ? sortIssueText(t) : null;
+	const dirty = isRoleFormDirty(initial, {
+		...roleFormValues(initial),
+		name,
+		description,
+		prompt,
+		provider,
+		model,
+		reasoningEffort,
+		color,
+		sortText,
+		enabled
+	});
+	const reportDirty = props.onDirtyChange;
+	react.useEffect(() => {
+		reportDirty?.(dirty);
+	}, [dirty, reportDirty]);
 	const freeText = catalogEmpty(props.models);
 	const providerChoices = providerOptions(props.models, provider);
 	const modelChoices = modelOptionsFor(props.models, provider, model);
@@ -1289,8 +1499,7 @@ function RoleForm(props) {
 		value: name,
 		onChange: (event) => setName(event.target.value),
 		disabled: busy,
-		autoComplete: "off",
-		maxLength: 64
+		autoComplete: "off"
 	}), /* @__PURE__ */ react.createElement("span", { className: "ta-field-hint" }, t("form.name.hint")), nameError !== null && /* @__PURE__ */ react.createElement("span", {
 		className: "ta-field-error",
 		role: "alert"
@@ -1298,8 +1507,7 @@ function RoleForm(props) {
 		className: "ta-input",
 		value: description,
 		onChange: (event) => setDescription(event.target.value),
-		disabled: busy,
-		maxLength: 200
+		disabled: busy
 	}), /* @__PURE__ */ react.createElement("span", { className: "ta-field-hint" }, t("form.description.hint"))), /* @__PURE__ */ react.createElement("label", { className: "ta-field ta-field-wide" }, /* @__PURE__ */ react.createElement("span", { className: "ta-field-label" }, t("form.prompt")), /* @__PURE__ */ react.createElement("textarea", {
 		className: "ta-input ta-textarea",
 		value: prompt,
@@ -1366,22 +1574,26 @@ function RoleForm(props) {
 		className: "ta-swatches",
 		role: "radiogroup",
 		"aria-label": t("form.color")
-	}, ROLE_COLORS.map((token) => /* @__PURE__ */ react.createElement("label", {
-		key: token,
-		className: "ta-swatch",
-		title: token
-	}, /* @__PURE__ */ react.createElement("input", {
-		type: "radio",
-		name: "ta-role-color",
-		value: token,
-		checked: color === token,
-		onChange: () => setColor(token),
-		disabled: busy
-	}), /* @__PURE__ */ react.createElement("span", {
-		className: "ta-swatch-dot",
-		"data-color": token,
-		"aria-hidden": "true"
-	}))))), /* @__PURE__ */ react.createElement("div", { className: "ta-form-row" }, /* @__PURE__ */ react.createElement("label", { className: "ta-field" }, /* @__PURE__ */ react.createElement("span", { className: "ta-field-label" }, t("form.sort")), /* @__PURE__ */ react.createElement("input", {
+	}, ROLE_COLORS.map((token) => {
+		const label = t(`role.color.${token}`);
+		return /* @__PURE__ */ react.createElement("label", {
+			key: token,
+			className: "ta-swatch",
+			title: label
+		}, /* @__PURE__ */ react.createElement("input", {
+			type: "radio",
+			name: "ta-role-color",
+			value: token,
+			checked: color === token,
+			onChange: () => setColor(token),
+			disabled: busy,
+			"aria-label": label
+		}), /* @__PURE__ */ react.createElement("span", {
+			className: "ta-swatch-dot",
+			"data-color": token,
+			"aria-hidden": "true"
+		}));
+	})), /* @__PURE__ */ react.createElement("span", { className: "ta-field-hint" }, t("form.color.hint"))), /* @__PURE__ */ react.createElement("div", { className: "ta-form-row" }, /* @__PURE__ */ react.createElement("label", { className: "ta-field" }, /* @__PURE__ */ react.createElement("span", { className: "ta-field-label" }, t("form.sort")), /* @__PURE__ */ react.createElement("input", {
 		className: "ta-input ta-input-num",
 		value: sortText,
 		onChange: (event) => setSortText(event.target.value),
@@ -1416,9 +1628,24 @@ function RolesView(props) {
 	const [deleteBusy, setDeleteBusy] = react.useState(false);
 	const [error, setError] = react.useState(null);
 	const [notice, setNotice] = useTransientNotice();
+	const dirtyRef = react.useRef(false);
+	const [pendingEdit, setPendingEdit] = react.useState(null);
+	const onDirtyChange = react.useCallback((dirty) => {
+		dirtyRef.current = dirty;
+	}, []);
 	const closeForm = () => {
 		setEditing(null);
 		setError(null);
+	};
+	/** 切换编辑对象（新建/编辑都走这里）：脏则先确认 */
+	const requestEdit = (next) => {
+		if (editSwitchNeedsConfirm(editing === null ? void 0 : editing.role?.id ?? null, next.role?.id ?? null, dirtyRef.current)) {
+			setPendingEdit(next);
+			return;
+		}
+		setNotice(null);
+		setError(null);
+		setEditing(next);
 	};
 	const submitRole = async (draft) => {
 		setNotice(null);
@@ -1451,9 +1678,7 @@ function RolesView(props) {
 		type: "button",
 		className: "ta-btn ta-btn-primary",
 		onClick: () => {
-			setNotice(null);
-			setError(null);
-			setEditing({ role: null });
+			requestEdit({ role: null });
 		}
 	}, t("roles.new"))), error !== null && /* @__PURE__ */ react.createElement(ErrorBanner, {
 		view: classifyTaError(error),
@@ -1464,12 +1689,27 @@ function RolesView(props) {
 		models: props.models,
 		initial: editing.role,
 		onSubmit: submitRole,
-		onCancel: closeForm
+		onCancel: closeForm,
+		onDirtyChange
+	}), pendingEdit !== null && /* @__PURE__ */ react.createElement(ConfirmDialog, {
+		title: t("form.discard.title"),
+		body: t("form.discard.body"),
+		confirmLabel: t("form.discard.confirm"),
+		cancelLabel: t("form.discard.cancel"),
+		onConfirm: () => {
+			const next = pendingEdit;
+			setPendingEdit(null);
+			dirtyRef.current = false;
+			setNotice(null);
+			setError(null);
+			setEditing(next);
+		},
+		onCancel: () => setPendingEdit(null)
 	}), props.roles.length === 0 && editing === null ? /* @__PURE__ */ react.createElement(EmptyState, {
 		title: t("roles.empty.title"),
 		hint: t("roles.empty.hint"),
 		actionLabel: t("roles.new"),
-		onAction: () => setEditing({ role: null })
+		onAction: () => requestEdit({ role: null })
 	}) : /* @__PURE__ */ react.createElement("ul", { className: "ta-cards" }, props.roles.map((role) => /* @__PURE__ */ react.createElement("li", {
 		key: role.id,
 		className: "ta-card",
@@ -1480,11 +1720,7 @@ function RolesView(props) {
 	}, role.enabled ? t("roles.badge.enabled") : t("roles.badge.disabled")), /* @__PURE__ */ react.createElement("span", { className: "ta-card-sort" }, t("roles.sort", { sort: role.sort })), /* @__PURE__ */ react.createElement("span", { className: "ta-card-actions" }, /* @__PURE__ */ react.createElement("button", {
 		type: "button",
 		className: "ta-btn",
-		onClick: () => {
-			setNotice(null);
-			setError(null);
-			setEditing({ role });
-		}
+		onClick: () => requestEdit({ role })
 	}, t("roles.edit")), /* @__PURE__ */ react.createElement("button", {
 		type: "button",
 		className: "ta-btn ta-btn-ghost-danger",
@@ -1528,6 +1764,16 @@ function TeamForm(props) {
 	const candidates = selectableRoles(props.roles, memberIds);
 	const roleById = react.useMemo(() => new Map(props.roles.map((role) => [role.id, role])), [props.roles]);
 	const hasEnabledRoles = props.roles.some((role) => role.enabled);
+	const dirty = isTeamFormDirty(initial, {
+		...teamFormValues(initial),
+		name,
+		description,
+		memberIds
+	});
+	const reportDirty = props.onDirtyChange;
+	react.useEffect(() => {
+		reportDirty?.(dirty);
+	}, [dirty, reportDirty]);
 	const addPending = () => {
 		if (pendingAdd === "" || memberIds.includes(pendingAdd)) return;
 		setMemberIds([...memberIds, pendingAdd]);
@@ -1557,18 +1803,16 @@ function TeamForm(props) {
 		value: name,
 		onChange: (event) => setName(event.target.value),
 		disabled: busy,
-		autoComplete: "off",
-		maxLength: 64
-	}), nameError !== null && /* @__PURE__ */ react.createElement("span", {
+		autoComplete: "off"
+	}), /* @__PURE__ */ react.createElement("span", { className: "ta-field-hint" }, t("team.name.hint")), nameError !== null && /* @__PURE__ */ react.createElement("span", {
 		className: "ta-field-error",
 		role: "alert"
 	}, /* @__PURE__ */ react.createElement("span", { className: "ta-field-error-summary" }, nameError.summary), /* @__PURE__ */ react.createElement("span", { className: "ta-field-error-hint" }, nameError.hint))), /* @__PURE__ */ react.createElement("label", { className: "ta-field" }, /* @__PURE__ */ react.createElement("span", { className: "ta-field-label" }, t("form.description")), /* @__PURE__ */ react.createElement("input", {
 		className: "ta-input",
 		value: description,
 		onChange: (event) => setDescription(event.target.value),
-		disabled: busy,
-		maxLength: 200
-	})), /* @__PURE__ */ react.createElement("div", { className: "ta-field ta-field-wide" }, /* @__PURE__ */ react.createElement("span", { className: "ta-field-label" }, t("team.members.label")), /* @__PURE__ */ react.createElement("span", { className: "ta-field-hint" }, t("team.members.hint")), memberIds.length === 0 ? /* @__PURE__ */ react.createElement("p", { className: "ta-form-note" }, t("team.members.empty")) : /* @__PURE__ */ react.createElement("ul", { className: "ta-members" }, memberIds.map((roleId, index) => {
+		disabled: busy
+	}), /* @__PURE__ */ react.createElement("span", { className: "ta-field-hint" }, t("team.description.hint"))), /* @__PURE__ */ react.createElement("div", { className: "ta-field ta-field-wide" }, /* @__PURE__ */ react.createElement("span", { className: "ta-field-label" }, t("team.members.label")), /* @__PURE__ */ react.createElement("span", { className: "ta-field-hint" }, t("team.members.hint")), memberIds.length === 0 ? /* @__PURE__ */ react.createElement("p", { className: "ta-form-note" }, t("team.members.empty")) : /* @__PURE__ */ react.createElement("ul", { className: "ta-members" }, memberIds.map((roleId, index) => {
 		const role = roleById.get(roleId);
 		return /* @__PURE__ */ react.createElement("li", {
 			key: roleId,
@@ -1631,9 +1875,24 @@ function TeamsView(props) {
 	const [deleteBusy, setDeleteBusy] = react.useState(false);
 	const [error, setError] = react.useState(null);
 	const [notice, setNotice] = useTransientNotice();
+	const dirtyRef = react.useRef(false);
+	const [pendingEdit, setPendingEdit] = react.useState(null);
+	const onDirtyChange = react.useCallback((dirty) => {
+		dirtyRef.current = dirty;
+	}, []);
 	const closeForm = () => {
 		setEditing(null);
 		setError(null);
+	};
+	/** 切换编辑对象（新建/编辑都走这里）：脏则先确认 */
+	const requestEdit = (next) => {
+		if (editSwitchNeedsConfirm(editing === null ? void 0 : editing.team?.id ?? null, next.team?.id ?? null, dirtyRef.current)) {
+			setPendingEdit(next);
+			return;
+		}
+		setNotice(null);
+		setError(null);
+		setEditing(next);
 	};
 	const submitTeam = async (draft) => {
 		setNotice(null);
@@ -1664,9 +1923,7 @@ function TeamsView(props) {
 		type: "button",
 		className: "ta-btn ta-btn-primary",
 		onClick: () => {
-			setNotice(null);
-			setError(null);
-			setEditing({ team: null });
+			requestEdit({ team: null });
 		}
 	}, t("teams.new"))), error !== null && /* @__PURE__ */ react.createElement(ErrorBanner, {
 		view: classifyTaError(error),
@@ -1677,12 +1934,27 @@ function TeamsView(props) {
 		roles: props.roles,
 		initial: editing.team,
 		onSubmit: submitTeam,
-		onCancel: closeForm
+		onCancel: closeForm,
+		onDirtyChange
+	}), pendingEdit !== null && /* @__PURE__ */ react.createElement(ConfirmDialog, {
+		title: t("form.discard.title"),
+		body: t("form.discard.body"),
+		confirmLabel: t("form.discard.confirm"),
+		cancelLabel: t("form.discard.cancel"),
+		onConfirm: () => {
+			const next = pendingEdit;
+			setPendingEdit(null);
+			dirtyRef.current = false;
+			setNotice(null);
+			setError(null);
+			setEditing(next);
+		},
+		onCancel: () => setPendingEdit(null)
 	}), props.teams.length === 0 && editing === null ? /* @__PURE__ */ react.createElement(EmptyState, {
 		title: t("teams.empty.title"),
 		hint: t("teams.empty.hint"),
 		actionLabel: t("teams.new"),
-		onAction: () => setEditing({ team: null })
+		onAction: () => requestEdit({ team: null })
 	}) : /* @__PURE__ */ react.createElement("ul", { className: "ta-cards" }, props.teams.map((team) => {
 		const { enabled, disabledCount } = splitEnabledMembers(team.roles, enabledIds);
 		return /* @__PURE__ */ react.createElement("li", {
@@ -1691,11 +1963,7 @@ function TeamsView(props) {
 		}, /* @__PURE__ */ react.createElement("div", { className: "ta-card-head" }, /* @__PURE__ */ react.createElement("span", { className: "ta-card-name" }, team.name), /* @__PURE__ */ react.createElement("span", { className: "ta-card-actions" }, /* @__PURE__ */ react.createElement("button", {
 			type: "button",
 			className: "ta-btn",
-			onClick: () => {
-				setNotice(null);
-				setError(null);
-				setEditing({ team });
-			}
+			onClick: () => requestEdit({ team })
 		}, t("teams.edit")), /* @__PURE__ */ react.createElement("button", {
 			type: "button",
 			className: "ta-btn ta-btn-ghost-danger",
@@ -1710,7 +1978,10 @@ function TeamsView(props) {
 		}, enabled.map((entry) => /* @__PURE__ */ react.createElement(ColorDot, {
 			key: entry.roleId,
 			color: entry.color
-		}))), /* @__PURE__ */ react.createElement("span", { className: "ta-team-count" }, t("teams.members", { count: enabled.length })), disabledCount > 0 && /* @__PURE__ */ react.createElement("span", { className: "ta-team-count" }, t("teams.members.disabled", { count: disabledCount })))));
+		}))), /* @__PURE__ */ react.createElement("span", { className: "ta-team-count" }, t("teams.members", { count: enabled.length })), disabledCount > 0 && /* @__PURE__ */ react.createElement("span", { className: "ta-team-count" }, t("teams.members.disabled", { count: disabledCount })), enabled.length > 0 && /* @__PURE__ */ react.createElement("span", {
+			className: "ta-team-names",
+			title: enabled.map((entry) => entry.name).join(", ")
+		}, enabled.map((entry) => entry.name).join(", ")))));
 	})), deleting !== null && /* @__PURE__ */ react.createElement(ConfirmDialog, {
 		title: t("teams.delete.title", { name: deleting.name }),
 		body: t("teams.delete.body"),
@@ -1754,12 +2025,18 @@ function TeamAgentsConfigPage(props) {
 	const [models, setModels] = react.useState([]);
 	const [view, setView] = react.useState("roles");
 	const [loadError, setLoadError] = react.useState(null);
+	/** 手动刷新的 in-flight 标记（M5-2 P2 #7：ready 态连点「刷新」不再交错两批 allSettled） */
+	const [refreshing, setRefreshing] = react.useState(false);
+	const refreshInFlight = react.useRef(false);
+	/** 装载轮次序号：只有最新一轮的响应允许落地（过期批次丢弃，防混批） */
+	const loadSeq = react.useRef(0);
 	/**
 	* 装载：四路并发（allSettled，一路失败不拖垮其余的诊断）。
 	* state 不可用 → unavailable；state 或 roles/teams 失败 → failed；models 失败按空目录降级。
 	* @param initial - true = 首载（显示 loading 相位）；false = 刷新（保留现有数据，静默换新）
 	*/
 	const load = react.useCallback(async (initial) => {
+		const seq = ++loadSeq.current;
 		if (initial) setPhase("loading");
 		const [stateRes, rolesRes, teamsRes, modelsRes] = await Promise.allSettled([
 			taJson("/state"),
@@ -1767,6 +2044,7 @@ function TeamAgentsConfigPage(props) {
 			taJson("/teams"),
 			taJson("/models")
 		]);
+		if (!isLatestLoad(seq, loadSeq.current)) return;
 		if (stateRes.status === "rejected") {
 			setLoadError(stateRes.reason);
 			setPhase("failed");
@@ -1796,6 +2074,18 @@ function TeamAgentsConfigPage(props) {
 	}, []);
 	react.useEffect(() => {
 		load(true);
+	}, [load]);
+	/** 手动刷新（工具栏按钮）：in-flight 标记 + 连点守卫（M5-2 #7） */
+	const refresh = react.useCallback(async () => {
+		if (refreshInFlight.current) return;
+		refreshInFlight.current = true;
+		setRefreshing(true);
+		try {
+			await load(false);
+		} finally {
+			refreshInFlight.current = false;
+			setRefreshing(false);
+		}
 	}, [load]);
 	/** 变更入口：成功后静默刷新列表；失败原样带回错误（视图层分类成三段式/兜底文案） */
 	const api = react.useMemo(() => {
@@ -1844,9 +2134,10 @@ function TeamAgentsConfigPage(props) {
 	})), /* @__PURE__ */ react.createElement("button", {
 		type: "button",
 		className: "ta-btn",
-		onClick: () => void load(false),
-		disabled: phase === "loading"
-	}, t("page.refresh")))), phase === "failed" && /* @__PURE__ */ react.createElement("div", { className: "ta-phase-error" }, /* @__PURE__ */ react.createElement(ErrorBanner, {
+		onClick: () => void refresh(),
+		disabled: phase === "loading" || refreshing,
+		"aria-busy": refreshing
+	}, refreshing ? t("page.refreshing") : t("page.refresh")))), phase === "failed" && /* @__PURE__ */ react.createElement("div", { className: "ta-phase-error" }, /* @__PURE__ */ react.createElement(ErrorBanner, {
 		view: classifyTaError(loadError),
 		t
 	}), /* @__PURE__ */ react.createElement("button", {
@@ -1963,8 +2254,8 @@ function parseRosterEntry(raw) {
 	if (description === null) return null;
 	const color = readString(raw.color);
 	if (color === null) return null;
-	const memberStatus = readString(raw.memberStatus);
-	if (memberStatus === null || !MEMBER_STATUSES.has(memberStatus)) return null;
+	const rawStatus = readString(raw.memberStatus);
+	const memberStatus = rawStatus !== null && MEMBER_STATUSES.has(rawStatus) ? rawStatus : "error";
 	const model = readString(raw.model);
 	if (model === null) return null;
 	return {
@@ -1976,7 +2267,12 @@ function parseRosterEntry(raw) {
 		model
 	};
 }
-/** GET /sessions/:id 响应体 → RoomState；非契约形状（含非对象/缺字段/类型不对）→ null */
+/**
+* GET /sessions/:id 响应体 → RoomState；非契约形状（含非对象/缺字段/类型不对）→ null。
+* M5-2 #25：**roster 按单条容错**——坏行（缺身份字段 / 缺 model）跳过，不再让整个 state 解析
+* 失败。否则一行畸形会让 enabled 永远读不到 → 群聊页签/@按钮永不注册（整房间不可用）。
+* 一条都解析不出来时 roster 为空数组，enabled/locked/counts/消息流照常工作。
+*/
 function parseRoomState(body) {
 	if (!isObject(body)) return null;
 	if (body.enabled === false) return { enabled: false };
@@ -1988,7 +2284,7 @@ function parseRoomState(body) {
 	const roster = [];
 	for (const entry of body.roster) {
 		const parsed = parseRosterEntry(entry);
-		if (parsed === null) return null;
+		if (parsed === null) continue;
 		roster.push(parsed);
 	}
 	if (typeof body.locked !== "boolean") return null;
@@ -2113,6 +2409,20 @@ function interruptOutcomeApplies(currentSessionId, interruptedSessionId) {
 	return currentSessionId === interruptedSessionId;
 }
 /**
+* 清掉某行的行内错误（M5-2 P2「停止失败…永不清除」）：对该行的下一次操作（再点停止 / 点行
+* 插入 @）都调用本函数——旧错误不长期占位。无该行错误时返回原引用（避免无谓重渲染）。
+*/
+function clearMemberError(state, roleId) {
+	if (!state.errors.has(roleId)) return state;
+	const errors = new Map(state.errors);
+	errors.delete(roleId);
+	return {
+		busy: state.busy,
+		ended: state.ended,
+		errors
+	};
+}
+/**
 * 发起停止请求的占位：busy 置位、清掉该行旧错误。重复调用返回同一引用
 * （幂等；容器另外用 interruptBlocked 挡住双击）。
 */
@@ -2129,8 +2439,21 @@ function beginInterrupt(state, roleId) {
 	};
 }
 /**
+* 停止失败的行内文案（M5-2 P2「停止失败只显示 summary 且永不清除」）：
+* - triple：summary + hint 两行（行内样式 `.ta-memberbar-row-error{white-space:pre-wrap}`）——
+*   只说「成员 Dev 当前状态是「空闲」，不可停止」是残缺的，用户不知道下一步该做什么；
+* - network / unrecognized / unknown：locale 兜底一句话（无服务端 hint 可给）。
+* hint 为空串时只给 summary（不产生尾随空行）。
+*/
+function interruptFailureText(view, t) {
+	if (view.kind === "triple") return view.hint === "" ? view.summary : `${view.summary}\n${view.hint}`;
+	if (view.kind === "network") return t("error.network");
+	if (view.kind === "unrecognized") return t("error.unrecognized", { status: view.status });
+	return t("error.unknown");
+}
+/**
 * 调中断 REST 并把结果折叠成 InterruptOutcome——**绝不抛错**（行内错误提示，不阻塞其余行）。
-* 失败文案优先服务端三段式 summary；网络/非契约体走 locale 兜底。
+* 失败文案优先服务端三段式（summary + hint 两行）；网络/非契约体走 locale 兜底。
 */
 async function requestMemberInterrupt(api, sessionId, roleId, t) {
 	try {
@@ -2144,22 +2467,9 @@ async function requestMemberInterrupt(api, sessionId, roleId, t) {
 			name: receipt.name
 		};
 	} catch (error) {
-		const view = classifyTaError(error);
-		if (view.kind === "triple") return {
-			kind: "failed",
-			message: view.summary
-		};
-		if (view.kind === "network") return {
-			kind: "failed",
-			message: t("error.network")
-		};
-		if (view.kind === "unrecognized") return {
-			kind: "failed",
-			message: t("error.unrecognized", { status: view.status })
-		};
 		return {
 			kind: "failed",
-			message: t("error.unknown")
+			message: interruptFailureText(classifyTaError(error), t)
 		};
 	}
 }
@@ -2343,6 +2653,8 @@ function HeroOption(props) {
 	const [loadError, setLoadError] = react.useState(null);
 	const [actionError, setActionError] = react.useState(null);
 	const [pickerOpen, setPickerOpen] = react.useState(false);
+	/** 取消群聊的确认（M5-2 P2：取消会删房间与群聊记录，此前直接执行） */
+	const [cancelConfirmOpen, setCancelConfirmOpen] = react.useState(false);
 	const [busy, setBusy] = react.useState(false);
 	const sessionRef = react.useRef(sessionId);
 	sessionRef.current = sessionId;
@@ -2361,6 +2673,7 @@ function HeroOption(props) {
 		setSummary(null);
 		setActionError(null);
 		setPickerOpen(false);
+		setCancelConfirmOpen(false);
 		load();
 	}, [load]);
 	const phase = heroPhaseOf(summary);
@@ -2414,9 +2727,15 @@ function HeroOption(props) {
 		api,
 		onRetry: () => void load(),
 		onOpenPicker: () => setPickerOpen(true),
-		onCancelRoom: () => void cancelRoom(),
+		onCancelRoom: () => setCancelConfirmOpen(true),
 		onSubmit: (body) => void submit(body),
-		onClosePicker: () => setPickerOpen(false)
+		onClosePicker: () => setPickerOpen(false),
+		cancelConfirmOpen,
+		onConfirmCancelRoom: () => {
+			setCancelConfirmOpen(false);
+			cancelRoom();
+		},
+		onDismissCancelRoom: () => setCancelConfirmOpen(false)
 	});
 }
 /**
@@ -2464,6 +2783,14 @@ function HeroOptionView(props) {
 		actionError: props.actionError,
 		onSubmit: props.onSubmit,
 		onCancel: props.onClosePicker
+	}), props.cancelConfirmOpen && /* @__PURE__ */ react.createElement(ConfirmDialog, {
+		title: t("hero.cancel.title"),
+		body: t("hero.cancel.body"),
+		confirmLabel: t("hero.chip.disable"),
+		cancelLabel: t("form.cancel"),
+		busy: props.busy,
+		onConfirm: props.onConfirmCancelRoom,
+		onCancel: props.onDismissCancelRoom
 	}));
 }
 /** 分组列表分支（纯展示；容器 HeroPickerDialog 在数据就绪后渲染） */
@@ -2472,6 +2799,7 @@ function HeroTeamsList(props) {
 	const enabledIds = new Set(props.roles.map((role) => role.id));
 	return /* @__PURE__ */ react.createElement("div", { className: "ta-hero-teams" }, teams.length === 0 && /* @__PURE__ */ react.createElement("div", { className: "ta-empty ta-hero-empty" }, /* @__PURE__ */ react.createElement("p", { className: "ta-empty-title" }, t("hero.picker.empty.title")), /* @__PURE__ */ react.createElement("p", { className: "ta-empty-hint" }, t("hero.picker.empty.hint"))), teams.map((team) => {
 		const { enabled, disabledCount } = splitEnabledMembers(team.roles, enabledIds);
+		const names = enabled.map((entry) => entry.name).join(", ");
 		return /* @__PURE__ */ react.createElement("button", {
 			type: "button",
 			key: team.id,
@@ -2482,7 +2810,10 @@ function HeroTeamsList(props) {
 			key: entry.roleId,
 			color: entry.color,
 			title: entry.name
-		}))), /* @__PURE__ */ react.createElement("span", { className: "ta-hero-team-count" }, t("teams.members", { count: enabled.length })), disabledCount > 0 && /* @__PURE__ */ react.createElement("span", { className: "ta-hero-team-count" }, t("teams.members.disabled", { count: disabledCount }))), team.description !== "" && /* @__PURE__ */ react.createElement("span", { className: "ta-hero-team-desc" }, team.description));
+		}))), /* @__PURE__ */ react.createElement("span", { className: "ta-hero-team-count" }, t("teams.members", { count: enabled.length })), disabledCount > 0 && /* @__PURE__ */ react.createElement("span", { className: "ta-hero-team-count" }, t("teams.members.disabled", { count: disabledCount }))), enabled.length > 0 ? /* @__PURE__ */ react.createElement("span", {
+			className: "ta-hero-team-members",
+			title: names
+		}, names) : team.roles.length === 0 ? /* @__PURE__ */ react.createElement("span", { className: "ta-hero-team-members ta-hero-team-members-empty" }, t("teams.noMembers")) : null, team.description !== "" && /* @__PURE__ */ react.createElement("span", { className: "ta-hero-team-desc" }, team.description));
 	}), props.roles.length > 0 && /* @__PURE__ */ react.createElement("button", {
 		type: "button",
 		className: "ta-hero-manual-entry",
@@ -2528,6 +2859,12 @@ function HeroPickerDialog(props) {
 	const [loadError, setLoadError] = react.useState(null);
 	const [manual, setManual] = react.useState(false);
 	const [selected, setSelected] = react.useState(/* @__PURE__ */ new Set());
+	const dialogRef = react.useRef(null);
+	useOverlayFocus({
+		active: true,
+		rootRef: dialogRef,
+		onClose: props.busy ? void 0 : props.onCancel
+	});
 	const load = react.useCallback(async () => {
 		setLoadError(null);
 		const [teamsRes, rolesRes] = await Promise.allSettled([api.fetchTeams(), api.fetchRoles()]);
@@ -2561,6 +2898,7 @@ function HeroPickerDialog(props) {
 		className: "ta-dialog-mask",
 		onClick: props.busy ? void 0 : props.onCancel
 	}, /* @__PURE__ */ react.createElement("div", {
+		ref: dialogRef,
 		className: "ta-dialog ta-hero-dialog",
 		role: "dialog",
 		"aria-modal": "true",
@@ -2863,6 +3201,7 @@ function TeamMemberBar(props) {
 	const insertMention = react.useCallback((name, roleId) => {
 		const outcome = insertMentionTokens(props.inputActions, draftRef.current, [name]);
 		setInsertError(insertRowError(roleId ?? "Lead", outcome, props.t("mention.insert.failed")));
+		if (roleId !== void 0) setInteractions((current) => clearMemberError(current, roleId));
 	}, [props.inputActions, props.t]);
 	react.useEffect(() => {
 		if (insertError === null) return;
@@ -2921,6 +3260,7 @@ function TeamMemberBar(props) {
 function MemberBarView(props) {
 	const interactions = props.interactions ?? EMPTY_MEMBER_INTERACTIONS;
 	const insertError = props.insertError ?? null;
+	const runningCount = props.roster.reduce((count, entry) => optimisticMemberStatus(entry.memberStatus, interactions.ended.has(entry.roleId)) === "running" ? count + 1 : count, 0);
 	if (props.collapsed) return /* @__PURE__ */ react.createElement("aside", {
 		className: "ta-memberbar",
 		"data-collapsed": "true",
@@ -2935,7 +3275,14 @@ function MemberBarView(props) {
 	}, /* @__PURE__ */ react.createElement("span", {
 		className: "ta-memberbar-toggle-glyph",
 		"aria-hidden": "true"
-	}, "»")));
+	}, "»")), runningCount > 0 && /* @__PURE__ */ react.createElement("span", {
+		className: "ta-memberbar-collapsed-running",
+		title: props.t("members.running.count", { count: runningCount }),
+		"aria-label": props.t("members.running.count", { count: runningCount })
+	}, /* @__PURE__ */ react.createElement("span", {
+		className: "ta-memberbar-collapsed-dot",
+		"aria-hidden": "true"
+	}), runningCount));
 	return /* @__PURE__ */ react.createElement("aside", {
 		className: "ta-memberbar",
 		"data-collapsed": "false",
@@ -2977,6 +3324,19 @@ function MemberBarView(props) {
 }
 //#endregion
 //#region
+/**
+* 成员卡片打开后的实时目标（M5-2 P2「成员卡片打开后状态不再更新」）：`MentionTarget` 是点击
+* 瞬间捕获的快照，卡片开着时轮询刷新了名册也不会变。这里按 roleId 从**当前名册**取实时条目；
+* 名册里已没有该成员（被移出/房间复位/解析失败跳过）时退回点击时的捕获值兜底。
+*/
+function resolveMentionTarget(target, roster) {
+	if (target.kind !== "member") return target;
+	const live = roster.find((entry) => entry.roleId === target.entry.roleId);
+	return live === void 0 ? target : {
+		kind: "member",
+		entry: live
+	};
+}
 /**
 * 用名册建 @ 解析器（与 Host parseMentions 同优先级：名册 > `所有人`/`all` > `Lead`）。
 * 名册名重复（数据畸形）取首个；空名跳过。
@@ -3069,9 +3429,16 @@ function MentionChip(props) {
 /**
 * 成员卡片浮层：名册成员显示状态/身份描述/模型徽标；@Lead 显示会话运行态 + Lead 身份说明；
 * `所有人` 不支持（返回 null——调用方不会为它开卡片）。遮罩点击/关闭按钮关闭。
+* P1-8：Esc 关闭、焦点进卡片、Tab 循环、关闭后焦点回归 @chip，统一走 useOverlayFocus。
 */
 function MemberCardDialog(props) {
 	const { t, target } = props;
+	const cardRef = react.useRef(null);
+	useOverlayFocus({
+		active: target.kind !== "all",
+		rootRef: cardRef,
+		onClose: props.onClose
+	});
 	if (target.kind === "all") return null;
 	const member = target.kind === "member" ? target.entry : null;
 	const name = member === null ? "Lead" : member.name;
@@ -3079,6 +3446,7 @@ function MemberCardDialog(props) {
 		className: "ta-dialog-mask",
 		onClick: props.onClose
 	}, /* @__PURE__ */ react.createElement("div", {
+		ref: cardRef,
 		className: "ta-dialog ta-membercard",
 		role: "dialog",
 		"aria-modal": "true",
@@ -3350,6 +3718,15 @@ function PathToken(props) {
 		}
 	}, props.path);
 }
+/** 行内文本节点 → @token 高亮片段（代码块/行内代码/链接文本不解析，保持原样文本） */
+function mentionPieces(text, mentionLookup, onMentionOpen, keyPrefix) {
+	return scanMentionTokens(text, mentionLookup).map((piece, pieceIndex) => piece.kind === "mention" ? /* @__PURE__ */ react.createElement(MentionChip, {
+		key: `${keyPrefix}-${pieceIndex}`,
+		text: piece.text,
+		target: piece.target,
+		onOpen: onMentionOpen
+	}) : /* @__PURE__ */ react.createElement(react.Fragment, { key: `${keyPrefix}-${pieceIndex}` }, piece.text));
+}
 /** 行内段渲染（结构化解析即安全：React 文本节点转义，无 dangerouslySetInnerHTML） */
 function InlineSegments(props) {
 	const { mentionLookup, onMentionOpen, t, onCopyPath } = props;
@@ -3358,7 +3735,7 @@ function InlineSegments(props) {
 			key: index,
 			className: "ta-md-code"
 		}, segment.text)];
-		if (segment.kind === "bold") return [/* @__PURE__ */ react.createElement("strong", { key: index }, segment.text)];
+		if (segment.kind === "bold") return [/* @__PURE__ */ react.createElement("strong", { key: index }, mentionLookup === void 0 ? segment.text : mentionPieces(segment.text, mentionLookup, onMentionOpen, `b${index}`))];
 		if (segment.kind === "link") return [/* @__PURE__ */ react.createElement("a", {
 			key: index,
 			className: "ta-md-link",
@@ -3373,12 +3750,7 @@ function InlineSegments(props) {
 			onCopy: onCopyPath
 		})];
 		if (mentionLookup === void 0) return [/* @__PURE__ */ react.createElement(react.Fragment, { key: index }, segment.text)];
-		return scanMentionTokens(segment.text, mentionLookup).map((piece, pieceIndex) => piece.kind === "mention" ? /* @__PURE__ */ react.createElement(MentionChip, {
-			key: `${index}-${pieceIndex}`,
-			text: piece.text,
-			target: piece.target,
-			onOpen: onMentionOpen
-		}) : /* @__PURE__ */ react.createElement(react.Fragment, { key: `${index}-${pieceIndex}` }, piece.text));
+		return mentionPieces(segment.text, mentionLookup, onMentionOpen, `${index}`);
 	}));
 }
 /** 正文渲染：围栏代码块（等宽 + 语言标签）+ 段落（pre-wrap 保留换行）+ 段落内 @高亮 / 路径链接 */
@@ -3487,6 +3859,7 @@ function TeamChatView(props) {
 	scrollStateRef.current = scrollState;
 	const [toast, setToast] = react.useState(null);
 	const mentionLookup = react.useMemo(() => createMentionLookup(snapshot.roster), [snapshot.roster]);
+	const cardTarget = card === null ? null : resolveMentionTarget(card.target, snapshot.roster);
 	const openCard = react.useCallback((target, text) => {
 		if (target.kind === "all") return;
 		setCard({
@@ -3582,9 +3955,9 @@ function TeamChatView(props) {
 		useInput: props.useInput,
 		api: props.memberApi,
 		onChanged: onMemberChanged
-	}), card !== null && /* @__PURE__ */ react.createElement(OverlayLayer, null, /* @__PURE__ */ react.createElement(MemberCardDialog, {
+	}), card !== null && cardTarget !== null && /* @__PURE__ */ react.createElement(OverlayLayer, null, /* @__PURE__ */ react.createElement(MemberCardDialog, {
 		t,
-		target: card.target,
+		target: cardTarget,
 		useSession: props.useSession,
 		messages: snapshot.messages,
 		onClose: closeCard
@@ -3605,6 +3978,17 @@ function openMentionDock(state) {
 		selected: [],
 		insertFailed: false
 	};
+}
+/**
+* 打开浮层 + 刷新名册（M5-2 P2「@浮层里的状态徽标会长期冻结」）：
+* 状态轮询只在群聊页签打开时发生（room-store 的 setViewOpen），而 @按钮在 composer 常驻——
+* 在「对话」页签打开 @浮层时名册状态可能是开场快照。打开瞬间强制一轮状态探测
+* （tracker.refresh()：forceState 立即拉一轮），浮层里的徽标随快照刷新。
+* 刷新与状态迁移解耦成纯函数，容器只做接线（与 mention-dock 其它状态迁移同法直测）。
+*/
+function openMentionDockWithRefresh(state, tracker) {
+	tracker.refresh();
+	return openMentionDock(state);
 }
 /** 关闭浮层（保留选中集：再次打开会重置，这里只关） */
 function closeMentionDock(state) {
@@ -3670,14 +4054,23 @@ function MentionDock(props) {
 	const snapshot = react.useSyncExternalStore(props.tracker.subscribe, props.tracker.getSnapshot, props.tracker.getSnapshot);
 	const [state, setState] = react.useState(CLOSED_MENTION_DOCK);
 	const draft = readDraft(props.useInput);
+	const dialogRef = react.useRef(null);
+	useOverlayFocus({
+		active: state.open,
+		rootRef: dialogRef,
+		onClose: () => {
+			setState(closeMentionDock);
+		}
+	});
 	return /* @__PURE__ */ react.createElement(MentionDockView, {
 		t: props.t,
 		roster: snapshot.roster,
 		selected: state.selected,
 		open: state.open,
 		insertFailed: state.insertFailed,
+		dialogRef,
 		onOpen: () => {
-			setState(openMentionDock);
+			setState(openMentionDockWithRefresh(state, props.tracker));
 		},
 		onToggle: (token) => {
 			setState((current) => toggleMentionToken(current, token));
@@ -3703,7 +4096,6 @@ function MentionDockView(props) {
 		"aria-label": t("mention.dock.label"),
 		"aria-haspopup": "dialog",
 		"aria-expanded": props.open,
-		disabled: props.open,
 		onClick: props.onOpen
 	}, /* @__PURE__ */ react.createElement("span", {
 		className: "ta-composer-mention-glyph",
@@ -3712,6 +4104,7 @@ function MentionDockView(props) {
 		className: "ta-dialog-mask",
 		onClick: props.onClose
 	}, /* @__PURE__ */ react.createElement("div", {
+		ref: props.dialogRef,
 		className: "ta-dialog ta-composer-picker",
 		role: "dialog",
 		"aria-modal": "true",

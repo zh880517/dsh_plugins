@@ -34,8 +34,11 @@ export class TaHttpError extends Error {
 }
 
 /**
- * 契约错误体 → 三段式：`{ error: { summary, hint, state } }` 三项都必须是非空字符串才采信；
- * 任何缺项/类型不对/非对象都返回 null（宁可回退文案，不渲染半截结构）。
+ * 契约错误体 → 三段式：`{ error: { summary, hint, state } }`。
+ * 采信口径（M5-2 #8 更正注释，此前写成「三项都必须非空」是误记）：
+ * - `summary` 必须是**非空**字符串（缺了它就没有「错在哪」，不能采信）；
+ * - `hint` / `state` 必须是字符串但**允许空串**（服务端确实可能只给 summary）；
+ * - 其余缺项/类型不对/非对象一律返回 null（宁可回退 locale 文案，不渲染半截结构）。
  */
 export function parseErrorTriple(body: unknown): ErrorTriple | null {
   if (body === null || typeof body !== 'object') return null;

@@ -77,8 +77,7 @@ const idGen: IdGen = {
 };
 
 const sessionChecks: RoomEnableDeps = {
-  sessionLookup: async () => true,
-  sessionBlankCheck: async () => true,
+  sessionCheck: async () => ({ exists: true, blank: true }),
   gen: idGen,
 };
 
@@ -187,6 +186,15 @@ describe('teamagents_post', () => {
 
   it('非 Lead 会话调用 → 三段式拒绝（room-not-enabled）', async () => {
     await expectToolError(toolOf('teamagents_post').execute({ content: 'hi' }, { agent: { id: 'session-stranger' } }), '未开启', '开启群聊');
+  });
+
+  it('M5-2 #14：工具错误 message 是 summary/hint/state 三段换行拼接（长 hint 可读）', async () => {
+    const error = await expectToolError(toolOf('teamagents_post').execute({ content: 'hi' }, { agent: { id: 'session-stranger' } }));
+    const lines = error.message.split('\n');
+    expect(lines).toHaveLength(3);
+    expect(lines[0]).toContain('未开启');
+    expect(lines[1]?.length).toBeGreaterThan(0); // hint 行
+    expect(lines[2]).toContain('GET /teamagents/sessions'); // state 行
   });
 
   it('无会话身份（exec.agent 缺失）→ 三段式拒绝', async () => {

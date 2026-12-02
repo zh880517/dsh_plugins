@@ -106,6 +106,14 @@ export const css = `
 .ta-swatch{position:relative;display:inline-grid;place-items:center;flex:none;
   width:26px;height:26px;border:1px solid var(--dsw-alias-border-l2);border-radius:8px;cursor:pointer}
 .ta-swatch:hover{border-color:var(--dsw-alias-brand-primary)}
+/* P1-10：键盘聚焦可见（隐藏的 radio 自身不可见，焦点环画在 label 上）。
+   主路径用 :has(input:focus-visible)（只键盘聚焦才画，鼠标点击不额外加环）；
+   不支持 :has 的旧浏览器退回 :focus-within（会多一圈，但至少键盘可用）。 */
+.ta-swatch:has(input:focus-visible){outline:2px solid var(--dsw-alias-brand-primary);outline-offset:2px}
+@supports not selector(:has(*)){
+  .ta-swatch:focus-within{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:2px}
+}
+.ta-swatch:has(input:disabled){cursor:default;opacity:.55}
 .ta-swatch input{position:absolute;inset:0;width:100%;height:100%;margin:0;opacity:0;cursor:pointer}
 .ta-swatch input:checked + .ta-swatch-dot{box-shadow:0 0 0 2px var(--dsw-alias-bg-layer-1),0 0 0 4px var(--dsw-alias-brand-primary)}
 .ta-swatch-dot{width:13px;height:13px;border-radius:50%;background:var(--dsw-alias-label-secondary)}
@@ -152,6 +160,9 @@ export const css = `
 /* ---- 预分组卡片的成员色点序列 ---- */
 .ta-team-members{display:flex;align-items:center;gap:7px;min-width:0;flex-wrap:wrap}
 .ta-team-dots{display:inline-flex;align-items:center;gap:3px;flex:none;flex-wrap:wrap}
+/* P1-9：成员名一行（色点之后；CSS 截断 + title 全文，卡片上能确认选的是哪几个人） */
+.ta-team-names{flex:1 1 100%;min-width:0;font-size:10.5px;line-height:1.45;
+  color:var(--dsw-alias-label-secondary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .ta-team-count{font-size:10.5px;color:var(--dsw-alias-label-secondary);white-space:nowrap}
 .ta-team-members-empty{font-size:10.5px;color:var(--dsw-alias-label-secondary)}
 
@@ -218,6 +229,10 @@ export const css = `
 .ta-hero-team-main{display:flex;align-items:center;gap:8px;min-width:0;flex-wrap:wrap}
 .ta-hero-team-name{font-size:12.5px;font-weight:600;line-height:1.35;word-break:break-word}
 .ta-hero-team-count{font-size:10.5px;color:var(--dsw-alias-label-secondary);white-space:nowrap}
+/* P1-9：预分组卡片补一行成员名（此前只有色点 + 计数，选择时无法确认人选） */
+.ta-hero-team-members{min-width:0;font-size:10.5px;line-height:1.45;
+  color:var(--dsw-alias-label-secondary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ta-hero-team-members-empty{font-style:italic}
 .ta-hero-team-desc{font-size:11px;line-height:1.45;color:var(--dsw-alias-label-secondary);
   word-break:break-word}
 .ta-hero-manual-entry{display:flex;align-items:center;justify-content:center;gap:6px;
@@ -327,11 +342,18 @@ export const css = `
 .ta-memberbar-name{flex:1;min-width:6em;font-size:12px;line-height:1.35;
   overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .ta-memberbar-lead{cursor:default}
+/* M5-2 P2：折叠态「N 运行中」计数点（30px 窄条只放得下圆点 + 数字，全文在 title/aria-label） */
+.ta-memberbar-collapsed-running{display:inline-flex;align-items:center;gap:2px;flex:none;
+  padding:1px 3px;border-radius:999px;font-size:9.5px;line-height:1.3;
+  color:var(--dsw-alias-brand-primary);font-variant-numeric:tabular-nums;
+  border:1px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-layer-1)}
+.ta-memberbar-collapsed-dot{width:5px;height:5px;flex:none;border-radius:50%;
+  background:var(--dsw-alias-brand-primary)}
 /* 停止按钮：running/error 行右端；busy 时 disabled（防双击） */
 .ta-memberbar-stop{flex:none;min-height:18px;padding:0 5px;font-size:10px}
-/* 行内错误小字：一句话 + title 全文（不阻塞其余行） */
+/* 行内错误小字：可折行的小字（M5-2：停止失败给 summary+hint 两行，不再只截一句） */
 .ta-memberbar-row-error{margin:0;padding:0 6px 2px;font-size:10px;line-height:1.4;
-  color:var(--dsw-alias-state-error-primary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  color:var(--dsw-alias-state-error-primary);white-space:pre-wrap;overflow-wrap:anywhere}
 .ta-memberbar-lead-badge{flex:0 0 auto;margin-right:auto;display:inline-flex;padding:1px 7px;border-radius:999px;
   border:1px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-layer-1);
   font-size:10px;line-height:1.3;font-weight:600;color:var(--dsw-alias-label-secondary);
@@ -415,6 +437,11 @@ export const css = `
 button.ta-md-mention{cursor:pointer}
 button.ta-md-mention:hover{background:color-mix(in srgb, var(--dsw-alias-brand-primary) 14%, transparent)}
 button.ta-md-mention:focus-visible{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:0}
+/* M5-2 P2：@所有人 是组提及（没有单人卡片）——不做可点观感：中性静态标签，无下划线/指针 */
+.ta-md-mention[data-kind="all"]{color:var(--dsw-alias-label-secondary);cursor:default;
+  background:color-mix(in srgb, var(--dsw-alias-label-secondary) 10%, transparent);text-decoration:none}
+.ta-bubble-user .ta-md-mention[data-kind="all"]{color:var(--dsw-alias-bg-base);
+  background:color-mix(in srgb, var(--dsw-alias-bg-base) 18%, transparent);text-decoration:none}
 .ta-bubble-user .ta-md-mention{color:var(--dsw-alias-bg-base);text-decoration:underline;text-underline-offset:2px}
 
 /* ---- M4-2 成员卡片浮层（@chip 点击；成员栏 Badge 复用） ---- */

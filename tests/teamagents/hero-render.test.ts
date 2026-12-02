@@ -77,6 +77,9 @@ function renderHeroView(overrides: Partial<Parameters<typeof HeroOptionView>[0]>
     onCancelRoom: () => undefined,
     onSubmit: () => undefined,
     onClosePicker: () => undefined,
+    cancelConfirmOpen: false,
+    onConfirmCancelRoom: () => undefined,
+    onDismissCancelRoom: () => undefined,
     ...overrides,
   };
   return renderToStaticMarkup(React.createElement(HeroOptionView, props));
@@ -164,6 +167,21 @@ describe('hero 选择浮层（pickerOpen 接线回归 + 内容）', () => {
     expect(html).toContain('该会话已有用户消息，不能开启房间');
     expect((html.match(/class="ta-error"/g) ?? []).length).toBe(1);
   });
+
+  it('P2：取消群聊先确认——alertdialog 文案说明会删房间与群聊记录，确认/取消按钮齐备', () => {
+    const html = renderHeroView({ phase: 'on', summary: SUMMARY_ON, cancelConfirmOpen: true });
+    expect(html).toContain('role="alertdialog"');
+    expect(html).toContain('取消角色群组？');
+    expect(html).toContain('房间与群聊记录');
+    expect(html).toContain('取消'); // 确认按钮文案（hero.chip.disable）
+    expect(html).toContain('ta-dialog-actions');
+  });
+
+  it('取消确认关闭时不出对话框（chip 只显示「取消」入口）', () => {
+    const html = renderHeroView({ phase: 'on', summary: SUMMARY_ON, cancelConfirmOpen: false });
+    expect(html).not.toContain('role="alertdialog"');
+    expect(html).toContain('ta-hero-chip');
+  });
 });
 
 describe('HeroTeamsList（分组列表分支）', () => {
@@ -218,6 +236,39 @@ describe('HeroTeamsList（分组列表分支）', () => {
     expect(html).toContain('还没有预分组');
     expect(html).toContain('TeamAgents 配置页创建');
     expect(html).not.toContain('手动选角色');
+  });
+
+  it('P1-9：分组卡追加成员名一行（逗号分隔 + title 全文），选组前能确认是哪些人', () => {
+    const html = renderToStaticMarkup(
+      React.createElement(HeroTeamsList, {
+        t: tr(),
+        teams: [team()],
+        roles: [role(), role({ id: 'role-b', name: 'Dev', description: '实现', color: 'green', sort: 20 })],
+        hasAnyRoles: true,
+        busy: false,
+        onPick: () => undefined,
+        onManual: () => undefined,
+      }),
+    );
+    expect(html).toContain('class="ta-hero-team-members"');
+    expect(html).toContain('title="Reviewer, Dev"');
+    expect(html).toContain('>Reviewer, Dev<');
+  });
+
+  it('P1-9：空名册分组给「未选成员」文案（不是空白一行）', () => {
+    const html = renderToStaticMarkup(
+      React.createElement(HeroTeamsList, {
+        t: tr(),
+        teams: [team({ roles: [] })],
+        roles: [role()],
+        hasAnyRoles: true,
+        busy: false,
+        onPick: () => undefined,
+        onManual: () => undefined,
+      }),
+    );
+    expect(html).toContain('ta-hero-team-members-empty');
+    expect(html).toContain('未选成员');
   });
 
   it('有分组但无角色：提示先建角色（无手动入口）', () => {

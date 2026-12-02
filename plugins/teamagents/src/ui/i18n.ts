@@ -22,6 +22,7 @@ const ZH: Record<string, string> = {
   'page.title': 'TeamAgents · 角色与预分组',
   'page.subtitle': '角色是预定义的 Agent 人格，预分组是预先编好的阵容；新建会话时选一个预分组即组建群聊。这里只做配置，不影响已开启的房间。',
   'page.refresh': '刷新',
+  'page.refreshing': '刷新中…',
   'page.loading': '读取中…',
   'page.retry': '重试',
   'page.statLine': '角色 {roles} · 预分组 {teams}',
@@ -86,6 +87,9 @@ const ZH: Record<string, string> = {
   'hero.picker.noEnabledRoles': '角色都处于停用状态：先在 TeamAgents 配置页的「角色」视图里启用至少一个，再手选。',
   'hero.picker.back': '返回分组列表',
   'hero.picker.submit': '开启群聊',
+  // M5-2 P2：取消群聊会删房间与群聊记录——动作前确认
+  'hero.cancel.title': '取消角色群组？',
+  'hero.cancel.body': '取消后会删除该会话的房间与群聊记录（仅首条用户消息前可取消）。',
 
   // —— 群聊页签（M2-3：conversation.view 条件注册）——
   'chat.tab.label': '群聊',
@@ -108,6 +112,8 @@ const ZH: Record<string, string> = {
   'members.count.title': '共 {count} 名成员（不含 Lead）',
   'members.collapse': '收起成员栏',
   'members.expand': '展开成员栏',
+  // M5-2 P2：折叠后仍能看出有人在跑（有 running 时才显示；窄条只画圆点+数字，全文在 title/aria-label）
+  'members.running.count': '{count} 名成员执行任务中',
   'members.status.not_started': '未入群',
   'members.status.idle': '空闲',
   'members.status.running': '执行任务中',
@@ -142,7 +148,16 @@ const ZH: Record<string, string> = {
   'form.name': '名称',
   'form.name.hint': '群里 @ 提及用的名字：不能含空格、全角空格、Tab、换行等空白字符。',
   'form.description': '身份描述',
-  'form.description.hint': '一句话身份描述（名册与子代理名片展示）。',
+  'form.description.hint': '一句话身份描述（名册与子代理名片展示），建议简短。',
+  // M5-2 P1-10：色板选项的可读名字（radio 的 aria-label/title，不再把 token 甩给用户）
+  'role.color.blue': '蓝色',
+  'role.color.violet': '紫色',
+  'role.color.green': '绿色',
+  'role.color.amber': '琥珀色',
+  'role.color.red': '红色',
+  'role.color.deepseek': 'DeepSeek 蓝',
+  // M5-2 P1-10：色板区块 hint——说明颜色用在哪（不再只有悬停 title）
+  'form.color.hint': '用于成员栏色点与消息气泡边的颜色。',
   'form.prompt': '职责提示词',
   'form.prompt.hint': '角色章程：这个角色负责什么、按什么方式干活。',
   'form.provider': '模型提供方',
@@ -158,6 +173,11 @@ const ZH: Record<string, string> = {
   'form.save': '保存',
   'form.cancel': '取消',
   'form.saving': '保存中…',
+  // M5-2 P1-7：切换编辑对象时丢弃未保存内容的确认
+  'form.discard.title': '放弃未保存的修改？',
+  'form.discard.body': '当前表单里有尚未保存的内容；切换到另一个编辑对象会丢弃这些修改。',
+  'form.discard.confirm': '放弃修改',
+  'form.discard.cancel': '继续编辑',
   'form.nameError.required.summary': '角色名不能为空',
   'form.nameError.required.hint': '名字至少填一个字，例如「Reviewer」。',
   'form.nameError.whitespace.summary': '角色名含空白字符（空格/全角空格/Tab/换行等）',
@@ -180,6 +200,9 @@ const ZH: Record<string, string> = {
   'team.members.up': '上移',
   'team.members.down': '下移',
   'team.members.remove': '移除',
+  // M5-2 #6：客户端不再限长（服务端只受 2MiB body 限制）——给「建议简短」提示
+  'team.name.hint': '建议简短：配置页与选择浮层里长名字会被截断。',
+  'team.description.hint': '建议简短：显示在预分组卡片上。',
   'team.nameError.required.summary': '分组名不能为空',
   'team.nameError.required.hint': '名字至少填一个字（可以含空格、可以重名）。',
 };
@@ -191,6 +214,7 @@ const EN: Record<string, string> = {
   'page.subtitle':
     'Roles are predefined agent personas and teams are prebuilt line-ups; pick a team when starting a conversation to turn it into a group chat. This page is configuration only and never touches open rooms.',
   'page.refresh': 'Refresh',
+  'page.refreshing': 'Refreshing…',
   'page.loading': 'Loading…',
   'page.retry': 'Retry',
   'page.statLine': 'Roles: {roles} · Teams: {teams}',
@@ -262,6 +286,9 @@ const EN: Record<string, string> = {
     'All roles are disabled: enable at least one in the “Roles” view of the TeamAgents config page, then hand-pick.',
   'hero.picker.back': 'Back to teams',
   'hero.picker.submit': 'Start group chat',
+  // M5-2 P2: turning the role group off deletes the room and its group chat history
+  'hero.cancel.title': 'Turn off the role group?',
+  'hero.cancel.body': 'Turning it off deletes this conversation’s room and its group chat history (only possible before the first user message).',
 
   // —— team chat tab (M2-3: conditionally registered conversation.view) ——
   'chat.tab.label': 'Team Chat',
@@ -284,6 +311,8 @@ const EN: Record<string, string> = {
   'members.count.title': 'Members: {count} (Lead excluded)',
   'members.collapse': 'Collapse member list',
   'members.expand': 'Expand member list',
+  // M5-2 P2: stay aware of running members while collapsed (dot + count; full text in title/aria-label)
+  'members.running.count': '{count} working',
   'members.status.not_started': 'Not joined',
   'members.status.idle': 'Idle',
   'members.status.running': 'Working',
@@ -318,7 +347,16 @@ const EN: Record<string, string> = {
   'form.name': 'Name',
   'form.name.hint': 'The name used to @-mention in group chat: no spaces, full-width spaces, tabs or line breaks.',
   'form.description': 'Identity description',
-  'form.description.hint': 'One-line identity (shown in rosters and subagent cards).',
+  'form.description.hint': 'One-line identity (shown in rosters and subagent cards); keep it short.',
+  // M5-2 P1-10: readable names for colour swatches (radio aria-label/title; no raw tokens)
+  'role.color.blue': 'Blue',
+  'role.color.violet': 'Violet',
+  'role.color.green': 'Green',
+  'role.color.amber': 'Amber',
+  'role.color.red': 'Red',
+  'role.color.deepseek': 'DeepSeek blue',
+  // M5-2 P1-10: swatch field hint — where the colour is used
+  'form.color.hint': 'Used for the member-bar dot and the message bubble border.',
   'form.prompt': 'Duty prompt',
   'form.prompt.hint': 'The role charter: what this role is responsible for and how it works.',
   'form.provider': 'Model provider',
@@ -334,6 +372,11 @@ const EN: Record<string, string> = {
   'form.save': 'Save',
   'form.cancel': 'Cancel',
   'form.saving': 'Saving…',
+  // M5-2 P1-7: confirm discarding unsaved edits when switching the edit target
+  'form.discard.title': 'Discard unsaved changes?',
+  'form.discard.body': 'The form has unsaved changes; switching to another item will discard them.',
+  'form.discard.confirm': 'Discard',
+  'form.discard.cancel': 'Keep editing',
   'form.nameError.required.summary': 'Role name cannot be empty',
   'form.nameError.required.hint': 'Enter at least one character, for example “Reviewer”.',
   'form.nameError.whitespace.summary': 'Role name contains whitespace (space / full-width space / tab / line break)',
@@ -357,6 +400,9 @@ const EN: Record<string, string> = {
   'team.members.up': 'Move up',
   'team.members.down': 'Move down',
   'team.members.remove': 'Remove',
+  // M5-2 #6: no client-side length caps (server only enforces the 2 MiB body limit)
+  'team.name.hint': 'Keep it short: long names are truncated in the config page and picker.',
+  'team.description.hint': 'Keep it short: shown on the team card.',
   'team.nameError.required.summary': 'Team name cannot be empty',
   'team.nameError.required.hint': 'Enter at least one character (spaces and duplicates are allowed).',
 };

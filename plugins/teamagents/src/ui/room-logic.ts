@@ -7,7 +7,7 @@
 // - GET  /teamagents/sessions/:id/messages?after → {messages, lastSeq, dropped?}（dropped 条件字段 ?? 0）
 // - POST /teamagents/sessions/:id/enable       → {room:{sessionId, teamName, memberCount}}
 import type { RoomMessageKind } from '../rooms.js';
-import { classifyTaError } from './logic.js';
+import { classifyTaError, type ErrorView } from './logic.js';
 
 /**
  * 成员状态五态（REST 契约 memberStatus 词表 = 设计 §4.3 状态机的五个落点；
@@ -139,15 +139,22 @@ function parseRosterEntry(raw: unknown): MemberBarEntry | null {
   if (description === null) return null;
   const color = readString(raw.color);
   if (color === null) return null;
-  const memberStatus = readString(raw.memberStatus);
-  // 五态白名单：越界（旧版/未来词表）按契约不符拒绝，视图层不需要 unknown 兜底态
-  if (memberStatus === null || !MEMBER_STATUSES.has(memberStatus)) return null;
+  // M5-2 #25：memberStatus 未知（旧版/未来词表/缺失）不再丢整行——映射为 error 如实展示
+  // 「出错」，用户至少能看到这一行并知道它没在正常工作。
+  const rawStatus = readString(raw.memberStatus);
+  const memberStatus: MemberStatus = rawStatus !== null && MEMBER_STATUSES.has(rawStatus) ? (rawStatus as MemberStatus) : 'error';
   const model = readString(raw.model);
+  // 行数据契约不符（缺 model / 类型不对）：这一行没法如实渲染（不能假装「跟随 Lead」），跳过。
   if (model === null) return null;
-  return { roleId, name, description, color, memberStatus: memberStatus as MemberStatus, model };
+  return { roleId, name, description, color, memberStatus, model };
 }
 
-/** GET /sessions/:id 响应体 → RoomState；非契约形状（含非对象/缺字段/类型不对）→ null */
+/**
+ * GET /sessions/:id 响应体 → RoomState；非契约形状（含非对象/缺字段/类型不对）→ null。
+ * M5-2 #25：**roster 按单条容错**——坏行（缺身份字段 / 缺 model）跳过，不再让整个 state 解析
+ * 失败。否则一行畸形会让 enabled 永远读不到 → 群聊页签/@按钮永不注册（整房间不可用）。
+ * 一条都解析不出来时 roster 为空数组，enabled/locked/counts/消息流照常工作。
+ */
 export function parseRoomState(body: unknown): RoomState | null {
   if (!isObject(body)) return null;
   if (body.enabled === false) return { enabled: false };
@@ -159,7 +166,7 @@ export function parseRoomState(body: unknown): RoomState | null {
   const roster: MemberBarEntry[] = [];
   for (const entry of body.roster) {
     const parsed = parseRosterEntry(entry);
-    if (parsed === null) return null;
+    if (parsed === null) continue; // 坏条目跳过（不整包失败）
     roster.push(parsed);
   }
   if (typeof body.locked !== 'boolean') return null;
@@ -299,6 +306,17 @@ export function interruptOutcomeApplies(currentSessionId: string | undefined, in
 }
 
 /**
+ * 清掉某行的行内错误（M5-2 P2「停止失败…永不清除」）：对该行的下一次操作（再点停止 / 点行
+ * 插入 @）都调用本函数——旧错误不长期占位。无该行错误时返回原引用（避免无谓重渲染）。
+ */
+export function clearMemberError(state: MemberInteractions, roleId: string): MemberInteractions {
+  if (!state.errors.has(roleId)) return state;
+  const errors = new Map(state.errors);
+  errors.delete(roleId);
+  return { busy: state.busy, ended: state.ended, errors };
+}
+
+/**
  * 发起停止请求的占位：busy 置位、清掉该行旧错误。重复调用返回同一引用
  * （幂等；容器另外用 interruptBlocked 挡住双击）。
  */
@@ -315,8 +333,22 @@ export function beginInterrupt(state: MemberInteractions, roleId: string): Membe
 export type InterruptOutcome = { kind: 'stopped'; name: string } | { kind: 'failed'; message: string };
 
 /**
+ * 停止失败的行内文案（M5-2 P2「停止失败只显示 summary 且永不清除」）：
+ * - triple：summary + hint 两行（行内样式 `.ta-memberbar-row-error{white-space:pre-wrap}`）——
+ *   只说「成员 Dev 当前状态是「空闲」，不可停止」是残缺的，用户不知道下一步该做什么；
+ * - network / unrecognized / unknown：locale 兜底一句话（无服务端 hint 可给）。
+ * hint 为空串时只给 summary（不产生尾随空行）。
+ */
+export function interruptFailureText(view: ErrorView, t: (key: string, params?: Record<string, string | number>) => string): string {
+  if (view.kind === 'triple') return view.hint === '' ? view.summary : `${view.summary}\n${view.hint}`;
+  if (view.kind === 'network') return t('error.network');
+  if (view.kind === 'unrecognized') return t('error.unrecognized', { status: view.status });
+  return t('error.unknown');
+}
+
+/**
  * 调中断 REST 并把结果折叠成 InterruptOutcome——**绝不抛错**（行内错误提示，不阻塞其余行）。
- * 失败文案优先服务端三段式 summary；网络/非契约体走 locale 兜底。
+ * 失败文案优先服务端三段式（summary + hint 两行）；网络/非契约体走 locale 兜底。
  */
 export async function requestMemberInterrupt(
   api: MemberInterruptApi,
@@ -329,11 +361,7 @@ export async function requestMemberInterrupt(
     if (receipt === null) return { kind: 'failed', message: t('members.stopFailed') };
     return { kind: 'stopped', name: receipt.name };
   } catch (error) {
-    const view = classifyTaError(error);
-    if (view.kind === 'triple') return { kind: 'failed', message: view.summary };
-    if (view.kind === 'network') return { kind: 'failed', message: t('error.network') };
-    if (view.kind === 'unrecognized') return { kind: 'failed', message: t('error.unrecognized', { status: view.status }) };
-    return { kind: 'failed', message: t('error.unknown') };
+    return { kind: 'failed', message: interruptFailureText(classifyTaError(error), t) };
   }
 }
 

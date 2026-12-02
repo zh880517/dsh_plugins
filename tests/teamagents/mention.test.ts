@@ -38,8 +38,7 @@ function makeIdGen(): IdGen {
 }
 
 const ALWAYS: RoomEnableDeps = {
-  sessionLookup: async () => true,
-  sessionBlankCheck: async () => true,
+  sessionCheck: async () => ({ exists: true, blank: true }),
   gen: makeIdGen(),
 };
 
@@ -348,5 +347,48 @@ describe('防 ping-pong（房间消息窗口：同向连续 4 次后第 5 次拒
       meta: null,
     });
     await expectMentionError(mentionInRoom(db, mentionInput(room.callerSessionId, 'Architect', '第 5 次'), deps), 'ping-pong', '防乒乓上限');
+  });
+
+  it('M5-2 #31：同向 pair 被大量 system 消息挤出旧 200 条窗口后仍会命中阈值（不再窗口耗尽）', async () => {
+    const db = openMemoryDb();
+    const room = await seedRoom(db);
+    const subagents = fakeSubagents();
+    const deps = depsOf(subagents, db);
+    setMember(db, room.roomId, room.archRoleId, 'child-arch', 'running');
+    for (let i = 0; i < MENTION_PINGPONG_LIMIT; i += 1) {
+      await mentionInRoom(db, mentionInput(room.callerSessionId, 'Architect', `第 ${i + 1} 次`), deps);
+    }
+    expect(subagents.prompts).toHaveLength(MENTION_PINGPONG_LIMIT);
+    // 250 条 system 消息（> 旧 PINGPONG_WINDOW=200）插在 pair 之后：窗口方案会把 4 次挤出视野，
+    // 第 5 次被误放行；「自最近 user/lead 起全量扫描」仍能看到这 4 次 → 正确拒绝。
+    for (let i = 0; i < 250; i += 1) {
+      insertRoomMessage(db, {
+        roomId: room.roomId,
+        kind: 'system',
+        authorRoleId: null,
+        authorName: 'TeamAgents',
+        content: `背景消息 ${i}`,
+        ts: '2026-12-02T00:00:09.000Z',
+        sourceSession: null,
+        sourceSeq: null,
+        meta: null,
+      });
+    }
+    await expectMentionError(mentionInRoom(db, mentionInput(room.callerSessionId, 'Architect', '第 5 次'), deps), 'ping-pong', '防乒乓上限');
+    expect(subagents.prompts).toHaveLength(MENTION_PINGPONG_LIMIT);
+    // 用户介入仍清零（介入之后只扫新的一段）
+    insertRoomMessage(db, {
+      roomId: room.roomId,
+      kind: 'user',
+      authorRoleId: null,
+      authorName: '用户',
+      content: '先别互相传了',
+      ts: '2026-12-02T00:00:10.000Z',
+      sourceSession: null,
+      sourceSeq: null,
+      meta: null,
+    });
+    await mentionInRoom(db, mentionInput(room.callerSessionId, 'Architect', '用户介入后再交接'), deps);
+    expect(subagents.prompts).toHaveLength(MENTION_PINGPONG_LIMIT + 1);
   });
 });

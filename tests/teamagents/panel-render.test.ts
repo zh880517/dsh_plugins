@@ -3,6 +3,8 @@
 // 预分组卡（成员色点序列）、预分组表单（成员有序 + 上移/下移按钮态）、确认对话框、
 // 三段式错误横幅、诊断空态、页面壳的 loading 相位。交互逻辑已由 client-logic 覆盖。
 // 注意：vitest 只收 *.test.ts（不收 .tsx），JSX 一律用 React.createElement（handoff 同款）。
+import fs from 'node:fs';
+import path from 'node:path';
 import * as React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
@@ -125,6 +127,31 @@ describe('角色表单', () => {
     expect(html).toContain('取消');
   });
 
+  it('P1-10 色板 a11y：radio 有中文可读名（aria-label/title 不再甩 token）+ 用途 hint', () => {
+    const html = render(
+      React.createElement(RoleForm, { t: tr(), models: CATALOG, initial: role(), onSubmit: async () => true, onCancel: () => undefined }),
+    );
+    // 6 个颜色各一个 aria-label（中文字典）
+    for (const label of ['蓝色', '紫色', '绿色', '琥珀色', '红色', 'DeepSeek 蓝']) {
+      expect(html).toContain(`aria-label="${label}"`);
+    }
+    expect(html).toContain('title="蓝色"');
+    expect(html).not.toContain('title="blue"'); // 此前 label 的 title 是 token 本身
+    expect(html).toContain('用于成员栏色点与消息气泡边');
+    // 键盘聚焦可见：样式表里有 :has(input:focus-visible)/:focus-within 焦点环
+    const styles = fs.readFileSync(path.resolve(import.meta.dirname, '..', '..', 'plugins', 'teamagents', 'src', 'styles.tsx'), 'utf8');
+    expect(styles).toContain('.ta-swatch:focus-within{outline:2px solid');
+    expect(styles).toContain('.ta-swatch:has(input:focus-visible){outline:2px solid');
+  });
+
+  it('M5-2 #6：客户端不再有 maxLength 限制（服务端只受 2MiB body 限制），改为「建议简短」hint', () => {
+    const html = render(
+      React.createElement(RoleForm, { t: tr(), models: CATALOG, initial: role(), onSubmit: async () => true, onCancel: () => undefined }),
+    );
+    expect(html).not.toContain('maxlength');
+    expect(html).toContain('建议简短');
+  });
+
   it('新建态（provider 空 = 跟随）：模型/强度两个下拉禁用且不列目录模型', () => {
     const html = render(
       React.createElement(RoleForm, { t: tr(), models: CATALOG, onSubmit: async () => true, onCancel: () => undefined }),
@@ -173,6 +200,20 @@ describe('预分组视图', () => {
     expect(html).toContain('2 名成员');
     expect(html).toContain('编辑');
     expect(html).toContain('删除');
+  });
+
+  it('P1-9：配置页卡片补成员名一行（CSS 截断 + title 全文），不再只有色点 + 计数', () => {
+    const html = render(
+      React.createElement(TeamsView, {
+        t: tr(),
+        roles: [role(), role({ id: 'role-b', name: 'Dev', color: 'green' })],
+        teams: [team()],
+        api: noopApi,
+      }),
+    );
+    expect(html).toContain('class="ta-team-names"');
+    expect(html).toContain('title="Reviewer, Dev"');
+    expect(html).toContain('>Reviewer, Dev<');
   });
 
   it('空态：引导新建预分组', () => {
@@ -229,6 +270,15 @@ describe('预分组表单（成员有序多选 + 上移/下移）', () => {
     expect(html).toContain('下移');
     expect(html).toContain('移除');
     expect(html).toContain('添加');
+  });
+
+  it('M5-2 #6：预分组表单去掉客户端 maxLength，名称/描述给「建议简短」提示', () => {
+    const html = render(
+      React.createElement(TeamForm, { t: tr(), roles, initial: team(), onSubmit: async () => true, onCancel: () => undefined }),
+    );
+    expect(html).not.toContain('maxlength');
+    expect(html).toContain('建议简短：配置页与选择浮层里长名字会被截断。');
+    expect(html).toContain('建议简短：显示在预分组卡片上。');
   });
 
   it('无角色可选时提示先去建角色；候选耗尽时提示全部已加入', () => {
@@ -367,5 +417,8 @@ describe('诊断空态与页面壳', () => {
     // loading 相位下导航与视图尚未挂载（「新建角色」不在），刷新按钮在头部
     expect(html).not.toContain('新建角色');
     expect(html).toContain('刷新');
+    // P2 #7：装载中刷新按钮禁用（in-flight 语义；就绪后连点也不会交错两批 allSettled）
+    const refreshAt = html.indexOf('刷新');
+    expect(html.slice(refreshAt - 200, refreshAt)).toContain('disabled');
   });
 });

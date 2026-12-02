@@ -19,6 +19,17 @@ export type MentionTarget =
 export type MentionLookup = (candidate: string) => MentionTarget | null;
 
 /**
+ * 成员卡片打开后的实时目标（M5-2 P2「成员卡片打开后状态不再更新」）：`MentionTarget` 是点击
+ * 瞬间捕获的快照，卡片开着时轮询刷新了名册也不会变。这里按 roleId 从**当前名册**取实时条目；
+ * 名册里已没有该成员（被移出/房间复位/解析失败跳过）时退回点击时的捕获值兜底。
+ */
+export function resolveMentionTarget(target: MentionTarget, roster: readonly MemberBarEntry[]): MentionTarget {
+  if (target.kind !== 'member') return target;
+  const live = roster.find((entry) => entry.roleId === target.entry.roleId);
+  return live === undefined ? target : { kind: 'member', entry: live };
+}
+
+/**
  * 用名册建 @ 解析器（与 Host parseMentions 同优先级：名册 > `所有人`/`all` > `Lead`）。
  * 名册名重复（数据畸形）取首个；空名跳过。
  */

@@ -566,6 +566,66 @@ describe('成员栏两行布局（M5 P0-1）', () => {
   });
 });
 
+// ———————————————— M5-2 P2：折叠态「N 运行中」计数点 ————————————————
+
+describe('成员栏折叠态：运行中计数点（M5-2 P2）', () => {
+  it('有 running 时折叠条显示计数点 + 数字，title/aria-label 给全文', () => {
+    const html = renderBar({
+      collapsed: true,
+      roster: [entry({ roleId: 'role-a', memberStatus: 'running' }), entry({ roleId: 'role-b', memberStatus: 'idle' })],
+    });
+    expect(html).toContain('ta-memberbar-collapsed-running');
+    expect(html).toContain('ta-memberbar-collapsed-dot');
+    expect(html).toContain('title="1 名成员执行任务中"');
+    expect(html).toContain('aria-label="1 名成员执行任务中"');
+  });
+
+  it('无 running（全 idle/ended）→ 不显示计数点；乐观 ended 的 running 行不计入', () => {
+    const idle = renderBar({ collapsed: true, roster: [entry({ roleId: 'role-a', memberStatus: 'idle' })] });
+    expect(idle).not.toContain('ta-memberbar-collapsed-running');
+    const optimistic = renderBar({
+      collapsed: true,
+      roster: [entry({ roleId: 'role-a', memberStatus: 'running' })],
+      interactions: interactions({ ended: new Set(['role-a']) }),
+    });
+    expect(optimistic).not.toContain('ta-memberbar-collapsed-running');
+    // 多行 running 计数聚合
+    const two = renderBar({
+      collapsed: true,
+      roster: [entry({ roleId: 'role-a', memberStatus: 'running' }), entry({ roleId: 'role-b', memberStatus: 'running' })],
+    });
+    expect(two).toContain('aria-label="2 名成员执行任务中"');
+  });
+
+  it('展开态不渲染折叠计数点（信息由行状态徽标承担）', () => {
+    const html = renderBar({ collapsed: false, roster: [entry({ memberStatus: 'running' })] });
+    expect(html).not.toContain('ta-memberbar-collapsed-running');
+  });
+});
+
+describe('成员栏 M5-2 样式护栏', () => {
+  it('停止失败行内错误可折行（summary+hint 两行）：pre-wrap，不再 nowrap+ellipsis', () => {
+    const styles = fs.readFileSync(
+      path.resolve(import.meta.dirname, '..', '..', 'plugins', 'teamagents', 'src', 'styles.tsx'),
+      'utf8',
+    );
+    const start = styles.indexOf('.ta-memberbar-row-error{');
+    expect(start).toBeGreaterThan(-1);
+    const rule = styles.slice(start, styles.indexOf('}', start) + 1);
+    expect(rule).toContain('white-space:pre-wrap');
+    expect(rule).not.toContain('text-overflow:ellipsis');
+  });
+
+  it('折叠计数点样式存在（窄条内的小圆点 + 数字）', () => {
+    const styles = fs.readFileSync(
+      path.resolve(import.meta.dirname, '..', '..', 'plugins', 'teamagents', 'src', 'styles.tsx'),
+      'utf8',
+    );
+    expect(styles).toContain('.ta-memberbar-collapsed-running{');
+    expect(styles).toContain('.ta-memberbar-collapsed-dot{');
+  });
+});
+
 // ———————————————— M5 P1-2：行点击插入失败不再静默 ————————————————
 
 describe('成员栏行点击插入失败提示（M5 P1-2）', () => {

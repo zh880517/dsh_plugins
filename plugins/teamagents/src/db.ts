@@ -150,6 +150,9 @@ export const MIGRATIONS: readonly string[] = [
     member_status TEXT NOT NULL DEFAULT 'not_started',
     joined_at TEXT,
     last_active_at TEXT,
+    -- dispatch_count（M5-2 #32）：投递到该成员的**总次数**——Lead 派发（teamagents_dispatch）、
+    -- 用户输入里的 @成员（pre-step 路由）、成员之间的 teamagents_mention 三条通道共用
+    -- deliverToMember 累加（recordDispatchSpawn/Reuse）；不是「Lead 派发次数」。
     dispatch_count INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (room_id, role_id)
   );

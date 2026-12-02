@@ -25,7 +25,7 @@ import type { Translate } from './i18n.js';
 import { classifyTaError } from './logic.js';
 import { pollErrorVisible, type MemberInterruptApi, type RoomMessage } from './room-logic.js';
 import { TeamMemberBar } from './member-bar.js';
-import { createMentionLookup, scanMentionTokens, type MentionLookup, type MentionTarget } from './mention-logic.js';
+import { createMentionLookup, resolveMentionTarget, scanMentionTokens, type MentionLookup, type MentionTarget } from './mention-logic.js';
 import { MemberCardDialog, MentionChip } from './mention-view.js';
 import { OverlayLayer } from './overlay.js';
 import type { RoomTracker } from './room-store.js';
@@ -60,6 +60,22 @@ export function PathToken(props: { path: string; t?: Translate; onCopy?: (path: 
   );
 }
 
+/** 行内文本节点 → @token 高亮片段（代码块/行内代码/链接文本不解析，保持原样文本） */
+function mentionPieces(
+  text: string,
+  mentionLookup: MentionLookup,
+  onMentionOpen: ((target: MentionTarget, text: string) => void) | undefined,
+  keyPrefix: string,
+): React.ReactElement[] {
+  return scanMentionTokens(text, mentionLookup).map((piece, pieceIndex) =>
+    piece.kind === 'mention' ? (
+      <MentionChip key={`${keyPrefix}-${pieceIndex}`} text={piece.text} target={piece.target} onOpen={onMentionOpen} />
+    ) : (
+      <React.Fragment key={`${keyPrefix}-${pieceIndex}`}>{piece.text}</React.Fragment>
+    ),
+  );
+}
+
 /** 行内段渲染（结构化解析即安全：React 文本节点转义，无 dangerouslySetInnerHTML） */
 function InlineSegments(props: {
   segments: readonly MarkdownInline[];
@@ -73,7 +89,16 @@ function InlineSegments(props: {
     <>
       {props.segments.flatMap((segment, index) => {
         if (segment.kind === 'code') return [<code key={index} className="ta-md-code">{segment.text}</code>];
-        if (segment.kind === 'bold') return [<strong key={index}>{segment.text}</strong>];
+        if (segment.kind === 'bold') {
+          // M5-2 #33：粗体内也扫 @（`**@Dev**` 与 Host 路由口径一致：路由看的是纯文本，粗体
+          // 标记只是展示形态，被加粗的 @名同样是有效提及）；链接文本内刻意不扫（低价值，
+          // 链接本身已可点，避免一个文本里两套交互）。
+          return [
+            <strong key={index}>
+              {mentionLookup === undefined ? segment.text : mentionPieces(segment.text, mentionLookup, onMentionOpen, `b${index}`)}
+            </strong>,
+          ];
+        }
         if (segment.kind === 'link') {
           return [
             <a key={index} className="ta-md-link" href={segment.href} target="_blank" rel="noreferrer noopener">
@@ -84,15 +109,9 @@ function InlineSegments(props: {
         if (segment.kind === 'path') {
           return [<PathToken key={index} path={segment.text} t={t} onCopy={onCopyPath} />];
         }
-        // 纯文本节点 → @token 高亮（代码块/行内代码/粗体内部不解析，保持原样文本）
+        // 纯文本节点 → @token 高亮
         if (mentionLookup === undefined) return [<React.Fragment key={index}>{segment.text}</React.Fragment>];
-        return scanMentionTokens(segment.text, mentionLookup).map((piece, pieceIndex) =>
-          piece.kind === 'mention' ? (
-            <MentionChip key={`${index}-${pieceIndex}`} text={piece.text} target={piece.target} onOpen={onMentionOpen} />
-          ) : (
-            <React.Fragment key={`${index}-${pieceIndex}`}>{piece.text}</React.Fragment>
-          ),
-        );
+        return mentionPieces(segment.text, mentionLookup, onMentionOpen, `${index}`);
       })}
     </>
   );
@@ -260,6 +279,8 @@ export function TeamChatView(props: {
   // M5 P1-11：路径复制结果 toast（3s 自动清）
   const [toast, setToast] = React.useState<string | null>(null);
   const mentionLookup = React.useMemo(() => createMentionLookup(snapshot.roster), [snapshot.roster]);
+  // P2：卡片开着时状态/模型随名册轮询刷新（用当前名册条目，找不到退回点击时捕获值）
+  const cardTarget = card === null ? null : resolveMentionTarget(card.target, snapshot.roster);
   const openCard = React.useCallback((target: MentionTarget, text: string) => {
     if (target.kind === 'all') return; // 组提及没有单人卡片（chip 本身也不是按钮）
     setCard({ text, target });
@@ -388,11 +409,11 @@ export function TeamChatView(props: {
         api={props.memberApi}
         onChanged={onMemberChanged}
       />
-      {card !== null && (
+      {card !== null && cardTarget !== null && (
         <OverlayLayer>
           <MemberCardDialog
             t={t}
-            target={card.target}
+            target={cardTarget}
             useSession={props.useSession}
             messages={snapshot.messages}
             onClose={closeCard}

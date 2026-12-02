@@ -18,6 +18,7 @@ import { Styles } from '../styles.js';
 import type { Translate } from './i18n.js';
 import { ColorDot } from './widgets.js';
 import { OverlayLayer } from './overlay.js';
+import { useOverlayFocus } from './overlay-focus.js';
 import { StatusBadge } from './member-bar.js';
 import type { MemberBarEntry } from './room-logic.js';
 import {
@@ -25,7 +26,7 @@ import {
   closeMentionDock,
   confirmMentionDock,
   mentionPreviewText,
-  openMentionDock,
+  openMentionDockWithRefresh,
   toggleMentionToken,
   type MentionDockState,
 } from './mention-dock-logic.js';
@@ -46,6 +47,15 @@ export function MentionDock(props: {
   const [state, setState] = React.useState<MentionDockState>(CLOSED_MENTION_DOCK);
   // 渲染期读草稿（selector hook 不能在事件处理里调用）；只服务退化追加分支。
   const draft = readDraft(props.useInput);
+  // P1-8：浮层焦点管理（Esc 关闭 / 打开移焦 / Tab 循环 / 关闭后焦点回归 @按钮）
+  const dialogRef = React.useRef<HTMLDivElement | null>(null);
+  useOverlayFocus({
+    active: state.open,
+    rootRef: dialogRef,
+    onClose: () => {
+      setState(closeMentionDock);
+    },
+  });
 
   return (
     <MentionDockView
@@ -54,8 +64,10 @@ export function MentionDock(props: {
       selected={state.selected}
       open={state.open}
       insertFailed={state.insertFailed}
+      dialogRef={dialogRef}
       onOpen={() => {
-        setState(openMentionDock);
+        // P2：打开时强制一轮状态探测（@按钮常驻 composer，对话页签下名册状态可能是开场快照）
+        setState(openMentionDockWithRefresh(state, props.tracker));
       }}
       onToggle={(token) => {
         setState((current) => toggleMentionToken(current, token));
@@ -82,6 +94,8 @@ export function MentionDockView(props: {
   open: boolean;
   /** 上次确认插入失败（输入框发送中/冻结/无通道） */
   insertFailed: boolean;
+  /** 浮层根节点 ref（容器用它做焦点管理；静态渲染测试可省） */
+  dialogRef?: React.Ref<HTMLDivElement>;
   onOpen: () => void;
   onToggle: (token: string) => void;
   onConfirm: () => void;
@@ -91,6 +105,7 @@ export function MentionDockView(props: {
   return (
     <div className="ta-composer-dock">
       <Styles />
+      {/* P1-8：触发按钮不再 disabled（禁用会让焦点在浮层关闭后无处可回），改 aria-expanded 表达状态 */}
       <button
         type="button"
         className="ta-btn ta-btn-mini ta-composer-mention"
@@ -98,7 +113,6 @@ export function MentionDockView(props: {
         aria-label={t('mention.dock.label')}
         aria-haspopup="dialog"
         aria-expanded={props.open}
-        disabled={props.open}
         onClick={props.onOpen}
       >
         <span className="ta-composer-mention-glyph" aria-hidden="true">@</span>
@@ -108,6 +122,7 @@ export function MentionDockView(props: {
         <OverlayLayer>
           <div className="ta-dialog-mask" onClick={props.onClose}>
             <div
+              ref={props.dialogRef}
               className="ta-dialog ta-composer-picker"
               role="dialog"
               aria-modal="true"

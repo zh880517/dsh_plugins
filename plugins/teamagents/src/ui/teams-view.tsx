@@ -6,9 +6,12 @@ import type { Role, Team } from '../db.js';
 import type { Translate } from './i18n.js';
 import {
   classifyTaError,
+  editSwitchNeedsConfirm,
+  isTeamFormDirty,
   moveMember,
   selectableRoles,
   splitEnabledMembers,
+  teamFormValues,
   teamMemberIds,
   teamNameIssueText,
   validateTeamName,
@@ -27,6 +30,8 @@ export function TeamForm(props: {
   /** 提交：返回 true = 保存成功（父层关闭表单）；false = 失败（父层展示错误横幅） */
   onSubmit: (draft: TeamDraft) => Promise<boolean>;
   onCancel: () => void;
+  /** 脏状态上报（P1-7：父层切换编辑对象前据此决定是否确认丢弃） */
+  onDirtyChange?: (dirty: boolean) => void;
 }): React.ReactElement {
   const { t, initial } = props;
   const [name, setName] = React.useState(initial?.name ?? '');
@@ -43,6 +48,18 @@ export function TeamForm(props: {
   const roleById = React.useMemo(() => new Map(props.roles.map((role) => [role.id, role])), [props.roles]);
   // 候选耗尽的原因分三种（M5 P1-6：停用角色不进候选，不能再说「全部角色都已加入」）
   const hasEnabledRoles = props.roles.some((role) => role.enabled);
+
+  // P1-7：把「表单是否改过」报给父层（切换编辑对象前据此弹「放弃未保存的修改？」）
+  const dirty = isTeamFormDirty(initial, {
+    ...teamFormValues(initial),
+    name,
+    description,
+    memberIds,
+  });
+  const reportDirty = props.onDirtyChange;
+  React.useEffect(() => {
+    reportDirty?.(dirty);
+  }, [dirty, reportDirty]);
 
   const addPending = (): void => {
     if (pendingAdd === '' || memberIds.includes(pendingAdd)) return;
@@ -75,8 +92,8 @@ export function TeamForm(props: {
           onChange={(event) => setName(event.target.value)}
           disabled={busy}
           autoComplete="off"
-          maxLength={64}
         />
+        <span className="ta-field-hint">{t('team.name.hint')}</span>
         {nameError !== null && (
           <span className="ta-field-error" role="alert">
             <span className="ta-field-error-summary">{nameError.summary}</span>
@@ -92,8 +109,8 @@ export function TeamForm(props: {
           value={description}
           onChange={(event) => setDescription(event.target.value)}
           disabled={busy}
-          maxLength={200}
         />
+        <span className="ta-field-hint">{t('team.description.hint')}</span>
       </label>
 
       <div className="ta-field ta-field-wide">
@@ -203,10 +220,28 @@ export function TeamsView(props: {
   const [error, setError] = React.useState<unknown>(null);
   // P2：删除成功的 notice 3s 自动清
   const [notice, setNotice] = useTransientNotice();
+  // P1-7：与角色视图同口径的脏检查（有未保存修改时切换编辑对象先确认）
+  const dirtyRef = React.useRef(false);
+  const [pendingEdit, setPendingEdit] = React.useState<{ team: Team | null } | null>(null);
+  const onDirtyChange = React.useCallback((dirty: boolean) => {
+    dirtyRef.current = dirty;
+  }, []);
 
   const closeForm = (): void => {
     setEditing(null);
     setError(null);
+  };
+
+  /** 切换编辑对象（新建/编辑都走这里）：脏则先确认 */
+  const requestEdit = (next: { team: Team | null }): void => {
+    const currentId = editing === null ? undefined : editing.team?.id ?? null;
+    if (editSwitchNeedsConfirm(currentId, next.team?.id ?? null, dirtyRef.current)) {
+      setPendingEdit(next);
+      return;
+    }
+    setNotice(null);
+    setError(null);
+    setEditing(next);
   };
 
   const submitTeam = async (draft: TeamDraft): Promise<boolean> => {
@@ -249,9 +284,7 @@ export function TeamsView(props: {
           type="button"
           className="ta-btn ta-btn-primary"
           onClick={() => {
-            setNotice(null);
-            setError(null);
-            setEditing({ team: null });
+            requestEdit({ team: null });
           }}
         >
           {t('teams.new')}
@@ -262,8 +295,34 @@ export function TeamsView(props: {
       {notice !== null && <NoticeLine text={notice} />}
 
       {editing !== null && (
-        // key 按编辑对象切换：换编辑目标时表单整体重挂，useState 初值随之刷新
-        <TeamForm key={editing.team?.id ?? 'new'} t={t} roles={props.roles} initial={editing.team} onSubmit={submitTeam} onCancel={closeForm} />
+        // key 按编辑对象切换：换编辑目标时表单整体重挂，useState 初值随之刷新（P1-7 脏检查在 requestEdit）
+        <TeamForm
+          key={editing.team?.id ?? 'new'}
+          t={t}
+          roles={props.roles}
+          initial={editing.team}
+          onSubmit={submitTeam}
+          onCancel={closeForm}
+          onDirtyChange={onDirtyChange}
+        />
+      )}
+
+      {pendingEdit !== null && (
+        <ConfirmDialog
+          title={t('form.discard.title')}
+          body={t('form.discard.body')}
+          confirmLabel={t('form.discard.confirm')}
+          cancelLabel={t('form.discard.cancel')}
+          onConfirm={() => {
+            const next = pendingEdit;
+            setPendingEdit(null);
+            dirtyRef.current = false;
+            setNotice(null);
+            setError(null);
+            setEditing(next);
+          }}
+          onCancel={() => setPendingEdit(null)}
+        />
       )}
 
       {props.teams.length === 0 && editing === null ? (
@@ -271,7 +330,7 @@ export function TeamsView(props: {
           title={t('teams.empty.title')}
           hint={t('teams.empty.hint')}
           actionLabel={t('teams.new')}
-          onAction={() => setEditing({ team: null })}
+          onAction={() => requestEdit({ team: null })}
         />
       ) : (
         <ul className="ta-cards">
@@ -282,7 +341,7 @@ export function TeamsView(props: {
                 <div className="ta-card-head">
                   <span className="ta-card-name">{team.name}</span>
                   <span className="ta-card-actions">
-                    <button type="button" className="ta-btn" onClick={() => { setNotice(null); setError(null); setEditing({ team }); }}>
+                    <button type="button" className="ta-btn" onClick={() => requestEdit({ team })}>
                       {t('teams.edit')}
                     </button>
                     <button type="button" className="ta-btn ta-btn-ghost-danger" onClick={() => { setNotice(null); setError(null); setDeleting(team); }}>
@@ -304,6 +363,13 @@ export function TeamsView(props: {
                       <span className="ta-team-count">{t('teams.members', { count: enabled.length })}</span>
                       {disabledCount > 0 && (
                         <span className="ta-team-count">{t('teams.members.disabled', { count: disabledCount })}</span>
+                      )}
+                      {/* P1-9：色点之外给一行成员名（卡片上此前只有色点 + 计数，无法确认人选）；
+                          flex-basis:100% 让它独占下一行（计数留在第一行） */}
+                      {enabled.length > 0 && (
+                        <span className="ta-team-names" title={enabled.map((entry) => entry.name).join(', ')}>
+                          {enabled.map((entry) => entry.name).join(', ')}
+                        </span>
                       )}
                     </>
                   )}

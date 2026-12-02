@@ -33,6 +33,7 @@ import { insertMentionTokens, readDraft, type MentionInsertOutcome } from './men
 import {
   applyInterruptOutcome,
   beginInterrupt,
+  clearMemberError,
   EMPTY_MEMBER_INTERACTIONS,
   interruptBlocked,
   interruptOutcomeApplies,
@@ -275,6 +276,9 @@ export function TeamMemberBar(props: {
   /** 停止成功后的通知（chat-view 接 RoomTracker.refresh：状态与「已停止」system 随轮询对齐） */
   onChanged?: () => void;
 }): React.ReactElement {
+  // 折叠状态（M5-2 #26）：刻意只存在组件 state——`conversation.view` 切页签即卸载（宿主只渲染
+  // 当前选中页签），所以折叠态不跨页签持久化：回到群聊页签默认展开，与 M3-2 初始态一致。
+  // 不接 localStorage：折叠是「此刻想省空间」的临时姿态，不是配置。
   const [collapsed, setCollapsed] = React.useState(false);
   const [interactions, setInteractions] = React.useState<MemberInteractions>(EMPTY_MEMBER_INTERACTIONS);
   /** 行点击插入失败（P1-2）：行下方提示，3s 自动清（见下 effect） */
@@ -295,9 +299,11 @@ export function TeamMemberBar(props: {
   const canInsert = typeof props.inputActions === 'object' && props.inputActions !== null;
   // P1-2：插入失败不再静默——行下方给「插入失败：输入框当前不可编辑…」同款文案（3s 自动清）。
   // roleId 由行传入（Lead 行缺省 → key 'Lead'）；成功则清掉该行/全部残留提示。
+  // M5-2 P2：对该行的任何操作都清掉旧的「停止失败」行内错误（错误不长期占位）。
   const insertMention = React.useCallback((name: string, roleId?: string) => {
     const outcome = insertMentionTokens(props.inputActions, draftRef.current, [name]);
     setInsertError(insertRowError(roleId ?? 'Lead', outcome, props.t('mention.insert.failed')));
+    if (roleId !== undefined) setInteractions((current) => clearMemberError(current, roleId));
   }, [props.inputActions, props.t]);
 
   // P1-2：行内插入失败提示 3s 自动清（新失败重新计时）
@@ -380,6 +386,11 @@ export function MemberBarView(props: {
 }): React.ReactElement {
   const interactions = props.interactions ?? EMPTY_MEMBER_INTERACTIONS;
   const insertError = props.insertError ?? null;
+  // M5-2 P2：折叠态也看得出「有人在跑」——按当前展示状态（含乐观 ended）数 running 行
+  const runningCount = props.roster.reduce(
+    (count, entry) => (optimisticMemberStatus(entry.memberStatus, interactions.ended.has(entry.roleId)) === 'running' ? count + 1 : count),
+    0,
+  );
   if (props.collapsed) {
     return (
       <aside className="ta-memberbar" data-collapsed="true" aria-label={props.t('members.title')}>
@@ -393,6 +404,16 @@ export function MemberBarView(props: {
         >
           <span className="ta-memberbar-toggle-glyph" aria-hidden="true">»</span>
         </button>
+        {runningCount > 0 && (
+          <span
+            className="ta-memberbar-collapsed-running"
+            title={props.t('members.running.count', { count: runningCount })}
+            aria-label={props.t('members.running.count', { count: runningCount })}
+          >
+            <span className="ta-memberbar-collapsed-dot" aria-hidden="true" />
+            {runningCount}
+          </span>
+        )}
       </aside>
     );
   }

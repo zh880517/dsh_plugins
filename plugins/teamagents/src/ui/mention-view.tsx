@@ -8,6 +8,7 @@ import * as React from 'react';
 
 import type { Translate } from './i18n.js';
 import { ColorDot } from './widgets.js';
+import { useOverlayFocus } from './overlay-focus.js';
 import { LeadStatus, ModelBadge, StatusBadge } from './member-bar.js';
 import type { MentionTarget } from './mention-logic.js';
 import type { RoomMessage } from './room-logic.js';
@@ -53,6 +54,7 @@ export function MentionChip(props: {
 /**
  * 成员卡片浮层：名册成员显示状态/身份描述/模型徽标；@Lead 显示会话运行态 + Lead 身份说明；
  * `所有人` 不支持（返回 null——调用方不会为它开卡片）。遮罩点击/关闭按钮关闭。
+ * P1-8：Esc 关闭、焦点进卡片、Tab 循环、关闭后焦点回归 @chip，统一走 useOverlayFocus。
  */
 export function MemberCardDialog(props: {
   t: Translate;
@@ -63,12 +65,16 @@ export function MemberCardDialog(props: {
   onClose: () => void;
 }): React.ReactElement | null {
   const { t, target } = props;
+  // hooks 必须无条件调用（target.kind === 'all' 时 active=false：effect 不接管键盘）
+  const cardRef = React.useRef<HTMLDivElement | null>(null);
+  useOverlayFocus({ active: target.kind !== 'all', rootRef: cardRef, onClose: props.onClose });
   if (target.kind === 'all') return null;
   const member = target.kind === 'member' ? target.entry : null;
   const name = member === null ? 'Lead' : member.name;
   return (
     <div className="ta-dialog-mask" onClick={props.onClose}>
       <div
+        ref={cardRef}
         className="ta-dialog ta-membercard"
         role="dialog"
         aria-modal="true"

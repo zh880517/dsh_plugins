@@ -114,30 +114,14 @@ function openDb() {
 }
 
 /**
- * 会话存在核验（注入给 enableRoom 的 sessionLookup）：宿主官方只读面 sessionQuery。
- * listEvents 对未知会话抛 SessionQueryError(SESSION_QUERY_SESSION_NOT_FOUND)——
- * 它就是存在性判定的权威口径（dsh-session-query/src/corpus.ts:317-319）。
+ * 会话核验（注入给 enableRoom 的 sessionCheck，M5-2 #13）：宿主官方只读面 sessionQuery 的
+ * *一次* listEvents 同时回答「存在」与「空白」——
+ * - 未知会话抛 SessionQueryError(SESSION_QUERY_SESSION_NOT_FOUND)（存在性判定的权威口径，
+ *   dsh-session-query/src/corpus.ts:317-319）→ { exists:false }；
+ * - 存在则检查是否有 user/message 事件（用原始日志而非 surface 快照——日志 append-only，
+ *   压缩不会抹掉历史 user 消息，surface replace 会，那里判空白会误报）。
  */
-async function sessionExists(sessionId: string): Promise<boolean> {
-  const sessionQuery = pluginCtx?.get?.('sessionQuery') as { listEvents?: (id: string) => Promise<unknown> } | undefined;
-  if (sessionQuery === undefined || typeof sessionQuery.listEvents !== 'function') {
-    throw new SessionCheckUnavailableError(new Error('sessionQuery 服务不可用'));
-  }
-  try {
-    await sessionQuery.listEvents(sessionId);
-    return true;
-  } catch (error) {
-    if (isSessionNotFound(error)) return false;
-    throw new SessionCheckUnavailableError(error);
-  }
-}
-
-/**
- * 空白会话核验（注入给 enableRoom 的 sessionBlankCheck）：该会话的完整会话日志里
- * 没有任何 user/message 事件。用原始日志而非 surface 快照——日志 append-only，
- * 压缩不会抹掉历史 user 消息（surface replace 会，那里判空白会误报）。
- */
-async function sessionIsBlank(sessionId: string): Promise<boolean> {
+async function sessionCheck(sessionId: string): Promise<{ exists: boolean; blank: boolean }> {
   const sessionQuery = pluginCtx?.get?.('sessionQuery') as
     | { listEvents?: (id: string) => Promise<Array<{ type?: string }>> }
     | undefined;
@@ -148,18 +132,10 @@ async function sessionIsBlank(sessionId: string): Promise<boolean> {
   try {
     events = await sessionQuery.listEvents(sessionId);
   } catch (error) {
-    if (isSessionNotFound(error)) {
-      // 存在性已核过又消失（并发删除）：按「不存在」语义拒绝
-      throw new RoomError(
-        'session-not-found',
-        sessionId,
-        `会话 ${sessionId} 不存在`,
-        '确认会话 id 无误（它必须是一个已存在的 DSH 会话）后再开启。',
-      );
-    }
+    if (isSessionNotFound(error)) return { exists: false, blank: false };
     throw new SessionCheckUnavailableError(error);
   }
-  return !events.some((event) => event?.type === 'user/message');
+  return { exists: true, blank: !events.some((event) => event?.type === 'user/message') };
 }
 
 /** SessionQueryError 的 NOT_FOUND 判定（code 是封闭枚举 SESSION_QUERY_SESSION_NOT_FOUND） */
@@ -584,8 +560,7 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise
         if (parts[2] === 'enable') {
           const input = readRoomEnableInput(await readJsonBody(req));
           const room = await enableRoom(openDb(), { sessionId, ...input }, {
-            sessionLookup: sessionExists,
-            sessionBlankCheck: sessionIsBlank,
+            sessionCheck,
             gen: idGen,
           });
           attachToLiveAgent(room.sessionId); // enable 成功即挂章程（拿不到 live Agent 时由 agent/created 兜底）

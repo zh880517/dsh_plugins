@@ -3,7 +3,7 @@
 // 覆盖：目标解析（三类 + 名册优先 + 大小写）、文本切片（位置/空白保留/非名册原样/尾随标点）。
 import { describe, expect, it } from 'vitest';
 
-import { createMentionLookup, scanMentionTokens, type MentionTarget } from '../../plugins/teamagents/src/ui/mention-logic.js';
+import { createMentionLookup, resolveMentionTarget, scanMentionTokens, type MentionTarget } from '../../plugins/teamagents/src/ui/mention-logic.js';
 import type { MemberBarEntry } from '../../plugins/teamagents/src/ui/room-logic.js';
 
 function entry(overrides: Partial<MemberBarEntry> = {}): MemberBarEntry {
@@ -98,5 +98,31 @@ describe('scanMentionTokens：纯文本切片', () => {
 
   it('空文本 → 空片段数组（渲染层不产节点）', () => {
     expect(scanMentionTokens('', lookup)).toEqual([]);
+  });
+});
+
+// ———————————————— M5-2 P2：成员卡片打开后状态随名册刷新 ————————————————
+
+describe('resolveMentionTarget（P2：卡片状态实时而非点击快照）', () => {
+  const captured: MentionTarget = { kind: 'member', entry: entry({ roleId: 'role-a', name: 'Dev', memberStatus: 'running' }) };
+
+  it('名册里有同 roleId 的新条目 → 用实时条目（状态/模型等字段跟着轮询刷新）', () => {
+    const live = entry({ roleId: 'role-a', name: 'Dev', memberStatus: 'ended', model: 'deepseek/glm-5' });
+    const resolved = resolveMentionTarget(captured, [entry({ roleId: 'role-b', name: 'QA' }), live]);
+    expect(resolved.kind).toBe('member');
+    expect(resolved.kind === 'member' ? resolved.entry : null).toBe(live);
+    expect(resolved.kind === 'member' ? resolved.entry.memberStatus : null).toBe('ended');
+  });
+
+  it('名册里找不到该成员（被移出/复位/坏行跳过）→ 退回点击时捕获的条目兜底', () => {
+    const resolved = resolveMentionTarget(captured, [entry({ roleId: 'role-b', name: 'QA' })]);
+    expect(resolved).toBe(captured);
+  });
+
+  it('@Lead / @所有人 不是名册成员：原样返回（不受名册影响）', () => {
+    const lead: MentionTarget = { kind: 'lead' };
+    const all: MentionTarget = { kind: 'all' };
+    expect(resolveMentionTarget(lead, [])).toBe(lead);
+    expect(resolveMentionTarget(all, [])).toBe(all);
   });
 });

@@ -2,7 +2,7 @@
 // 工具的数据面；M2-2 追加投影数据面（loadProjectionRoom/resolveRoomForSession 给
 // project.ts 的 foldEvent 喂房间与名册）与消息轮询读取（listRoomMessages）。
 // 纯逻辑：不 import node:；数据库访问只经 SqlWriter 接口；时钟由 IdGen 注入；
-// 会话存在/空白判定由 Host 注入回调（sessionLookup / sessionBlankCheck）——宿主的官方
+// 会话存在/空白判定由 Host 注入一次读取回调（sessionCheck）——宿主的官方
 // 只读面（sessionQuery）不进本层，测试给确定性假件。三段式报错的 summary/hint 在本层产出，
 // state 段由 describeRoomError 统一补齐（路由与 Agent 工具共用一份文案）。
 import {
@@ -78,10 +78,12 @@ export class RoomError extends Error {
 
 /** enable 的外部能力注入（Host 装配用 sessionQuery 实现，测试给假件） */
 export interface RoomEnableDeps {
-  /** 会话存在（宿主只读面；找不到返回 false） */
-  sessionLookup: (sessionId: string) => Promise<boolean>;
-  /** 会话空白（尚无任何 user/message 事件） */
-  sessionBlankCheck: (sessionId: string) => Promise<boolean>;
+  /**
+   * 会话核验（M5-2 #13）：**一次**会话日志读取同时回答「存在」与「空白」两问——
+   * 此前存在性/空白各读一次 listEvents，enable 一次请求读两遍同一份日志。
+   * @returns exists=false = 宿主里没有该会话；exists=true 时 blank = 尚无任何 user/message 事件
+   */
+  sessionCheck: (sessionId: string) => Promise<{ exists: boolean; blank: boolean }>;
   /** 时钟（IdGen.now） */
   gen: IdGen;
 }
@@ -219,7 +221,10 @@ export async function enableRoom(
   deps: RoomEnableDeps,
 ): Promise<EnabledRoom> {
   const sessionId = input.sessionId;
-  if (!(await deps.sessionLookup(sessionId))) {
+  // M5-2 #13：一次日志读取同时拿到「存在 / 空白」两个结论（Host 的 sessionCheck 只调一次
+  // listEvents）；两条 400 的错误优先级与三段式文案不变（存在 > 空白 > 已开启 > 分组/角色）。
+  const session = await deps.sessionCheck(sessionId);
+  if (!session.exists) {
     throw new RoomError(
       'session-not-found',
       sessionId,
@@ -227,7 +232,7 @@ export async function enableRoom(
       '确认会话 id 无误（它必须是一个已存在的 DSH 会话）后再开启。',
     );
   }
-  if (!(await deps.sessionBlankCheck(sessionId))) {
+  if (!session.blank) {
     throw new RoomError(
       'session-not-blank',
       sessionId,
@@ -422,6 +427,11 @@ export function loadDispatchRoom(db: SqlDatabase, sessionId: string): DispatchRo
  * 拉起成功的成员行落库：child_session_id/child_name 覆盖（ended 重拉 = 新 childId
  * 覆盖，旧会话留投影历史，§5.4）、member_status=running、dispatch_count+1；
  * joined_at 仅首次入群（NULL → now）时落，重拉保留原入群时间。
+ *
+ * dispatch_count 语义（M5-2 #32）：**投递到该成员的总次数**，不是「Lead 派发了多少次」。
+ * 三条通道共用 deliverToMember → 本函数/recordDispatchReuse：Lead 的 teamagents_dispatch、
+ * 用户输入里的 @成员（pre-step 路由）、以及成员之间的 teamagents_mention。展示/读取方
+ * （teamagents_roster 的 dispatchCount）按「总投递次数」理解，别当「Lead 派发数」用。
  */
 export function recordDispatchSpawn(db: SqlWriter, input: {
   roomId: string;
@@ -435,7 +445,10 @@ export function recordDispatchSpawn(db: SqlWriter, input: {
   ).run(input.childSessionId, input.childName, input.ts, input.roomId, input.roleId);
 }
 
-/** 复用派发（idle 成员 subagents.prompt 成功）的成员行落库：running + dispatch_count+1 */
+/**
+ * 复用派发（idle 成员 subagents.prompt 成功）的成员行落库：running + dispatch_count+1。
+ * dispatch_count 语义同 recordDispatchSpawn：三条投递通道（Lead 派发 / 用户 @ / 成员 @）的总次数。
+ */
 export function recordDispatchReuse(db: SqlWriter, input: { roomId: string; roleId: string }): void {
   db.prepare(
     "UPDATE room_members SET member_status = 'running', dispatch_count = dispatch_count + 1 WHERE room_id = ? AND role_id = ?",
@@ -749,7 +762,18 @@ export interface RosterSummaryEntry extends RoomRosterEntry {
   lastMessage: { seq: number; kind: string; ts: string; content: string } | null;
 }
 
-/** teamagents_roster 的数据面：名册 + 状态 + 每人最近一条消息摘要（内容截断到摘要长度） */
+/**
+ * teamagents_roster 的数据面：名册 + 状态 + 每人最近一条消息摘要（内容截断到摘要长度）。
+ *
+ * 量级说明（M5-2 #12，刻意不加索引、不开迁移）：下面按 seq 升序全量扫一个房间的
+ * room_messages，复杂度 O(房间消息数)——房间消息随历史增长，没有硬上限（客户端只渲染
+ * 最近 MESSAGE_BUFFER_LIMIT 条，但 Host 表保留全部投影）。这是可接受的：
+ * - 本函数只服务 Lead 的 teamagents_roster 工具（按需调用，不在轮询热路径：REST state
+ *   轮询走 getRoomState，只读 room_members；群聊页签轮询走 listRoomMessages，带游标）；
+ * - 一次扫描是一张房间的小表 + 每行一次 Map set，千级消息仍是毫秒级；
+ * - 要压成 O(名册) 需要 `(room_id, author_role_id, seq)` 索引（迁移 v4）。为一次低频工具
+ *   调用的观感开 schema 迁移不划算（Task 14 brief 明确选注释方案），量级变化时再迁移。
+ */
 export function rosterSummary(db: SqlDatabase, sessionId: string): {
   room: { sessionId: string; teamName: string | null; memberCount: number };
   locked: boolean;

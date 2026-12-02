@@ -9,7 +9,9 @@ import {
   EMPTY_MEMBER_INTERACTIONS,
   applyInterruptOutcome,
   beginInterrupt,
+  clearMemberError,
   interruptBlocked,
+  interruptFailureText,
   interruptOutcomeApplies,
   optimisticMemberStatus,
   parseInterruptResult,
@@ -167,20 +169,46 @@ describe('requestMemberInterrupt：请求折叠（绝不抛错）', () => {
     expect(outcome.kind === 'failed' ? outcome.message : '').toBe(TEXTS.zh['members.stopFailed']);
   });
 
-  it('400 三段式（成员不可停）→ 行内用服务端 summary 原文', async () => {
+  it('400 三段式（成员不可停）→ 行内 summary + hint 两行（M5-2：不只 summary，告诉用户下一步）', async () => {
     const triple = new TaHttpError(400, {
       summary: '成员 Dev 当前状态是「空闲」，不可停止',
       hint: '只有「执行任务中」或「出错」的成员可停止。',
       state: '请求未被处理，成员状态未改动。',
     });
     const outcome = await requestMemberInterrupt(failingApi(triple), 'session-1', 'role-a', t);
-    expect(outcome).toEqual({ kind: 'failed', message: '成员 Dev 当前状态是「空闲」，不可停止' });
+    expect(outcome).toEqual({
+      kind: 'failed',
+      message: '成员 Dev 当前状态是「空闲」，不可停止\n只有「执行任务中」或「出错」的成员可停止。',
+    });
   });
 
-  it('404（roleId 不在名册）同样按三段式 summary 提示', async () => {
+  it('404（roleId 不在名册）同样按三段式 summary + hint 两行提示', async () => {
     const error = new TaHttpError(404, { summary: '名册里没有成员 roleId「role-x」', hint: '取 roleId 再试', state: '未改动' });
     const outcome = await requestMemberInterrupt(failingApi(error), 'session-1', 'role-x', t);
-    expect(outcome).toEqual({ kind: 'failed', message: '名册里没有成员 roleId「role-x」' });
+    expect(outcome).toEqual({ kind: 'failed', message: '名册里没有成员 roleId「role-x」\n取 roleId 再试' });
+  });
+
+  it('interruptFailureText：hint 为空只给 summary（不留尾随空行）；非三段式走 locale 兜底', () => {
+    const base = { summary: '', hint: '', state: '', status: 0 };
+    expect(interruptFailureText({ ...base, kind: 'triple', summary: 'S', hint: '' }, t)).toBe('S');
+    expect(interruptFailureText({ ...base, kind: 'triple', summary: 'S', hint: 'H' }, t)).toBe('S\nH');
+    expect(interruptFailureText({ ...base, kind: 'network' }, t)).toBe(TEXTS.zh['error.network']);
+    expect(interruptFailureText({ ...base, kind: 'unrecognized', status: 503 }, t)).toBe(
+      interpolate(TEXTS.zh['error.unrecognized']!, { status: 503 }),
+    );
+    expect(interruptFailureText({ ...base, kind: 'unknown' }, t)).toBe(TEXTS.zh['error.unknown']);
+  });
+
+  it('clearMemberError：清掉该行错误、其余行保留；无该行错误返回原引用（M5-2「下次操作清除」）', () => {
+    const state = applyInterruptOutcome(
+      applyInterruptOutcome(EMPTY_MEMBER_INTERACTIONS, 'role-a', { kind: 'failed', message: 'A 错' }),
+      'role-b',
+      { kind: 'failed', message: 'B 错' },
+    );
+    const cleared = clearMemberError(state, 'role-a');
+    expect(cleared.errors.has('role-a')).toBe(false);
+    expect(cleared.errors.get('role-b')).toBe('B 错');
+    expect(clearMemberError(cleared, 'role-a')).toBe(cleared); // 无变化 → 原引用
   });
 
   it('网络失败 / 未知异常 → locale 兜底文案；api 抛错不外抛', async () => {

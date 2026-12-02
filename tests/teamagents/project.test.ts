@@ -39,8 +39,7 @@ function makeIdGen(): IdGen {
 }
 
 const ALWAYS = {
-  sessionLookup: async () => true,
-  sessionBlankCheck: async () => true,
+  sessionCheck: async () => ({ exists: true, blank: true }),
   gen: makeIdGen(),
 };
 
@@ -320,7 +319,7 @@ describe('§8.3 矩阵：任一会话的系统事件行', () => {
     const projected = rows(db, room0.roomId).slice(before);
     expect(projected).toHaveLength(1);
     expect(projected[0]).toMatchObject({ kind: 'system', author_name: 'TeamAgents', source_session: room0.roomId, source_seq: 43 });
-    expect(projected[0]!.content).toBe('Lead上下文已压缩（群聊记录不受影响）');
+    expect(projected[0]!.content).toBe('Lead 上下文已压缩（群聊记录不受影响）');
     db.close();
   });
 
@@ -339,7 +338,7 @@ describe('§8.3 矩阵：任一会话的系统事件行', () => {
     const outcome = foldEvent(db, { sessionId: room0.childDev, event: ev('compaction/end', 46, { compactionId: 'c3', turn: null }), room });
     expect(outcome).toMatchObject({ action: 'projected', kind: 'system' });
     const row = rows(db, room0.roomId).find((r) => r.source_seq === 46)!;
-    expect(row.content).toBe('Dev上下文已压缩（群聊记录不受影响）');
+    expect(row.content).toBe('Dev 上下文已压缩（群聊记录不受影响）');
     expect(rows(db, room0.roomId)).toHaveLength(before + 1);
     db.close();
   });

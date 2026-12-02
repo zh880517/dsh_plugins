@@ -10,17 +10,23 @@ import { TEXTS, interpolate } from '../../plugins/teamagents/src/ui/i18n.js';
 import {
   catalogEmpty,
   classifyTaError,
+  editSwitchNeedsConfirm,
   effortOptionsFor,
   enabledRoles,
+  isLatestLoad,
+  isRoleFormDirty,
+  isTeamFormDirty,
   modelOptionsFor,
   moveMember,
   parseSortInput,
   providerOptions,
+  roleFormValues,
   roleModelLine,
   roleNameIssueText,
   selectableRoles,
   sortIssueText,
   splitEnabledMembers,
+  teamFormValues,
   teamMemberIds,
   teamNameIssueText,
   validateRoleName,
@@ -406,5 +412,123 @@ describe('splitEnabledMembers（I2：卡片计数与 enable 实际编入一致�
     const none = splitEnabledMembers(members, new Set<string>());
     expect(none.enabled).toEqual([]);
     expect(none.disabledCount).toBe(3);
+  });
+});
+
+// ———————————————— M5-2 P1-7：切换编辑对象前的脏检查 ————————————————
+
+describe('角色表单脏检查（P1-7）', () => {
+  it('初值：新建/编辑两形态与 RoleForm 的 useState 初值同源（排序是字符串、颜色有缺省）', () => {
+    expect(roleFormValues(null)).toEqual({
+      name: '',
+      description: '',
+      prompt: '',
+      provider: '',
+      model: '',
+      reasoningEffort: '',
+      color: 'blue',
+      sortText: '0',
+      enabled: true,
+    });
+    expect(roleFormValues(role())).toEqual({
+      name: 'Reviewer',
+      description: '只读代码审查',
+      prompt: '职责章程',
+      provider: 'deepseek',
+      model: 'glm-5',
+      reasoningEffort: 'high',
+      color: 'blue',
+      sortText: '0',
+      enabled: true,
+    });
+  });
+
+  it('逐字段判定：名称/描述/提示词/模型三项/颜色/排序文本/启用开关任一改动即脏', () => {
+    const initial = role();
+    const base = roleFormValues(initial);
+    expect(isRoleFormDirty(initial, base)).toBe(false);
+    const changes: Array<Partial<typeof base>> = [
+      { name: 'Reviewer2' },
+      { description: 'x' },
+      { prompt: '改过的章程' },
+      { provider: 'openai' },
+      { model: '' },
+      { reasoningEffort: 'low' },
+      { color: 'red' },
+      { sortText: '10' },
+      { enabled: false },
+    ];
+    for (const change of changes) {
+      expect(isRoleFormDirty(initial, { ...base, ...change }), JSON.stringify(change)).toBe(true);
+    }
+    // 非法排序文本也算改动（表单里确实有未保存的输入）
+    expect(isRoleFormDirty(initial, { ...base, sortText: 'abc' })).toBe(true);
+  });
+});
+
+describe('预分组表单脏检查（P1-7）', () => {
+  const initial: Team = {
+    id: 'team-1',
+    name: '评审组',
+    description: '代码评审阵容',
+    roles: [
+      { roleId: 'role-a', name: 'Reviewer', description: '', color: 'blue', sort: 0 },
+      { roleId: 'role-b', name: 'Dev', description: '', color: 'green', sort: 1 },
+    ],
+  };
+
+  it('初值：成员按 team_members.sort 归一（提交顺序即显示顺序）', () => {
+    const values = teamFormValues(initial);
+    expect(values.name).toBe('评审组');
+    expect(values.description).toBe('代码评审阵容');
+    expect(values.memberIds).toEqual(['role-a', 'role-b']);
+    expect(isTeamFormDirty(initial, values)).toBe(false);
+  });
+
+  it('名称/描述/成员集合/成员顺序任一改动即脏', () => {
+    const base = teamFormValues(initial);
+    expect(isTeamFormDirty(initial, { ...base, name: 'x' })).toBe(true);
+    expect(isTeamFormDirty(initial, { ...base, description: 'x' })).toBe(true);
+    expect(isTeamFormDirty(initial, { ...base, memberIds: ['role-b', 'role-a'] })).toBe(true);
+    expect(isTeamFormDirty(initial, { ...base, memberIds: ['role-a'] })).toBe(true);
+    expect(isTeamFormDirty(initial, { ...base, memberIds: ['role-a', 'role-b', 'role-c'] })).toBe(true);
+    expect(isTeamFormDirty(initial, { ...base, memberIds: ['role-a', 'role-b'] })).toBe(false);
+  });
+});
+
+describe('编辑对象切换判定（P1-7）', () => {
+  it('没在编辑 / 表单没改 / 点的就是当前对象 → 直接切（不打扰）', () => {
+    expect(editSwitchNeedsConfirm(undefined, 'role-b', true)).toBe(false);
+    expect(editSwitchNeedsConfirm('role-a', 'role-b', false)).toBe(false);
+    expect(editSwitchNeedsConfirm('role-a', 'role-a', true)).toBe(false);
+    expect(editSwitchNeedsConfirm(null, null, true)).toBe(false); // 新建 → 新建（同一表单）
+  });
+
+  it('编辑 A 时点 B / 点新建 → 需要确认', () => {
+    expect(editSwitchNeedsConfirm('role-a', 'role-b', true)).toBe(true);
+    expect(editSwitchNeedsConfirm('role-a', null, true)).toBe(true);
+    expect(editSwitchNeedsConfirm(null, 'role-a', true)).toBe(true); // 新建表单有输入时点编辑
+  });
+});
+
+// ———————————————— M5-2 P2 #7：配置页并发装载落库判定 ————————————————
+
+describe('isLatestLoad（P2 #7：连点刷新不混批）', () => {
+  it('只有最新一轮允许落地；过期的先发批次被丢弃', () => {
+    expect(isLatestLoad(1, 1)).toBe(true);
+    expect(isLatestLoad(1, 2)).toBe(false); // 先发的批次后落地：丢弃
+    expect(isLatestLoad(2, 2)).toBe(true);
+  });
+});
+
+// ———————————————— M5-2 P1-10：色板可读名 ————————————————
+
+describe('色板可读名（P1-10）', () => {
+  it('六个颜色 token 都有中英名字（role.color.<token>，radio 的 aria-label/title 用它）', () => {
+    for (const token of ['blue', 'violet', 'green', 'amber', 'red', 'deepseek']) {
+      expect(TEXTS.zh[`role.color.${token}`], token).toBeTruthy();
+      expect(TEXTS.en[`role.color.${token}`], token).toBeTruthy();
+    }
+    expect(TEXTS.zh['form.color.hint']).toContain('色点');
   });
 });

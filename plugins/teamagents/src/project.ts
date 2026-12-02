@@ -54,7 +54,9 @@ export type FoldOutcome =
 /** 矩阵里会投影成 kind=user 的 user/message 来源（真实用户发言：composer/重试；常量与 M4 路由共用） */
 const USER_SOURCE_KINDS: ReadonlySet<string> = new Set(USER_MESSAGE_SOURCE_KINDS);
 
-/** 压缩 system 消息文案（Lead 会话用规范原文；成员会话换成成员名，§5.5「成员子会话同理」） */
+/** 压缩 system 消息文案（Lead 会话用规范原文；成员会话换成成员名，§5.5「成员子会话同理」）。
+ *  拼接处刻意留一个空格（M5-2 #15）：「Lead上下文已压缩」在中文里也读不通，成员名是英文
+ *  时更需要分隔；两种主体统一 `${subject} ${suffix}`。 */
 const COMPACTION_NOTICE_SUFFIX = '上下文已压缩（群聊记录不受影响）';
 
 /**
@@ -82,7 +84,7 @@ export function foldEvent(db: SqlWriter, input: FoldInput): FoldOutcome {
         kind: 'system',
         authorRoleId: null,
         authorName: 'TeamAgents',
-        content: `${subject}${COMPACTION_NOTICE_SUFFIX}`,
+        content: `${subject} ${COMPACTION_NOTICE_SUFFIX}`,
         ts: eventTime(event),
         sourceSession: sessionId,
         sourceSeq: event.seq,

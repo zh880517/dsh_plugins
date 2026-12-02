@@ -112,9 +112,13 @@ function textResult(value: unknown): Array<{ type: 'text'; text: string }> {
   return [{ type: 'text', text: typeof value === 'string' ? value : JSON.stringify(value, null, 2) }];
 }
 
-/** 三段式拼接成工具错误 message（宿主把 Error message 原样回给模型） */
+/**
+ * 三段式拼接成工具错误 message（宿主把 Error message 原样回给模型）。
+ * M5-2 #14：段间用换行分隔而不是直接拼接——长 hint / state 首尾相连时模型与日志都难读；
+ * 空段跳过（state 段理论上总有值，防御空串不产生空行）。
+ */
 function toolError(summary: string, hint: string, state: string): never {
-  throw new Error(`${summary}${hint}${state}`);
+  throw new Error([summary, hint, state].filter((part) => part !== '').join('\n'));
 }
 
 /** rooms/dispatch 层错误 → 工具三段式；数据库故障 → 自描述错误；未知错误原样抛 */

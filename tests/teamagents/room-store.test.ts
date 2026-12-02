@@ -423,7 +423,7 @@ describe('M3-2 roster 数据流（成员栏数据源）', () => {
     tracker.dispose();
   });
 
-  it('畸形 roster（条目缺 model）：parse 失败按失败轮计，快照 roster 不被污染', async () => {
+  it('畸形 roster（条目缺 model）：坏行按条跳过、整包不失败（M5-2 #25：页签不会因一行畸形永不注册）', async () => {
     const { tracker, setState } = rig();
     tracker.subscribe(() => undefined);
     tracker.setSession('s1');
@@ -434,7 +434,7 @@ describe('M3-2 roster 数据流（成员栏数据源）', () => {
     const good = tracker.getSnapshot().roster;
     expect(good).toHaveLength(2);
 
-    // 契约外条目（M2 形状：无 model）→ parseRoomState null → 失败轮
+    // 契约外条目（M2 形状：无 model）→ 该行跳过；enabled 仍读得到，不再记失败轮
     setState({
       enabled: true,
       teamName: 'G',
@@ -442,11 +442,11 @@ describe('M3-2 roster 数据流（成员栏数据源）', () => {
       locked: false,
       counts: { messages: 0 },
     });
-    await vi.advanceTimersByTimeAsync(2000); // t=4000：state 失败 + messages 成功 → 失败轮
+    await vi.advanceTimersByTimeAsync(2000); // t=4000：state 成功（roster 空）+ messages 成功
     const snapshot = tracker.getSnapshot();
-    expect(snapshot.failureCount).toBe(1);
-    expect(snapshot.lastError).toBeInstanceOf(Error);
-    expect(snapshot.roster).toBe(good); // 旧名册保留，不因畸形响应清空
+    expect(snapshot.failureCount).toBe(0);
+    expect(snapshot.enabled).toBe(true);
+    expect(snapshot.roster).toEqual([]); // 坏行丢掉了，但房间仍是开启态
     tracker.dispose();
   });
 

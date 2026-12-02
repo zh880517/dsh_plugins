@@ -30,8 +30,7 @@ function makeIdGen(): IdGen {
 }
 
 const ALWAYS: RoomEnableDeps = {
-  sessionLookup: async () => true,
-  sessionBlankCheck: async () => true,
+  sessionCheck: async () => ({ exists: true, blank: true }),
   gen: makeIdGen(),
 };
 

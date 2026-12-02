@@ -56,13 +56,27 @@ describe('parseRoomState：两态契约', () => {
   it('roster 条目（M3-2 契约）：model 必须是字符串（空串=跟随 Lead 合法）；memberStatus 五态白名单', () => {
     const base = { enabled: true, teamName: 'x', locked: false, counts: { messages: 0 } } as const;
     const entry = { roleId: 'r', name: 'N', description: '', color: 'blue' };
-    // model 缺失（M2 形状）→ 契约不符
-    expect(parseRoomState({ ...base, roster: [{ ...entry, memberStatus: 'idle' }] })).toBeNull();
-    // model 非字符串 → 契约不符
-    expect(parseRoomState({ ...base, roster: [{ ...entry, memberStatus: 'idle', model: 3 }] })).toBeNull();
-    // memberStatus 越界（未来/旧词表）→ 契约不符
-    expect(parseRoomState({ ...base, roster: [{ ...entry, memberStatus: 'paused', model: '' }] })).toBeNull();
-    expect(parseRoomState({ ...base, roster: [{ ...entry, memberStatus: '', model: '' }] })).toBeNull();
+    // M5-2 #25：model 缺失（M2 形状）/非字符串 → 该**行**跳过，但整包仍合法（页签照常注册）
+    expect(parseRoomState({ ...base, roster: [{ ...entry, memberStatus: 'idle' }] })).toEqual({
+      enabled: true,
+      teamName: 'x',
+      roster: [],
+      locked: false,
+      counts: { messages: 0 },
+    });
+    expect(parseRoomState({ ...base, roster: [{ ...entry, memberStatus: 'idle', model: 3 }] })).toEqual({
+      enabled: true,
+      teamName: 'x',
+      roster: [],
+      locked: false,
+      counts: { messages: 0 },
+    });
+    // M5-2 #25：memberStatus 越界（未来/旧词表）→ 映射为 error 展示（不再丢整行/整包）
+    for (const status of ['paused', '']) {
+      const parsed = parseRoomState({ ...base, roster: [{ ...entry, memberStatus: status, model: '' }] });
+      expect(parsed?.enabled).toBe(true);
+      expect(parsed?.enabled === true ? parsed.roster[0]?.memberStatus : undefined).toBe('error');
+    }
     // 五态各一全过；model 空串 = 跟随 Lead 是合法值
     for (const memberStatus of ['not_started', 'running', 'idle', 'ended', 'error'] as const) {
       const parsed = parseRoomState({ ...base, roster: [{ ...entry, memberStatus, model: '' }] });
@@ -72,7 +86,21 @@ describe('parseRoomState：两态契约', () => {
     }
   });
 
-  it('非契约形状一律 null：非对象 / enabled 缺失或异值 / teamName 缺字段 / roster 坏项 / locked 非 bool / counts 坏', () => {
+  it('M5-2 #25：坏条目按条跳过（不整包失败）；好坏混排时只丢坏行', () => {
+    const base = { enabled: true, teamName: 'x', locked: false, counts: { messages: 2 } } as const;
+    const good = { roleId: 'r-good', name: 'Good', description: '', color: 'blue', memberStatus: 'idle', model: '' };
+    const missingName = { roleId: 'r-1', description: '', color: 'blue', memberStatus: 'idle', model: '' };
+    const missingModel = { roleId: 'r-2', name: 'NoModel', description: '', color: 'blue', memberStatus: 'idle' };
+    const nullEntry = null;
+    const parsed = parseRoomState({ ...base, roster: [good, missingName, missingModel, nullEntry] });
+    expect(parsed?.enabled).toBe(true);
+    expect(parsed?.enabled === true ? parsed.roster.map((entry) => entry.roleId) : undefined).toEqual(['r-good']);
+    // 全是坏行 → roster 空数组仍返回开启态（enabled 能读到，页签/@按钮才会注册）
+    const allBad = parseRoomState({ ...base, roster: [missingName, missingModel] });
+    expect(allBad).toEqual({ enabled: true, teamName: 'x', roster: [], locked: false, counts: { messages: 2 } });
+  });
+
+  it('非契约形状一律 null：非对象 / enabled 缺失或异值 / teamName 缺字段 / roster 非数组 / locked 非 bool / counts 坏', () => {
     expect(parseRoomState(null)).toBeNull();
     expect(parseRoomState('str')).toBeNull();
     expect(parseRoomState({})).toBeNull();
@@ -82,7 +110,7 @@ describe('parseRoomState：两态契约', () => {
     expect(parseRoomState({ enabled: true, teamName: 'x', roster: 'no', locked: false, counts: { messages: 0 } })).toBeNull();
     expect(
       parseRoomState({ enabled: true, teamName: 'x', roster: [{ roleId: 'r', name: 1, description: '', color: '', memberStatus: '' }], locked: false, counts: { messages: 0 } }),
-    ).toBeNull();
+    ).toEqual({ enabled: true, teamName: 'x', roster: [], locked: false, counts: { messages: 0 } });
     expect(parseRoomState({ enabled: true, teamName: 'x', roster: [], locked: 1, counts: { messages: 0 } })).toBeNull();
     expect(parseRoomState({ enabled: true, teamName: 'x', roster: [], locked: false, counts: {} })).toBeNull();
   });

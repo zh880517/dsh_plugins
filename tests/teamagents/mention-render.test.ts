@@ -2,6 +2,8 @@
 // 覆盖：名册名/所有人/Lead 三类 token 高亮；非名册 @ 原样；围栏代码块 / 行内代码内不解析；
 // chip 点击元素树直调（MentionChip 无 hook）；成员卡片内容（名字/状态/描述/模型）与 @Lead 卡片；
 // 群聊页签接线（TeamChatView 静态渲染里正文出 chip）。
+import fs from 'node:fs';
+import path from 'node:path';
 import * as React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
@@ -138,6 +140,22 @@ describe('消息正文 @高亮（MessageContent）', () => {
     expect(html).toContain('@QA');
     expect(html).toContain('ta-meta-mention');
   });
+
+  it('M5-2 #33：粗体里的 @名也高亮（与 Host 路由口径一致）；链接文本内不扫（低价值）', () => {
+    const bold = markup(
+      React.createElement(MessageContent, { content: '**@Dev** 请看一下', mentionLookup: lookup, onMentionOpen: () => undefined }),
+    );
+    expect(bold).toContain('<strong>');
+    expect(bold).toContain('data-kind="member"');
+    expect(bold).toContain('data-role-id="role-dev"');
+    expect(bold).toContain('>@Dev<');
+
+    const linked = markup(
+      React.createElement(MessageContent, { content: '[@Dev](https://example.com) 看这里', mentionLookup: lookup }),
+    );
+    expect(linked).toContain('ta-md-link');
+    expect(linked).not.toContain('ta-md-mention');
+  });
 });
 
 describe('@chip 点击（元素树直调）', () => {
@@ -156,6 +174,19 @@ describe('@chip 点击（元素树直调）', () => {
     expect(all.type).toBe('span');
     const readOnly = MentionChip({ text: '@Dev', target: memberTarget('Dev') });
     expect(readOnly.type).toBe('span');
+  });
+
+  it('P2：@所有人 不再有可点观感（静态标签样式：无下划线/指针，中性色）', () => {
+    const styles = fs.readFileSync(
+      path.resolve(import.meta.dirname, '..', '..', 'plugins', 'teamagents', 'src', 'styles.tsx'),
+      'utf8',
+    );
+    const start = styles.indexOf('.ta-md-mention[data-kind="all"]{');
+    expect(start).toBeGreaterThan(-1);
+    const rule = styles.slice(start, styles.indexOf('}', start) + 1);
+    expect(rule).toContain('cursor:default');
+    expect(rule).toContain('text-decoration:none');
+    expect(rule).toContain('label-secondary'); // 中性色，不与可点 chip 的品牌色一致
   });
 });
 
@@ -199,8 +230,11 @@ describe('成员卡片（MemberCardDialog）', () => {
   });
 
   it('所有人目标 → null（不开卡片）', () => {
-    const element = MemberCardDialog({ t: tr(), target: { kind: 'all' }, messages: [], onClose: () => undefined });
-    expect(element).toBeNull();
+    // P1-8 起 MemberCardDialog 内含 hook：必须走渲染器（不能直调函数体）
+    const html = renderToStaticMarkup(
+      React.createElement(MemberCardDialog, { t: tr(), target: { kind: 'all' }, messages: [], onClose: () => undefined }),
+    );
+    expect(html).toBe('');
   });
 });
 

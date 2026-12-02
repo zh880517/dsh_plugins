@@ -31,9 +31,6 @@ export const MENTION_PINGPONG_LIMIT = 4;
 /** mention 正文上限（与 post/dispatch 同口径：群消息是短交接，不是文档搬运） */
 export const MENTION_CONTENT_MAX_CHARS = 8000;
 
-/** 判定 ping-pong 时回看的房内消息条数上限（房间规模下足够覆盖一次乒乓链） */
-const PINGPONG_WINDOW = 200;
-
 /** 成员 mention 的可预期失败：code 供工具三段式与路由选用 */
 export type MentionErrorCode =
   | 'not-member'
@@ -262,16 +259,23 @@ async function mentionLead(
 }
 
 /**
- * 同向 pair 的连续计数：从最新消息往前扫，直到遇到 user/lead 消息（用户/Lead 介入 = 清零）；
+ * 同向 pair 的连续计数（M5-2 #31 改法）：「自最近一条 user/lead 消息（按 seq）起全量扫描」——
+ * 查询只取**用户/Lead 最后一次介入之后**的消息，因此不受房间总消息数影响。
+ * 旧实现回看固定窗口（PINGPONG_WINDOW=200）：若最近 200 条里有大量 system/旁人气泡把
+ * 同向 pair 挤出窗口，计数会从 0 重来——阈值形同虚设（窗口耗尽风险）。
  * system 消息与第三人气泡不打断计数（设计「无用户/Lead 介入」口径）。
  */
 function consecutivePairCount(db: SqlWriter, roomId: string, callerRoleId: string, targetName: string): number {
   const rows = db
-    .prepare('SELECT kind, author_role_id, meta FROM room_messages WHERE room_id = ? ORDER BY seq DESC LIMIT ?')
-    .all(roomId, PINGPONG_WINDOW) as Array<{ kind: string; author_role_id: string | null; meta: string | null }>;
+    .prepare(
+      `SELECT kind, author_role_id, meta FROM room_messages
+       WHERE room_id = ? AND seq > COALESCE((
+         SELECT MAX(seq) FROM room_messages WHERE room_id = ? AND kind IN ('user','lead')
+       ), 0) ORDER BY seq DESC`,
+    )
+    .all(roomId, roomId) as Array<{ kind: string; author_role_id: string | null; meta: string | null }>;
   let count = 0;
   for (const row of rows) {
-    if (row.kind === 'user' || row.kind === 'lead') break; // 用户/Lead 介入：清零
     if (row.kind !== 'member' || row.author_role_id !== callerRoleId) continue; // system/第三人：不计数不打断
     if (toRoleOf(row.meta) === targetName) count += 1;
   }

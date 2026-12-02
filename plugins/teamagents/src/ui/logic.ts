@@ -4,6 +4,7 @@
 // 类型来源：Role/Team 直接 `import type` 自 Host 的 db.ts（REST 契约的 JSON 形态，
 // 编译期擦除、不进 client bundle）——单一事实源，避免两份字段漂移。
 import type { Role, Team } from '../db.js';
+import { DEFAULT_ROLE_COLOR } from '../constants.js';
 import { TaHttpError } from './ta-fetch.js';
 
 // ———————— REST 契约类型（Client 视角） ————————
@@ -244,6 +245,99 @@ export function roleModelLine(role: Pick<Role, 'provider' | 'model'>): { follow:
 /** 分组成员展示：按 team_members 的 sort 升序取 roleId（服务端已排序，这里防御式再排一次） */
 export function teamMemberIds(team: Pick<Team, 'roles'>): string[] {
   return [...team.roles].sort((left, right) => left.sort - right.sort).map((entry) => entry.roleId);
+}
+
+// ———————— 表单脏检查（M5-2 P1-7：切换编辑对象前确认是否丢弃未保存修改） ————————
+//
+// 两个视图的表单都用 `key={编辑对象 id}` 重挂载来刷新 useState 初值（否则旧值会残留并提交到
+// 新 id 上）。代价是切换编辑目标时已输入内容被静默丢弃（职责提示词可能很长）。视图层改为：
+// 表单把「是否改过」报给外层 → 切换前若脏，弹 ConfirmDialog「放弃未保存的修改？」，
+// 取消则维持原编辑对象。脏判定与切换判定在这里做成纯函数，视图只做接线。
+
+/** 角色表单当前值（脏检查用；sort 保留输入文本——非法数字也算「改过」） */
+export interface RoleFormValues {
+  name: string;
+  description: string;
+  prompt: string;
+  provider: string;
+  model: string;
+  reasoningEffort: string;
+  color: string;
+  sortText: string;
+  enabled: boolean;
+}
+
+/** 角色表单初值（新建/编辑统一；与 RoleForm 的 useState 初值逐字段同源） */
+export function roleFormValues(initial?: Role | null): RoleFormValues {
+  return {
+    name: initial?.name ?? '',
+    description: initial?.description ?? '',
+    prompt: initial?.prompt ?? '',
+    provider: initial?.provider ?? '',
+    model: initial?.model ?? '',
+    reasoningEffort: initial?.reasoningEffort ?? '',
+    color: initial?.color ?? DEFAULT_ROLE_COLOR,
+    sortText: String(initial?.sort ?? 0),
+    enabled: initial?.enabled ?? true,
+  };
+}
+
+/** 角色表单是否被改动（与初值逐字段比较；颜色/启用开关/排序输入都算改动） */
+export function isRoleFormDirty(initial: Role | null | undefined, values: RoleFormValues): boolean {
+  const base = roleFormValues(initial);
+  for (const key of Object.keys(base) as Array<keyof RoleFormValues>) {
+    if (base[key] !== values[key]) return true;
+  }
+  return false;
+}
+
+/** 预分组表单当前值（成员顺序参与比较：上移/下移也是改动） */
+export interface TeamFormValues {
+  name: string;
+  description: string;
+  memberIds: readonly string[];
+}
+
+/** 预分组表单初值（成员按 team_members.sort 归一，与 TeamForm 的 useState 初值同源） */
+export function teamFormValues(initial?: Team | null): TeamFormValues {
+  return {
+    name: initial?.name ?? '',
+    description: initial?.description ?? '',
+    memberIds: initial === null || initial === undefined ? [] : teamMemberIds(initial),
+  };
+}
+
+/** 预分组表单是否被改动 */
+export function isTeamFormDirty(initial: Team | null | undefined, values: TeamFormValues): boolean {
+  const base = teamFormValues(initial);
+  if (base.name !== values.name || base.description !== values.description) return true;
+  if (base.memberIds.length !== values.memberIds.length) return true;
+  return base.memberIds.some((id, index) => id !== values.memberIds[index]);
+}
+
+/**
+ * 切换编辑对象是否需要先确认（M5-2 P1-7）：
+ * - currentId=undefined：当前没在编辑 → 直接切；
+ * - 表单没改 → 直接切；
+ * - 点的就是当前正在编辑的对象（同 id / 同为「新建」）→ 直接切（不打扰）；
+ * - 其余（编辑 A 时点 B / 点「新建」）→ 需要确认。
+ * @param currentId 当前编辑对象 id（null = 新建表单；undefined = 没在编辑）
+ * @param nextId 目标编辑对象 id（null = 新建）
+ * @param dirty 当前表单是否有未保存修改
+ */
+export function editSwitchNeedsConfirm(currentId: string | null | undefined, nextId: string | null, dirty: boolean): boolean {
+  if (currentId === undefined || !dirty) return false;
+  return currentId !== nextId;
+}
+
+// ———————— 并发装载的落地判定（M5-2 P2 #7：配置页刷新在飞标记） ————————
+
+/**
+ * 只有最新一轮装载允许写 state：连续点「刷新」会交错两批 allSettled，先发的若后落地会把
+ * 新数据盖回旧值（混批）。装载时自增序号，落地前用它在 ui 层判定丢弃过期结果。
+ */
+export function isLatestLoad(seq: number, latest: number): boolean {
+  return seq === latest;
 }
 
 // ———————— 校验问题 → 文案 key（表单内联展示，与后端三段式同风格） ————————

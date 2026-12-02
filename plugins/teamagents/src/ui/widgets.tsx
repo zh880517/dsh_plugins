@@ -5,6 +5,7 @@ import * as React from 'react';
 import { isRoleColor } from '../constants.js';
 import type { Translate } from './i18n.js';
 import type { ErrorView } from './logic.js';
+import { useOverlayFocus } from './overlay-focus.js';
 
 /** 角色色点：色族走 CSS 变量映射（styles.tsx 的 [data-color] 表）；未知 token 退中性色 */
 export function ColorDot({ color, title }: { color: string; title?: string }): React.ReactElement {
@@ -74,7 +75,8 @@ export function useTransientNotice(timeoutMs = NOTICE_CLEAR_MS): [string | null,
 
 /**
  * 确认对话框：遮罩 + 卡片 + 取消/确认。确认按钮可置 busy（删除请求在飞时防双击）。
- * 点击遮罩或取消即退出；Esc 键盘管理不在 M1 范围（打磨阶段再说）。
+ * 点击遮罩或取消即退出；键盘/焦点（Esc 关闭、聚焦首个按钮、Tab 循环、关闭后焦点回归
+ * 触发元素）由 P1-8 的 useOverlayFocus 统一接管——busy 期间 Esc 不动作（与遮罩点击同口径）。
  */
 export function ConfirmDialog(props: {
   title: string;
@@ -85,9 +87,16 @@ export function ConfirmDialog(props: {
   onConfirm: () => void;
   onCancel: () => void;
 }): React.ReactElement {
+  const dialogRef = React.useRef<HTMLDivElement | null>(null);
+  useOverlayFocus({
+    active: true,
+    rootRef: dialogRef,
+    onClose: props.busy === true ? undefined : props.onCancel,
+  });
   return (
     <div className="ta-dialog-mask" onClick={props.busy === true ? undefined : props.onCancel}>
       <div
+        ref={dialogRef}
         className="ta-dialog"
         role="alertdialog"
         aria-modal="true"
