@@ -1,7 +1,8 @@
-// 配置管理工具守门（M7-1/M7-2，设计 §10 + 裁定 D25/D26/D27）：teamagents_role / teamagents_team
+// 配置管理工具守门（M7-1/M7-2/M7-3，设计 §10 + 裁定 D25/D26/D27/D28）：teamagents_role / teamagents_team
 // 的两工具契约（参数/返回/三段式错误）、action 矩阵（角色/预分组的 list/create/update/delete
 // happy path、部分更新、roleIds 全量替换与顺序、enabled 切换、provider/model 空串=跟随、
 // model 合成串与名册同口径的半配置空洞、reasoningEffort 可查）、
+// 返回信息补强（角色视图 teams 映射及其单次查询、update 的 changed、delete 身份回执）、
 // 校验错误矩阵（空白名/重名 NOCASE/非法 color/缺 name/缺 id/未知 action/重复或无效 roleIds）、
 // delete 门槛（无 confirm 拒绝且未删除；confirm 后删角色返回级联预分组名）、id 不存在、
 // 可见性（普通会话/Lead 可见、房间成员不可见、库故障仍可见——D26）与 execute 二次兜底、
@@ -72,6 +73,30 @@ function mount(deps: ConfigToolsDeps): { tools: RegisteredTool[]; dispose: () =>
   };
   const dispose = registerConfigTools(ctx as never, deps);
   return { tools, dispose };
+}
+
+/** 包一层库：统计 prepare 里出现 team_members 的次数（验证 role.list 只查一次、不做 N+1） */
+function countTeamMemberQueries(inner: SqlWriter): { db: SqlWriter; count: () => number } {
+  let teamMemberQueries = 0;
+  const db: SqlWriter = {
+    prepare(sql) {
+      if (sql.includes('team_members')) teamMemberQueries += 1;
+      return inner.prepare(sql);
+    },
+    exec(sql) {
+      inner.exec(sql);
+    },
+    userVersion() {
+      return inner.userVersion();
+    },
+    setUserVersion(version) {
+      inner.setUserVersion(version);
+    },
+    transaction(fn) {
+      return inner.transaction(fn);
+    },
+  };
+  return { db, count: () => teamMemberQueries };
 }
 
 /** 工具执行错误的断言：抛错且 message 含给定关键词 */
@@ -149,6 +174,7 @@ interface RoleView {
   modelId: string;
   reasoningEffort: string;
   model: string;
+  teams: string[];
   prompt?: string;
 }
 
@@ -257,6 +283,7 @@ describe('teamagents_role：list 摘要', () => {
       modelId: 'chat',
       reasoningEffort: 'high',
       model: 'deepseek/chat',
+      teams: [],
     });
     expect(archView.prompt).toBeUndefined();
     expect(summary.roles.find((role) => role.id === dev.id)?.model).toBe('');
@@ -333,6 +360,7 @@ describe('teamagents_role：create / update', () => {
       'provider',
       'reasoningEffort',
       'sort',
+      'teams',
     ]);
     const stored = getRole(db, result.role.id)!;
     expect(stored).toMatchObject({ name: 'Tester', reasoningEffort: 'high', provider: 'deepseek', model: 'chat', enabled: false });
@@ -343,7 +371,7 @@ describe('teamagents_role：create / update', () => {
       role: RoleView;
     };
     expect(result.role.model).toBe('');
-    expect(result.role).toMatchObject({ color: 'blue', sort: 0, enabled: true, description: '', prompt: '' });
+    expect(result.role).toMatchObject({ color: 'blue', sort: 0, enabled: true, description: '', prompt: '', teams: [] });
     expect(getRole(db, result.role.id)).toMatchObject({ provider: '', model: '' });
   });
 
@@ -404,9 +432,15 @@ describe('teamagents_role：delete 门槛（D27）', () => {
     const result = (await toolOf('teamagents_role').execute({ action: 'delete', id: dev.id, confirm: true }, exec)) as {
       ok: boolean;
       deleted: boolean;
+      role: { id: string; name: string };
       removedFromTeams: string[];
     };
-    expect(result).toEqual({ ok: true, deleted: true, removedFromTeams: expect.any(Array) });
+    expect(result).toEqual({
+      ok: true,
+      deleted: true,
+      role: { id: dev.id, name: 'Dev' },
+      removedFromTeams: expect.any(Array),
+    });
     expect([...result.removedFromTeams].sort()).toEqual(['前端组', '评审组'].sort());
     expect(getRole(db, dev.id)).toBeUndefined();
     expect(getTeam(db, teamA.id)).toEqual({ id: teamA.id, name: '前端组', description: '', roles: [] });
@@ -492,10 +526,108 @@ describe('teamagents_team：list / create / update / delete', () => {
     const result = (await toolOf('teamagents_team').execute({ action: 'delete', id: team.id, confirm: true }, exec)) as {
       ok: boolean;
       deleted: boolean;
+      team: { id: string; name: string };
     };
-    expect(result).toEqual({ ok: true, deleted: true });
+    expect(result).toEqual({ ok: true, deleted: true, team: { id: team.id, name: '评审组' } });
     expect(getTeam(db, team.id)).toBeUndefined();
     expect(getRole(db, dev.id)).toBeDefined();
+  });
+});
+
+describe('返回信息补强（D28：teams 映射 / changed / delete 身份回执）', () => {
+  it('role.list 带 teams：角色在多个分组时按预分组创建顺序列出；不在任何分组=空数组', async () => {
+    const dev = seedRole('Dev');
+    const solo = seedRole('Solo');
+    seedTeam('前端组', [dev.id]);
+    seedTeam('评审组', [dev.id, solo.id]);
+
+    const list = (await toolOf('teamagents_role').execute({ action: 'list' }, exec)) as { roles: RoleView[] };
+    const viewOf = (id: string): RoleView => list.roles.find((role) => role.id === id)!;
+    expect(viewOf(dev.id).teams).toEqual(['前端组', '评审组']);
+    expect(viewOf(solo.id).teams).toEqual(['评审组']);
+  });
+
+  it('role.create / role.update 回执带 teams（新建=空数组；update 后立刻能看到所在分组）', async () => {
+    const created = (await toolOf('teamagents_role').execute({ action: 'create', name: 'Dev' }, exec)) as { role: RoleView };
+    expect(created.role.teams).toEqual([]);
+    seedTeam('评审组', [created.role.id]);
+
+    const updated = (await toolOf('teamagents_role').execute(
+      { action: 'update', id: created.role.id, description: '写代码' },
+      exec,
+    )) as { role: RoleView };
+    expect(updated.role.teams).toEqual(['评审组']);
+  });
+
+  it('role.list 的 teams 映射单次查询：不随角色数增长（不做 N+1）', async () => {
+    const roleIds: string[] = [];
+    for (let index = 0; index < 8; index += 1) roleIds.push(seedRole(`Dev${index}`).id);
+    seedTeam('大组', roleIds);
+
+    const counted = countTeamMemberQueries(db);
+    const mounted = mount({ openDb: () => counted.db, gen });
+    try {
+      const tool = mounted.tools.find((entry) => entry.name === 'teamagents_role')!;
+      const list = (await tool.execute({ action: 'list' }, exec)) as { roles: RoleView[] };
+      expect(list.roles).toHaveLength(8);
+      for (const role of list.roles) expect(role.teams).toEqual(['大组']);
+      // 8 个角色的 teams 映射仍然只有 1 次 team_members 查询
+      expect(counted.count()).toBe(1);
+    } finally {
+      mounted.dispose();
+    }
+  });
+
+  it('role.update 的 changed：单字段、多字段、无实际改动（空补丁）三种情形', async () => {
+    const dev = seedRole('Dev', { description: '写代码', prompt: '你是开发。', color: 'red', sort: 3, enabled: true });
+
+    const single = (await toolOf('teamagents_role').execute(
+      { action: 'update', id: dev.id, description: '写更好的代码' },
+      exec,
+    )) as { changed: string[] };
+    expect(single.changed).toEqual(['description']);
+
+    const multiple = (await toolOf('teamagents_role').execute(
+      { action: 'update', id: dev.id, name: 'Developer', provider: 'p2', model: 'm2', enabled: false },
+      exec,
+    )) as { changed: string[] };
+    expect(multiple.changed).toEqual(['name', 'provider', 'model', 'enabled']);
+
+    const noop = (await toolOf('teamagents_role').execute(
+      { action: 'update', id: dev.id, name: 'Developer', provider: 'p2', model: 'm2', enabled: false },
+      exec,
+    )) as { changed: string[] };
+    expect(noop.changed).toEqual([]);
+
+    const empty = (await toolOf('teamagents_role').execute({ action: 'update', id: dev.id }, exec)) as { changed: string[] };
+    expect(empty.changed).toEqual([]);
+  });
+
+  it('team.update 的 changed：单字段、roleIds 全量替换/重排、无实际改动', async () => {
+    const dev = seedRole('Dev');
+    const tester = seedRole('Tester');
+    const team = seedTeam('评审组', [dev.id, tester.id]);
+
+    const single = (await toolOf('teamagents_team').execute(
+      { action: 'update', id: team.id, description: '前端' },
+      exec,
+    )) as { changed: string[] };
+    expect(single.changed).toEqual(['description']);
+
+    const reordered = (await toolOf('teamagents_team').execute(
+      { action: 'update', id: team.id, name: '前端组', roleIds: [tester.id, dev.id] },
+      exec,
+    )) as { changed: string[] };
+    expect(reordered.changed).toEqual(['name', 'roleIds']);
+
+    const noop = (await toolOf('teamagents_team').execute(
+      { action: 'update', id: team.id, name: '前端组', roleIds: [tester.id, dev.id] },
+      exec,
+    )) as { changed: string[] };
+    expect(noop.changed).toEqual([]);
+
+    const empty = (await toolOf('teamagents_team').execute({ action: 'update', id: team.id }, exec)) as { changed: string[] };
+    expect(empty.changed).toEqual([]);
   });
 });
 

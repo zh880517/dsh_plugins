@@ -19,7 +19,7 @@ DSH 侧栏 Plugins → Add plugin：`git+https://github.com/zh880517/dsh_plugins
 完整文档（定位、快速上手、全量能力、路线与 P2 展望、REST 契约、数据与权限）在仓库里：
 
 - [docs/plugins/teamagents/README.md](../../docs/plugins/teamagents/README.md)
-- 架构与决策 D1–D27：[design.md](../../docs/plugins/teamagents/design.md)
+- 架构与决策 D1–D28：[design.md](../../docs/plugins/teamagents/design.md)
 
 ## 开发
 

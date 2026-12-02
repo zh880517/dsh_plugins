@@ -389,7 +389,7 @@ Lead 章程要点（同 v1：名册 + 派发协议 + room_context/roster 补偿�
 
 **入参上限（超限 → 三段式自愈，不截断）**：`teamagents_post.content` ≤ 8000 字符（`tools.ts` `POST_CONTENT_MAX_CHARS`）；`teamagents_dispatch.task` / `context` 各 ≤ 8000 字符（`DISPATCH_TASK_MAX_CHARS`）；`teamagents_mention.content` ≤ 8000 字符（`mention.ts` `MENTION_CONTENT_MAX_CHARS`）；`teamagents_room_context.limit` 1–200（缺省 20）。`teamagents_roster` 每人的「最近消息摘要」截断到 160 字符（`rooms.ts` `ROSTER_DIGEST_CHARS`，摘要语义、不搬全文）。
 
-### 10.1 配置管理工具（v1.1.0 新增）
+### 10.1 配置管理工具（v1.1.0 新增；v1.1.1 补强返回信息）
 
 **任意非房间成员会话可见**（`when: !isRoomMember`，D26），两件工具：
 
@@ -404,9 +404,10 @@ Lead 章程要点（同 v1：名册 + 派发协议 + room_context/roster 补偿�
 
 **返回形状**（全部过 `jsonSafe`）：
 
-- `teamagents_role`：`list` → `{ ok, roles: [<角色视图>] }`；`create` / `update` → `{ ok, role: <角色视图> }`；`delete` → `{ ok, deleted: true, removedFromTeams: [<预分组名>…] }`（`db.deleteRole` 返回 team id，工具层转成**名字**）。
-- 角色视图 = `{ id, name, description, color, sort, enabled, provider, modelId, reasoningEffort, model, prompt? }`：`provider` / `modelId` / `reasoningEffort` 是原始值（空串＝跟随 Lead，半配置也照原样给出）；`model` 是**唯一的展示合成串**——`provider` 与 `modelId` 两侧都非空才有值，半配置或空＝空串（与名册 `rooms.ts modelBadgeOf` 同口径）；`prompt` 仅 `includePrompt: true` 或写回执时返回（列表默认不灌上下文）。
-- `teamagents_team`：`list` → `{ ok, teams: [<预分组视图>] }`；`create` / `update` → `{ ok, team: <预分组视图> }`；`delete` → `{ ok, deleted: true }`。预分组视图 = `{ id, name, description, memberCount, members: [{ id, name, color, enabled }] }`；`members` 顺序＝`roleIds` 顺序，`enabled` 取自角色库。
+- `teamagents_role`：`list` → `{ ok, roles: [<角色视图>] }`；`create` → `{ ok, role: <角色视图> }`；`update` → `{ ok, role: <角色视图>, changed: [<字段名>…] }`；`delete` → `{ ok, deleted: true, role: { id, name }, removedFromTeams: [<预分组名>…] }`（`db.deleteRole` 返回 team id，工具层转成**名字**；删除回执的 `role` 是 `{ id, name }` 身份投影，`ok` / `deleted` 保留兼容——D27/D28）。
+- 角色视图 = `{ id, name, description, color, sort, enabled, provider, modelId, reasoningEffort, model, teams, prompt? }`：`provider` / `modelId` / `reasoningEffort` 是原始值（空串＝跟随 Lead，半配置也照原样给出）；`model` 是**唯一的展示合成串**——`provider` 与 `modelId` 两侧都非空才有值，半配置或空＝空串（与名册 `rooms.ts modelBadgeOf` 同口径）；`teams` 是该角色所在的**预分组名**（按预分组创建顺序；空数组＝不在任何预分组；由一次 `team_members JOIN teams` 查询生成，`list` 不做 N+1——D28）；`prompt` 仅 `includePrompt: true` 或写回执时返回（列表默认不灌上下文）。
+- `teamagents_team`：`list` → `{ ok, teams: [<预分组视图>] }`；`create` → `{ ok, team: <预分组视图> }`；`update` → `{ ok, team: <预分组视图>, changed: [<字段名>…] }`；`delete` → `{ ok, deleted: true, team: { id, name } }`（删除回执的 `team` 是 `{ id, name }` 身份投影——D28）。预分组视图 = `{ id, name, description, memberCount, members: [{ id, name, color, enabled }] }`；`members` 顺序＝`roleIds` 顺序，`enabled` 取自角色库。
+- `changed`（仅 `update`，D28）= 补丁里**实际改了**的字段名，按输入字段定义顺序给出（角色：`name` / `description` / `prompt` / `provider` / `model` / `reasoningEffort` / `color` / `sort` / `enabled`；预分组：`name` / `description` / `roleIds`）；补丁里出现的字段值与库中原值相同则不计入，全部相同＝空数组（此时 `updatedAt` 仍会刷新，但配置语义上无改动）。`roleIds` 按**有序数组**比较，顺序变化也算改动。
 
 **门槛、容错与错误分类**：
 
@@ -561,7 +562,7 @@ sequenceDiagram
 17. **改选分组的短暂陈旧窗口**：改选分组 = disable+enable；若两者落在两次 state 探测之间，客户端在观察到 teamName/成员数变化前（≤ 一轮 state，2s）可能仍显示旧房间的「群聊已开启」system 行，随后 tracker 复位消息面并从新房间重拉（C3）。
 18. **服务端三段式文案只有中文**：Host 返回的 `error.{summary,hint,state}` 固定中文（`ui/i18n.ts` 顶部注释的仓库级约定：不做二次翻译），英文 UI 下错误信息仍是中文。
 
-## 18. 评审决策点（结论记录；D1–D13 = 2026-12-01 v2 评审，D14–D24 = 实现期决策 / v1.0.0 定稿，D25–D27 = M7 配置管理 / v1.1.0）
+## 18. 评审决策点（结论记录；D1–D13 = 2026-12-01 v2 评审，D14–D24 = 实现期决策 / v1.0.0 定稿，D25–D28 = M7 配置管理 / v1.1.x）
 
 | # | 决策 | 结论 |
 |---|---|---|
@@ -592,3 +593,4 @@ sequenceDiagram
 | D25 | 配置管理用工具而非 HTTP 自调用 | 配置 CRUD 做成 Agent 工具（`teamagents_role` / `teamagents_team`），直接复用 `db.ts` 服务层（内部走 `validation.ts`），与 REST 完全同口径；**不经 HTTP 自调用**——避免端口/鉴权/序列化绕圈，也避免插件自调自身路由形成循环依赖（§10.1、§13.2） |
 | D26 | 配置工具对房间成员不可见 + execute 二次兜底 | `when = !isRoomMemberSession`（普通会话、房间 Lead 可见；叶子工人不该改全局配置）；库不可用时按「不是成员」→ 可见（不静默隐藏）。`execute` 开头再查一次调用者：闭合「子代理刚拉起、`child_session_id` 尚未落库」的窗口（`dispatch.ts:338` await startActivation 后才 `:358` 写库），命中即三段式拒绝且不读写配置 |
 | D27 | delete 需 confirm + 返回级联分组名 | `delete` 必须显式 `confirm: true`，缺省在**任何写操作之前**拒绝并在 state 段列受影响对象；删角色回执带 `removedFromTeams`（预分组**名**——内部 id 对用户/模型都不好读），删分组不影响角色库 |
+| D28 | 配置工具返回信息补强（1.1.1） | 新会话端到端测试暴露三处「要再查一次才能确认」的低效：①角色视图带 `teams`（所在预分组名，`team_members JOIN teams` 单次查询，`list` 不做 N+1）；②`update` 带 `changed`（只比较补丁里出现的字段、值相同不计，空数组＝无实际改动；`roleIds` 有序比较）；③`delete` 回执带被删对象 `{ id, name }`（保留 `ok` / `deleted` 兼容，`removedFromTeams` 仍只给名字）。理由：删除回执只有 `removedFromTeams` 时无法确认删的是哪个角色，Agent 只能二次 list；对称信息减少往返 |

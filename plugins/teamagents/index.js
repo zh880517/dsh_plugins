@@ -1045,6 +1045,11 @@ var ROLE_VIEW_SCHEMA = {
 			type: "string",
 			description: "仅展示用的 provider/model 合成串：provider 与 modelId 都非空时才有值，半配置或空 = 空串（跟随 Lead）"
 		},
+		teams: {
+			type: "array",
+			items: { type: "string" },
+			description: "该角色所在的预分组名（按预分组创建顺序）；空数组 = 不在任何预分组里"
+		},
 		prompt: {
 			type: "string",
 			description: "职责提示词全文（仅 includePrompt 或写回执时返回）"
@@ -1060,7 +1065,8 @@ var ROLE_VIEW_SCHEMA = {
 		"provider",
 		"modelId",
 		"reasoningEffort",
-		"model"
+		"model",
+		"teams"
 	],
 	additionalProperties: false
 };
@@ -1099,6 +1105,16 @@ var TEAM_VIEW_SCHEMA = {
 		"memberCount",
 		"members"
 	],
+	additionalProperties: false
+};
+/** delete 回执的身份投影（D28：role/team 共用，只给 id/name，完整视图由 create/update 返回） */
+var IDENTITY_SCHEMA = {
+	type: "object",
+	properties: {
+		id: { type: "string" },
+		name: { type: "string" }
+	},
+	required: ["id", "name"],
 	additionalProperties: false
 };
 /**
@@ -1244,8 +1260,8 @@ function rejectTeamDelete(deps, db, id) {
 function modelLabel(role) {
 	return role.provider !== "" && role.model !== "" ? `${role.provider}/${role.model}` : "";
 }
-/** 角色视图（withPrompt=false 时省掉 prompt 全文——列表默认不灌上下文） */
-function roleView(role, withPrompt) {
+/** 角色视图（withPrompt=false 时省掉 prompt 全文——列表默认不灌上下文；teams=所在预分组名） */
+function roleView(role, withPrompt, teams) {
 	const view = {
 		id: role.id,
 		name: role.name,
@@ -1256,7 +1272,8 @@ function roleView(role, withPrompt) {
 		provider: role.provider,
 		modelId: role.model,
 		reasoningEffort: role.reasoningEffort,
-		model: modelLabel(role)
+		model: modelLabel(role),
+		teams: [...teams]
 	};
 	if (withPrompt) view.prompt = role.prompt;
 	return view;
@@ -1285,6 +1302,53 @@ function teamView(team, roles) {
 function teamNamesOf(db, ids) {
 	const names = new Map(listTeams(db).map((team) => [team.id, team.name]));
 	return ids.map((id) => names.get(id) ?? id);
+}
+/**
+* 角色 id → 所在预分组名（D28）：**单次 join 查询**覆盖全部角色，`list` 不做 N+1。
+* 预分组顺序与 `listTeams` 同口径（创建顺序）；同一角色在多个分组里按此顺序排列。
+*/
+function teamNamesByRole(db) {
+	const rows = db.prepare(`SELECT m.role_id AS role_id, t.name AS name
+       FROM team_members m JOIN teams t ON t.id = m.team_id
+       ORDER BY t.created_at ASC, t.id ASC`).all();
+	const names = /* @__PURE__ */ new Map();
+	for (const row of rows) {
+		const list = names.get(row.role_id);
+		if (list === void 0) names.set(row.role_id, [row.name]);
+		else list.push(row.name);
+	}
+	return names;
+}
+/** 字段比较：数组按元素逐个比（order 也算改动），其余按值比——`changed` 判定用 */
+function sameFieldValue(before, after) {
+	if (Array.isArray(before) && Array.isArray(after)) return before.length === after.length && before.every((value, index) => value === after[index]);
+	return before === after;
+}
+/** update 回执的 changed：只统计补丁里出现的字段，且值确实变了（空数组=补丁与库中原值相同） */
+function changedFields(before, after, patch) {
+	return Object.keys(patch).filter((field) => !sameFieldValue(before[field], after[field]));
+}
+/** 角色 update 的前后比较投影（键 = 工具输入字段名） */
+function roleFields(role) {
+	return {
+		name: role.name,
+		description: role.description,
+		prompt: role.prompt,
+		provider: role.provider,
+		model: role.model,
+		reasoningEffort: role.reasoningEffort,
+		color: role.color,
+		sort: role.sort,
+		enabled: role.enabled
+	};
+}
+/** 预分组 update 的前后比较投影（roleIds 顺序即成员顺序，顺序变化算改动） */
+function teamFields(team) {
+	return {
+		name: team.name,
+		description: team.description,
+		roleIds: team.roles.map((entry) => entry.roleId)
+	};
 }
 function roleTool(deps) {
 	return {
@@ -1360,12 +1424,20 @@ function roleTool(deps) {
 						type: "array",
 						items: ROLE_VIEW_SCHEMA
 					},
-					role: ROLE_VIEW_SCHEMA,
+					role: {
+						oneOf: [ROLE_VIEW_SCHEMA, IDENTITY_SCHEMA],
+						description: "写回执：create/update 为角色视图；delete 为被删角色的 { id, name }"
+					},
 					deleted: { type: "boolean" },
 					removedFromTeams: {
 						type: "array",
 						items: { type: "string" },
 						description: "被级联移除该角色的预分组名"
+					},
+					changed: {
+						type: "array",
+						items: { type: "string" },
+						description: "update 时实际改动的字段名（只统计补丁里出现的字段）；空数组 = 补丁值与库中原值相同（无实际改动）"
 					}
 				},
 				required: ["ok"],
@@ -1382,29 +1454,40 @@ function roleTool(deps) {
 			try {
 				if (action === "list") {
 					const includePrompt = input.includePrompt === true;
+					const teamsByRole = teamNamesByRole(db);
 					return jsonSafe$1({
 						ok: true,
-						roles: listRoles(db).map((role) => roleView(role, includePrompt))
+						roles: listRoles(db).map((role) => roleView(role, includePrompt, teamsByRole.get(role.id) ?? []))
 					});
 				}
 				if (action === "create") return jsonSafe$1({
 					ok: true,
-					role: roleView(createRole(db, pickFields(input, ROLE_INPUT_FIELDS), deps.gen), true)
+					role: roleView(createRole(db, pickFields(input, ROLE_INPUT_FIELDS), deps.gen), true, [])
 				});
 				if (action === "update") {
-					const role = updateRole(db, id, pickFields(input, ROLE_INPUT_FIELDS), deps.gen);
+					const before = getRole(db, id);
+					if (before === void 0) throwNotFound(deps, db, "role", id);
+					const patch = pickFields(input, ROLE_INPUT_FIELDS);
+					const role = updateRole(db, id, patch, deps.gen);
 					if (role === void 0) throwNotFound(deps, db, "role", id);
 					return jsonSafe$1({
 						ok: true,
-						role: roleView(role, true)
+						role: roleView(role, true, teamNamesByRole(db).get(role.id) ?? []),
+						changed: changedFields(roleFields(before), roleFields(role), patch)
 					});
 				}
 				if (input.confirm !== true) rejectRoleDelete(deps, db, id);
+				const role = getRole(db, id);
+				if (role === void 0) throwNotFound(deps, db, "role", id);
 				const result = deleteRole(db, id);
 				if (result === void 0) throwNotFound(deps, db, "role", id);
 				return jsonSafe$1({
 					ok: true,
 					deleted: true,
+					role: {
+						id: role.id,
+						name: role.name
+					},
 					removedFromTeams: teamNamesOf(db, result.removedFromTeams)
 				});
 			} catch (error) {
@@ -1459,8 +1542,16 @@ function teamTool(deps) {
 						type: "array",
 						items: TEAM_VIEW_SCHEMA
 					},
-					team: TEAM_VIEW_SCHEMA,
-					deleted: { type: "boolean" }
+					team: {
+						oneOf: [TEAM_VIEW_SCHEMA, IDENTITY_SCHEMA],
+						description: "写回执：create/update 为预分组视图；delete 为被删分组的 { id, name }"
+					},
+					deleted: { type: "boolean" },
+					changed: {
+						type: "array",
+						items: { type: "string" },
+						description: "update 时实际改动的字段名（只统计补丁里出现的字段）；空数组 = 补丁值与库中原值相同（无实际改动）"
+					}
 				},
 				required: ["ok"],
 				additionalProperties: false
@@ -1486,18 +1577,28 @@ function teamTool(deps) {
 					team: teamView(createTeam(db, pickFields(input, TEAM_INPUT_FIELDS), deps.gen), roleIndex(db))
 				});
 				if (action === "update") {
-					const team = updateTeam(db, id, pickFields(input, TEAM_INPUT_FIELDS), deps.gen);
+					const before = getTeam(db, id);
+					if (before === void 0) throwNotFound(deps, db, "team", id);
+					const patch = pickFields(input, TEAM_INPUT_FIELDS);
+					const team = updateTeam(db, id, patch, deps.gen);
 					if (team === void 0) throwNotFound(deps, db, "team", id);
 					return jsonSafe$1({
 						ok: true,
-						team: teamView(team, roleIndex(db))
+						team: teamView(team, roleIndex(db)),
+						changed: changedFields(teamFields(before), teamFields(team), patch)
 					});
 				}
 				if (input.confirm !== true) rejectTeamDelete(deps, db, id);
+				const team = getTeam(db, id);
+				if (team === void 0) throwNotFound(deps, db, "team", id);
 				if (!deleteTeam(db, id)) throwNotFound(deps, db, "team", id);
 				return jsonSafe$1({
 					ok: true,
-					deleted: true
+					deleted: true,
+					team: {
+						id: team.id,
+						name: team.name
+					}
 				});
 			} catch (error) {
 				adaptConfigError(deps, error, db);

@@ -1,6 +1,6 @@
 {
   "name": "@teamagents/dsh-plugin",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "private": true,
   "type": "module",
   "description": "把一个普通会话升级成角色化多 Agent 群聊：预定义角色与预分组，@成员定向协作",
