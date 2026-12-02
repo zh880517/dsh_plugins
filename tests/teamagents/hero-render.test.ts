@@ -89,13 +89,15 @@ const TRIPLE_ERROR = new TaHttpError(400, {
 });
 
 describe('hero 三态渲染', () => {
-  it('off：紧凑选组入口（图标 + 文案），无 chip 无浮层', () => {
+  it('off：紧凑选组入口（图标 + 文案），无 chip 无浮层；busy 时入口禁用（与 chip 按钮一致）', () => {
     const html = renderHeroView({ phase: 'off', summary: SUMMARY_OFF });
     expect(html).toContain('ta-hero-entry"');
     expect(html).toContain('角色群组');
     expect(html).toContain('<svg');
     expect(html).not.toContain('class="ta-hero-chip"');
     expect(html).not.toContain('class="ta-dialog-mask"');
+    const busy = renderHeroView({ phase: 'off', summary: SUMMARY_OFF, busy: true });
+    expect(busy).toContain('disabled');
   });
 
   it('on：chip「已启用：分组名」+ 改选 + 取消（busy 时禁用）', () => {

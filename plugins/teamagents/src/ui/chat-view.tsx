@@ -144,7 +144,7 @@ export function TeamChatView(props: { t: Translate; sessionId: string | undefine
           <ErrorBanner view={classifyTaError(snapshot.lastError)} t={t} />
         </div>
       )}
-      <section className="ta-chat-stream" data-conversation-region="teamagents-chat">
+      <section className="ta-chat-stream">
         <div className="ta-chat-list" ref={listRef}>
           {!snapshot.initialLoaded && snapshot.messages.length === 0 && <LoadingState text={t('chat.loading')} />}
           {snapshot.initialLoaded && snapshot.messages.length === 0 && (

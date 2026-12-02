@@ -167,6 +167,11 @@ export function parseEnableResult(body: unknown): EnableResult | null {
   return { room: { sessionId, teamName, memberCount: body.room.memberCount } };
 }
 
+/** disable 成功响应（{ok:true}）→ true；非契约形状（含 200 + 垃圾体）→ false */
+export function parseDisableResult(body: unknown): boolean {
+  return isObject(body) && body.ok === true;
+}
+
 // ———————— 轮询节奏（§8.4 + aiworkflow store.ts 同款：打开 2s / 关闭 6s / 隐藏暂停） ————————
 
 /** 页签打开且会话可见 */

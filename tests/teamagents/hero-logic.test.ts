@@ -1,6 +1,8 @@
 // hero 选择逻辑直测（M2-3）：三态相位派生（未开启/已开启/锁定）、chip 文案（teamName=null
 // 的手选 fallback——Lead 已裁定口径）、enable 提交编排（off 直接 enable / 改选先 disable
-// 再 enable 两次调用）、手选角色按显示序有序提交。
+// 再 enable 两次调用）、手选角色按显示序有序提交、状态探测编排（probeHeroState：防御解析
+// +迟到响应守卫）、动作失败恢复链（改选链 disable 成功而 enable 失败 → 弃摘要重探测回 off，
+// Lead 审查 Important#1）。
 import { describe, expect, it, vi } from 'vitest';
 
 import type { Role } from '../../plugins/teamagents/src/db.js';
@@ -11,9 +13,11 @@ import {
   heroSummaryOf,
   heroSummaryOfEnabled,
   orderedRoleIds,
+  probeHeroState,
   submitRoomSelection,
 } from '../../plugins/teamagents/src/ui/hero-logic.js';
 import type { RoomState } from '../../plugins/teamagents/src/ui/room-logic.js';
+import { TaHttpError } from '../../plugins/teamagents/src/ui/ta-fetch.js';
 
 const t: Translate = (key, params) => interpolate(TEXTS.zh[key] ?? key, params);
 
@@ -107,6 +111,20 @@ describe('enable 提交编排', () => {
     await expect(submitRoomSelection(api, 's1', { teamId: 'team-2' }, true)).rejects.toThrow('已锁定，不能取消');
     expect(api.enable).not.toHaveBeenCalled();
   });
+
+  it('改选链断裂（disable 成功、enable 失败）：enable 错误原样抛出（房间已删，本地摘要不可信）', async () => {
+    const calls: Array<{ kind: 'disable' | 'enable' }> = [];
+    const api = {
+      disable: async () => {
+        calls.push({ kind: 'disable' });
+        return { ok: true };
+      },
+      enable: vi.fn().mockRejectedValue(new TaHttpError(0, { summary: null, hint: null, state: null })),
+    };
+    await expect(submitRoomSelection(api, 's1', { teamId: 'team-2' }, true)).rejects.toThrow();
+    expect(calls).toEqual([{ kind: 'disable' }]); // disable 已成功
+    expect(api.enable).toHaveBeenCalledTimes(1); // enable 失败是错误源
+  });
 });
 
 describe('手选角色的有序提交', () => {
@@ -127,3 +145,84 @@ describe('手选角色的有序提交', () => {
     expect(orderedRoleIds([], new Set(['role-a']))).toEqual([]);
   });
 });
+
+describe('probeHeroState：状态探测编排（防御解析 + 迟到响应守卫）', () => {
+  const NO_TRIPLE = { summary: null, hint: null, state: null } as const;
+
+  it('合法两态 → loaded（摘要派生走 heroSummaryOf 口径）', async () => {
+    const off = await probeHeroState({ fetchState: async () => ({ enabled: false }) }, 's1', () => true);
+    expect(off).toEqual({ kind: 'loaded', summary: { enabled: false, teamName: null, memberCount: 0, locked: false } });
+    const on = await probeHeroState({ fetchState: async () => enabledRaw('评审组') }, 's1', () => true);
+    expect(on).toEqual({ kind: 'loaded', summary: { enabled: true, teamName: '评审组', memberCount: 2, locked: false } });
+  });
+
+  it('非契约形状 / 网络失败 → failed（错误原样给上层，走重试按钮路径）', async () => {
+    const bad = await probeHeroState({ fetchState: async () => 'garbage' }, 's1', () => true);
+    expect(bad).toEqual({ kind: 'failed', error: expect.objectContaining({ message: '无法识别的房间状态响应' }) });
+    const net = new TaHttpError(0, NO_TRIPLE);
+    const failed = await probeHeroState({ fetchState: () => Promise.reject(net) }, 's1', () => true);
+    expect(failed).toEqual({ kind: 'failed', error: net });
+  });
+
+  it('竞态守卫：探测在飞时切会话——成功响应迟到也丢弃（不把 A 的房间写进 B 的 hero 行）', async () => {
+    let current = 's1';
+    let resolveState: ((body: unknown) => void) | undefined;
+    const api = { fetchState: () => new Promise<unknown>((resolve) => { resolveState = resolve; }) };
+    const pending = probeHeroState(api, 's1', () => current === 's1');
+    current = 's2'; // 在飞期间切到 B
+    resolveState!(enabledRaw('A 会话的房间'));
+    await expect(pending).resolves.toEqual({ kind: 'stale' });
+  });
+
+  it('竞态守卫：失败响应迟到也丢弃（不把 A 的错误写到 B 的重试按钮上）', async () => {
+    let current = 's1';
+    let rejectState: ((reason: unknown) => void) | undefined;
+    const api = {
+      fetchState: () =>
+        new Promise<unknown>((_resolve, reject) => {
+          rejectState = reject;
+        }),
+    };
+    const pending = probeHeroState(api, 's1', () => current === 's1');
+    current = 's2';
+    rejectState!(new Error('A 会话的网络失败'));
+    await expect(pending).resolves.toEqual({ kind: 'stale' });
+  });
+});
+
+describe('动作失败恢复链（Lead 审查 Important#1：改选链断裂的自愈）', () => {
+  it('disable 成功 + enable 失败 → 弃摘要重探测 → 权威状态 {enabled:false} → 相位回 off（不再 400 循环）', async () => {
+    // 容器 submit 的 catch 链：setSummary(null) + void load()；这里按链条逐环驱动，
+    // 组件层接线（catch 里调 load）由 Lead 直读 fix diff 复审。
+    const api = {
+      disable: async () => ({ ok: true }),
+      enable: () => Promise.reject(new TaHttpError(0, { summary: null, hint: null, state: null })),
+      fetchState: async () => ({ enabled: false }), // 重探测看到房间已删（disable 已成功）
+    };
+    // 1) 改选链断裂：enable 错误原样抛出
+    await expect(submitRoomSelection(api, 's1', { teamId: 'team-2' }, true)).rejects.toThrow();
+    // 2) catch 里的重探测 → loaded，摘要 = 权威状态
+    const probe = await probeHeroState(api, 's1', () => true);
+    expect(probe).toEqual({ kind: 'loaded', summary: { enabled: false, teamName: null, memberCount: 0, locked: false } });
+    // 3) 摘要落地 → 相位 off（选组入口回来；若停在旧 'on' 摘要，改选/取消会每轮 400）
+    expect(probe.kind === 'loaded' && heroPhaseOf(probe.summary)).toBe('off');
+  });
+
+  it('恢复链的中间态：弃摘要后 phase=loading（chip/按钮全部不可用，等待权威状态）', () => {
+    expect(heroPhaseOf(null)).toBe('loading');
+  });
+});
+
+/** enabled 原始响应体（probeHeroState 直测用；state() 是解析后的形状） */
+function enabledRaw(teamName: string | null, locked = false): unknown {
+  return {
+    enabled: true,
+    teamName,
+    roster: [
+      { roleId: 'role-a', name: 'A', description: '', color: 'blue', memberStatus: 'not_started' },
+      { roleId: 'role-b', name: 'B', description: '', color: 'green', memberStatus: 'not_started' },
+    ],
+    locked,
+    counts: { messages: 0 },
+  };
+}

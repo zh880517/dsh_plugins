@@ -1611,54 +1611,6 @@ function TeamAgentsConfigPage(props) {
 }
 //#endregion
 //#region
-/** 状态响应 → hero 摘要（roster 长度即 memberCount） */
-function heroSummaryOf(state) {
-	return state.enabled ? {
-		enabled: true,
-		teamName: state.teamName,
-		memberCount: state.roster.length,
-		locked: state.locked
-	} : {
-		enabled: false,
-		teamName: null,
-		memberCount: 0,
-		locked: false
-	};
-}
-/** enable 成功响应 → hero 摘要（chip 立即显示，不等下一轮状态探测） */
-function heroSummaryOfEnabled(room) {
-	return {
-		enabled: true,
-		teamName: room.teamName,
-		memberCount: room.memberCount,
-		locked: false
-	};
-}
-/** 摘要 → 相位（null = 还在探测） */
-function heroPhaseOf(summary) {
-	if (summary === null) return "loading";
-	if (!summary.enabled) return "off";
-	return summary.locked ? "locked" : "on";
-}
-/** chip 文案：分组名直出；teamName=null（手选）→「手选 N 名角色」fallback */
-function heroChipText(summary, t) {
-	return summary.teamName === null ? t("hero.chip.manual", { count: summary.memberCount }) : t("hero.chip.enabled", { name: summary.teamName });
-}
-/** 手选提交序：按角色列表显示序（服务端已按 sort 排序）取勾中的 id */
-function orderedRoleIds(roles, selected) {
-	return roles.filter((role) => selected.has(role.id)).map((role) => role.id);
-}
-/**
-* 提交选组：未开启直接 enable；已开启（改选）先 disable 再 enable——两次调用一个动作
-* （Host 的 enable 对已开启房间返回 400 already-enabled，所以改选必须先撤销）。
-* 失败原样抛出（组件层分类成三段式横幅）；成功返回 enable 响应。
-*/
-async function submitRoomSelection(api, sessionId, body, reselect) {
-	if (reselect) await api.disable(sessionId);
-	return api.enable(sessionId, body);
-}
-//#endregion
-//#region
 var MESSAGE_KINDS = /* @__PURE__ */ new Set([
 	"user",
 	"lead",
@@ -1801,6 +1753,10 @@ function parseEnableResult(body) {
 		memberCount: body.room.memberCount
 	} };
 }
+/** disable 成功响应（{ok:true}）→ true；非契约形状（含 200 + 垃圾体）→ false */
+function parseDisableResult(body) {
+	return isObject(body) && body.ok === true;
+}
 /** 页签打开且会话可见 */
 var POLL_OPEN_MS = 2e3;
 /** 页签未选（房间仍开启）或状态探测（房间未开启） */
@@ -1837,6 +1793,79 @@ function mergeMessages(existing, incoming) {
 	const capped = merged.length > 500 ? merged.slice(merged.length - 500) : merged;
 	if (capped.length === existing.length && capped.every((message, index) => message === existing[index])) return existing;
 	return capped;
+}
+//#endregion
+//#region
+/** 状态响应 → hero 摘要（roster 长度即 memberCount） */
+function heroSummaryOf(state) {
+	return state.enabled ? {
+		enabled: true,
+		teamName: state.teamName,
+		memberCount: state.roster.length,
+		locked: state.locked
+	} : {
+		enabled: false,
+		teamName: null,
+		memberCount: 0,
+		locked: false
+	};
+}
+/** enable 成功响应 → hero 摘要（chip 立即显示，不等下一轮状态探测） */
+function heroSummaryOfEnabled(room) {
+	return {
+		enabled: true,
+		teamName: room.teamName,
+		memberCount: room.memberCount,
+		locked: false
+	};
+}
+/** 摘要 → 相位（null = 还在探测） */
+function heroPhaseOf(summary) {
+	if (summary === null) return "loading";
+	if (!summary.enabled) return "off";
+	return summary.locked ? "locked" : "on";
+}
+/** chip 文案：分组名直出；teamName=null（手选）→「手选 N 名角色」fallback */
+function heroChipText(summary, t) {
+	return summary.teamName === null ? t("hero.chip.manual", { count: summary.memberCount }) : t("hero.chip.enabled", { name: summary.teamName });
+}
+/** 手选提交序：按角色列表显示序（服务端已按 sort 排序）取勾中的 id */
+function orderedRoleIds(roles, selected) {
+	return roles.filter((role) => selected.has(role.id)).map((role) => role.id);
+}
+/**
+* 提交选组：未开启直接 enable；已开启（改选）先 disable 再 enable——两次调用一个动作
+* （Host 的 enable 对已开启房间返回 400 already-enabled，所以改选必须先撤销）。
+* 失败原样抛出（组件层弃本地摘要并重探测，见 probeHeroState；展示层分类成三段式横幅）。
+*/
+async function submitRoomSelection(api, sessionId, body, reselect) {
+	if (reselect) await api.disable(sessionId);
+	return api.enable(sessionId, body);
+}
+/**
+* 状态探测编排（hero 的 load）：拉取 + 防御解析 + 摘要派生 + 迟到响应守卫。
+* @param isCurrent 迟到响应判定（组件层以「发起时的 sessionId 是否仍是当前 sessionId」
+*   提供——空白会话 A 的探测在飞时切到 B，A 的响应必须丢弃，room-store.applyRoomState
+*   的 sessionId 守卫同款口径，同仓同一标准）。
+*   网络失败/解析失败与迟到并发时迟到优先（已切走就不落地任何 state）。
+*/
+async function probeHeroState(api, sessionId, isCurrent) {
+	try {
+		const raw = await api.fetchState(sessionId);
+		if (!isCurrent()) return { kind: "stale" };
+		const state = parseRoomState(raw);
+		if (state === null) throw new Error("无法识别的房间状态响应");
+		return {
+			kind: "loaded",
+			summary: heroSummaryOf(state)
+		};
+	} catch (error) {
+		if (!isCurrent()) return { kind: "stale" };
+		return {
+			kind: "failed",
+			error
+		};
+	}
 }
 //#endregion
 //#region
@@ -1881,16 +1910,18 @@ function HeroOption(props) {
 	const [actionError, setActionError] = react.useState(null);
 	const [pickerOpen, setPickerOpen] = react.useState(false);
 	const [busy, setBusy] = react.useState(false);
+	const sessionRef = react.useRef(sessionId);
+	sessionRef.current = sessionId;
 	const load = react.useCallback(async () => {
 		setLoadError(null);
-		try {
-			const state = parseRoomState(await api.fetchState(sessionId));
-			if (state === null) throw new Error("无法识别的房间状态响应");
-			setSummary(heroSummaryOf(state));
-		} catch (error) {
-			setSummary(null);
-			setLoadError(error);
+		const result = await probeHeroState(api, sessionId, () => sessionRef.current === sessionId);
+		if (result.kind === "stale") return;
+		if (result.kind === "loaded") {
+			setSummary(result.summary);
+			return;
 		}
+		setSummary(null);
+		setLoadError(result.error);
 	}, [api, sessionId]);
 	react.useEffect(() => {
 		setSummary(null);
@@ -1910,7 +1941,9 @@ function HeroOption(props) {
 			setPickerOpen(false);
 			props.onRoomChanged();
 		} catch (error) {
+			setSummary(null);
 			setActionError(error);
+			load();
 		} finally {
 			setBusy(false);
 		}
@@ -1920,7 +1953,7 @@ function HeroOption(props) {
 		setBusy(true);
 		setActionError(null);
 		try {
-			await api.disable(sessionId);
+			if (!parseDisableResult(await api.disable(sessionId))) throw new Error("无法识别的取消响应");
 			setSummary({
 				enabled: false,
 				teamName: null,
@@ -1929,7 +1962,9 @@ function HeroOption(props) {
 			});
 			props.onRoomChanged();
 		} catch (error) {
+			setSummary(null);
 			setActionError(error);
+			load();
 		} finally {
 			setBusy(false);
 		}
@@ -1964,6 +1999,7 @@ function HeroOptionView(props) {
 	}, t("hero.probeRetry")), props.loadError === null && phase === "off" && /* @__PURE__ */ react.createElement("button", {
 		type: "button",
 		className: "ta-btn ta-btn-mini ta-hero-entry",
+		disabled: props.busy,
 		onClick: props.onOpenPicker
 	}, /* @__PURE__ */ react.createElement(HeroGroupGlyph, null), /* @__PURE__ */ react.createElement("span", null, t("hero.option.label"))), props.loadError === null && summary !== null && summary.enabled && /* @__PURE__ */ react.createElement("span", {
 		className: "ta-hero-chip",
@@ -2326,10 +2362,7 @@ function TeamChatView(props) {
 	return /* @__PURE__ */ react.createElement("div", { className: "ta-chat" }, /* @__PURE__ */ react.createElement(Styles, null), pollErrorVisible(snapshot.failureCount) && /* @__PURE__ */ react.createElement("div", { className: "ta-chat-error" }, /* @__PURE__ */ react.createElement(ErrorBanner, {
 		view: classifyTaError(snapshot.lastError),
 		t
-	})), /* @__PURE__ */ react.createElement("section", {
-		className: "ta-chat-stream",
-		"data-conversation-region": "teamagents-chat"
-	}, /* @__PURE__ */ react.createElement("div", {
+	})), /* @__PURE__ */ react.createElement("section", { className: "ta-chat-stream" }, /* @__PURE__ */ react.createElement("div", {
 		className: "ta-chat-list",
 		ref: listRef
 	}, !snapshot.initialLoaded && snapshot.messages.length === 0 && /* @__PURE__ */ react.createElement(LoadingState, { text: t("chat.loading") }), snapshot.initialLoaded && snapshot.messages.length === 0 && /* @__PURE__ */ react.createElement("div", { className: "ta-empty ta-chat-empty" }, /* @__PURE__ */ react.createElement("p", { className: "ta-empty-title" }, t("chat.empty.title")), /* @__PURE__ */ react.createElement("p", { className: "ta-empty-hint" }, t("chat.empty.hint"))), snapshot.messages.map((message) => /* @__PURE__ */ react.createElement(MessageBubble, {

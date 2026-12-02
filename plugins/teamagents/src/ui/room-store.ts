@@ -5,7 +5,10 @@
 // - 房间开启 + 页签打开：2000ms 消息轮询；页签未选：6000ms（游标保持新鲜，切页签即满屏）；
 // - 房间未开启：6000ms 状态探测（外部 enable 也能被发现）；
 // - 窗口隐藏 / 无会话：暂停（清定时器，visibilitychange / 会话切换 / 动作通知唤醒）。
-// - 游标 = 响应 lastSeq（空批时服务端回房内 MAX，无条件采纳——房间重建后 seq 重排可自愈）；
+// - 游标 = 响应 lastSeq（空批时服务端回房内 MAX，无条件采纳）。正确性依赖「观察到 enabled
+//   翻转」：探测轮看到未开启、或 messages 404 → 房间面复位、游标归零重拉全量；未锁定的房间
+//   才能删（disable 拒 locked）、重建后 seq 从 1 重新单调，归零重拉自然对齐。不依赖该翻转
+//   的深层游标交叉校验（按消息 seq / 去重键核对，同一探测间隙内 disable+enable 的竞态）留 M3；
 //   dropped > 0 立即再拉一轮（积压追赶，天然有界：每轮至少推进一页）；
 // - 连续失败 3 轮（parse 失败按失败计）才向视图暴露 ErrorBanner，成功即复位；
 //   messages 404 不算失败——按「房间已被外部 disable」对齐状态（重探测）。
@@ -34,7 +37,8 @@ export interface RoomApi {
   fetchMessages(sessionId: string, after: number): Promise<unknown>;
 }
 
-/** 视图消费的快照（不可变；publish 时换新引用） */export interface RoomTrackerSnapshot {
+/** 视图消费的快照（不可变；publish 时换新引用）。 */
+export interface RoomTrackerSnapshot {
   sessionId: string | null;
   /** 房间状态：最后一次成功状态探测的结果（false = 未开启/未知） */
   enabled: boolean;

@@ -9,6 +9,7 @@ import {
   POLL_FAILURE_THRESHOLD,
   POLL_OPEN_MS,
   mergeMessages,
+  parseDisableResult,
   parseEnableResult,
   parseMessagesPage,
   parseRoomState,
@@ -113,6 +114,22 @@ describe('parseEnableResult', () => {
     expect(parseEnableResult({ room: {} })).toBeNull();
     expect(parseEnableResult({ room: { sessionId: 's1', memberCount: 2 } })).toBeNull();
     expect(parseEnableResult({ room: { sessionId: 's1', teamName: 'x', memberCount: 'n' } })).toBeNull();
+  });
+});
+
+describe('parseDisableResult（disable 成功响应 {ok:true} 的防御解析）', () => {
+  it('契约形状 → true（ok 恰为布尔 true）', () => {
+    expect(parseDisableResult({ ok: true })).toBe(true);
+  });
+
+  it('非契约形状 → false：非对象 / ok 非 true（字符串/数字/缺字段/200+垃圾体）', () => {
+    expect(parseDisableResult(null)).toBe(false);
+    expect(parseDisableResult('ok')).toBe(false);
+    expect(parseDisableResult({})).toBe(false);
+    expect(parseDisableResult({ ok: 'true' })).toBe(false);
+    expect(parseDisableResult({ ok: 1 })).toBe(false);
+    expect(parseDisableResult({ ok: false })).toBe(false);
+    expect(parseDisableResult([{ ok: true }])).toBe(false);
   });
 });
 

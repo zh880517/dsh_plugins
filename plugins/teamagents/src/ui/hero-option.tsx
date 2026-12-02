@@ -16,14 +16,14 @@ import { classifyTaError } from './logic.js';
 import {
   heroChipText,
   heroPhaseOf,
-  heroSummaryOf,
   heroSummaryOfEnabled,
   orderedRoleIds,
+  probeHeroState,
   submitRoomSelection,
   type HeroPhase,
   type HeroSummary,
 } from './hero-logic.js';
-import { parseEnableResult, parseRoomState, type RoomEnableBody } from './room-logic.js';
+import { parseDisableResult, parseEnableResult, type RoomEnableBody } from './room-logic.js';
 import type { HeroRoomApi } from './room-api.js';
 
 /** 群组入口的紧凑图标（描边 currentColor，跟主题） */
@@ -58,20 +58,24 @@ export function HeroOption(props: {
   const [pickerOpen, setPickerOpen] = React.useState(false);
   const [busy, setBusy] = React.useState(false);
 
+  // 迟到响应守卫的「当前会话」锚（渲染期同步刷新，异步回调里读）：
+  // 空白会话 A 的探测在飞时切到 B，A 的响应经 probeHeroState 的 isCurrent 判定丢弃。
+  const sessionRef = React.useRef(sessionId);
+  sessionRef.current = sessionId;
+
   const load = React.useCallback(async (): Promise<void> => {
     setLoadError(null);
-    try {
-      const raw = await api.fetchState(sessionId);
-      const state = parseRoomState(raw);
-      if (state === null) throw new Error('无法识别的房间状态响应');
-      setSummary(heroSummaryOf(state));
-    } catch (error) {
-      setSummary(null);
-      setLoadError(error);
+    const result = await probeHeroState(api, sessionId, () => sessionRef.current === sessionId);
+    if (result.kind === 'stale') return; // 会话已切走：不落地任何 state
+    if (result.kind === 'loaded') {
+      setSummary(result.summary);
+      return;
     }
+    setSummary(null);
+    setLoadError(result.error);
   }, [api, sessionId]);
 
-  // 会话切换（hero 条目按 session 重挂载）→ 复位并重新探测
+  // 会话切换（hero 条目按 session 重挂载或换 props）→ 复位并重新探测
   React.useEffect(() => {
     setSummary(null);
     setActionError(null);
@@ -93,7 +97,12 @@ export function HeroOption(props: {
       setPickerOpen(false);
       props.onRoomChanged();
     } catch (error) {
+      // 动作失败时本地 summary 不可信（改选链 disable 已成功而 enable 失败 = 房间已删，
+      // 停在 'on' 会让之后的改选/取消每轮 400）：先置空回 loading 相位，再重探测拿权威
+      // 状态；探测失败自然落到既有重试按钮路径（Lead 审查 Important#1）。
+      setSummary(null);
       setActionError(error);
+      void load();
     } finally {
       setBusy(false);
     }
@@ -104,11 +113,15 @@ export function HeroOption(props: {
     setBusy(true);
     setActionError(null);
     try {
-      await api.disable(sessionId);
+      const raw = await api.disable(sessionId);
+      if (!parseDisableResult(raw)) throw new Error('无法识别的取消响应');
       setSummary({ enabled: false, teamName: null, memberCount: 0, locked: false });
       props.onRoomChanged();
     } catch (error) {
+      // disable 失败（并发锁定/房间已删等）：房间状态未知，同 submit 口径重探测对齐。
+      setSummary(null);
       setActionError(error);
+      void load();
     } finally {
       setBusy(false);
     }
@@ -165,7 +178,7 @@ export function HeroOptionView(props: {
         </button>
       )}
       {props.loadError === null && phase === 'off' && (
-        <button type="button" className="ta-btn ta-btn-mini ta-hero-entry" onClick={props.onOpenPicker}>
+        <button type="button" className="ta-btn ta-btn-mini ta-hero-entry" disabled={props.busy} onClick={props.onOpenPicker}>
           <HeroGroupGlyph />
           <span>{t('hero.option.label')}</span>
         </button>
