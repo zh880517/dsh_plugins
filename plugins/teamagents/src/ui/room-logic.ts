@@ -1,12 +1,37 @@
-// Client 半房间契约与纯逻辑（M2-3）：REST 响应的防御解析（服务端返回什么都不崩，
+// Client 半房间契约与纯逻辑（M2-3 + M3-2）：REST 响应的防御解析（服务端返回什么都不崩，
 // 形状不对按「拿不到契约体」处理）、轮询节奏决策（§8.4：页签打开 2s / 关闭 6s / 暂停）、
-// 消息游标与合并规则。不碰 DOM / fetch，测试直测。
+// 消息游标与合并规则、成员栏视图模型（M3-2：Lead 行状态推导）。不碰 DOM / fetch，测试直测。
 //
 // 类型形状对齐 Host 半 rooms.ts 的 REST 契约（§13.2）：
 // - GET  /teamagents/sessions/:id              → {enabled:false} | {enabled:true, teamName(=null 手选), roster, locked, counts}
 // - GET  /teamagents/sessions/:id/messages?after → {messages, lastSeq, dropped?}（dropped 条件字段 ?? 0）
 // - POST /teamagents/sessions/:id/enable       → {room:{sessionId, teamName, memberCount}}
-import type { RoomMessageKind, RoomRosterEntry } from '../rooms.js';
+import type { RoomMessageKind } from '../rooms.js';
+
+/**
+ * 成员状态五态（REST 契约 memberStatus 词表 = 设计 §4.3 状态机的五个落点；
+ * 名册行解析按此白名单收敛，越界值按「拿不到契约体」拒绝）。
+ */
+export type MemberStatus = 'not_started' | 'running' | 'idle' | 'ended' | 'error';
+
+const MEMBER_STATUSES: ReadonlySet<string> = new Set(['not_started', 'running', 'idle', 'ended', 'error']);
+
+/**
+ * 成员栏名册行（M3-2 消费的 roster 契约形状）：M2 五字段 + `model`（M3-1 起 REST 独有
+ * 扩展——`provider/model` 合成行，空串=跟随 Lead）；memberStatus 收敛到五态联合。
+ */
+export interface MemberBarEntry {
+  roleId: string;
+  name: string;
+  description: string;
+  color: string;
+  memberStatus: MemberStatus;
+  /** `provider/model` 合成显示行；空串 = 跟随 Lead（显示文案在客户端） */
+  model: string;
+}
+
+/** Lead 置顶行的两态（会话运行态：执行任务中 / 空闲） */
+export type LeadRowStatus = 'running' | 'idle';
 
 /** 群消息（轮询响应条目；meta 形状 {mentions?:string[], to_role?:string}） */
 export interface RoomMessage {
@@ -30,7 +55,7 @@ export type RoomState = { enabled: false } | RoomStateEnabled;
 export interface RoomStateEnabled {
   enabled: true;
   teamName: string | null;
-  roster: RoomRosterEntry[];
+  roster: MemberBarEntry[];
   locked: boolean;
   counts: { messages: number };
 }
@@ -103,7 +128,7 @@ function readMeta(raw: unknown): RoomMessageMeta | null | undefined {
   return mentions === undefined && toRole === undefined ? {} : { ...(mentions === undefined ? {} : { mentions }), ...(toRole === undefined ? {} : { to_role: toRole }) };
 }
 
-function parseRosterEntry(raw: unknown): RoomRosterEntry | null {
+function parseRosterEntry(raw: unknown): MemberBarEntry | null {
   if (!isObject(raw)) return null;
   const roleId = readString(raw.roleId);
   if (roleId === null) return null;
@@ -114,8 +139,11 @@ function parseRosterEntry(raw: unknown): RoomRosterEntry | null {
   const color = readString(raw.color);
   if (color === null) return null;
   const memberStatus = readString(raw.memberStatus);
-  if (memberStatus === null) return null;
-  return { roleId, name, description, color, memberStatus };
+  // 五态白名单：越界（旧版/未来词表）按契约不符拒绝，视图层不需要 unknown 兜底态
+  if (memberStatus === null || !MEMBER_STATUSES.has(memberStatus)) return null;
+  const model = readString(raw.model);
+  if (model === null) return null;
+  return { roleId, name, description, color, memberStatus: memberStatus as MemberStatus, model };
 }
 
 /** GET /sessions/:id 响应体 → RoomState；非契约形状（含非对象/缺字段/类型不对）→ null */
@@ -127,7 +155,7 @@ export function parseRoomState(body: unknown): RoomState | null {
   if (body.teamName !== null && typeof body.teamName !== 'string') return null;
   const teamName = body.teamName as string | null;
   if (!Array.isArray(body.roster)) return null;
-  const roster: RoomRosterEntry[] = [];
+  const roster: MemberBarEntry[] = [];
   for (const entry of body.roster) {
     const parsed = parseRosterEntry(entry);
     if (parsed === null) return null;
@@ -225,4 +253,28 @@ export function mergeMessages(existing: readonly RoomMessage[], incoming: readon
     return existing as RoomMessage[];
   }
   return capped;
+}
+
+// ———————— Lead 置顶行状态（M3-2 成员栏） ————————
+
+/**
+ * Lead 行降级方案的活跃窗口：最近一条 lead 消息 ts 距 now < 15s → 「执行任务中」。
+ * 主方案（conversation.view standardProps 的 useSession 桥 → SessionSnapshot.running）
+ * 源码核实结论见任务报告；本函数只在桥不可用（缺席 / 读不到布尔）时兜底。
+ */
+export const LEAD_ACTIVE_WINDOW_MS = 15000;
+
+/**
+ * Lead 行状态推导（降级方案）：倒序找最近一条 lead 消息——距今 < 15s → running；
+ * 否则 idle。无 lead 消息、或 ts 不是可解析时间（畸形数据防御）→ idle。
+ */
+export function leadStatusFromMessages(messages: readonly RoomMessage[], nowMs: number): LeadRowStatus {
+  for (let index = messages.length - 1; index >= 0; index--) {
+    const message = messages[index]!;
+    if (message.kind !== 'lead') continue;
+    const ts = Date.parse(message.ts);
+    if (Number.isNaN(ts)) return 'idle';
+    return nowMs - ts < LEAD_ACTIVE_WINDOW_MS ? 'running' : 'idle';
+  }
+  return 'idle';
 }

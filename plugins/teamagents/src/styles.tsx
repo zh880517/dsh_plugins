@@ -234,11 +234,12 @@ export const css = `
   color:var(--dsw-alias-label-secondary);word-break:break-word;text-align:right}
 .ta-hero-empty{min-height:120px;padding:20px 14px}
 
-/* ---- M2-3 群聊页签（conversation.view：消息流主区 + M3 右侧成员栏预留位） ---- */
-.ta-chat{display:flex;flex-direction:column;height:100%;min-height:0;width:100%;box-sizing:border-box;
+/* ---- M2-3 群聊页签（conversation.view：左主区消息流 + M3-2 右侧成员栏） ---- */
+.ta-chat{display:flex;height:100%;min-height:0;width:100%;box-sizing:border-box;
   padding:10px 0 0;font-family:inherit;font-size:13px;line-height:1.5;
   background:var(--dsw-alias-bg-base);color:var(--dsw-alias-label-primary)}
-/* 右侧成员栏（M3）追加为 .ta-chat 里的 aside；当前只有主区 */
+/* 主区（错误横幅 + 消息流）与成员栏并排；成员栏是 .ta-chat 的 aside */
+.ta-chat-main{flex:1;min-width:0;min-height:0;display:flex;flex-direction:column}
 .ta-chat-error{flex:none;padding:0 16px 10px;max-width:560px}
 .ta-chat-stream{flex:1;min-height:0;display:flex;overflow:hidden}
 .ta-chat-list{flex:1;min-width:0;display:flex;flex-direction:column;gap:10px;
@@ -280,6 +281,50 @@ export const css = `
   border:1px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-base);
   font-size:10px;line-height:1.35;color:var(--dsw-alias-brand-primary);white-space:nowrap}
 .ta-bubble-user .ta-meta-mention,.ta-bubble-user .ta-meta-to{border-color:color-mix(in srgb, var(--dsw-alias-bg-base) 45%, transparent);color:var(--dsw-alias-bg-base)}
+
+/* ---- M3-2 成员栏（群聊页签右侧，可折叠） ---- */
+.ta-memberbar{flex:none;width:230px;min-height:0;display:flex;flex-direction:column;gap:8px;
+  box-sizing:border-box;padding:8px 10px 10px;overflow-y:auto;
+  border-left:1px solid var(--dsw-alias-border-l1)}
+.ta-memberbar[data-collapsed="true"]{width:30px;padding:8px 4px;align-items:center;overflow:visible}
+.ta-memberbar-head{flex:none;display:flex;align-items:center;gap:6px;min-width:0;
+  padding-bottom:6px;border-bottom:1px solid var(--dsw-alias-border-l1)}
+.ta-memberbar-title{flex:none;font-size:11px;font-weight:600;letter-spacing:.02em;
+  color:var(--dsw-alias-label-secondary)}
+.ta-memberbar-count{flex:none;font-size:10.5px;color:var(--dsw-alias-label-secondary);
+  font-variant-numeric:tabular-nums}
+.ta-memberbar-toggle{margin-left:auto;flex:none}
+.ta-memberbar-toggle-glyph{font-size:11px;line-height:1}
+.ta-memberbar-list{display:flex;flex-direction:column;gap:3px;min-width:0}
+/* 行：色点 + 角色名 + 状态徽标 + 模型徽标（M3 无点击交互——hover 底色是 M4 快捷 @ 的预留） */
+.ta-memberbar-row{display:flex;align-items:center;gap:6px;min-width:0;
+  padding:4px 6px;border-radius:7px;cursor:default}
+.ta-memberbar-row:hover{background:var(--dsw-alias-bg-layer-1)}
+.ta-memberbar-name{flex:1;min-width:0;font-size:12px;line-height:1.35;
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ta-memberbar-lead{cursor:default}
+.ta-memberbar-lead-badge{flex:1;min-width:0;display:inline-flex;padding:1px 7px;border-radius:999px;
+  border:1px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-layer-1);
+  font-size:10px;line-height:1.3;font-weight:600;color:var(--dsw-alias-label-secondary);
+  white-space:nowrap;width:fit-content}
+/* 状态徽标五态：not_started 灰 / idle 绿 / running 品牌色动态（呼吸）/ ended 暗 / error 红 */
+.ta-memberbar-status{flex:none;padding:1px 7px;border-radius:999px;
+  border:1px solid var(--dsw-alias-border-l2);font-size:10px;line-height:1.3;
+  white-space:nowrap;color:var(--dsw-alias-label-secondary)}
+.ta-memberbar-status[data-status="not_started"]{color:var(--dsw-alias-label-secondary);opacity:.75}
+.ta-memberbar-status[data-status="idle"]{color:var(--dsw-alias-state-success-primary);
+  border-color:var(--dsw-alias-state-success-primary)}
+.ta-memberbar-status[data-status="running"]{color:var(--dsw-alias-brand-primary);
+  border-color:var(--dsw-alias-brand-primary);animation:ta-memberbar-pulse 1.6s ease-in-out infinite}
+.ta-memberbar-status[data-status="ended"]{color:var(--dsw-alias-label-secondary);opacity:.55}
+.ta-memberbar-status[data-status="error"]{color:var(--dsw-alias-state-error-primary);
+  border-color:var(--dsw-alias-state-error-primary)}
+@keyframes ta-memberbar-pulse{0%,100%{opacity:1}50%{opacity:.55}}
+/* 模型徽标：有值 provider/model（等宽 + CSS 截断，title 全文）；空串「跟随 Lead」 */
+.ta-memberbar-model{flex:none;max-width:104px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+  font-size:9.5px;line-height:1.4;color:var(--dsw-alias-label-secondary);
+  font-family:ui-monospace,Menlo,Consolas,monospace}
+.ta-memberbar-model-follow{max-width:none;font-family:inherit}
 
 /* ---- M2-3 最小 markdown（代码块等宽 + 行内代码/粗体/链接） ---- */
 .ta-md{display:flex;flex-direction:column;gap:6px;min-width:0}

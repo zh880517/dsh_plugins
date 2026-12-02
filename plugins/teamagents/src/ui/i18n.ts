@@ -92,6 +92,18 @@ const ZH: Record<string, string> = {
   'chat.empty.title': '房间已开启，还没有群消息',
   'chat.empty.hint': '在下方输入框发第一条消息；用户与 Lead 的双向消息都会出现在这里。',
 
+  // —— 成员栏（M3-2：群聊页签右侧，可折叠）——
+  'members.title': '成员',
+  'members.count.title': '共 {count} 名成员（不含 Lead）',
+  'members.collapse': '收起成员栏',
+  'members.expand': '展开成员栏',
+  'members.status.not_started': '未入群',
+  'members.status.idle': '空闲',
+  'members.status.running': '执行任务中',
+  'members.status.ended': '已结束',
+  'members.status.error': '出错',
+  'members.model.follow': '跟随 Lead',
+
   // —— 表单公共 ——
   'form.name': '名称',
   'form.name.hint': '群里 @ 提及用的名字：不能含空格、全角空格、Tab、换行等空白字符。',
@@ -215,6 +227,18 @@ const EN: Record<string, string> = {
   'chat.loading': 'Loading team messages…',
   'chat.empty.title': 'Room enabled, no messages yet',
   'chat.empty.hint': 'Send the first message in the input below; both user and Lead messages appear here.',
+
+  // —— member bar (M3-2: collapsible right rail of the team chat tab) ——
+  'members.title': 'Members',
+  'members.count.title': '{count} member(s) (Lead excluded)',
+  'members.collapse': 'Collapse member list',
+  'members.expand': 'Expand member list',
+  'members.status.not_started': 'Not joined',
+  'members.status.idle': 'Idle',
+  'members.status.running': 'Working',
+  'members.status.ended': 'Ended',
+  'members.status.error': 'Error',
+  'members.model.follow': 'Follows Lead',
 
   // —— shared form copy ——
   'form.name': 'Name',

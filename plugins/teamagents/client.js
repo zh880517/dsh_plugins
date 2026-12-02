@@ -135,6 +135,16 @@ var ZH = {
 	"chat.loading": "读取群消息…",
 	"chat.empty.title": "房间已开启，还没有群消息",
 	"chat.empty.hint": "在下方输入框发第一条消息；用户与 Lead 的双向消息都会出现在这里。",
+	"members.title": "成员",
+	"members.count.title": "共 {count} 名成员（不含 Lead）",
+	"members.collapse": "收起成员栏",
+	"members.expand": "展开成员栏",
+	"members.status.not_started": "未入群",
+	"members.status.idle": "空闲",
+	"members.status.running": "执行任务中",
+	"members.status.ended": "已结束",
+	"members.status.error": "出错",
+	"members.model.follow": "跟随 Lead",
 	"form.name": "名称",
 	"form.name.hint": "群里 @ 提及用的名字：不能含空格、全角空格、Tab、换行等空白字符。",
 	"form.description": "身份描述",
@@ -237,6 +247,16 @@ var EN = {
 	"chat.loading": "Loading team messages…",
 	"chat.empty.title": "Room enabled, no messages yet",
 	"chat.empty.hint": "Send the first message in the input below; both user and Lead messages appear here.",
+	"members.title": "Members",
+	"members.count.title": "{count} member(s) (Lead excluded)",
+	"members.collapse": "Collapse member list",
+	"members.expand": "Expand member list",
+	"members.status.not_started": "Not joined",
+	"members.status.idle": "Idle",
+	"members.status.running": "Working",
+	"members.status.ended": "Ended",
+	"members.status.error": "Error",
+	"members.model.follow": "Follows Lead",
 	"form.name": "Name",
 	"form.name.hint": "The name used to @-mention in group chat: no spaces, full-width spaces, tabs or line breaks.",
 	"form.description": "Identity description",
@@ -560,11 +580,12 @@ var css = `
   color:var(--dsw-alias-label-secondary);word-break:break-word;text-align:right}
 .ta-hero-empty{min-height:120px;padding:20px 14px}
 
-/* ---- M2-3 群聊页签（conversation.view：消息流主区 + M3 右侧成员栏预留位） ---- */
-.ta-chat{display:flex;flex-direction:column;height:100%;min-height:0;width:100%;box-sizing:border-box;
+/* ---- M2-3 群聊页签（conversation.view：左主区消息流 + M3-2 右侧成员栏） ---- */
+.ta-chat{display:flex;height:100%;min-height:0;width:100%;box-sizing:border-box;
   padding:10px 0 0;font-family:inherit;font-size:13px;line-height:1.5;
   background:var(--dsw-alias-bg-base);color:var(--dsw-alias-label-primary)}
-/* 右侧成员栏（M3）追加为 .ta-chat 里的 aside；当前只有主区 */
+/* 主区（错误横幅 + 消息流）与成员栏并排；成员栏是 .ta-chat 的 aside */
+.ta-chat-main{flex:1;min-width:0;min-height:0;display:flex;flex-direction:column}
 .ta-chat-error{flex:none;padding:0 16px 10px;max-width:560px}
 .ta-chat-stream{flex:1;min-height:0;display:flex;overflow:hidden}
 .ta-chat-list{flex:1;min-width:0;display:flex;flex-direction:column;gap:10px;
@@ -606,6 +627,50 @@ var css = `
   border:1px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-base);
   font-size:10px;line-height:1.35;color:var(--dsw-alias-brand-primary);white-space:nowrap}
 .ta-bubble-user .ta-meta-mention,.ta-bubble-user .ta-meta-to{border-color:color-mix(in srgb, var(--dsw-alias-bg-base) 45%, transparent);color:var(--dsw-alias-bg-base)}
+
+/* ---- M3-2 成员栏（群聊页签右侧，可折叠） ---- */
+.ta-memberbar{flex:none;width:230px;min-height:0;display:flex;flex-direction:column;gap:8px;
+  box-sizing:border-box;padding:8px 10px 10px;overflow-y:auto;
+  border-left:1px solid var(--dsw-alias-border-l1)}
+.ta-memberbar[data-collapsed="true"]{width:30px;padding:8px 4px;align-items:center;overflow:visible}
+.ta-memberbar-head{flex:none;display:flex;align-items:center;gap:6px;min-width:0;
+  padding-bottom:6px;border-bottom:1px solid var(--dsw-alias-border-l1)}
+.ta-memberbar-title{flex:none;font-size:11px;font-weight:600;letter-spacing:.02em;
+  color:var(--dsw-alias-label-secondary)}
+.ta-memberbar-count{flex:none;font-size:10.5px;color:var(--dsw-alias-label-secondary);
+  font-variant-numeric:tabular-nums}
+.ta-memberbar-toggle{margin-left:auto;flex:none}
+.ta-memberbar-toggle-glyph{font-size:11px;line-height:1}
+.ta-memberbar-list{display:flex;flex-direction:column;gap:3px;min-width:0}
+/* 行：色点 + 角色名 + 状态徽标 + 模型徽标（M3 无点击交互——hover 底色是 M4 快捷 @ 的预留） */
+.ta-memberbar-row{display:flex;align-items:center;gap:6px;min-width:0;
+  padding:4px 6px;border-radius:7px;cursor:default}
+.ta-memberbar-row:hover{background:var(--dsw-alias-bg-layer-1)}
+.ta-memberbar-name{flex:1;min-width:0;font-size:12px;line-height:1.35;
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ta-memberbar-lead{cursor:default}
+.ta-memberbar-lead-badge{flex:1;min-width:0;display:inline-flex;padding:1px 7px;border-radius:999px;
+  border:1px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-layer-1);
+  font-size:10px;line-height:1.3;font-weight:600;color:var(--dsw-alias-label-secondary);
+  white-space:nowrap;width:fit-content}
+/* 状态徽标五态：not_started 灰 / idle 绿 / running 品牌色动态（呼吸）/ ended 暗 / error 红 */
+.ta-memberbar-status{flex:none;padding:1px 7px;border-radius:999px;
+  border:1px solid var(--dsw-alias-border-l2);font-size:10px;line-height:1.3;
+  white-space:nowrap;color:var(--dsw-alias-label-secondary)}
+.ta-memberbar-status[data-status="not_started"]{color:var(--dsw-alias-label-secondary);opacity:.75}
+.ta-memberbar-status[data-status="idle"]{color:var(--dsw-alias-state-success-primary);
+  border-color:var(--dsw-alias-state-success-primary)}
+.ta-memberbar-status[data-status="running"]{color:var(--dsw-alias-brand-primary);
+  border-color:var(--dsw-alias-brand-primary);animation:ta-memberbar-pulse 1.6s ease-in-out infinite}
+.ta-memberbar-status[data-status="ended"]{color:var(--dsw-alias-label-secondary);opacity:.55}
+.ta-memberbar-status[data-status="error"]{color:var(--dsw-alias-state-error-primary);
+  border-color:var(--dsw-alias-state-error-primary)}
+@keyframes ta-memberbar-pulse{0%,100%{opacity:1}50%{opacity:.55}}
+/* 模型徽标：有值 provider/model（等宽 + CSS 截断，title 全文）；空串「跟随 Lead」 */
+.ta-memberbar-model{flex:none;max-width:104px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+  font-size:9.5px;line-height:1.4;color:var(--dsw-alias-label-secondary);
+  font-family:ui-monospace,Menlo,Consolas,monospace}
+.ta-memberbar-model-follow{max-width:none;font-family:inherit}
 
 /* ---- M2-3 最小 markdown（代码块等宽 + 行内代码/粗体/链接） ---- */
 .ta-md{display:flex;flex-direction:column;gap:6px;min-width:0}
@@ -1611,6 +1676,13 @@ function TeamAgentsConfigPage(props) {
 }
 //#endregion
 //#region
+var MEMBER_STATUSES = /* @__PURE__ */ new Set([
+	"not_started",
+	"running",
+	"idle",
+	"ended",
+	"error"
+]);
 var MESSAGE_KINDS = /* @__PURE__ */ new Set([
 	"user",
 	"lead",
@@ -1684,13 +1756,16 @@ function parseRosterEntry(raw) {
 	const color = readString(raw.color);
 	if (color === null) return null;
 	const memberStatus = readString(raw.memberStatus);
-	if (memberStatus === null) return null;
+	if (memberStatus === null || !MEMBER_STATUSES.has(memberStatus)) return null;
+	const model = readString(raw.model);
+	if (model === null) return null;
 	return {
 		roleId,
 		name,
 		description,
 		color,
-		memberStatus
+		memberStatus,
+		model
 	};
 }
 /** GET /sessions/:id 响应体 → RoomState；非契约形状（含非对象/缺字段/类型不对）→ null */
@@ -1793,6 +1868,20 @@ function mergeMessages(existing, incoming) {
 	const capped = merged.length > 500 ? merged.slice(merged.length - 500) : merged;
 	if (capped.length === existing.length && capped.every((message, index) => message === existing[index])) return existing;
 	return capped;
+}
+/**
+* Lead 行状态推导（降级方案）：倒序找最近一条 lead 消息——距今 < 15s → running；
+* 否则 idle。无 lead 消息、或 ts 不是可解析时间（畸形数据防御）→ idle。
+*/
+function leadStatusFromMessages(messages, nowMs) {
+	for (let index = messages.length - 1; index >= 0; index--) {
+		const message = messages[index];
+		if (message.kind !== "lead") continue;
+		const ts = Date.parse(message.ts);
+		if (Number.isNaN(ts)) return "idle";
+		return nowMs - ts < 15e3 ? "running" : "idle";
+	}
+	return "idle";
 }
 //#endregion
 //#region
@@ -2158,6 +2247,139 @@ function HeroPickerDialog(props) {
 }
 //#endregion
 //#region
+/** useSession 桥的 selector：只取 running（快照形状异常按「读不到」处理，走降级） */
+var selectSessionRunning = (state) => {
+	if (state === null || typeof state !== "object") return void 0;
+	const running = state.running;
+	return typeof running === "boolean" ? running : void 0;
+};
+/** 状态徽标：五态文案（locale）+ data-status 样式钩子（灰/绿/品牌色动态/暗/红） */
+function StatusBadge({ status, t }) {
+	return /* @__PURE__ */ react.createElement("span", {
+		className: "ta-memberbar-status",
+		"data-status": status
+	}, t(`members.status.${status}`));
+}
+/** 模型徽标：非空 provider/model（CSS 截断 + title 全文）；空串「跟随 Lead」（locale） */
+function ModelBadge({ model, t }) {
+	if (model === "") return /* @__PURE__ */ react.createElement("span", { className: "ta-memberbar-model ta-memberbar-model-follow" }, t("members.model.follow"));
+	return /* @__PURE__ */ react.createElement("span", {
+		className: "ta-memberbar-model",
+		title: model
+	}, model);
+}
+/** 名册行：色点 + 角色名 + 状态徽标 + 模型徽标（title 悬停给身份描述全文；M3 无交互） */
+function MemberRow({ entry, t }) {
+	return /* @__PURE__ */ react.createElement("div", {
+		className: "ta-memberbar-row",
+		"data-role-id": entry.roleId,
+		title: entry.description
+	}, /* @__PURE__ */ react.createElement(ColorDot, { color: entry.color }), /* @__PURE__ */ react.createElement("span", { className: "ta-memberbar-name" }, entry.name), /* @__PURE__ */ react.createElement(StatusBadge, {
+		status: entry.memberStatus,
+		t
+	}), /* @__PURE__ */ react.createElement(ModelBadge, {
+		model: entry.model,
+		t
+	}));
+}
+/** Lead 置顶行状态：useSession 桥可用 → 会话运行态；否则消息活跃度推导（降级方案） */
+function LeadStatusBadge(props) {
+	if (typeof props.useSession !== "function") return /* @__PURE__ */ react.createElement(StatusBadge, {
+		status: leadStatusFromMessages(props.messages, Date.now()),
+		t: props.t
+	});
+	return /* @__PURE__ */ react.createElement(SessionRunningBadge, {
+		t: props.t,
+		useSession: props.useSession,
+		messages: props.messages
+	});
+}
+/**
+* 会话运行态徽标：内部无条件调用 useSession 桥（挂载期 props 形状稳定；桥缺席时父级
+* 改挂降级分支，不会出现同组件内 hook 调用序漂移）。读不到布尔（异常宿主形状）也降级。
+*/
+function SessionRunningBadge(props) {
+	const running = props.useSession(selectSessionRunning);
+	if (typeof running !== "boolean") return /* @__PURE__ */ react.createElement(StatusBadge, {
+		status: leadStatusFromMessages(props.messages, Date.now()),
+		t: props.t
+	});
+	return /* @__PURE__ */ react.createElement(StatusBadge, {
+		status: running ? "running" : "idle",
+		t: props.t
+	});
+}
+/** Lead 置顶行：Lead 标识 + 状态（无模型徽标——Lead 用宿主原生会话模型菜单） */
+function LeadRow(props) {
+	return /* @__PURE__ */ react.createElement("div", { className: "ta-memberbar-row ta-memberbar-lead" }, /* @__PURE__ */ react.createElement("span", { className: "ta-memberbar-lead-badge" }, "Lead"), /* @__PURE__ */ react.createElement(LeadStatusBadge, {
+		t: props.t,
+		useSession: props.useSession,
+		messages: props.messages
+	}));
+}
+/**
+* 成员栏容器（chat-view 的 aside）：折叠状态唯一的所有者。视图拆分给 MemberBarView，
+* 静态渲染测试两形态直测（hero-option 的 HeroOption/HeroOptionView 同款手法）。
+*/
+function TeamMemberBar(props) {
+	const [collapsed, setCollapsed] = react.useState(false);
+	return /* @__PURE__ */ react.createElement(MemberBarView, {
+		t: props.t,
+		roster: props.roster,
+		messages: props.messages,
+		useSession: props.useSession,
+		collapsed,
+		onToggleCollapsed: () => {
+			setCollapsed((value) => !value);
+		}
+	});
+}
+/** 成员栏纯视图：展开（头 + Lead 行 + 名册行）/ 折叠（窄条只剩展开按钮）两形态 */
+function MemberBarView(props) {
+	if (props.collapsed) return /* @__PURE__ */ react.createElement("aside", {
+		className: "ta-memberbar",
+		"data-collapsed": "true",
+		"aria-label": props.t("members.title")
+	}, /* @__PURE__ */ react.createElement("button", {
+		type: "button",
+		className: "ta-btn ta-btn-mini ta-memberbar-toggle",
+		onClick: props.onToggleCollapsed,
+		title: props.t("members.expand"),
+		"aria-label": props.t("members.expand"),
+		"aria-expanded": "false"
+	}, /* @__PURE__ */ react.createElement("span", {
+		className: "ta-memberbar-toggle-glyph",
+		"aria-hidden": "true"
+	}, "»")));
+	return /* @__PURE__ */ react.createElement("aside", {
+		className: "ta-memberbar",
+		"data-collapsed": "false",
+		"aria-label": props.t("members.title")
+	}, /* @__PURE__ */ react.createElement("div", { className: "ta-memberbar-head" }, /* @__PURE__ */ react.createElement("span", { className: "ta-memberbar-title" }, props.t("members.title")), /* @__PURE__ */ react.createElement("span", {
+		className: "ta-memberbar-count",
+		title: props.t("members.count.title", { count: props.roster.length })
+	}, props.roster.length), /* @__PURE__ */ react.createElement("button", {
+		type: "button",
+		className: "ta-btn ta-btn-mini ta-memberbar-toggle",
+		onClick: props.onToggleCollapsed,
+		title: props.t("members.collapse"),
+		"aria-label": props.t("members.collapse"),
+		"aria-expanded": "true"
+	}, /* @__PURE__ */ react.createElement("span", {
+		className: "ta-memberbar-toggle-glyph",
+		"aria-hidden": "true"
+	}, "«"))), /* @__PURE__ */ react.createElement("div", { className: "ta-memberbar-list" }, /* @__PURE__ */ react.createElement(LeadRow, {
+		t: props.t,
+		useSession: props.useSession,
+		messages: props.messages
+	}), props.roster.map((entry) => /* @__PURE__ */ react.createElement(MemberRow, {
+		key: entry.roleId,
+		entry,
+		t: props.t
+	}))));
+}
+//#endregion
+//#region
 var FENCE_OPEN = /^```[ \t]*([^\n`]*)[ \t]*$/;
 var FENCE_CLOSE = /^```[ \t]*$/;
 /**
@@ -2343,6 +2565,8 @@ function MessageBubble({ message }) {
 * @param props.t - locale 座位（translateOf 包过兜底）
 * @param props.sessionId - 槽位下发的当前会话（挂载效应按它对齐页签打开状态）
 * @param props.tracker - RoomTracker（client.tsx 建的实例）
+* @param props.useSession - 槽位 standardProps 的会话快照 selector 桥（Lead 行状态；
+*   桥缺席时成员栏内部降级消息活跃度推导）
 */
 function TeamChatView(props) {
 	const { t, tracker } = props;
@@ -2359,7 +2583,7 @@ function TeamChatView(props) {
 		const element = listRef.current;
 		if (element !== null) element.scrollTop = element.scrollHeight;
 	}, [snapshot.messages]);
-	return /* @__PURE__ */ react.createElement("div", { className: "ta-chat" }, /* @__PURE__ */ react.createElement(Styles, null), pollErrorVisible(snapshot.failureCount) && /* @__PURE__ */ react.createElement("div", { className: "ta-chat-error" }, /* @__PURE__ */ react.createElement(ErrorBanner, {
+	return /* @__PURE__ */ react.createElement("div", { className: "ta-chat" }, /* @__PURE__ */ react.createElement(Styles, null), /* @__PURE__ */ react.createElement("div", { className: "ta-chat-main" }, pollErrorVisible(snapshot.failureCount) && /* @__PURE__ */ react.createElement("div", { className: "ta-chat-error" }, /* @__PURE__ */ react.createElement(ErrorBanner, {
 		view: classifyTaError(snapshot.lastError),
 		t
 	})), /* @__PURE__ */ react.createElement("section", { className: "ta-chat-stream" }, /* @__PURE__ */ react.createElement("div", {
@@ -2368,7 +2592,12 @@ function TeamChatView(props) {
 	}, !snapshot.initialLoaded && snapshot.messages.length === 0 && /* @__PURE__ */ react.createElement(LoadingState, { text: t("chat.loading") }), snapshot.initialLoaded && snapshot.messages.length === 0 && /* @__PURE__ */ react.createElement("div", { className: "ta-empty ta-chat-empty" }, /* @__PURE__ */ react.createElement("p", { className: "ta-empty-title" }, t("chat.empty.title")), /* @__PURE__ */ react.createElement("p", { className: "ta-empty-hint" }, t("chat.empty.hint"))), snapshot.messages.map((message) => /* @__PURE__ */ react.createElement(MessageBubble, {
 		key: message.seq,
 		message
-	})))));
+	}))))), /* @__PURE__ */ react.createElement(TeamMemberBar, {
+		t,
+		roster: snapshot.roster,
+		messages: snapshot.messages,
+		useSession: props.useSession
+	}));
 }
 //#endregion
 //#region
@@ -2402,6 +2631,11 @@ function createTaHeroApi() {
 */
 var CATCHUP_MAX_ROUNDS = 50;
 /**
+* state 轮的同拍间隔闸（页签打开态）：与 messages 同拍 2s，留 250ms 定时器抖动余量——
+* 距上次成功探测不足间隔的轮（追赶链 / 紧邻翻转的补拉）跳过 state，积压追赶不叠状态请求。
+*/
+var STATE_POLL_MIN_GAP_MS = POLL_OPEN_MS - 250;
+/**
 * 建一个追踪器。轮询随第一个订阅者启动、最后一个退订即停（aiworkflow 同款）；
 * dispose 永久停止并摘除 visibilitychange 监听。
 */
@@ -2413,6 +2647,7 @@ function createRoomTracker(options) {
 		enabled: false,
 		teamName: null,
 		memberCount: 0,
+		roster: [],
 		locked: false,
 		messages: [],
 		lastSeq: 0,
@@ -2430,6 +2665,8 @@ function createRoomTracker(options) {
 	let catchUp = false;
 	let catchUpRounds = 0;
 	let forceState = false;
+	/** 最近一次成功 state 探测的时间（同拍闸用；fake timers 下 Date.now 同步被冻结） */
+	let lastStatePollAt = 0;
 	const publish = (patch) => {
 		state = {
 			...state,
@@ -2458,6 +2695,14 @@ function createRoomTracker(options) {
 			tick();
 		}, delay);
 	};
+	/** roster 内容比对（引用稳定用：未变沿用旧引用，成员行 memo 不闪） */
+	const sameRoster = (left, right) => {
+		if (left.length !== right.length) return false;
+		return left.every((entry, index) => {
+			const other = right[index];
+			return entry.roleId === other.roleId && entry.name === other.name && entry.description === other.description && entry.color === other.color && entry.memberStatus === other.memberStatus && entry.model === other.model;
+		});
+	};
 	const applyRoomState = (sessionId, parsed) => {
 		if (state.sessionId !== sessionId) return;
 		if (parsed.enabled) {
@@ -2467,6 +2712,7 @@ function createRoomTracker(options) {
 					enabled: true,
 					teamName: parsed.teamName,
 					memberCount: rosterCount,
+					roster: parsed.roster,
 					locked: parsed.locked,
 					messages: [],
 					lastSeq: 0,
@@ -2475,15 +2721,20 @@ function createRoomTracker(options) {
 					lastError: null
 				});
 				wake = true;
-			} else publish({
-				teamName: parsed.teamName,
-				memberCount: rosterCount,
-				locked: parsed.locked
-			});
+			} else {
+				const roster = sameRoster(state.roster, parsed.roster) ? state.roster : parsed.roster;
+				publish({
+					teamName: parsed.teamName,
+					memberCount: rosterCount,
+					roster,
+					locked: parsed.locked
+				});
+			}
 		} else if (state.enabled) publish({
 			enabled: false,
 			teamName: null,
 			memberCount: 0,
+			roster: [],
 			locked: false,
 			messages: [],
 			lastSeq: 0,
@@ -2494,6 +2745,7 @@ function createRoomTracker(options) {
 		const parsed = parseRoomState(await api.fetchState(sessionId));
 		if (parsed === null) throw new Error("无法识别的房间状态响应");
 		applyRoomState(sessionId, parsed);
+		lastStatePollAt = Date.now();
 	};
 	const fetchMessages = async (sessionId, after) => {
 		const page = parseMessagesPage(await api.fetchMessages(sessionId, after));
@@ -2503,42 +2755,62 @@ function createRoomTracker(options) {
 		publish({
 			messages: merged,
 			lastSeq: page.lastSeq,
-			initialLoaded: true,
-			failureCount: 0,
-			lastError: null
+			initialLoaded: true
 		});
 		if (page.dropped > 0) catchUp = true;
 	};
+	/**
+	* 一轮 = 状态探测（未开启：唯一请求；开启：页签打开态按同拍闸 2s + forceState 即时）+
+	* 消息增量（仅开启态）。两请求独立尝试、统一失败计数：一轮内任一请求失败即失败轮；
+	* 全部成功才复位（复位集中在这里，fetchMessages 的成功 publish 不再承担）。
+	*/
 	const runOnce = async () => {
 		catchUp = false;
 		const sessionId = state.sessionId;
 		if (sessionId === null || hidden()) return;
-		try {
-			if (!state.enabled || forceState) {
-				forceState = false;
+		const wasEnabled = state.enabled;
+		const stateDue = !state.enabled || forceState || viewOpen && Date.now() - lastStatePollAt >= STATE_POLL_MIN_GAP_MS;
+		const errors = [];
+		if (stateDue) {
+			forceState = false;
+			try {
 				await probeState(sessionId);
-				return;
+			} catch (error) {
+				errors.push(error);
 			}
-			await fetchMessages(sessionId, state.lastSeq);
-		} catch (error) {
-			if (state.sessionId !== sessionId) return;
-			if (error instanceof TaHttpError && error.status === 404) {
-				publish({
-					enabled: false,
-					teamName: null,
-					memberCount: 0,
-					locked: false,
-					messages: [],
-					lastSeq: 0,
-					initialLoaded: false
-				});
-				return;
-			}
-			publish({
-				failureCount: state.failureCount + 1,
-				lastError: error
-			});
 		}
+		if (state.enabled) try {
+			await fetchMessages(sessionId, state.lastSeq);
+			if (!wasEnabled) wake = false;
+		} catch (error) {
+			errors.push(error);
+		}
+		if (errors.length === 0) {
+			if (state.failureCount !== 0 || state.lastError !== null) publish({
+				failureCount: 0,
+				lastError: null
+			});
+			return;
+		}
+		const error = errors[0];
+		if (state.sessionId !== sessionId) return;
+		if (error instanceof TaHttpError && error.status === 404) {
+			publish({
+				enabled: false,
+				teamName: null,
+				memberCount: 0,
+				roster: [],
+				locked: false,
+				messages: [],
+				lastSeq: 0,
+				initialLoaded: false
+			});
+			return;
+		}
+		publish({
+			failureCount: state.failureCount + 1,
+			lastError: error
+		});
 	};
 	const tick = async () => {
 		if (disposed || !polling) return;
@@ -2593,6 +2865,7 @@ function createRoomTracker(options) {
 				enabled: false,
 				teamName: null,
 				memberCount: 0,
+				roster: [],
 				locked: false,
 				messages: [],
 				lastSeq: 0,
@@ -2687,7 +2960,8 @@ function apply(ctx, deps) {
 			}, (props) => /* @__PURE__ */ react.createElement(TeamChatView, {
 				t: translateOf(props),
 				sessionId: typeof props.sessionId === "string" ? props.sessionId : void 0,
-				tracker
+				tracker,
+				useSession: typeof props.useSession === "function" ? props.useSession : void 0
 			})));
 			else if (!enabled && chatTabDispose !== null) {
 				const dispose = chatTabDispose;

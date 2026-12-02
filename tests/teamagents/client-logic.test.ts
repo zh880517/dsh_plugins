@@ -334,6 +334,15 @@ describe('i18n 字典', () => {
     expect(TEXTS.zh['form.sortError.summary']).toBeTruthy();
   });
 
+  it('动态拼出的成员栏状态 key（members.status.<五态>，member-bar.tsx 模板串拼接）齐全', () => {
+    for (const status of ['not_started', 'running', 'idle', 'ended', 'error'] as const) {
+      expect(TEXTS.zh[`members.status.${status}`], status).toBeTruthy();
+      expect(TEXTS.en[`members.status.${status}`], status).toBeTruthy();
+    }
+    expect(TEXTS.zh['members.model.follow']).toBeTruthy();
+    expect(TEXTS.en['members.model.follow']).toBeTruthy();
+  });
+
   it('interpolate：{name} 占位符替换；未知占位符原样保留', () => {
     expect(interpolate('已删除「{name}」', { name: 'Reviewer' })).toBe('已删除「Reviewer」');
     expect(interpolate('{a}-{b}', { a: 1, b: 2 })).toBe('1-2');

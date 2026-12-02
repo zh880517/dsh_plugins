@@ -22,8 +22,8 @@ function enabledState(): unknown {
     enabled: true,
     teamName: '评审组',
     roster: [
-      { roleId: 'role-a', name: 'A', description: '', color: 'blue', memberStatus: 'not_started' },
-      { roleId: 'role-b', name: 'B', description: '', color: 'green', memberStatus: 'not_started' },
+      { roleId: 'role-a', name: 'A', description: '', color: 'blue', memberStatus: 'not_started', model: 'deepseek/glm-5' },
+      { roleId: 'role-b', name: 'B', description: '', color: 'green', memberStatus: 'idle', model: '' },
     ],
     locked: false,
     counts: { messages: 1 },

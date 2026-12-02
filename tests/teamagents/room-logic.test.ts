@@ -1,13 +1,16 @@
-// room-logic 纯逻辑直测（M2-3）：REST 契约防御解析（两态 state / messages 分页 / enable 响应，
-// 形状不对一律 null）、轮询节奏三档（open 2s / closed 6s / paused）、失败阈值、消息合并
-// （seq 去重 + 排序 + 缓冲上限）。对齐 client-logic.test.ts 的隔离纪律。
+// room-logic 纯逻辑直测（M2-3 + M3-2）：REST 契约防御解析（两态 state / messages 分页 /
+// enable 响应，形状不对一律 null；M3-2 roster 条目含 model + memberStatus 五态白名单）、
+// 轮询节奏三档（open 2s / closed 6s / paused）、失败阈值、消息合并（seq 去重 + 排序 +
+// 缓冲上限）、Lead 行状态推导（降级方案两分支）。对齐 client-logic.test.ts 的隔离纪律。
 import { describe, expect, it } from 'vitest';
 
 import {
+  LEAD_ACTIVE_WINDOW_MS,
   MESSAGE_BUFFER_LIMIT,
   POLL_CLOSED_MS,
   POLL_FAILURE_THRESHOLD,
   POLL_OPEN_MS,
+  leadStatusFromMessages,
   mergeMessages,
   parseDisableResult,
   parseEnableResult,
@@ -37,17 +40,36 @@ describe('parseRoomState：两态契约', () => {
     expect(parseRoomState({ enabled: false })).toEqual({ enabled: false });
   });
 
-  it('开启态全字段采信：teamName null=手选、roster、locked、counts', () => {
+  it('开启态全字段采信：teamName null=手选、roster（M3-2 起含 model）、locked、counts', () => {
     const body = {
       enabled: true,
       teamName: null,
       roster: [
-        { roleId: 'role-a', name: 'Reviewer', description: '审查', color: 'blue', memberStatus: 'not_started' },
+        { roleId: 'role-a', name: 'Reviewer', description: '审查', color: 'blue', memberStatus: 'not_started', model: 'deepseek/glm-5' },
       ],
       locked: false,
       counts: { messages: 3 },
     };
     expect(parseRoomState(body)).toEqual(body);
+  });
+
+  it('roster 条目（M3-2 契约）：model 必须是字符串（空串=跟随 Lead 合法）；memberStatus 五态白名单', () => {
+    const base = { enabled: true, teamName: 'x', locked: false, counts: { messages: 0 } } as const;
+    const entry = { roleId: 'r', name: 'N', description: '', color: 'blue' };
+    // model 缺失（M2 形状）→ 契约不符
+    expect(parseRoomState({ ...base, roster: [{ ...entry, memberStatus: 'idle' }] })).toBeNull();
+    // model 非字符串 → 契约不符
+    expect(parseRoomState({ ...base, roster: [{ ...entry, memberStatus: 'idle', model: 3 }] })).toBeNull();
+    // memberStatus 越界（未来/旧词表）→ 契约不符
+    expect(parseRoomState({ ...base, roster: [{ ...entry, memberStatus: 'paused', model: '' }] })).toBeNull();
+    expect(parseRoomState({ ...base, roster: [{ ...entry, memberStatus: '', model: '' }] })).toBeNull();
+    // 五态各一全过；model 空串 = 跟随 Lead 是合法值
+    for (const memberStatus of ['not_started', 'running', 'idle', 'ended', 'error'] as const) {
+      const parsed = parseRoomState({ ...base, roster: [{ ...entry, memberStatus, model: '' }] });
+      expect(parsed?.enabled).toBe(true);
+      expect(parsed?.enabled === true ? parsed.roster[0]?.memberStatus : undefined).toBe(memberStatus);
+      expect(parsed?.enabled === true ? parsed.roster[0]?.model : undefined).toBe('');
+    }
   });
 
   it('非契约形状一律 null：非对象 / enabled 缺失或异值 / teamName 缺字段 / roster 坏项 / locked 非 bool / counts 坏', () => {
@@ -182,5 +204,31 @@ describe('mergeMessages：去重 + 升序 + 缓冲上限', () => {
     const overflow = mergeMessages(next, [message({ seq: MESSAGE_BUFFER_LIMIT + 1 })]);
     expect(overflow).toHaveLength(MESSAGE_BUFFER_LIMIT);
     expect(overflow[0]?.seq).toBe(2);
+  });
+});
+
+describe('leadStatusFromMessages（Lead 置顶行降级方案）', () => {
+  const NOW = Date.parse('2026-12-02T12:00:00.000Z');
+
+  function lead(overrides: Partial<RoomMessage> = {}): RoomMessage {
+    return message({ kind: 'lead', authorName: 'Lead', ts: '2026-12-02T11:59:52.000Z', ...overrides });
+  }
+
+  it('两分支：最近一条 lead 消息 < 15s → running；≥ 15s → idle', () => {
+    expect(LEAD_ACTIVE_WINDOW_MS).toBe(15000);
+    expect(leadStatusFromMessages([lead()], NOW)).toBe('running'); // 8s 前
+    expect(leadStatusFromMessages([lead({ ts: '2026-12-02T11:59:45.000Z' })], NOW)).toBe('idle'); // 15s 边界
+    expect(leadStatusFromMessages([lead({ ts: '2026-12-02T11:59:44.000Z' })], NOW)).toBe('idle'); // 16s 前
+  });
+
+  it('只看最近一条 lead：更晚的非 lead 消息不影响；更早的 lead 被更晚的覆盖', () => {
+    expect(leadStatusFromMessages([lead({ ts: '2026-12-02T11:00:00.000Z' }), message({ kind: 'user', ts: '2026-12-02T11:59:59.000Z' })], NOW)).toBe('idle');
+    expect(leadStatusFromMessages([lead({ ts: '2026-12-02T11:00:00.000Z' }), lead({ ts: '2026-12-02T11:59:55.000Z' })], NOW)).toBe('running');
+  });
+
+  it('无 lead 消息 / 畸形 ts → idle（防御：不猜不崩）', () => {
+    expect(leadStatusFromMessages([], NOW)).toBe('idle');
+    expect(leadStatusFromMessages([message({ kind: 'user' }), message({ kind: 'system' })], NOW)).toBe('idle');
+    expect(leadStatusFromMessages([lead({ ts: 'not-a-date' })], NOW)).toBe('idle');
   });
 });

@@ -26,8 +26,8 @@ function state(enabled: true, teamName: string | null, locked = false): RoomStat
     enabled,
     teamName,
     roster: [
-      { roleId: 'role-a', name: 'A', description: '', color: 'blue', memberStatus: 'not_started' },
-      { roleId: 'role-b', name: 'B', description: '', color: 'green', memberStatus: 'not_started' },
+      { roleId: 'role-a', name: 'A', description: '', color: 'blue', memberStatus: 'not_started', model: '' },
+      { roleId: 'role-b', name: 'B', description: '', color: 'green', memberStatus: 'not_started', model: '' },
     ],
     locked,
     counts: { messages: 0 },
@@ -219,8 +219,8 @@ function enabledRaw(teamName: string | null, locked = false): unknown {
     enabled: true,
     teamName,
     roster: [
-      { roleId: 'role-a', name: 'A', description: '', color: 'blue', memberStatus: 'not_started' },
-      { roleId: 'role-b', name: 'B', description: '', color: 'green', memberStatus: 'not_started' },
+      { roleId: 'role-a', name: 'A', description: '', color: 'blue', memberStatus: 'not_started', model: '' },
+      { roleId: 'role-b', name: 'B', description: '', color: 'green', memberStatus: 'not_started', model: '' },
     ],
     locked,
     counts: { messages: 0 },

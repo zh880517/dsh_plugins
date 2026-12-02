@@ -1,7 +1,9 @@
-// 群聊页签内容（`conversation.view` 槽位条目，M2-3）：消息流主区 + 为 M3 成员栏预留的右侧
-// 栏位（本里程碑不渲染成员栏——布局是 flex 行 + 主区 flex:1，M3 追加 aside 免重构）。
+// 群聊页签内容（`conversation.view` 槽位条目，M2-3 + M3-2）：消息流主区 + 右侧成员栏
+// （TeamMemberBar：Lead 置顶行 + 名册行，member-bar.tsx）。
 //
 // - 数据全部来自 RoomTracker（useSyncExternalStore；挂载即 setViewOpen(true)，切页签降 6s）；
+// - Lead 行状态：conversation.view standardProps 的 useSession 桥经 client.tsx 透传进来
+//   （会话运行态；桥缺席时组件内部降级消息活跃度推导，见 member-bar.tsx 头注）；
 // - 气泡：user 右侧主色；lead 左侧带 Lead 标识；member 左侧带角色色边；system 居中灰字；
 //   meta.to_role → 「→ @名」小标；meta.mentions → @小 chip（纯展示，点击交互 M5）；
 // - 正文走 markdown.ts 的最小渲染（代码块等宽；行内代码/粗体/链接）；无宿主先例，报告留痕；
@@ -14,6 +16,7 @@ import { ErrorBanner, LoadingState } from './widgets.js';
 import type { Translate } from './i18n.js';
 import { classifyTaError } from './logic.js';
 import { pollErrorVisible, type RoomMessage } from './room-logic.js';
+import { TeamMemberBar } from './member-bar.js';
 import type { RoomTracker } from './room-store.js';
 import { parseMarkdownInline, splitMarkdownBlocks, type MarkdownInline } from './markdown.js';
 
@@ -112,8 +115,15 @@ export function MessageBubble({ message }: { message: RoomMessage }): React.Reac
  * @param props.t - locale 座位（translateOf 包过兜底）
  * @param props.sessionId - 槽位下发的当前会话（挂载效应按它对齐页签打开状态）
  * @param props.tracker - RoomTracker（client.tsx 建的实例）
+ * @param props.useSession - 槽位 standardProps 的会话快照 selector 桥（Lead 行状态；
+ *   桥缺席时成员栏内部降级消息活跃度推导）
  */
-export function TeamChatView(props: { t: Translate; sessionId: string | undefined; tracker: RoomTracker }): React.ReactElement {
+export function TeamChatView(props: {
+  t: Translate;
+  sessionId: string | undefined;
+  tracker: RoomTracker;
+  useSession?: unknown;
+}): React.ReactElement {
   const { t, tracker } = props;
   // getSnapshot 兼作 getServerSnapshot：快照恒可同步读取，静态渲染（renderToStaticMarkup）
   // 无订阅语义，直接读当前值（React SSR 要求三参形态）。
@@ -139,26 +149,29 @@ export function TeamChatView(props: { t: Translate; sessionId: string | undefine
   return (
     <div className="ta-chat">
       <Styles />
-      {pollErrorVisible(snapshot.failureCount) && (
-        <div className="ta-chat-error">
-          <ErrorBanner view={classifyTaError(snapshot.lastError)} t={t} />
-        </div>
-      )}
-      <section className="ta-chat-stream">
-        <div className="ta-chat-list" ref={listRef}>
-          {!snapshot.initialLoaded && snapshot.messages.length === 0 && <LoadingState text={t('chat.loading')} />}
-          {snapshot.initialLoaded && snapshot.messages.length === 0 && (
-            <div className="ta-empty ta-chat-empty">
-              <p className="ta-empty-title">{t('chat.empty.title')}</p>
-              <p className="ta-empty-hint">{t('chat.empty.hint')}</p>
-            </div>
-          )}
-          {snapshot.messages.map((message) => (
-            <MessageBubble key={message.seq} message={message} />
-          ))}
-        </div>
-      </section>
-      {/* M3 预留：右侧成员栏 aside 追加在这里（色点+状态徽标+快捷 @），本里程碑不渲染 */}
+      <div className="ta-chat-main">
+        {pollErrorVisible(snapshot.failureCount) && (
+          <div className="ta-chat-error">
+            <ErrorBanner view={classifyTaError(snapshot.lastError)} t={t} />
+          </div>
+        )}
+        <section className="ta-chat-stream">
+          <div className="ta-chat-list" ref={listRef}>
+            {!snapshot.initialLoaded && snapshot.messages.length === 0 && <LoadingState text={t('chat.loading')} />}
+            {snapshot.initialLoaded && snapshot.messages.length === 0 && (
+              <div className="ta-empty ta-chat-empty">
+                <p className="ta-empty-title">{t('chat.empty.title')}</p>
+                <p className="ta-empty-hint">{t('chat.empty.hint')}</p>
+              </div>
+            )}
+            {snapshot.messages.map((message) => (
+              <MessageBubble key={message.seq} message={message} />
+            ))}
+          </div>
+        </section>
+      </div>
+      {/* M3-2 成员栏：M2-3 预留的右侧栏位（布局 flex 行 + 主区 flex:1） */}
+      <TeamMemberBar t={t} roster={snapshot.roster} messages={snapshot.messages} useSession={props.useSession} />
     </div>
   );
 }

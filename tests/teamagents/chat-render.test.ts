@@ -1,8 +1,9 @@
-// 群聊页签的展示层结构回归（M2-3，panel-render.test.ts 同款手法）：renderToStaticMarkup +
+// 群聊页签的展示层结构回归（M2-3 + M3-2，panel-render.test.ts 同款手法）：renderToStaticMarkup +
 // 真字典 t + 假 tracker（useSyncExternalStore 只读快照，不订阅）。覆盖：四 kind 气泡
 // （user 右侧主色不署名 / lead 带 Lead 徽标 / member 带角色色边 / system 居中灰字）、
 // meta.to_role「→ @名」小标与 mentions @chip、markdown 最小集（围栏代码块等宽 + 语言标签 +
-// 行内 code/bold/link）、页签三态（加载/空态/连续失败 ErrorBanner/消息列表渲染）。
+// 行内 code/bold/link）、页签三态（加载/空态/连续失败 ErrorBanner/消息列表渲染）、
+// M3-2 成员栏接线（右侧 aside + 快照 roster 行）。
 // 注意：vitest 只收 *.test.ts（不收 .tsx），JSX 一律用 React.createElement（handoff 同款）。
 import * as React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
@@ -38,6 +39,7 @@ function fakeTracker(snapshot: Partial<RoomTrackerSnapshot>): RoomTracker {
     enabled: true,
     teamName: '评审组',
     memberCount: 2,
+    roster: [],
     locked: false,
     messages: [],
     lastSeq: 0,
@@ -232,8 +234,27 @@ describe('页签三态（TeamChatView 静态渲染）', () => {
     expect(html).toContain('开工');
     expect(html).toContain('收到');
     expect(html).toContain('完成');
-    // 主体在 stream 容器里（M3 成员栏的预留位是其兄弟节点）
+    // 主区在 .ta-chat-main 里，右侧成员栏是其兄弟（M3-2）
     expect(html).toContain('class="ta-chat-stream"');
+    expect(html).toContain('class="ta-chat-main"');
+  });
+
+  it('成员栏接线：快照 roster 驱动右侧 aside（Lead 置顶 + 名册行，状态/模型徽标来自解析后的契约）', () => {
+    const html = renderToStaticMarkup(
+      React.createElement(TeamChatView, {
+        t: tr(),
+        sessionId: 'session-1',
+        tracker: fakeTracker({
+          roster: [{ roleId: 'role-a', name: 'Reviewer', description: '只读审查', color: 'blue', memberStatus: 'running', model: 'deepseek/glm-5' }],
+        }),
+      }),
+    );
+    expect(html).toContain('class="ta-memberbar"');
+    expect(html).toContain('ta-memberbar-lead');
+    expect(html).toContain('data-role-id="role-a"');
+    expect(html).toContain('data-status="running"');
+    expect(html).toContain('执行任务中');
+    expect(html).toContain('deepseek/glm-5');
   });
 
   it('英文界面文案', () => {

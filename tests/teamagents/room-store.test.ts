@@ -1,8 +1,9 @@
-// RoomTracker 轮询循环直测（M2-3）：注入 IO 假件 + vi.useFakeTimers 驱动定时器。
+// RoomTracker 轮询循环直测（M2-3 + M3-2）：注入 IO 假件 + vi.useFakeTimers 驱动定时器。
 // 覆盖：状态探测驱动 enabled 翻转（页签条件注册的数据源）、轮询节奏三档（2s/6s/paused——
 // 按毫秒步进断言调用点）、游标推进（after=lastSeq）、dropped>0 立即再拉、连续失败计数
 // 与复位、messages 404 的房间复位（不算失败）、会话切换复位与迟到响应丢弃、
-// setViewOpen/refresh 驱动事件、消息合并进快照。
+// setViewOpen/refresh 驱动事件、消息合并进快照；M3-2：roster 进快照（引用稳定/变化换引用
+// 驱动成员栏重渲染）、页签打开态 state 同拍 2s 轮询、追赶链不叠 state、畸形 roster 防御。
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { TaHttpError } from '../../plugins/teamagents/src/ui/ta-fetch.js';
@@ -17,7 +18,7 @@ interface ApiCall {
 
 const NO_TRIPLE = { summary: null, hint: null, state: null } as const;
 
-function enabledState(teamName: string | null, count = 2): unknown {
+function enabledState(teamName: string | null, count = 2, memberStatus = 'not_started', model = 'deepseek/glm-5'): unknown {
   return {
     enabled: true,
     teamName,
@@ -26,7 +27,8 @@ function enabledState(teamName: string | null, count = 2): unknown {
       name: `Role${i + 1}`,
       description: '',
       color: 'blue',
-      memberStatus: 'not_started',
+      memberStatus,
+      model,
     })),
     locked: false,
     counts: { messages: 0 },
@@ -47,6 +49,54 @@ function page(seqs: number[], dropped?: number): unknown {
   return dropped === undefined ? { messages, lastSeq } : { messages, lastSeq, dropped };
 }
 
+/**
+ * 轮询循环测试装配（两个 describe 共用）：注入 IO 假件 + 记录每个请求的调用点/时刻；
+ * `setState`/`setMessages` 改剧本，`stateImpl`/`messagesImpl` 临时替换实现（失败/自定义批次）。
+ */
+function rig(options?: { hidden?: () => boolean }): {
+  tracker: RoomTracker;
+  calls: ApiCall[];
+  setState: (body: unknown) => void;
+  setMessages: (body: unknown) => void;
+  stateImpl: (impl: ((sessionId: string) => Promise<unknown>) | null) => void;
+  messagesImpl: (impl: (sessionId: string, after: number) => Promise<unknown>) => void;
+} {
+  const calls: ApiCall[] = [];
+  let stateBody: unknown = { enabled: false };
+  let messagesBody: unknown = page([]);
+  let stateImpl: ((sessionId: string) => Promise<unknown>) | null = null;
+  let messagesImpl: ((sessionId: string, after: number) => Promise<unknown>) | null = null;
+  const api: RoomApi = {
+    fetchState: async (sessionId) => {
+      calls.push({ kind: 'state', sessionId, at: Date.now() });
+      if (stateImpl !== null) return stateImpl(sessionId);
+      return stateBody;
+    },
+    fetchMessages: async (sessionId, after) => {
+      calls.push({ kind: 'messages', sessionId, after, at: Date.now() });
+      if (messagesImpl !== null) return messagesImpl(sessionId, after);
+      return messagesBody;
+    },
+  };
+  const tracker = createRoomTracker({ api, hidden: options?.hidden ?? (() => false) });
+  return {
+    tracker,
+    calls,
+    setState: (body) => {
+      stateBody = body;
+    },
+    setMessages: (body) => {
+      messagesBody = body;
+    },
+    stateImpl: (impl) => {
+      stateImpl = impl;
+    },
+    messagesImpl: (impl) => {
+      messagesImpl = impl;
+    },
+  };
+}
+
 describe('RoomTracker 轮询循环', () => {
   beforeEach(() => {
     vi.useFakeTimers();
@@ -55,50 +105,6 @@ describe('RoomTracker 轮询循环', () => {
   afterEach(() => {
     vi.useRealTimers();
   });
-
-  function rig(options?: { hidden?: () => boolean }): {
-    tracker: RoomTracker;
-    calls: ApiCall[];
-    setState: (body: unknown) => void;
-    setMessages: (body: unknown) => void;
-    stateImpl: (impl: (sessionId: string) => Promise<unknown>) => void;
-    messagesImpl: (impl: (sessionId: string, after: number) => Promise<unknown>) => void;
-  } {
-    const calls: ApiCall[] = [];
-    let stateBody: unknown = { enabled: false };
-    let messagesBody: unknown = page([]);
-    let stateImpl: ((sessionId: string) => Promise<unknown>) | null = null;
-    let messagesImpl: ((sessionId: string, after: number) => Promise<unknown>) | null = null;
-    const api: RoomApi = {
-      fetchState: async (sessionId) => {
-        calls.push({ kind: 'state', sessionId, at: Date.now() });
-        if (stateImpl !== null) return stateImpl(sessionId);
-        return stateBody;
-      },
-      fetchMessages: async (sessionId, after) => {
-        calls.push({ kind: 'messages', sessionId, after, at: Date.now() });
-        if (messagesImpl !== null) return messagesImpl(sessionId, after);
-        return messagesBody;
-      },
-    };
-    const tracker = createRoomTracker({ api, hidden: options?.hidden ?? (() => false) });
-    return {
-      tracker,
-      calls,
-      setState: (body) => {
-        stateBody = body;
-      },
-      setMessages: (body) => {
-        messagesBody = body;
-      },
-      stateImpl: (impl) => {
-        stateImpl = impl;
-      },
-      messagesImpl: (impl) => {
-        messagesImpl = impl;
-      },
-    };
-  }
 
   it('订阅即轮询；状态探测驱动 enabled 翻转（未开启 → 6s 节奏只探测 state）', async () => {
     const { tracker, calls, setState } = rig();
@@ -299,6 +305,148 @@ describe('RoomTracker 轮询循环', () => {
     await vi.advanceTimersByTimeAsync(6000);
     expect(events).toContain(true); // enabled 翻转通知（页签注册时机）
     expect(events.at(-1)).toBe(true); // 后续消息轮的 publish 仍以 enabled=true 收尾
+    tracker.dispose();
+  });
+});
+
+describe('M3-2 roster 数据流（成员栏数据源）', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('roster 随翻转轮进快照（含 model）；内容未变的 state 轮沿用旧引用（成员行 memo 不闪）', async () => {
+    const { tracker, setState } = rig();
+    tracker.subscribe(() => undefined);
+    tracker.setSession('s1');
+    setState(enabledState('评审组', 2, 'not_started'));
+    await vi.advanceTimersByTimeAsync(0); // 翻转轮：roster 落快照
+    const flip = tracker.getSnapshot().roster;
+    expect(flip.map((entry) => entry.memberStatus)).toEqual(['not_started', 'not_started']);
+    expect(flip.map((entry) => entry.model)).toEqual(['deepseek/glm-5', 'deepseek/glm-5']);
+
+    tracker.setViewOpen(true);
+    await vi.advanceTimersByTimeAsync(2000); // t=2000：稳态 state 轮（内容未变）
+    expect(tracker.getSnapshot().roster).toBe(flip); // 引用稳定
+    tracker.dispose();
+  });
+
+  it('roster 变化驱动快照更新：memberStatus 变化换引用（成员栏重渲染的 publish 机制）', async () => {
+    const { tracker, setState } = rig();
+    tracker.subscribe(() => undefined);
+    tracker.setSession('s1');
+    setState(enabledState('G', 2, 'not_started'));
+    await vi.advanceTimersByTimeAsync(0);
+    tracker.setViewOpen(true);
+    await vi.advanceTimersByTimeAsync(2000); // t=2000：稳态 state 轮
+    const before = tracker.getSnapshot().roster;
+
+    setState(enabledState('G', 2, 'running'));
+    await vi.advanceTimersByTimeAsync(2000); // t=4000：state 轮看到状态变化
+    const after = tracker.getSnapshot().roster;
+    expect(after).not.toBe(before);
+    expect(after.map((entry) => entry.memberStatus)).toEqual(['running', 'running']);
+    expect(after.map((entry) => entry.name)).toEqual(['Role1', 'Role2']);
+    tracker.dispose();
+  });
+
+  it('页签打开态：state 与 messages 同拍 2s（两请求/拍）；关闭态不轮 state（沿用 6s 消息节奏）', async () => {
+    const { tracker, calls, setState } = rig();
+    tracker.subscribe(() => undefined);
+    tracker.setSession('s1');
+    setState(enabledState('G'));
+    await vi.advanceTimersByTimeAsync(6000); // t=6000：翻转轮（state#1+messages）+ 6s 轮（messages）
+    tracker.setViewOpen(true); // 切进页签：立即一轮（state 距上次 6s ≥ 闸 → state#2）+ 升 2s 节奏
+    await vi.advanceTimersByTimeAsync(0);
+
+    const stateBaseline = calls.filter((c) => c.kind === 'state').length;
+    const messageBaseline = calls.filter((c) => c.kind === 'messages').length;
+    expect(stateBaseline).toBe(2);
+    await vi.advanceTimersByTimeAsync(1999); // 2s 节奏：1999 未到点
+    expect(calls.filter((c) => c.kind === 'state')).toHaveLength(stateBaseline);
+    expect(calls.filter((c) => c.kind === 'messages')).toHaveLength(messageBaseline);
+    await vi.advanceTimersByTimeAsync(1); // +1ms 到点：state + messages 同拍各一
+    expect(calls.filter((c) => c.kind === 'state')).toHaveLength(stateBaseline + 1);
+    expect(calls.filter((c) => c.kind === 'messages')).toHaveLength(messageBaseline + 1);
+
+    tracker.setViewOpen(false); // 离开页签：6s 消息节奏，state 不再轮询
+    await vi.advanceTimersByTimeAsync(6000);
+    expect(calls.filter((c) => c.kind === 'messages')).toHaveLength(messageBaseline + 2);
+    expect(calls.filter((c) => c.kind === 'state')).toHaveLength(stateBaseline + 1);
+    tracker.dispose();
+  });
+
+  it('dropped 追赶链不叠 state 请求（同拍闸：微任务连续轮的时间戳不动）', async () => {
+    const { tracker, calls, setState, messagesImpl } = rig();
+    tracker.subscribe(() => undefined);
+    tracker.setSession('s1');
+    setState(enabledState('G'));
+    await vi.advanceTimersByTimeAsync(0); // 翻转轮（state#1 + messages 空批）
+    // 按游标步进的脚本：after=0 一页 + 20 积压；after=1 一页 + 5；after=3 收尾
+    // （必须在 setViewOpen 之前装好：打开页签的立即轮同步发出第一个 messages 请求）
+    messagesImpl(async (_sessionId, after) => {
+      if (after === 0) return page([1], 20);
+      if (after === 1) return page([2, 3], 5);
+      return page([4]);
+    });
+    tracker.setViewOpen(true);
+    await vi.advanceTimersByTimeAsync(0); // 打开页签轮 + 追赶链全在微任务里跑
+    expect(calls.filter((c) => c.kind === 'messages').map((c) => c.after)).toEqual([0, 0, 1, 3]);
+    expect(calls.filter((c) => c.kind === 'state')).toHaveLength(1); // 追赶链零 state 请求
+    expect(tracker.getSnapshot().messages.map((m) => m.seq)).toEqual([1, 2, 3, 4]);
+    tracker.dispose();
+  });
+
+  it('畸形 roster（条目缺 model）：parse 失败按失败轮计，快照 roster 不被污染', async () => {
+    const { tracker, setState } = rig();
+    tracker.subscribe(() => undefined);
+    tracker.setSession('s1');
+    setState(enabledState('G'));
+    await vi.advanceTimersByTimeAsync(0);
+    tracker.setViewOpen(true);
+    await vi.advanceTimersByTimeAsync(2000); // t=2000：稳态 state 轮成功
+    const good = tracker.getSnapshot().roster;
+    expect(good).toHaveLength(2);
+
+    // 契约外条目（M2 形状：无 model）→ parseRoomState null → 失败轮
+    setState({
+      enabled: true,
+      teamName: 'G',
+      roster: [{ roleId: 'role-1', name: 'Role1', description: '', color: 'blue', memberStatus: 'running' }],
+      locked: false,
+      counts: { messages: 0 },
+    });
+    await vi.advanceTimersByTimeAsync(2000); // t=4000：state 失败 + messages 成功 → 失败轮
+    const snapshot = tracker.getSnapshot();
+    expect(snapshot.failureCount).toBe(1);
+    expect(snapshot.lastError).toBeInstanceOf(Error);
+    expect(snapshot.roster).toBe(good); // 旧名册保留，不因畸形响应清空
+    tracker.dispose();
+  });
+
+  it('一轮两请求全成功才复位失败计数（messages 成功不再单独承担复位）', async () => {
+    const { tracker, setState, stateImpl } = rig();
+    tracker.subscribe(() => undefined);
+    tracker.setSession('s1');
+    setState(enabledState('G'));
+    await vi.advanceTimersByTimeAsync(0);
+    tracker.setViewOpen(true);
+    await vi.advanceTimersByTimeAsync(0);
+    // state 持续失败、messages 持续成功：每轮失败计数 +1（不被同轮的 messages 成功复位）
+    stateImpl(() => Promise.reject(new Error('state down')));
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(tracker.getSnapshot().failureCount).toBe(1);
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(tracker.getSnapshot().failureCount).toBe(2);
+    // state 恢复（回到 stateBody 剧本）：全成功轮 → 复位
+    stateImpl(null);
+    await vi.advanceTimersByTimeAsync(2000);
+    const snapshot = tracker.getSnapshot();
+    expect(snapshot.failureCount).toBe(0);
+    expect(snapshot.lastError).toBeNull();
     tracker.dispose();
   });
 });

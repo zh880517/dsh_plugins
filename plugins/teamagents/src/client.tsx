@@ -5,7 +5,8 @@
 // 3. M2-3 hero 分组选择：`conversation.hero.options`（空白相位新建会话行右侧的紧凑选项区，
 //    session 作用域 list 槽；无宿主占用者，本插件是第一个）——选分组开启房间；
 // 4. M2-3 群聊页签：`conversation.view` 条件注册（房间 enabled 才注册，aiworkflow
-//    syncRunTab / kinemesh syncPreviewTab 同款动态注册范式）。
+//    syncRunTab / kinemesh syncPreviewTab 同款动态注册范式）；M3-2 页签内渲染成员栏
+//    （Lead 行状态优先读 standardProps 的 useSession 桥，缺席时组件内降级推导）。
 //
 // - React 只从宿主拿（`import * as React from 'react'`），禁止 `react/jsx-runtime`
 //   （构建已 alias 到 shim；tsx 全部走 React.createElement 经典转换）；
@@ -112,6 +113,7 @@ export function apply(ctx: any, deps?: { tracker?: RoomTracker; heroApi?: HeroRo
                 t={translateOf(props)}
                 sessionId={typeof props.sessionId === 'string' ? props.sessionId : undefined}
                 tracker={tracker}
+                useSession={typeof props.useSession === 'function' ? props.useSession : undefined}
               />
             ),
           ),
