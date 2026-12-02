@@ -624,8 +624,8 @@ sequenceDiagram
 
 ### 19.6 验收（M8）
 
-- 单测：lifecycle 校验 / 迁移回填 / 快照带 lifecycle；task 投递矩阵（新开会话、running 拒绝、ended 重派、error 重派）；状态机文案；临时目录解析 / 创建失败降级 / `.gitignore`；产物提取（绝对 / 相对 / 代码块 / 去重）；state 增加 `scratchDir`；章程注入。**已完成**（含 `tests/teamagents/integration-m8.test.ts` 跨层链路：enable→临时目录→dispatch→退场→产物投影）。
-- 真机：插件热重载 + 真实库迁移 v4 + AI 配置工具的 `lifecycle` 往返（create/list/update/changed、预分组成员 lifecycle）+ REST 旁证 + 测试数据清理。**已完成**（2026-12-02）。
+- 单测：lifecycle 校验 / 迁移回填 / 快照带 lifecycle；task 投递矩阵（新开会话、running 拒绝、ended 重派、error 重派）；状态机文案；临时目录解析 / 创建失败降级 / `.gitignore`；产物提取（绝对 / 相对 / 代码块 / 去重）；state 增加 `scratchDir`；章程注入；**预分组成员带 lifecycle**。**已完成**（含 `tests/teamagents/integration-m8.test.ts` 跨层链路：enable→临时目录→dispatch→退场→产物投影）。
+- 真机：插件热重载 + 真实库迁移 v4 + AI 配置工具的 `lifecycle` 往返（create/list/update/changed）+ REST 旁证 + 测试数据清理。**已完成**（2026-12-02；预分组成员 lifecycle 为真机测试反馈后追加，仅单测覆盖）。
 - **待用户实机（需点一下新建会话，浏览器鉴权使自动化无法代点）**：新建空白会话 → 选含「一次性」角色的分组 → `state.scratchDir` 与磁盘目录就绪 → 派一次活（新子会话）→ 再派一次（新会话、旧上下文不在）→ 群聊产物 chip → 成员栏「已退场」→ Lead 派下游读产物。§19.5 的「顺序派发 ≥9 角色不触发容量上限」同批观察。
 
 ## 18. 评审决策点（结论记录；D1–D13 = 2026-12-01 v2 评审，D14–D24 = 实现期决策 / v1.0.0 定稿，D25–D28 = M7 配置管理 / v1.1.x，D29–D34 = M8 一次性成员 / v1.2.0）
