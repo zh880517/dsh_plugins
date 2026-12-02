@@ -12,7 +12,10 @@
 // 3. 过滤：消息含成员 @ 且不含 @Lead → 从 decision.messages 剔除（保留列表为空 → 第 4 步）；
 //    @Lead 或无 @ → 保留给 Lead；两者可并存（@Lead @Dev → 双投）。只改 messages，其它字段
 //    spread 保留（startsRequestSeries；model-selection.ts:157-173 是官方同款改写姿势）。
-// 4. reject：保留列表为空 → `{kind:'reject'}`（宿主语义见下）。
+// 4. reject：保留列表里只剩 fallback 的运行时上下文段 → `{kind:'reject'}`（宿主语义见下）。
+//    **同批 claim 的非用户消息（成员 settlement / agent-message / 注入）必须保留**——一批 claim
+//    可同时含 next-step steer 与 next-turn followup（inbox.ts:108-113、agent.ts:184-189），
+//    reject 会让整批「ends here」，把成员完成通知一起丢掉。
 //
 // 宿主语义核实（详见任务报告）：
 // - PreStepDecision = `{kind:'reject'}` | `{kind:'enter', messages, startsRequestSeries?}`
@@ -21,20 +24,28 @@
 //   落库 outcome 非 canceled 的 splice），reject 后「既不 discarded 也不重新进 user/message，
 //   turn 结束」（runtime-types.ts:319-322 agent/inbox/claimed 文档 + consumed-work.ts:36-38）；
 //   不会重投，本模块的 messageId 记忆只是防御性幂等（pre-step 重入/旧消息防御）。
+// - **推论（审查 C1）**：user/message 会话事件只在 step 准入时按 decision.messages 追加
+//   （agent-loop/src/agent.ts:469-480），reject 不开 step → 被剔除的用户消息**永远不会成为
+//   user/message**，M2-2 投影看不到它。所以本模块必须在剔除时**自己落一条 kind=user 的群聊
+//   投影行**（meta.mentions；source 空、不进 (source_session,source_seq) 去重键），否则群聊里
+//   看不到该消息、且 isRoomLocked（rooms.ts:339-342 按 kind='user' 判断）永不置真，disable
+//   锁定保护与 state.locked 一起失效。
+// - 已取消的 turn：`payload.signal.aborted` 时不做任何拉起/落库副作用（官方先例
+//   model-selection.ts:162 在 next() 后立即检查 signal）。
 // - handler 绝不抛错：宿主 waterfall 里 listener 抛错会 reject 整条 pre-step 链
 //   （cordis/src/events.ts:246-261 → agent-loop/src/agent.ts:302-322/408-424 记 agent/error）。
 //   本模块所有自身失败都降级放行（消息给 Lead，宁可多看一条也不吞消息）。
 import { renderChatHead } from './charter.js';
 import { USER_MESSAGE_SOURCE_KINDS } from './constants.js';
-import type { SqlWriter } from './db.js';
+import type { IdGen, SqlWriter } from './db.js';
 import {
   deliverToMember,
   DispatchError,
   type MemberDeliveryDeps,
 } from './dispatch.js';
-import { parseMentions } from './mentions.js';
+import { parseMentions, type Mention } from './mentions.js';
 import { textOfMessageContent } from './message-text.js';
-import { loadDispatchRoom, postSystemMessage, type DispatchMember, type DispatchRoom } from './rooms.js';
+import { insertRoomMessage, loadDispatchRoom, postSystemMessage, type DispatchMember, type DispatchRoom } from './rooms.js';
 
 /** 宿主 UserMessage 的插件侧读取面（id/role/content/source；只用不造） */
 export interface PreStepMessage {
@@ -76,19 +87,31 @@ export type PreStepHandler = (payload: PreStepPayload, next: () => Promise<PreSt
 /** messageId 幂等记忆上限（正常路径由宿主 claim 保证只进一次；这里只做防御性去重，防无限增长） */
 const ROUTED_MEMORY_LIMIT = 512;
 
+/** 宿主运行时上下文消息的 source.kind（terminal fallback 追加的 user 消息；dsh-agent-loop/src/runtime-context.ts:14-20/176-179） */
+const RUNTIME_CONTEXT_SOURCE_KIND = 'runtime-context';
+
 /** 安全取消息 id（宿主 MessageId 是 branded string；形态异常当无 id 处理） */
 function messageIdOf(message: PreStepMessage | null | undefined): string | undefined {
   const id = message?.id;
   return typeof id === 'string' && id !== '' ? id : undefined;
 }
 
-/** 是否真实用户发言（settlement/agent-message/注入/工具结果一律不解析——关键） */
-function isUserSourceMessage(message: PreStepMessage): boolean {
+/** 消息 source.kind（形态异常按空串） */
+function sourceKindOf(message: PreStepMessage | null | undefined): string {
   const kind = message?.source?.kind;
-  return typeof kind === 'string' && (USER_MESSAGE_SOURCE_KINDS as readonly string[]).includes(kind);
+  return typeof kind === 'string' ? kind : '';
 }
 
-/** 有界幂等记忆（插入序淘汰最旧；messageId 只在同一 Lead attach 生命周期内有效——报告口径） */
+/** 是否真实用户发言（settlement/agent-message/注入/工具结果一律不解析——关键） */
+function isUserSourceMessage(message: PreStepMessage): boolean {
+  return (USER_MESSAGE_SOURCE_KINDS as readonly string[]).includes(sourceKindOf(message));
+}
+
+/**
+ * 有界幂等记忆（插入序淘汰最旧；messageId 只在同一 Lead attach 生命周期内有效——报告口径）。
+ * **超过 {@link ROUTED_MEMORY_LIMIT} 后最早记录被淘汰，不保证跨上限的幂等**（正常路径由宿主
+ * claim 保证同一消息只进一次 pre-step，本记忆只做防御；淘汰窗口外重入最多导致一次重复投递）。
+ */
 class RoutedMessages {
   private readonly seen = new Set<string>();
 
@@ -137,6 +160,8 @@ async function routeDecision(
   decision: PreStepDecision,
 ): Promise<PreStepDecision> {
   if (decision.kind === 'reject') return decision; // 上游已拒绝：不投递、不改写
+  // 已取消的 turn：不做任何拉起/落库副作用（官方先例 model-selection.ts:162 在 next() 后立即检查）。
+  if (payload.signal?.aborted === true) return decision;
   const sessionId = typeof payload.agent?.id === 'string' && payload.agent.id !== '' ? payload.agent.id : undefined;
   if (sessionId === undefined) return decision;
   const offered = Array.isArray(payload.messages) ? payload.messages : [];
@@ -172,8 +197,11 @@ async function routeDecision(
     }
     if (targets.length === 0) continue; // 只有 @Lead 或 @ 不存在名：不投递、不剔除
 
-    // 幂等：同一 messageId 只投递一次（pre-step 重入的防御；正常路径由宿主 claim 保证）。
+    // 幂等：同一 messageId 只投递/只落投影一次（pre-step 重入的防御；正常路径由宿主 claim 保证）。
     if (!routed.has(messageId)) {
+      // C1：被剔除的消息永远不会有 user/message 会话事件（宿主只按 decision.messages 在 step
+      // 准入时追加），群聊投影与 locked 只能由这里自己落——先落 user 行（保持气泡先于「已入群」）。
+      if (!keepForLead) insertDroppedUserProjection(db, room.sessionId, text, mentions, deps.delivery.gen);
       for (const target of targets) {
         // payload.agent 即提出 step 的 live Lead Agent——startActivation 的精确 parent。
         await deliverToTarget(deps, db, room, target, text, payload.agent, payload.signal);
@@ -188,17 +216,41 @@ async function routeDecision(
     const id = messageIdOf(message);
     return id === undefined || !dropIds.has(id);
   });
-  const droppedOffered = userMessages.filter((message) => {
-    const id = messageIdOf(message);
-    return id !== undefined && dropIds.has(id);
-  }).length;
-  // §5.2 第 4 步：保留列表为空（进入 step 的用户消息全被转投成员）→ reject 该 step。
-  // 判定用「全部 offered 用户消息都被剔除」，而不是 kept.length===0——kept 里可能只剩宿主
-  // 运行时上下文段（agent-loop/src/agent.ts:304-311 的 fallback 会追加），那种 step 也不该跑模型。
-  if (droppedOffered === userMessages.length) return { kind: 'reject' };
+  // §5.2 第 4 步：剔除后只剩 fallback 的运行时上下文段 → reject 该 step（Lead 不跑模型）。
+  // I1：同批 claim 里的非用户消息（成员 settlement / agent-message steer / 注入）必须保留——
+  // 它们的 source.kind 不是 runtime-context，出现在 kept 里就 enter（否则成员完成通知被永久丢弃）。
+  const meaningful = kept.filter((message) => sourceKindOf(message) !== RUNTIME_CONTEXT_SOURCE_KIND);
+  if (meaningful.length === 0) return { kind: 'reject' };
   if (kept.length === decision.messages.length) return decision;
   // spread 保 startsRequestSeries 等字段（model-selection.ts:157-173 官方同款姿势）。
   return { ...decision, messages: kept };
+}
+
+/**
+ * 被剔除用户消息的群聊投影（审查 C1）：kind=user、meta.mentions 与 M2-2 投影同口径；
+ * source 空 → 不参与 (source_session, source_seq) 去重键（插件自产行的既有口径）。
+ * 只在 route 的 messageId 幂等门内调用，同 id 不会重复落行。
+ */
+function insertDroppedUserProjection(
+  db: SqlWriter,
+  roomId: string,
+  text: string,
+  mentions: readonly Mention[],
+  gen: IdGen,
+): void {
+  db.transaction(() =>
+    insertRoomMessage(db, {
+      roomId,
+      kind: 'user',
+      authorRoleId: null,
+      authorName: '用户',
+      content: text,
+      ts: gen.now(),
+      sourceSession: null,
+      sourceSeq: null,
+      meta: JSON.stringify({ mentions }),
+    }),
+  )();
 }
 
 /** 投递一条用户 @ 消息给一个成员（失败落 system 错误消息自愈，消息仍不回退 Lead——§5.2）。 */

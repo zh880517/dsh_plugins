@@ -87,8 +87,18 @@ export function interruptMember(db: SqlWriter, input: InterruptInput, deps: Inte
   }
 
   if (member.memberStatus === 'running') {
+    // M5（审查）：宿主中断通道缺失时不能静默置 ended（假成功）——按中断失败三段式拒绝，
+    // 生产组合由 inject=['webServer','tools','agents','subagents'] 保证在位，只影响组合退化。
+    if (typeof deps.subagents?.interrupt !== 'function') {
+      throw new InterruptError(
+        'interrupt-failed',
+        `停止成员 ${member.name} 失败：宿主 subagents 中断通道不可用`,
+        '当前宿主组合缺少 subagents.interrupt；重启 DSH 或检查插件服务组合后重试。',
+        '请求未被处理，成员状态未改动。',
+      );
+    }
     try {
-      deps.subagents?.interrupt?.(member.childSessionId, { kind: 'user' });
+      deps.subagents.interrupt(member.childSessionId, { kind: 'user' });
     } catch (error) {
       throw new InterruptError(
         'interrupt-failed',

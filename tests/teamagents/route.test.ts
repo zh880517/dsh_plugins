@@ -131,6 +131,18 @@ function systemMessages(db: NodeSqliteDb, roomId: string): string[] {
   );
 }
 
+/** 房内 user 投影行（C1：被剔除消息的群聊投影断言；meta.mentions 等） */
+function userMessages(db: NodeSqliteDb, roomId: string): Array<{ content: string; meta: string | null; author_name: string }> {
+  return db
+    .prepare("SELECT content, meta, author_name FROM room_messages WHERE room_id = ? AND kind = 'user' ORDER BY seq ASC")
+    .all(roomId) as Array<{ content: string; meta: string | null; author_name: string }>;
+}
+
+/** 房间锁定态（rooms.ts isRoomLocked 的同一口径：存在 kind='user' 行） */
+function isLocked(db: NodeSqliteDb, roomId: string): boolean {
+  return db.prepare("SELECT 1 AS one FROM room_messages WHERE room_id = ? AND kind = 'user' LIMIT 1").get(roomId) !== undefined;
+}
+
 describe('pre-step @ 路由：无 @ / 非用户消息 / 上游 reject 一律放行', () => {
   it('无 @ 的用户消息：decision 原样返回（同一引用，零投递）', async () => {
     const db = openMemoryDb();
@@ -225,6 +237,34 @@ describe('pre-step @ 路由：成员定向消息转投 + 剔除', () => {
     };
     expect(row).toEqual({ child_session_id: 'child-1', member_status: 'running' });
     expect(systemMessages(db, room.roomId)).toContain('Dev 已入群');
+  });
+
+  it('【C1】被剔除的用户消息自己落群聊投影：kind=user + meta.mentions，且房间 locked 置真', async () => {
+    const db = openMemoryDb();
+    const room = await seedRoom(db);
+    const subagents = fakeSubagents();
+    const router = createPreStepRouter(depsOf(subagents, db));
+    expect(isLocked(db, room.roomId)).toBe(false);
+    const result = await routeOnce(router, room.roomId, [userMessage('m6-c1', '@Dev @Architect 一起看')]);
+    expect(result).toEqual({ kind: 'reject' }); // 纯成员 @（无 @Lead）
+    const rows = userMessages(db, room.roomId);
+    expect(rows).toHaveLength(1); // 宿主拒绝的 claim 永不发 user/message → 投影只能由 route 落
+    expect(rows[0]!.author_name).toBe('用户');
+    expect(rows[0]!.content).toBe('@Dev @Architect 一起看');
+    expect(JSON.parse(rows[0]!.meta!)).toEqual({ mentions: ['Dev', 'Architect'] });
+    expect(isLocked(db, room.roomId)).toBe(true); // state.locked 与 disable 锁定保护随之生效
+  });
+
+  it('【C1】@所有人 的纯成员消息同样落 user 投影（meta.mentions=["all"]）', async () => {
+    const db = openMemoryDb();
+    const room = await seedRoom(db);
+    const subagents = fakeSubagents();
+    const router = createPreStepRouter(depsOf(subagents, db));
+    await routeOnce(router, room.roomId, [userMessage('m6-all', '@所有人 周会')]);
+    const rows = userMessages(db, room.roomId);
+    expect(rows).toHaveLength(1);
+    expect(JSON.parse(rows[0]!.meta!)).toEqual({ mentions: ['all'] });
+    expect(isLocked(db, room.roomId)).toBe(true);
   });
 
   it('大小写不敏感 + 手打与按钮同一路径（都靠文本解析）', async () => {
@@ -327,7 +367,7 @@ describe('pre-step @ 路由：投递矩阵（拉起 / idle / running / 失败自
     expect(row).toEqual({ child_session_id: 'child-1', member_status: 'running' });
   });
 
-  it('投递失败 → 群内落 system 错误消息；消息不回退 Lead（纯成员 @ 仍 reject）', async () => {
+  it('投递失败 → 群内落 system 错误消息；消息不回退 Lead（纯成员 @ 仍 reject）且投影仍在', async () => {
     const db = openMemoryDb();
     const room = await seedRoom(db);
     const subagents = fakeSubagents();
@@ -336,6 +376,9 @@ describe('pre-step @ 路由：投递矩阵（拉起 / idle / running / 失败自
     const result = await routeOnce(router, room.roomId, [userMessage('m16', '@Dev 干活')]);
     expect(result).toEqual({ kind: 'reject' });
     expect(systemMessages(db, room.roomId).some((line) => line.includes('向 Dev 投递 @ 消息失败'))).toBe(true);
+    // brief「投递失败后消息仍留在投影」：user 行在，locked 置真
+    expect(userMessages(db, room.roomId)).toHaveLength(1);
+    expect(isLocked(db, room.roomId)).toBe(true);
     // 成员行未被改动（仍 not_started）
     const row = db.prepare('SELECT member_status FROM room_members WHERE room_id = ? AND role_id = ?').get(room.roomId, room.devRoleId) as {
       member_status: string;
@@ -343,7 +386,7 @@ describe('pre-step @ 路由：投递矩阵（拉起 / idle / running / 失败自
     expect(row.member_status).toBe('not_started');
   });
 
-  it('幂等：同一 messageId 二次进入 pre-step 不重复投递（仍按路由语义剔除/reject）', async () => {
+  it('幂等：同一 messageId 二次进入 pre-step 不重复投递、不重复落 user 投影', async () => {
     const db = openMemoryDb();
     const room = await seedRoom(db);
     const subagents = fakeSubagents();
@@ -351,10 +394,32 @@ describe('pre-step @ 路由：投递矩阵（拉起 / idle / running / 失败自
     const messages = [userMessage('m17', '@Dev 只投一次')];
     expect(await routeOnce(router, room.roomId, messages)).toEqual({ kind: 'reject' });
     expect(subagents.starts).toHaveLength(1);
-    // 二次进入（宿主 claim 语义下不应发生；防御性幂等记忆守住不重投）
+    expect(userMessages(db, room.roomId)).toHaveLength(1);
+    // 二次进入（宿主 claim 语义下不应发生；防御性幂等记忆守住不重投、不重复投影）
     expect(await routeOnce(router, room.roomId, messages)).toEqual({ kind: 'reject' });
     expect(subagents.starts).toHaveLength(1);
     expect(subagents.prompts).toEqual([]);
+    expect(userMessages(db, room.roomId)).toHaveLength(1);
+  });
+
+  it('已取消的 turn（signal.aborted）→ 不投递、不落 system/投影副作用，决策原样放行', async () => {
+    const db = openMemoryDb();
+    const room = await seedRoom(db);
+    const subagents = fakeSubagents();
+    const router = createPreStepRouter(depsOf(subagents, db));
+    const messages = [userMessage('m-cancel', '@Dev 干活')];
+    const decision = enter(messages);
+    const controller = new AbortController();
+    controller.abort();
+    const result = await router(
+      { agent: { id: room.roomId }, messages, signal: controller.signal },
+      async () => decision,
+    );
+    expect(result).toBe(decision); // 不改写（消息未被剔除）
+    expect(subagents.starts).toEqual([]);
+    expect(subagents.prompts).toEqual([]);
+    expect(userMessages(db, room.roomId)).toEqual([]);
+    expect(isLocked(db, room.roomId)).toBe(false);
   });
 
   it('@Dev 命中 running 成员且 @Lead 并存：成员 queue + Lead 保留（不重复拉起）', async () => {
@@ -368,5 +433,64 @@ describe('pre-step @ 路由：投递矩阵（拉起 / idle / running / 失败自
     expect(result.kind).toBe('enter');
     expect(subagents.prompts).toHaveLength(1);
     expect(subagents.starts).toHaveLength(0);
+  });
+});
+
+describe('reject 边界（I1：不得丢弃同批 claim 的非用户消息）', () => {
+  /** 运行时上下文消息（宿主 terminal fallback 追加；dsh-agent-loop/src/runtime-context.ts:14-20） */
+  function runtimeContextMessage(id: string): PreStepMessage {
+    return { id, role: 'user', content: [{ type: 'text', text: '<system-reminder>ctx</system-reminder>' }], source: { kind: 'runtime-context' } };
+  }
+
+  /** 成员完成通知（settlement；非用户来源，Lead 必须收到） */
+  function settlementMessage(id: string): PreStepMessage {
+    return { id, role: 'user', content: [{ type: 'text', text: '成员 Dev 已完成当前任务' }], source: { kind: 'subagent-settled' } };
+  }
+
+  it('① next 返回 [纯成员@消息, runtime-context] → 仍 reject（上下文段不算可处理消息）', async () => {
+    const db = openMemoryDb();
+    const room = await seedRoom(db);
+    const subagents = fakeSubagents();
+    const router = createPreStepRouter(depsOf(subagents, db));
+    const messages = [userMessage('i1-a', '@Dev 干活')];
+    const context = runtimeContextMessage('i1-ctx');
+    const result = await router({ agent: { id: room.roomId }, messages }, async () => ({ kind: 'enter', messages: [...messages, context] }));
+    expect(result).toEqual({ kind: 'reject' }); // 只有 runtime-context → 不开 step
+    expect(subagents.starts).toHaveLength(1);
+    expect(userMessages(db, room.roomId)).toHaveLength(1);
+  });
+
+  it('② payload=[settlement, 纯成员@用户] → enter 且 settlement 保留（成员完成通知不被吞）', async () => {
+    const db = openMemoryDb();
+    const room = await seedRoom(db);
+    const subagents = fakeSubagents();
+    const router = createPreStepRouter(depsOf(subagents, db));
+    const settlement = settlementMessage('i1-settlement');
+    const memberMsg = userMessage('i1-member', '@Dev 干活');
+    const messages = [settlement, memberMsg];
+    const result = await router({ agent: { id: room.roomId }, messages }, async () => enter(messages));
+    expect(result.kind).toBe('enter');
+    if (result.kind !== 'enter') throw new Error('应当 enter');
+    expect(result.messages.map((message) => message.id)).toEqual(['i1-settlement']); // settlement 保留、@消息剔除
+    expect(subagents.starts).toHaveLength(1); // 成员仍收到 @ 消息
+    expect(userMessages(db, room.roomId)).toHaveLength(1); // 被剔除的用户消息仍投影
+    expect(isLocked(db, room.roomId)).toBe(true);
+  });
+
+  it('③ @Lead + @成员 与 settlement 同批：全部保留 + 成员双投', async () => {
+    const db = openMemoryDb();
+    const room = await seedRoom(db);
+    const subagents = fakeSubagents();
+    const router = createPreStepRouter(depsOf(subagents, db));
+    const settlement = settlementMessage('i1-settlement-2');
+    const memberMsg = userMessage('i1-lead-member', '@Lead @Dev 一起看');
+    const messages = [settlement, memberMsg];
+    const result = await router({ agent: { id: room.roomId }, messages }, async () => enter(messages));
+    expect(result.kind).toBe('enter');
+    if (result.kind !== 'enter') throw new Error('应当 enter');
+    expect(result.messages.map((message) => message.id)).toEqual(['i1-settlement-2', 'i1-lead-member']);
+    expect(subagents.starts).toHaveLength(1);
+    // @Lead 并存的消息由宿主 user/message 事件投影（route 不重复落行）
+    expect(userMessages(db, room.roomId)).toEqual([]);
   });
 });

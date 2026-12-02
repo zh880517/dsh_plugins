@@ -508,7 +508,9 @@ function dispatchFailure(error: unknown, sessionId: string, member: DispatchMemb
     'subagent-failed',
     sessionId,
     `向成员 ${member.name} 投递任务失败：${errorText(error)}`,
-    '稍后重试；若持续失败，用 teamagents_roster 查看成员状态。子会话可能已失效：先 POST /teamagents/sessions/<sessionId>/disable 再重新 enable 重建名册，然后重新派发。',
+    // M3-1 审查 Minor#21：旧指引「先 disable 再 enable」对已锁定房间是死路（disableRoom 对
+    // locked 返回 400）——改为不依赖 disable 的逃生口，并注明 disable 仅未锁定时可用。
+    '稍后重试；若持续失败，用 teamagents_roster 查看成员状态。子会话可能已失效：在群里 @ 该成员触发重新拉起，或等其置「已结束」后重新派发（ended 会重拉新子会话）；房间尚未锁定时也可 disable 后重新 enable 重建名册。',
     '请求未被处理，成员状态未改动。',
   );
 }

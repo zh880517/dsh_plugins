@@ -978,10 +978,13 @@ function interruptMember(db, input, deps) {
 	const member = room.members.find((entry) => entry.roleId === input.roleId);
 	if (member === void 0) throw new InterruptError("member-not-found", `名册里没有成员 roleId「${input.roleId}」`, `GET /teamagents/sessions/${input.sessionId} 的 roster 里取成员的 roleId 再停止（成员栏停止按钮传的就是它）。`, roomState$1(room));
 	if (!STOPPABLE_STATUSES.has(member.memberStatus) || member.childSessionId === null) throw new InterruptError("member-not-stoppable", `成员 ${member.name} 当前状态是「${memberStatusText$2(member.memberStatus)}」，不可停止`, "只有「执行任务中」或「出错」的成员可停止；未入群成员尚未拉起，空闲成员无需停止。", roomState$1(room));
-	if (member.memberStatus === "running") try {
-		deps.subagents?.interrupt?.(member.childSessionId, { kind: "user" });
-	} catch (error) {
-		throw new InterruptError("interrupt-failed", `停止成员 ${member.name} 失败：${error instanceof Error ? error.message : String(error)}`, "稍后重试；若持续失败，等它本轮自然结束后刷新成员状态（宿主中断通道异常）。", "请求未被处理，成员状态未改动。");
+	if (member.memberStatus === "running") {
+		if (typeof deps.subagents?.interrupt !== "function") throw new InterruptError("interrupt-failed", `停止成员 ${member.name} 失败：宿主 subagents 中断通道不可用`, "当前宿主组合缺少 subagents.interrupt；重启 DSH 或检查插件服务组合后重试。", "请求未被处理，成员状态未改动。");
+		try {
+			deps.subagents.interrupt(member.childSessionId, { kind: "user" });
+		} catch (error) {
+			throw new InterruptError("interrupt-failed", `停止成员 ${member.name} 失败：${error instanceof Error ? error.message : String(error)}`, "稍后重试；若持续失败，等它本轮自然结束后刷新成员状态（宿主中断通道异常）。", "请求未被处理，成员状态未改动。");
+		}
 	}
 	db.transaction(() => {
 		markMemberEnded(db, {
@@ -1336,7 +1339,7 @@ function dispatchSpawnFailure(error, sessionId, member) {
 }
 /** 投递失败 → 三段式映射（prompt 通道：冷恢复不可达/权限/容量等 RemoteError 家族） */
 function dispatchFailure(error, sessionId, member) {
-	return new DispatchError("subagent-failed", sessionId, `向成员 ${member.name} 投递任务失败：${errorText$2(error)}`, "稍后重试；若持续失败，用 teamagents_roster 查看成员状态。子会话可能已失效：先 POST /teamagents/sessions/<sessionId>/disable 再重新 enable 重建名册，然后重新派发。", "请求未被处理，成员状态未改动。");
+	return new DispatchError("subagent-failed", sessionId, `向成员 ${member.name} 投递任务失败：${errorText$2(error)}`, "稍后重试；若持续失败，用 teamagents_roster 查看成员状态。子会话可能已失效：在群里 @ 该成员触发重新拉起，或等其置「已结束」后重新派发（ended 会重拉新子会话）；房间尚未锁定时也可 disable 后重新 enable 重建名册。", "请求未被处理，成员状态未改动。");
 }
 /** 宿主 SubagentError 的 code 读取（typed 错误判定；非 typed 返回 undefined） */
 function errorCodeOf(error) {
@@ -1435,17 +1438,27 @@ function textOfMessageContent(content, options = {}) {
 //#region
 /** messageId 幂等记忆上限（正常路径由宿主 claim 保证只进一次；这里只做防御性去重，防无限增长） */
 var ROUTED_MEMORY_LIMIT = 512;
+/** 宿主运行时上下文消息的 source.kind（terminal fallback 追加的 user 消息；dsh-agent-loop/src/runtime-context.ts:14-20/176-179） */
+var RUNTIME_CONTEXT_SOURCE_KIND = "runtime-context";
 /** 安全取消息 id（宿主 MessageId 是 branded string；形态异常当无 id 处理） */
 function messageIdOf(message) {
 	const id = message?.id;
 	return typeof id === "string" && id !== "" ? id : void 0;
 }
+/** 消息 source.kind（形态异常按空串） */
+function sourceKindOf(message) {
+	const kind = message?.source?.kind;
+	return typeof kind === "string" ? kind : "";
+}
 /** 是否真实用户发言（settlement/agent-message/注入/工具结果一律不解析——关键） */
 function isUserSourceMessage(message) {
-	const kind = message?.source?.kind;
-	return typeof kind === "string" && USER_MESSAGE_SOURCE_KINDS.includes(kind);
+	return USER_MESSAGE_SOURCE_KINDS.includes(sourceKindOf(message));
 }
-/** 有界幂等记忆（插入序淘汰最旧；messageId 只在同一 Lead attach 生命周期内有效——报告口径） */
+/**
+* 有界幂等记忆（插入序淘汰最旧；messageId 只在同一 Lead attach 生命周期内有效——报告口径）。
+* **超过 {@link ROUTED_MEMORY_LIMIT} 后最早记录被淘汰，不保证跨上限的幂等**（正常路径由宿主
+* claim 保证同一消息只进一次 pre-step，本记忆只做防御；淘汰窗口外重入最多导致一次重复投递）。
+*/
 var RoutedMessages = class {
 	seen = /* @__PURE__ */ new Set();
 	has(id) {
@@ -1483,6 +1496,7 @@ function createPreStepRouter(deps) {
 */
 async function routeDecision(deps, routed, payload, decision) {
 	if (decision.kind === "reject") return decision;
+	if (payload.signal?.aborted === true) return decision;
 	const sessionId = typeof payload.agent?.id === "string" && payload.agent.id !== "" ? payload.agent.id : void 0;
 	if (sessionId === void 0) return decision;
 	const offered = Array.isArray(payload.messages) ? payload.messages : [];
@@ -1514,6 +1528,7 @@ async function routeDecision(deps, routed, payload, decision) {
 		}
 		if (targets.length === 0) continue;
 		if (!routed.has(messageId)) {
+			if (!keepForLead) insertDroppedUserProjection(db, room.sessionId, text, mentions, deps.delivery.gen);
 			for (const target of targets) await deliverToTarget(deps, db, room, target, text, payload.agent, payload.signal);
 			routed.add(messageId);
 		}
@@ -1524,15 +1539,30 @@ async function routeDecision(deps, routed, payload, decision) {
 		const id = messageIdOf(message);
 		return id === void 0 || !dropIds.has(id);
 	});
-	if (userMessages.filter((message) => {
-		const id = messageIdOf(message);
-		return id !== void 0 && dropIds.has(id);
-	}).length === userMessages.length) return { kind: "reject" };
+	if (kept.filter((message) => sourceKindOf(message) !== RUNTIME_CONTEXT_SOURCE_KIND).length === 0) return { kind: "reject" };
 	if (kept.length === decision.messages.length) return decision;
 	return {
 		...decision,
 		messages: kept
 	};
+}
+/**
+* 被剔除用户消息的群聊投影（审查 C1）：kind=user、meta.mentions 与 M2-2 投影同口径；
+* source 空 → 不参与 (source_session, source_seq) 去重键（插件自产行的既有口径）。
+* 只在 route 的 messageId 幂等门内调用，同 id 不会重复落行。
+*/
+function insertDroppedUserProjection(db, roomId, text, mentions, gen) {
+	db.transaction(() => insertRoomMessage(db, {
+		roomId,
+		kind: "user",
+		authorRoleId: null,
+		authorName: "用户",
+		content: text,
+		ts: gen.now(),
+		sourceSession: null,
+		sourceSeq: null,
+		meta: JSON.stringify({ mentions })
+	}))();
 }
 /** 投递一条用户 @ 消息给一个成员（失败落 system 错误消息自愈，消息仍不回退 Lead——§5.2）。 */
 async function deliverToTarget(deps, db, room, target, text, parent, signal) {

@@ -291,13 +291,21 @@ describe('派发矩阵：复用（idle）', () => {
     db.close();
   });
 
-  it('投递失败 → 三段式 subagent-failed，成员行不动（不误置 running）', async () => {
+  it('投递失败 → 三段式 subagent-failed，成员行不动（不误置 running）；自愈指引不依赖 disable 硬路', async () => {
     const db = openMemoryDb();
     const { roomId, devRoleId } = await seedRoom(db);
     db.prepare("UPDATE room_members SET child_session_id = 'child-9', member_status = 'idle' WHERE room_id = ? AND role_id = ?").run(roomId, devRoleId);
     const subagents = fakeSubagents();
     subagents.failPromptWith = Object.assign(new Error('cold resume unavailable'), { code: 'subagent/delivery-unavailable' });
-    await expectDispatchError(dispatch(db, roomId, subagents), 'subagent-failed', '投递任务失败', 'delivery-unavailable');
+    const error = await expectDispatchError(
+      dispatch(db, roomId, subagents),
+      'subagent-failed',
+      '投递任务失败',
+      'delivery-unavailable',
+      '@ 该成员', // M3-1 审查 Minor#21：可行动逃生口（@ 重拉 / 「已结束」后重派）
+      '未锁定', // disable 仅在未锁定时可用（锁定房间 disable 会 400，不能当唯一指引）
+    );
+    expect(error.hint).not.toContain('先 POST'); // 旧死路指引已移除
     const row = memberRow(db, roomId, devRoleId);
     expect(row).toMatchObject({ member_status: 'idle', dispatch_count: 0 });
     expect(messages(db, roomId)).toHaveLength(1); // 无气泡

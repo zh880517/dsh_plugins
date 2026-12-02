@@ -1212,3 +1212,67 @@ describe('POST /teamagents/sessions/:id/interrupt（M4-1）', () => {
     expect(missing.summary).toContain('roleId');
   });
 });
+
+// ---- M4-1：pre-step @ 路由（集成：宿主 waterfall 里的真实接线 + 投影/locked 断言） -----------
+describe('pre-step @ 路由（M4-1 集成）', () => {
+  it('【C1】纯成员 @ 经 pre-step reject 后：群聊 user 行 + locked=true + disable 锁定保护生效', async () => {
+    const role = await createRole('AtDev', { description: '被 @ 的成员' });
+    mounted.sessionQuery.value = blankSessions('sess-route-1');
+    const agent = fakeAgent('sess-route-1');
+    mounted.agents.set('sess-route-1', agent);
+    const enabled = await call(mounted, 'POST', '/teamagents/sessions/sess-route-1/enable', { roleIds: [role.id] });
+    expect(enabled.status).toBe(200);
+    expect(agent.preStepListeners).toHaveLength(1); // 章程挂载同时挂了 pre-step 路由
+
+    const message = {
+      id: 'msg-route-1',
+      role: 'user',
+      content: [{ type: 'text', text: '@AtDev 帮我看下' }],
+      source: { kind: 'user' },
+    };
+    const decision = { kind: 'enter', messages: [message] };
+    const handler = agent.preStepListeners[0]!.handler;
+    const result = await handler(
+      { agent, messages: [message], signal: new AbortController().signal },
+      async () => decision,
+    );
+    expect(result).toEqual({ kind: 'reject' }); // 纯成员 @：Lead 本回合不跑模型
+
+    // C1：宿主拒绝的 claim 永不发 user/message（agent.ts:469-480），投影由路由自己落
+    const state = (await call(mounted, 'GET', '/teamagents/sessions/sess-route-1')).json;
+    expect(state.locked).toBe(true);
+    const messages = (await call(mounted, 'GET', '/teamagents/sessions/sess-route-1/messages')).json;
+    const userRow = messages.messages.find((entry: any) => entry.kind === 'user');
+    expect(userRow.content).toBe('@AtDev 帮我看下');
+    expect(userRow.meta).toEqual({ mentions: ['AtDev'] });
+    // locked 的真实效果：disable 拒绝（rooms.ts:315-337）
+    const locked = expectSelfHealing(await call(mounted, 'POST', '/teamagents/sessions/sess-route-1/disable'), 400);
+    expect(locked.summary).toContain('锁定');
+  });
+
+  it('【M1】已取消 turn（signal.aborted）→ 路由不做投递、不落投影', async () => {
+    const role = await createRole('AtCancel');
+    mounted.sessionQuery.value = blankSessions('sess-route-cancel');
+    const agent = fakeAgent('sess-route-cancel');
+    mounted.agents.set('sess-route-cancel', agent);
+    await call(mounted, 'POST', '/teamagents/sessions/sess-route-cancel/enable', { roleIds: [role.id] });
+    const message = {
+      id: 'msg-route-cancel',
+      role: 'user',
+      content: [{ type: 'text', text: '@AtCancel 干活' }],
+      source: { kind: 'user' },
+    };
+    const decision = { kind: 'enter', messages: [message] };
+    const controller = new AbortController();
+    controller.abort();
+    const handler = agent.preStepListeners[0]!.handler;
+    const starts = mounted.subagentStarts.length;
+    const result = await handler({ agent, messages: [message], signal: controller.signal }, async () => decision);
+    expect(result).toBe(decision); // 原样放行，无副作用
+    expect(mounted.subagentStarts).toHaveLength(starts);
+    const messages = (await call(mounted, 'GET', '/teamagents/sessions/sess-route-cancel/messages')).json;
+    expect(messages.messages.filter((entry: any) => entry.kind === 'user')).toEqual([]);
+    const state = (await call(mounted, 'GET', '/teamagents/sessions/sess-route-cancel')).json;
+    expect(state.locked).toBe(false);
+  });
+});

@@ -110,6 +110,26 @@ describe('interruptMember：running / error 收口到 ended', () => {
     expect(systemMessages(db, room.roomId)).toContain('Dev 已停止');
   });
 
+  it('【M5】running 但宿主中断通道缺失 → interrupt-failed 三段式，不假成功置 ended', async () => {
+    const db = openMemoryDb();
+    const room = await seedRoom(db);
+    setMember(db, room.roomId, room.devRoleId, 'child-dev', 'running');
+    const before = systemMessages(db, room.roomId).length;
+    const error = await Promise.resolve()
+      .then(() => interruptMember(db, { sessionId: room.roomId, roleId: room.devRoleId }, { gen: makeIdGen() }))
+      .then(
+        () => {
+          throw new Error('应当抛错');
+        },
+        (e: unknown) => e,
+      );
+    expect(error).toBeInstanceOf(InterruptError);
+    expect((error as InterruptError).code).toBe('interrupt-failed');
+    expect((error as InterruptError).summary).toContain('中断通道不可用');
+    expect(memberStatus(db, room.roomId, room.devRoleId)).toBe('running'); // 状态未动
+    expect(systemMessages(db, room.roomId)).toHaveLength(before); // 不落「已停止」
+  });
+
   it('idle / not_started / ended → InterruptError member-not-stoppable（状态不动）', async () => {
     const db = openMemoryDb();
     const room = await seedRoom(db);
@@ -196,7 +216,11 @@ describe('interruptMember：running / error 收口到 ended', () => {
     const db = openMemoryDb();
     const room = await seedRoom(db);
     setMember(db, room.roomId, room.devRoleId, 'child-dev', 'running');
-    interruptMember(db, { sessionId: room.roomId, roleId: room.devRoleId }, { gen: makeIdGen() });
+    interruptMember(
+      db,
+      { sessionId: room.roomId, roleId: room.devRoleId },
+      { gen: makeIdGen(), subagents: { interrupt: () => undefined } },
+    );
     const before = systemMessages(db, room.roomId).length;
     const error = await Promise.resolve()
       .then(() => interruptMember(db, { sessionId: room.roomId, roleId: room.devRoleId }, { gen: makeIdGen() }))
