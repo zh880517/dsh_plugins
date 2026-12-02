@@ -12,7 +12,8 @@ import { describe, expect, it } from 'vitest';
 import { TEXTS, interpolate, type Translate } from '../../plugins/teamagents/src/ui/i18n.js';
 import { MessageBubble, MessageContent, MessageMetaChips, PathToken, TeamChatView } from '../../plugins/teamagents/src/ui/chat-view.js';
 import { TaHttpError } from '../../plugins/teamagents/src/ui/ta-fetch.js';
-import type { RoomMessage } from '../../plugins/teamagents/src/ui/room-logic.js';
+import { createMentionLookup } from '../../plugins/teamagents/src/ui/mention-logic.js';
+import type { MemberBarEntry, RoomMessage } from '../../plugins/teamagents/src/ui/room-logic.js';
 import type { RoomTracker, RoomTrackerSnapshot } from '../../plugins/teamagents/src/ui/room-store.js';
 
 function tr(locale: 'zh' | 'en' = 'zh'): Translate {
@@ -339,5 +340,42 @@ describe('滚动跟随（M5 P1-4 静态渲染面）', () => {
     expect(html).toContain('class="ta-chat-list"');
     expect(html).not.toContain('ta-chat-jump');
     expect(html).not.toContain('有新消息');
+  });
+});
+
+// ———————————————— M5-1 复审 M7：名册优先的 meta chip 映射 ————————————————
+
+describe('meta chip 名册优先（M7 复审修）', () => {
+  it('名册里真有成员叫 all/lead → 按成员名展示，不映射成「所有人」/Lead', () => {
+    const roster: MemberBarEntry[] = [
+      { roleId: 'role-all', name: 'all', description: '', color: 'blue', memberStatus: 'idle', model: '' },
+      { roleId: 'role-lead', name: 'lead', description: '', color: 'green', memberStatus: 'idle', model: '' },
+    ];
+    const html = renderToStaticMarkup(
+      React.createElement(MessageMetaChips, {
+        t: tr(),
+        message: message({ meta: { mentions: ['all', 'lead'] } }),
+        mentionLookup: createMentionLookup(roster),
+      }),
+    );
+    expect(html).toContain('@all');
+    expect(html).toContain('@lead');
+    expect(html).not.toContain('@所有人');
+    expect(html).not.toContain('@Lead');
+  });
+
+  it('名册没有叫 all/lead 的成员时仍按归一值映射（组/Lead）', () => {
+    const roster: MemberBarEntry[] = [
+      { roleId: 'role-dev', name: 'Dev', description: '', color: 'green', memberStatus: 'idle', model: '' },
+    ];
+    const html = renderToStaticMarkup(
+      React.createElement(MessageMetaChips, {
+        t: tr(),
+        message: message({ meta: { mentions: ['all', 'lead'] } }),
+        mentionLookup: createMentionLookup(roster),
+      }),
+    );
+    expect(html).toContain('@所有人');
+    expect(html).toContain('@Lead');
   });
 });

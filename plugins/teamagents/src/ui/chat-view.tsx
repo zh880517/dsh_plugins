@@ -110,23 +110,32 @@ export function MessageContent(props: {
   /** 点击路径 token → 复制路径（缺省按钮只渲染不动作） */
   onCopyPath?: (path: string) => void;
 }): React.ReactElement {
-  const blocks = React.useMemo(() => splitMarkdownBlocks(props.content), [props.content]);
+  // I1：块切分与行内解析一起 memo——轮询 publish/成员栏状态变化会重渲染气泡，
+  // 但正文没变就不该重复跑 parseMarkdownInline（长文本重复解析是用户可感的卡顿来源）。
+  const blocks = React.useMemo(
+    () =>
+      splitMarkdownBlocks(props.content).map((block) =>
+        block.kind === 'code'
+          ? { block, segments: null as MarkdownInline[] | null }
+          : { block, segments: parseMarkdownInline(block.text) },
+      ),
+    [props.content],
+  );
   return (
     <div className="ta-md">
-      {blocks.map((block, index) => {
-        if (block.kind === 'code') {
+      {blocks.map((entry, index) => {
+        if (entry.block.kind === 'code') {
           return (
             <pre key={index} className="ta-md-fence">
-              {block.lang !== '' && <span className="ta-md-lang">{block.lang}</span>}
-              <code>{block.code}</code>
+              {entry.block.lang !== '' && <span className="ta-md-lang">{entry.block.lang}</span>}
+              <code>{entry.block.code}</code>
             </pre>
           );
         }
-        const segments = parseMarkdownInline(block.text);
         return (
           <p key={index} className="ta-md-para">
             <InlineSegments
-              segments={segments}
+              segments={entry.segments!}
               mentionLookup={props.mentionLookup}
               onMentionOpen={props.onMentionOpen}
               t={props.t}
@@ -140,18 +149,26 @@ export function MessageContent(props: {
 }
 
 /**
- * meta.mentions 里的归一 token → 展示文案（M5 P1-3）：`lead`/`all` 是 Host 侧的归一值
- * （mentions.ts:46-49），不是角色名——原样画出来就是内部词表泄漏。映射回 Lead / 所有人（走 locale）；
- * 其余值按名册规范名原样展示。
+ * meta.mentions 里的 token → 展示文案（M5 P1-3 + M7 复审修）：`lead`/`all` 是 Host 侧的归一值
+ * （mentions.ts:46-49），不是角色名——原样画出来就是内部词表泄漏，映射回 Lead / 所有人（走 locale）。
+ * M7：Host 解析是**名册优先**（mentions.ts:44），真有成员叫 `all`/`lead` 时 meta 里存的是该成员的
+ * 规范名——所以先查名册（resolve 命中成员 → 原样展示），再退回归一值映射。
  */
-export function mentionChipLabel(name: string, t: Translate): string {
+export function mentionChipLabel(name: string, t: Translate, resolve?: MentionLookup): string {
+  const target = resolve === undefined ? null : resolve(name);
+  if (target !== null && target.kind === 'member') return name;
   if (name === 'lead') return t('chat.meta.lead');
   if (name === 'all') return t('chat.meta.all');
   return name;
 }
 
 /** meta.to_role 的「→ @名」小标 + meta.mentions 的 @小 chip（纯展示，M5 修归一 token 泄漏） */
-export function MessageMetaChips(props: { message: RoomMessage; t: Translate }): React.ReactElement | null {
+export function MessageMetaChips(props: {
+  message: RoomMessage;
+  t: Translate;
+  /** 名册解析器（M7：区分「成员真的叫 all」与「组提及 all」）；缺省按归一值映射 */
+  mentionLookup?: MentionLookup;
+}): React.ReactElement | null {
   const meta = props.message.meta;
   if (meta === null) return null;
   const toRole = typeof meta.to_role === 'string' && meta.to_role !== '' ? meta.to_role : null;
@@ -161,7 +178,7 @@ export function MessageMetaChips(props: { message: RoomMessage; t: Translate }):
     <span className="ta-bubble-meta">
       {toRole !== null && <span className="ta-meta-to">→ @{toRole}</span>}
       {mentions.map((name) => (
-        <span key={name} className="ta-meta-mention">@{mentionChipLabel(name, props.t)}</span>
+        <span key={name} className="ta-meta-mention">@{mentionChipLabel(name, props.t, props.mentionLookup)}</span>
       ))}
     </span>
   );
@@ -201,7 +218,7 @@ export function MessageBubble(props: {
       )}
       <div className={`ta-bubble ta-bubble-${message.kind}`} data-color={message.kind === 'member' ? message.authorColor : undefined}>
         <MessageContent content={message.content} mentionLookup={props.mentionLookup} onMentionOpen={props.onMentionOpen} t={t} onCopyPath={props.onCopyPath} />
-        <MessageMetaChips message={message} t={t} />
+        <MessageMetaChips message={message} t={t} mentionLookup={props.mentionLookup} />
       </div>
     </div>
   );
@@ -271,9 +288,12 @@ export function TeamChatView(props: {
     };
   }, [toast]);
 
-  // 会话切换：关掉上一个房间的成员卡片（component 若未按会话重挂载也不把浮层带过去）
+  // 会话切换：关掉上一个房间的成员卡片与复制提示；滚动跟随状态复位（M4：否则从 A 房间
+  // 上翻读历史的状态会带到 B 房间——新消息一直不跟随、还挂着「有新消息 ↓」）。
   React.useEffect(() => {
     setCard(null);
+    setToast(null);
+    setScrollState(INITIAL_CHAT_SCROLL);
   }, [props.sessionId]);
 
   // 挂载 = 页签被选中（conversation.view 只渲染当前选中页签——DefaultConversationViews.tsx:33-41）；

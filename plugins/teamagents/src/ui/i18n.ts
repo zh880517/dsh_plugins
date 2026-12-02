@@ -53,7 +53,6 @@ const ZH: Record<string, string> = {
   'roles.delete.confirm': '删除',
   'roles.deleted': '已删除「{name}」',
   'roles.deleted.removed': '已删除「{name}」，并被移出 {count} 个预分组',
-
   // —— 预分组视图 ——
   'teams.new': '新建预分组',
   'teams.edit': '编辑预分组',
@@ -61,6 +60,7 @@ const ZH: Record<string, string> = {
   'teams.empty.title': '还没有预分组',
   'teams.empty.hint': '预分组是预先编好的角色阵容：新建会话时选一个，该会话就成为 TeamAgents 群聊房间。',
   'teams.members': '{count} 名成员',
+  'teams.members.disabled': '{count} 名已停用（开启时跳过）',
   'teams.noMembers': '未选成员',
   'teams.delete.title': '删除预分组「{name}」？',
   'teams.delete.body': '删除仅影响此后开启的会话；已开启的房间继续使用启用时的快照。',
@@ -83,6 +83,7 @@ const ZH: Record<string, string> = {
   'hero.picker.manual': '手动选角色',
   'hero.picker.noRolesTitle': '还没有可选角色',
   'hero.picker.noRoles': '还没有可选角色：先在 TeamAgents 配置页的「角色」视图里创建。',
+  'hero.picker.noEnabledRoles': '角色都处于停用状态：先在 TeamAgents 配置页的「角色」视图里启用至少一个，再手选。',
   'hero.picker.back': '返回分组列表',
   'hero.picker.submit': '开启群聊',
 
@@ -223,7 +224,7 @@ const EN: Record<string, string> = {
   'roles.delete.cancel': 'Cancel',
   'roles.delete.confirm': 'Delete',
   'roles.deleted': 'Deleted “{name}”',
-  'roles.deleted.removed': 'Deleted “{name}”; removed from {count} teams',
+  'roles.deleted.removed': 'Deleted “{name}”; team references removed: {count}',
 
   // —— teams view ——
   'teams.new': 'New team',
@@ -233,6 +234,7 @@ const EN: Record<string, string> = {
   'teams.empty.hint':
     'A team is a prebuilt role line-up: pick one when starting a conversation and it becomes a TeamAgents group chat room.',
   'teams.members': 'Members: {count}',
+  'teams.members.disabled': '{count} disabled (skipped on enable)',
   'teams.noMembers': 'No members',
   'teams.delete.title': 'Delete team “{name}”?',
   'teams.delete.body': 'Deletion only affects conversations started afterwards; open rooms keep their snapshot.',
@@ -245,7 +247,7 @@ const EN: Record<string, string> = {
   'hero.probing': 'Checking room…',
   'hero.probeRetry': 'Retry reading room state',
   'hero.chip.enabled': 'Enabled: {name}',
-  'hero.chip.manual': 'Enabled: {count} hand-picked',
+  'hero.chip.manual': 'Enabled: hand-picked roles ({count})',
   'hero.chip.reselect': 'Change',
   'hero.chip.disable': 'Turn off',
   'hero.picker.title': 'Choose a role group',
@@ -256,6 +258,8 @@ const EN: Record<string, string> = {
   'hero.picker.manual': 'Pick roles manually',
   'hero.picker.noRolesTitle': 'No roles available yet',
   'hero.picker.noRoles': 'No roles available yet: create one in the “Roles” view of the TeamAgents config page first.',
+  'hero.picker.noEnabledRoles':
+    'All roles are disabled: enable at least one in the “Roles” view of the TeamAgents config page, then hand-pick.',
   'hero.picker.back': 'Back to teams',
   'hero.picker.submit': 'Start group chat',
 

@@ -20,6 +20,7 @@ import {
   roleNameIssueText,
   selectableRoles,
   sortIssueText,
+  splitEnabledMembers,
   teamMemberIds,
   teamNameIssueText,
   validateRoleName,
@@ -370,5 +371,40 @@ describe('角色启用过滤（M5 P1-6）', () => {
     expect(enabledRoles(roles).map((item) => item.id)).toEqual(['role-a', 'role-c']);
     // 已选集合里的停用 id 仍留在表单 memberIds 里（selectableRoles 只看候选，不改已选）
     expect(selectableRoles(roles, ['role-b']).map((item) => item.id)).toEqual(['role-a', 'role-c']);
+  });
+});
+
+// ———————————————— M5-1 复审 M5（英文复数改中性）/ I2（成员拆分） ————————————————
+
+describe('M5 复审：英文文案去 (s) 直译', () => {
+  it('英文字典里不再出现 member(s)/role(s)/team(s) 这类机器直译', () => {
+    expect(JSON.stringify(TEXTS.en)).not.toContain('(s)');
+    expect(TEXTS.en['roles.deleted.removed']).toContain('references removed');
+    expect(TEXTS.en['hero.chip.manual']).toContain('roles');
+    expect(TEXTS.en['teams.members.disabled']).toContain('disabled');
+  });
+});
+
+describe('splitEnabledMembers（I2：卡片计数与 enable 实际编入一致）', () => {
+  const members = [
+    { roleId: 'role-a', name: 'A' },
+    { roleId: 'role-b', name: 'B' },
+    { roleId: 'role-c', name: 'C' },
+  ];
+
+  it('按启用集合拆成「会编入」与「会跳过」两组；保持名册顺序', () => {
+    const split = splitEnabledMembers(members, new Set(['role-a', 'role-c']));
+    expect(split.enabled.map((member) => member.roleId)).toEqual(['role-a', 'role-c']);
+    expect(split.disabledCount).toBe(1);
+  });
+
+  it('全启用 → disabledCount 0；全停用 → enabled 空、全部计数', () => {
+    expect(splitEnabledMembers(members, new Set(['role-a', 'role-b', 'role-c']))).toEqual({
+      enabled: members,
+      disabledCount: 0,
+    });
+    const none = splitEnabledMembers(members, new Set<string>());
+    expect(none.enabled).toEqual([]);
+    expect(none.disabledCount).toBe(3);
   });
 });

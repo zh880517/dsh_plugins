@@ -110,6 +110,7 @@ var ZH = {
 	"teams.empty.title": "还没有预分组",
 	"teams.empty.hint": "预分组是预先编好的角色阵容：新建会话时选一个，该会话就成为 TeamAgents 群聊房间。",
 	"teams.members": "{count} 名成员",
+	"teams.members.disabled": "{count} 名已停用（开启时跳过）",
 	"teams.noMembers": "未选成员",
 	"teams.delete.title": "删除预分组「{name}」？",
 	"teams.delete.body": "删除仅影响此后开启的会话；已开启的房间继续使用启用时的快照。",
@@ -130,6 +131,7 @@ var ZH = {
 	"hero.picker.manual": "手动选角色",
 	"hero.picker.noRolesTitle": "还没有可选角色",
 	"hero.picker.noRoles": "还没有可选角色：先在 TeamAgents 配置页的「角色」视图里创建。",
+	"hero.picker.noEnabledRoles": "角色都处于停用状态：先在 TeamAgents 配置页的「角色」视图里启用至少一个，再手选。",
 	"hero.picker.back": "返回分组列表",
 	"hero.picker.submit": "开启群聊",
 	"chat.tab.label": "群聊",
@@ -245,13 +247,14 @@ var EN = {
 	"roles.delete.cancel": "Cancel",
 	"roles.delete.confirm": "Delete",
 	"roles.deleted": "Deleted “{name}”",
-	"roles.deleted.removed": "Deleted “{name}”; removed from {count} teams",
+	"roles.deleted.removed": "Deleted “{name}”; team references removed: {count}",
 	"teams.new": "New team",
 	"teams.edit": "Edit team",
 	"teams.delete": "Delete",
 	"teams.empty.title": "No teams yet",
 	"teams.empty.hint": "A team is a prebuilt role line-up: pick one when starting a conversation and it becomes a TeamAgents group chat room.",
 	"teams.members": "Members: {count}",
+	"teams.members.disabled": "{count} disabled (skipped on enable)",
 	"teams.noMembers": "No members",
 	"teams.delete.title": "Delete team “{name}”?",
 	"teams.delete.body": "Deletion only affects conversations started afterwards; open rooms keep their snapshot.",
@@ -262,7 +265,7 @@ var EN = {
 	"hero.probing": "Checking room…",
 	"hero.probeRetry": "Retry reading room state",
 	"hero.chip.enabled": "Enabled: {name}",
-	"hero.chip.manual": "Enabled: {count} hand-picked",
+	"hero.chip.manual": "Enabled: hand-picked roles ({count})",
 	"hero.chip.reselect": "Change",
 	"hero.chip.disable": "Turn off",
 	"hero.picker.title": "Choose a role group",
@@ -272,6 +275,7 @@ var EN = {
 	"hero.picker.manual": "Pick roles manually",
 	"hero.picker.noRolesTitle": "No roles available yet",
 	"hero.picker.noRoles": "No roles available yet: create one in the “Roles” view of the TeamAgents config page first.",
+	"hero.picker.noEnabledRoles": "All roles are disabled: enable at least one in the “Roles” view of the TeamAgents config page, then hand-pick.",
 	"hero.picker.back": "Back to teams",
 	"hero.picker.submit": "Start group chat",
 	"chat.tab.label": "Team Chat",
@@ -999,6 +1003,21 @@ function selectableRoles(roles, selectedIds) {
 function enabledRoles(roles) {
 	return roles.filter((role) => role.enabled);
 }
+/**
+* 预分组卡片展示用（M5 I2）：把名册成员按「当前启用」拆成可编入与已停用两组。
+* enable 会跳过停用成员（rooms.ts），卡片色点/计数必须与真实编入一致——否则卡片写
+* 「2 名成员」、点开房间只有 1 名，与本次诚实性修复目标矛盾。
+* @param members 预分组名册（team.roles，含 roleId）
+* @param enabledIds 当前启用角色 id 集合（来自 GET /roles 的前端过滤）
+* @returns enabled = 会被编入的成员（保持名册顺序）；disabledCount = 会被跳过的数量
+*/
+function splitEnabledMembers(members, enabledIds) {
+	const enabled = members.filter((member) => enabledIds.has(member.roleId));
+	return {
+		enabled,
+		disabledCount: members.length - enabled.length
+	};
+}
 /** 目录为空（llm 服务不在/枚举失败）：provider/model/effort 三项降级为自由文本输入 */
 function catalogEmpty(models) {
 	return models.length === 0;
@@ -1640,6 +1659,7 @@ function TeamsView(props) {
 		}
 		setError(result.error);
 	};
+	const enabledIds = react.useMemo(() => new Set(props.roles.filter((role) => role.enabled).map((role) => role.id)), [props.roles]);
 	return /* @__PURE__ */ react.createElement("div", { className: "ta-view" }, /* @__PURE__ */ react.createElement("div", { className: "ta-view-head" }, /* @__PURE__ */ react.createElement("span", { className: "ta-view-title" }, t("nav.teams")), /* @__PURE__ */ react.createElement("button", {
 		type: "button",
 		className: "ta-btn ta-btn-primary",
@@ -1663,32 +1683,35 @@ function TeamsView(props) {
 		hint: t("teams.empty.hint"),
 		actionLabel: t("teams.new"),
 		onAction: () => setEditing({ team: null })
-	}) : /* @__PURE__ */ react.createElement("ul", { className: "ta-cards" }, props.teams.map((team) => /* @__PURE__ */ react.createElement("li", {
-		key: team.id,
-		className: "ta-card"
-	}, /* @__PURE__ */ react.createElement("div", { className: "ta-card-head" }, /* @__PURE__ */ react.createElement("span", { className: "ta-card-name" }, team.name), /* @__PURE__ */ react.createElement("span", { className: "ta-card-actions" }, /* @__PURE__ */ react.createElement("button", {
-		type: "button",
-		className: "ta-btn",
-		onClick: () => {
-			setNotice(null);
-			setError(null);
-			setEditing({ team });
-		}
-	}, t("teams.edit")), /* @__PURE__ */ react.createElement("button", {
-		type: "button",
-		className: "ta-btn ta-btn-ghost-danger",
-		onClick: () => {
-			setNotice(null);
-			setError(null);
-			setDeleting(team);
-		}
-	}, t("teams.delete")))), team.description !== "" && /* @__PURE__ */ react.createElement("p", { className: "ta-card-desc" }, team.description), /* @__PURE__ */ react.createElement("div", { className: "ta-team-members" }, team.roles.length === 0 ? /* @__PURE__ */ react.createElement("span", { className: "ta-team-members-empty" }, t("teams.noMembers")) : /* @__PURE__ */ react.createElement(react.Fragment, null, /* @__PURE__ */ react.createElement("span", {
-		className: "ta-team-dots",
-		"aria-hidden": "true"
-	}, team.roles.map((entry) => /* @__PURE__ */ react.createElement(ColorDot, {
-		key: entry.roleId,
-		color: entry.color
-	}))), /* @__PURE__ */ react.createElement("span", { className: "ta-team-count" }, t("teams.members", { count: team.roles.length }))))))), deleting !== null && /* @__PURE__ */ react.createElement(ConfirmDialog, {
+	}) : /* @__PURE__ */ react.createElement("ul", { className: "ta-cards" }, props.teams.map((team) => {
+		const { enabled, disabledCount } = splitEnabledMembers(team.roles, enabledIds);
+		return /* @__PURE__ */ react.createElement("li", {
+			key: team.id,
+			className: "ta-card"
+		}, /* @__PURE__ */ react.createElement("div", { className: "ta-card-head" }, /* @__PURE__ */ react.createElement("span", { className: "ta-card-name" }, team.name), /* @__PURE__ */ react.createElement("span", { className: "ta-card-actions" }, /* @__PURE__ */ react.createElement("button", {
+			type: "button",
+			className: "ta-btn",
+			onClick: () => {
+				setNotice(null);
+				setError(null);
+				setEditing({ team });
+			}
+		}, t("teams.edit")), /* @__PURE__ */ react.createElement("button", {
+			type: "button",
+			className: "ta-btn ta-btn-ghost-danger",
+			onClick: () => {
+				setNotice(null);
+				setError(null);
+				setDeleting(team);
+			}
+		}, t("teams.delete")))), team.description !== "" && /* @__PURE__ */ react.createElement("p", { className: "ta-card-desc" }, team.description), /* @__PURE__ */ react.createElement("div", { className: "ta-team-members" }, team.roles.length === 0 ? /* @__PURE__ */ react.createElement("span", { className: "ta-team-members-empty" }, t("teams.noMembers")) : /* @__PURE__ */ react.createElement(react.Fragment, null, /* @__PURE__ */ react.createElement("span", {
+			className: "ta-team-dots",
+			"aria-hidden": "true"
+		}, enabled.map((entry) => /* @__PURE__ */ react.createElement(ColorDot, {
+			key: entry.roleId,
+			color: entry.color
+		}))), /* @__PURE__ */ react.createElement("span", { className: "ta-team-count" }, t("teams.members", { count: enabled.length })), disabledCount > 0 && /* @__PURE__ */ react.createElement("span", { className: "ta-team-count" }, t("teams.members.disabled", { count: disabledCount })))));
+	})), deleting !== null && /* @__PURE__ */ react.createElement(ConfirmDialog, {
 		title: t("teams.delete.title", { name: deleting.name }),
 		body: t("teams.delete.body"),
 		confirmLabel: t("teams.delete.confirm"),
@@ -2445,23 +2468,27 @@ function HeroOptionView(props) {
 }
 /** 分组列表分支（纯展示；容器 HeroPickerDialog 在数据就绪后渲染） */
 function HeroTeamsList(props) {
-	const { t, teams, roles } = props;
-	return /* @__PURE__ */ react.createElement("div", { className: "ta-hero-teams" }, teams.length === 0 && /* @__PURE__ */ react.createElement("div", { className: "ta-empty ta-hero-empty" }, /* @__PURE__ */ react.createElement("p", { className: "ta-empty-title" }, t("hero.picker.empty.title")), /* @__PURE__ */ react.createElement("p", { className: "ta-empty-hint" }, t("hero.picker.empty.hint"))), teams.map((team) => /* @__PURE__ */ react.createElement("button", {
-		type: "button",
-		key: team.id,
-		className: "ta-hero-team",
-		disabled: props.busy,
-		onClick: () => props.onPick(team.id)
-	}, /* @__PURE__ */ react.createElement("span", { className: "ta-hero-team-main" }, /* @__PURE__ */ react.createElement("span", { className: "ta-hero-team-name" }, team.name), /* @__PURE__ */ react.createElement("span", { className: "ta-team-dots" }, team.roles.map((entry) => /* @__PURE__ */ react.createElement(ColorDot, {
-		key: entry.roleId,
-		color: entry.color,
-		title: entry.name
-	}))), /* @__PURE__ */ react.createElement("span", { className: "ta-hero-team-count" }, t("teams.members", { count: team.roles.length }))), team.description !== "" && /* @__PURE__ */ react.createElement("span", { className: "ta-hero-team-desc" }, team.description))), roles.length > 0 && /* @__PURE__ */ react.createElement("button", {
+	const { t, teams } = props;
+	const enabledIds = new Set(props.roles.map((role) => role.id));
+	return /* @__PURE__ */ react.createElement("div", { className: "ta-hero-teams" }, teams.length === 0 && /* @__PURE__ */ react.createElement("div", { className: "ta-empty ta-hero-empty" }, /* @__PURE__ */ react.createElement("p", { className: "ta-empty-title" }, t("hero.picker.empty.title")), /* @__PURE__ */ react.createElement("p", { className: "ta-empty-hint" }, t("hero.picker.empty.hint"))), teams.map((team) => {
+		const { enabled, disabledCount } = splitEnabledMembers(team.roles, enabledIds);
+		return /* @__PURE__ */ react.createElement("button", {
+			type: "button",
+			key: team.id,
+			className: "ta-hero-team",
+			disabled: props.busy,
+			onClick: () => props.onPick(team.id)
+		}, /* @__PURE__ */ react.createElement("span", { className: "ta-hero-team-main" }, /* @__PURE__ */ react.createElement("span", { className: "ta-hero-team-name" }, team.name), /* @__PURE__ */ react.createElement("span", { className: "ta-team-dots" }, enabled.map((entry) => /* @__PURE__ */ react.createElement(ColorDot, {
+			key: entry.roleId,
+			color: entry.color,
+			title: entry.name
+		}))), /* @__PURE__ */ react.createElement("span", { className: "ta-hero-team-count" }, t("teams.members", { count: enabled.length })), disabledCount > 0 && /* @__PURE__ */ react.createElement("span", { className: "ta-hero-team-count" }, t("teams.members.disabled", { count: disabledCount }))), team.description !== "" && /* @__PURE__ */ react.createElement("span", { className: "ta-hero-team-desc" }, team.description));
+	}), props.roles.length > 0 && /* @__PURE__ */ react.createElement("button", {
 		type: "button",
 		className: "ta-hero-manual-entry",
 		disabled: props.busy,
 		onClick: props.onManual
-	}, t("hero.picker.manual")), roles.length === 0 && teams.length > 0 && /* @__PURE__ */ react.createElement("p", { className: "ta-hero-dialog-note" }, t("hero.picker.noRoles")));
+	}, t("hero.picker.manual")), props.roles.length === 0 && teams.length > 0 && /* @__PURE__ */ react.createElement("p", { className: "ta-hero-dialog-note" }, props.hasAnyRoles ? t("hero.picker.noEnabledRoles") : t("hero.picker.noRoles")));
 }
 /** 手选角色分支（纯展示；勾选态由容器持有，提交序按列表显示序） */
 function HeroManualList(props) {
@@ -2555,6 +2582,7 @@ function HeroPickerDialog(props) {
 		t,
 		teams,
 		roles: enabledRoles(roles),
+		hasAnyRoles: roles.length > 0,
 		busy: props.busy,
 		onPick: (teamId) => props.onSubmit({ teamId }),
 		onManual: () => setManual(true)
@@ -3129,7 +3157,16 @@ var INLINE_CORE = /(`([^`\n]+)`)|(\*\*([^*\n]+)\*\*)|(\[([^\]\n]+)\]\((https?:\/
 /** 尾部句读（含全角闭符）：不算 URL / 路径的一部分，剥离后回填为纯文本 */
 var TRAILING_PUNCTUATION = /[.,;:!?'")\]）」』】》〉〕，。；：！？、…]+$/u;
 /** 合并扫描正则：原有四件 + 路径（最后一条备选，URL 优先） */
-var INLINE_TOKEN = new RegExp(INLINE_CORE.source + "|((?:[A-Za-z]:[\\\\/][^\\s`\"'<>|?*]+(?::\\d+(?::\\d+)?)?|\\.{1,2}[\\\\/][^\\s`\"'<>|?*]+(?::\\d+(?::\\d+)?)?|[^\\s`\"'<>|?*:\\\\/]+(?:[\\\\/][^\\s`\"'<>|?*:\\\\/]+)+(?::\\d+(?::\\d+)?)?|(?<![A-Za-z0-9_@.])[A-Za-z0-9_.\\-]+\\.(?:ts|tsx|js|jsx|mjs|cjs|json|md|markdown|txt|py|cs|cpp|h|hpp|csproj|sln|yaml|yml|toml|ini|cfg|conf|sh|ps1|bat|cmd|html|css|scss|less|sql|xml|proto|go|rs|java|kt|lua|asset|prefab|unity|meta|fbx|png|jpg|jpeg|gif|svg|log|csv)(?::\\d+(?::\\d+)?)?))");
+var INLINE_TOKEN = new RegExp(INLINE_CORE.source + "|((?:[A-Za-z]:[\\\\/][^\\s`\"'<>|?*\\[\\]()]{1,512}(?::\\d+(?::\\d+)?)?|\\.{1,2}[\\\\/][^\\s`\"'<>|?*\\[\\]()]{1,512}(?::\\d+(?::\\d+)?)?|[^\\s`\"'<>|?*:\\\\/\\[\\]()]{1,128}(?:[\\\\/][^\\s`\"'<>|?*:\\\\/\\[\\]()]{1,128})*[\\\\/][A-Za-z0-9_.\\-]{1,128}\\.(?:tsx|ts|jsx|js|mjs|cjs|json|markdown|md|txt|py|csproj|cs|cpp|hpp|h|sln|yaml|yml|toml|ini|cfg|conf|sh|ps1|bat|cmd|html|css|scss|less|sql|xml|proto|go|rs|java|kt|lua|asset|prefab|unity|meta|fbx|png|jpg|jpeg|gif|svg|log|csv)(?::\\d+(?::\\d+)?)?|[^\\s`\"'<>|?*:\\\\/\\[\\]()]{1,128}(?:[\\\\/][^\\s`\"'<>|?*:\\\\/\\[\\]()]{1,128})*[\\\\/](?![A-Za-z0-9_\\u4e00-\\u9fff])|(?<![A-Za-z0-9_@.])[A-Za-z0-9_.\\-]{1,128}\\.(?:tsx|ts|jsx|js|mjs|cjs|json|markdown|md|txt|py|csproj|cs|cpp|hpp|h|sln|yaml|yml|toml|ini|cfg|conf|sh|ps1|bat|cmd|html|css|scss|less|sql|xml|proto|go|rs|java|kt|lua|asset|prefab|unity|meta|fbx|png|jpg|jpeg|gif|svg|log|csv)(?::\\d+(?::\\d+)?)?))");
+/**
+* 路径预判（O(n)，I1）：四类路径一定含 `/`、`\` 或「点 + 扩展名形状」。
+* 都不含 → 不可能出现路径，用不带路径备选的 INLINE_CORE 扫描（长中文无空白串的常态路径）。
+*/
+var PATH_HINT = /[\\/]|\.[A-Za-z0-9]{1,8}(?![A-Za-z0-9])/;
+/** 文本里可能有路径 token 吗（预判只做保守判定：可能 → 走完整正则，不可能 → 走快速分支） */
+function hasPathHint(text) {
+	return PATH_HINT.test(text);
+}
 /** 链接 href 只放行 http(s)（渲染 <a> 前的协议白名单） */
 function safeHref(href) {
 	if (!/^https?:\/\//i.test(href)) return null;
@@ -3141,9 +3178,10 @@ function safeHref(href) {
 */
 function parseMarkdownInline(text) {
 	const segments = [];
+	const token = hasPathHint(text) ? INLINE_TOKEN : INLINE_CORE;
 	let rest = text;
 	while (rest !== "") {
-		const match = INLINE_TOKEN.exec(rest);
+		const match = token.exec(rest);
 		if (match === null) {
 			segments.push({
 				kind: "text",
@@ -3345,18 +3383,23 @@ function InlineSegments(props) {
 }
 /** 正文渲染：围栏代码块（等宽 + 语言标签）+ 段落（pre-wrap 保留换行）+ 段落内 @高亮 / 路径链接 */
 function MessageContent(props) {
-	const blocks = react.useMemo(() => splitMarkdownBlocks(props.content), [props.content]);
-	return /* @__PURE__ */ react.createElement("div", { className: "ta-md" }, blocks.map((block, index) => {
-		if (block.kind === "code") return /* @__PURE__ */ react.createElement("pre", {
+	const blocks = react.useMemo(() => splitMarkdownBlocks(props.content).map((block) => block.kind === "code" ? {
+		block,
+		segments: null
+	} : {
+		block,
+		segments: parseMarkdownInline(block.text)
+	}), [props.content]);
+	return /* @__PURE__ */ react.createElement("div", { className: "ta-md" }, blocks.map((entry, index) => {
+		if (entry.block.kind === "code") return /* @__PURE__ */ react.createElement("pre", {
 			key: index,
 			className: "ta-md-fence"
-		}, block.lang !== "" && /* @__PURE__ */ react.createElement("span", { className: "ta-md-lang" }, block.lang), /* @__PURE__ */ react.createElement("code", null, block.code));
-		const segments = parseMarkdownInline(block.text);
+		}, entry.block.lang !== "" && /* @__PURE__ */ react.createElement("span", { className: "ta-md-lang" }, entry.block.lang), /* @__PURE__ */ react.createElement("code", null, entry.block.code));
 		return /* @__PURE__ */ react.createElement("p", {
 			key: index,
 			className: "ta-md-para"
 		}, /* @__PURE__ */ react.createElement(InlineSegments, {
-			segments,
+			segments: entry.segments,
 			mentionLookup: props.mentionLookup,
 			onMentionOpen: props.onMentionOpen,
 			t: props.t,
@@ -3365,11 +3408,14 @@ function MessageContent(props) {
 	}));
 }
 /**
-* meta.mentions 里的归一 token → 展示文案（M5 P1-3）：`lead`/`all` 是 Host 侧的归一值
-* （mentions.ts:46-49），不是角色名——原样画出来就是内部词表泄漏。映射回 Lead / 所有人（走 locale）；
-* 其余值按名册规范名原样展示。
+* meta.mentions 里的 token → 展示文案（M5 P1-3 + M7 复审修）：`lead`/`all` 是 Host 侧的归一值
+* （mentions.ts:46-49），不是角色名——原样画出来就是内部词表泄漏，映射回 Lead / 所有人（走 locale）。
+* M7：Host 解析是**名册优先**（mentions.ts:44），真有成员叫 `all`/`lead` 时 meta 里存的是该成员的
+* 规范名——所以先查名册（resolve 命中成员 → 原样展示），再退回归一值映射。
 */
-function mentionChipLabel(name, t) {
+function mentionChipLabel(name, t, resolve) {
+	const target = resolve === void 0 ? null : resolve(name);
+	if (target !== null && target.kind === "member") return name;
 	if (name === "lead") return t("chat.meta.lead");
 	if (name === "all") return t("chat.meta.all");
 	return name;
@@ -3384,7 +3430,7 @@ function MessageMetaChips(props) {
 	return /* @__PURE__ */ react.createElement("span", { className: "ta-bubble-meta" }, toRole !== null && /* @__PURE__ */ react.createElement("span", { className: "ta-meta-to" }, "→ @", toRole), mentions.map((name) => /* @__PURE__ */ react.createElement("span", {
 		key: name,
 		className: "ta-meta-mention"
-	}, "@", mentionChipLabel(name, props.t))));
+	}, "@", mentionChipLabel(name, props.t, props.mentionLookup))));
 }
 /**
 * 一条群消息的气泡。四 kind 布局（设计 §11.3）：user 右侧主色（不署名——就是本用户）；
@@ -3415,7 +3461,8 @@ function MessageBubble(props) {
 		onCopyPath: props.onCopyPath
 	}), /* @__PURE__ */ react.createElement(MessageMetaChips, {
 		message,
-		t
+		t,
+		mentionLookup: props.mentionLookup
 	})));
 }
 /**
@@ -3470,6 +3517,8 @@ function TeamChatView(props) {
 	}, [toast]);
 	react.useEffect(() => {
 		setCard(null);
+		setToast(null);
+		setScrollState(INITIAL_CHAT_SCROLL);
 	}, [props.sessionId]);
 	react.useEffect(() => {
 		if (props.sessionId === void 0) return;

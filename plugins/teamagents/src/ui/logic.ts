@@ -114,6 +114,22 @@ export function enabledRoles(roles: readonly Role[]): Role[] {
   return roles.filter((role) => role.enabled);
 }
 
+/**
+ * 预分组卡片展示用（M5 I2）：把名册成员按「当前启用」拆成可编入与已停用两组。
+ * enable 会跳过停用成员（rooms.ts），卡片色点/计数必须与真实编入一致——否则卡片写
+ * 「2 名成员」、点开房间只有 1 名，与本次诚实性修复目标矛盾。
+ * @param members 预分组名册（team.roles，含 roleId）
+ * @param enabledIds 当前启用角色 id 集合（来自 GET /roles 的前端过滤）
+ * @returns enabled = 会被编入的成员（保持名册顺序）；disabledCount = 会被跳过的数量
+ */
+export function splitEnabledMembers<T extends { roleId: string }>(
+  members: readonly T[],
+  enabledIds: ReadonlySet<string>,
+): { enabled: T[]; disabledCount: number } {
+  const enabled = members.filter((member) => enabledIds.has(member.roleId));
+  return { enabled, disabledCount: members.length - enabled.length };
+}
+
 // ———————— 模型目录 → 表单下拉选项 ————————
 
 /** 目录为空（llm 服务不在/枚举失败）：provider/model/effort 三项降级为自由文本输入 */

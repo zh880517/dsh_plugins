@@ -2,7 +2,7 @@
 // 段落按围栏分段、行内四件（code/bold/链接/自动链接）的左到右扫描、协议白名单与尾句读剥离。
 import { describe, expect, it } from 'vitest';
 
-import { parseMarkdownInline, splitMarkdownBlocks } from '../../plugins/teamagents/src/ui/markdown.js';
+import { hasPathHint, parseMarkdownInline, splitMarkdownBlocks } from '../../plugins/teamagents/src/ui/markdown.js';
 
 describe('splitMarkdownBlocks：围栏与段落', () => {
   it('普通文本整段（内部换行保留给 pre-wrap）', () => {
@@ -154,5 +154,52 @@ describe('parseMarkdownInline：路径识别矩阵', () => {
 
   it('行内代码里的路径仍是代码（不识别为 path）', () => {
     expect(parseMarkdownInline('`src/a.ts`')).toEqual([{ kind: 'code', text: 'src/a.ts' }]);
+  });
+});
+
+// ———————————————— M5-1 复审 I1/M3：路径性能与误判收口 ————————————————
+
+describe('parseMarkdownInline：路径性能与误判（I1/M3 复审修）', () => {
+  it('I1：长无空白中文串走快速分支（线性，不挂起）', () => {
+    const text = '中'.repeat(20000);
+    expect(hasPathHint(text)).toBe(false);
+    const started = performance.now();
+    const segments = parseMarkdownInline(text);
+    const elapsed = performance.now() - started;
+    expect(segments).toEqual([{ kind: 'text', text }]);
+    // 旧实现 20k 需 ~193ms；快速分支应远低于 100ms（本机 <1ms）
+    expect(elapsed).toBeLessThan(100);
+  });
+
+  it('I1：含点、可能触发路径分支的长串也被界住的量词收敛在毫秒级', () => {
+    const text = 'a.'.repeat(10000); // 20k 字符，PATH_HINT 命中 → 走完整正则
+    expect(hasPathHint(text)).toBe(true);
+    const started = performance.now();
+    const segments = parseMarkdownInline(text);
+    const elapsed = performance.now() - started;
+    expect(segments.length).toBeGreaterThan(0);
+    expect(elapsed).toBeLessThan(100);
+  });
+
+  it('M3：prose 斜杠 / 无 scheme 域名 / 比例不误判成路径', () => {
+    for (const text of ['and/or', 'on/off', '1/2', 'A:1/2', 'example.com/a/b', '写/读 都行']) {
+      expect(parseMarkdownInline(text), text).toEqual([{ kind: 'text', text }]);
+    }
+  });
+
+  it('M3：目录路径（以 / 结尾且后面不再接词）仍识别为 path', () => {
+    expect(parseMarkdownInline('看 src/ui/ 目录')).toEqual([
+      { kind: 'text', text: '看 ' },
+      { kind: 'path', text: 'src/ui/' },
+      { kind: 'text', text: ' 目录' },
+    ]);
+  });
+
+  it('M3：相对 markdown 链接不被整段吞成一个路径 token', () => {
+    const segments = parseMarkdownInline('[design.md](docs/design.md)');
+    const paths = segments.filter((segment) => segment.kind === 'path').map((segment) => (segment as { text: string }).text);
+    expect(paths).toEqual(['design.md', 'docs/design.md']);
+    // 没有包含 []() 的路径 token（旧实现会整段吞成 `[design.md](docs/design.md`）
+    expect(paths.some((path) => /[\[\]()]/.test(path))).toBe(false);
   });
 });

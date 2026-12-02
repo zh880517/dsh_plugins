@@ -172,7 +172,8 @@ describe('HeroTeamsList（分组列表分支）', () => {
       React.createElement(HeroTeamsList, {
         t: tr(),
         teams: [team()],
-        roles: [role()],
+        roles: [role(), role({ id: 'role-b', name: 'Dev', description: '实现', color: 'green', sort: 20 })],
+        hasAnyRoles: true,
         busy: false,
         onPick: () => undefined,
         onManual: () => undefined,
@@ -187,9 +188,32 @@ describe('HeroTeamsList（分组列表分支）', () => {
     expect(html).toContain('手动选角色');
   });
 
+  it('I2：卡片刻意只数「会被编入」的启用成员，并标注被跳过的停用成员', () => {
+    // team() 的名册是 [role-a(启用), role-b(停用)] → enable 只会编入 1 人
+    const html = renderToStaticMarkup(
+      React.createElement(HeroTeamsList, {
+        t: tr(),
+        teams: [team({ roles: [
+          { roleId: 'role-a', name: 'Reviewer', description: '', color: 'blue', sort: 0 },
+          { roleId: 'role-b', name: 'Paused', description: '', color: 'red', sort: 1 },
+        ] })],
+        roles: [role()],
+        hasAnyRoles: true,
+        busy: false,
+        onPick: () => undefined,
+        onManual: () => undefined,
+      }),
+    );
+    expect(html).toContain('1 名成员');
+    expect(html).toContain('1 名已停用（开启时跳过）');
+    // 停用成员的色点不出现在卡片上
+    expect(html).not.toContain('data-color="red"');
+    expect(html).not.toContain('data-color="green"');
+  });
+
   it('空库：引导文案（去配置页建预分组）', () => {
     const html = renderToStaticMarkup(
-      React.createElement(HeroTeamsList, { t: tr(), teams: [], roles: [], busy: false, onPick: () => undefined, onManual: () => undefined }),
+      React.createElement(HeroTeamsList, { t: tr(), teams: [], roles: [], hasAnyRoles: false, busy: false, onPick: () => undefined, onManual: () => undefined }),
     );
     expect(html).toContain('还没有预分组');
     expect(html).toContain('TeamAgents 配置页创建');
@@ -198,15 +222,24 @@ describe('HeroTeamsList（分组列表分支）', () => {
 
   it('有分组但无角色：提示先建角色（无手动入口）', () => {
     const html = renderToStaticMarkup(
-      React.createElement(HeroTeamsList, { t: tr(), teams: [team()], roles: [], busy: false, onPick: () => undefined, onManual: () => undefined }),
+      React.createElement(HeroTeamsList, { t: tr(), teams: [team()], roles: [], hasAnyRoles: false, busy: false, onPick: () => undefined, onManual: () => undefined }),
     );
     expect(html).toContain('还没有可选角色');
     expect(html).not.toContain('手动选角色');
   });
 
+  it('M6：有角色但全部停用 → 引导去启用（而不是「还没有可选角色」）', () => {
+    const html = renderToStaticMarkup(
+      React.createElement(HeroTeamsList, { t: tr(), teams: [team()], roles: [], hasAnyRoles: true, busy: false, onPick: () => undefined, onManual: () => undefined }),
+    );
+    expect(html).toContain('角色都处于停用状态');
+    expect(html).toContain('启用至少一个');
+    expect(html).not.toContain('还没有可选角色');
+  });
+
   it('busy：分组卡与手动入口禁用（提交在飞防双击）', () => {
     const html = renderToStaticMarkup(
-      React.createElement(HeroTeamsList, { t: tr(), teams: [team()], roles: [role()], busy: true, onPick: () => undefined, onManual: () => undefined }),
+      React.createElement(HeroTeamsList, { t: tr(), teams: [team()], roles: [role()], hasAnyRoles: true, busy: true, onPick: () => undefined, onManual: () => undefined }),
     );
     expect(html).toContain('disabled');
   });

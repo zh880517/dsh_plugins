@@ -187,6 +187,23 @@ describe('预分组视图', () => {
     );
     expect(html).toContain('未选成员');
   });
+
+  it('I2：卡片计数只数启用成员，并标注被 enable 跳过的停用成员（与 hero 卡片同口径）', () => {
+    const html = render(
+      React.createElement(TeamsView, {
+        t: tr(),
+        // role-b（Dev）在角色库里停用 → enable 会跳过
+        roles: [role(), role({ id: 'role-b', name: 'Dev', color: 'green', enabled: false })],
+        teams: [team()],
+        api: noopApi,
+      }),
+    );
+    expect(html).toContain('1 名成员');
+    expect(html).toContain('1 名已停用（开启时跳过）');
+    expect(html).not.toContain('2 名成员');
+    // 停用成员的色点不在卡片上（绿色点只剩…没有）
+    expect(html).not.toContain('class="ta-dot" data-color="green"');
+  });
 });
 
 describe('预分组表单（成员有序多选 + 上移/下移）', () => {

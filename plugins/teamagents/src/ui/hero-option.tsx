@@ -12,7 +12,7 @@ import { Styles } from '../styles.js';
 import type { Role, Team } from '../db.js';
 import { ColorDot, ErrorBanner } from './widgets.js';
 import type { Translate } from './i18n.js';
-import { classifyTaError, enabledRoles } from './logic.js';
+import { classifyTaError, enabledRoles, splitEnabledMembers } from './logic.js';
 import {
   heroChipText,
   heroPhaseOf,
@@ -226,12 +226,16 @@ export function HeroOptionView(props: {
 export function HeroTeamsList(props: {
   t: Translate;
   teams: readonly Team[];
+  /** 当前启用的角色（手动入口与成员过滤的数据源；停用角色不在其中） */
   roles: readonly Role[];
+  /** 角色库里是否有任何角色（M6：区分「没有角色」与「角色全停用」两种空候选原因） */
+  hasAnyRoles: boolean;
   busy: boolean;
   onPick: (teamId: string) => void;
   onManual: () => void;
 }): React.ReactElement {
-  const { t, teams, roles } = props;
+  const { t, teams } = props;
+  const enabledIds = new Set(props.roles.map((role) => role.id));
   return (
     <div className="ta-hero-teams">
       {teams.length === 0 && (
@@ -240,32 +244,45 @@ export function HeroTeamsList(props: {
           <p className="ta-empty-hint">{t('hero.picker.empty.hint')}</p>
         </div>
       )}
-      {teams.map((team) => (
-        <button
-          type="button"
-          key={team.id}
-          className="ta-hero-team"
-          disabled={props.busy}
-          onClick={() => props.onPick(team.id)}
-        >
-          <span className="ta-hero-team-main">
-            <span className="ta-hero-team-name">{team.name}</span>
-            <span className="ta-team-dots">
-              {team.roles.map((entry) => (
-                <ColorDot key={entry.roleId} color={entry.color} title={entry.name} />
-              ))}
+      {teams.map((team) => {
+        // I2：卡片按「enable 实际会编入的成员」渲染色点与计数（停用成员会被 Host 跳过），
+        // 另标注被跳过的数量，避免「卡片 2 人、房间 1 人」的静默不一致。
+        const { enabled, disabledCount } = splitEnabledMembers(team.roles, enabledIds);
+        return (
+          <button
+            type="button"
+            key={team.id}
+            className="ta-hero-team"
+            disabled={props.busy}
+            onClick={() => props.onPick(team.id)}
+          >
+            <span className="ta-hero-team-main">
+              <span className="ta-hero-team-name">{team.name}</span>
+              <span className="ta-team-dots">
+                {enabled.map((entry) => (
+                  <ColorDot key={entry.roleId} color={entry.color} title={entry.name} />
+                ))}
+              </span>
+              <span className="ta-hero-team-count">{t('teams.members', { count: enabled.length })}</span>
+              {disabledCount > 0 && (
+                <span className="ta-hero-team-count">{t('teams.members.disabled', { count: disabledCount })}</span>
+              )}
             </span>
-            <span className="ta-hero-team-count">{t('teams.members', { count: team.roles.length })}</span>
-          </span>
-          {team.description !== '' && <span className="ta-hero-team-desc">{team.description}</span>}
-        </button>
-      ))}
-      {roles.length > 0 && (
+            {team.description !== '' && <span className="ta-hero-team-desc">{team.description}</span>}
+          </button>
+        );
+      })}
+      {props.roles.length > 0 && (
         <button type="button" className="ta-hero-manual-entry" disabled={props.busy} onClick={props.onManual}>
           {t('hero.picker.manual')}
         </button>
       )}
-      {roles.length === 0 && teams.length > 0 && <p className="ta-hero-dialog-note">{t('hero.picker.noRoles')}</p>}
+      {/* M6：有角色但全停用 ≠「还没有角色」——后者引导去创建，前者引导去启用 */}
+      {props.roles.length === 0 && teams.length > 0 && (
+        <p className="ta-hero-dialog-note">
+          {props.hasAnyRoles ? t('hero.picker.noEnabledRoles') : t('hero.picker.noRoles')}
+        </p>
+      )}
     </div>
   );
 }
@@ -389,6 +406,7 @@ export function HeroPickerDialog(props: {
               t={t}
               teams={teams}
               roles={enabledRoles(roles)}
+              hasAnyRoles={roles.length > 0}
               busy={props.busy}
               onPick={(teamId) => props.onSubmit({ teamId })}
               onManual={() => setManual(true)}

@@ -8,6 +8,7 @@ import {
   classifyTaError,
   moveMember,
   selectableRoles,
+  splitEnabledMembers,
   teamMemberIds,
   teamNameIssueText,
   validateTeamName,
@@ -234,6 +235,12 @@ export function TeamsView(props: {
     setError(result.error);
   };
 
+  // I2：卡片按「enable 实际会编入的成员」展示（停用成员会被 Host 跳过），与 hero 卡片同口径
+  const enabledIds = React.useMemo(
+    () => new Set(props.roles.filter((role) => role.enabled).map((role) => role.id)),
+    [props.roles],
+  );
+
   return (
     <div className="ta-view">
       <div className="ta-view-head">
@@ -268,36 +275,42 @@ export function TeamsView(props: {
         />
       ) : (
         <ul className="ta-cards">
-          {props.teams.map((team) => (
-            <li key={team.id} className="ta-card">
-              <div className="ta-card-head">
-                <span className="ta-card-name">{team.name}</span>
-                <span className="ta-card-actions">
-                  <button type="button" className="ta-btn" onClick={() => { setNotice(null); setError(null); setEditing({ team }); }}>
-                    {t('teams.edit')}
-                  </button>
-                  <button type="button" className="ta-btn ta-btn-ghost-danger" onClick={() => { setNotice(null); setError(null); setDeleting(team); }}>
-                    {t('teams.delete')}
-                  </button>
-                </span>
-              </div>
-              {team.description !== '' && <p className="ta-card-desc">{team.description}</p>}
-              <div className="ta-team-members">
-                {team.roles.length === 0 ? (
-                  <span className="ta-team-members-empty">{t('teams.noMembers')}</span>
-                ) : (
-                  <>
-                    <span className="ta-team-dots" aria-hidden="true">
-                      {team.roles.map((entry) => (
-                        <ColorDot key={entry.roleId} color={entry.color} />
-                      ))}
-                    </span>
-                    <span className="ta-team-count">{t('teams.members', { count: team.roles.length })}</span>
-                  </>
-                )}
-              </div>
-            </li>
-          ))}
+          {props.teams.map((team) => {
+            const { enabled, disabledCount } = splitEnabledMembers(team.roles, enabledIds);
+            return (
+              <li key={team.id} className="ta-card">
+                <div className="ta-card-head">
+                  <span className="ta-card-name">{team.name}</span>
+                  <span className="ta-card-actions">
+                    <button type="button" className="ta-btn" onClick={() => { setNotice(null); setError(null); setEditing({ team }); }}>
+                      {t('teams.edit')}
+                    </button>
+                    <button type="button" className="ta-btn ta-btn-ghost-danger" onClick={() => { setNotice(null); setError(null); setDeleting(team); }}>
+                      {t('teams.delete')}
+                    </button>
+                  </span>
+                </div>
+                {team.description !== '' && <p className="ta-card-desc">{team.description}</p>}
+                <div className="ta-team-members">
+                  {team.roles.length === 0 ? (
+                    <span className="ta-team-members-empty">{t('teams.noMembers')}</span>
+                  ) : (
+                    <>
+                      <span className="ta-team-dots" aria-hidden="true">
+                        {enabled.map((entry) => (
+                          <ColorDot key={entry.roleId} color={entry.color} />
+                        ))}
+                      </span>
+                      <span className="ta-team-count">{t('teams.members', { count: enabled.length })}</span>
+                      {disabledCount > 0 && (
+                        <span className="ta-team-count">{t('teams.members.disabled', { count: disabledCount })}</span>
+                      )}
+                    </>
+                  )}
+                </div>
+              </li>
+            );
+          })}
         </ul>
       )}
 
