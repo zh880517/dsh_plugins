@@ -2,13 +2,16 @@
 // 不引入 jsdom、不跑 fetch。覆盖：五态状态徽标（文案 + data-status 样式钩子）、模型徽标两形态
 // （provider/model 截断 + title 全文 / 空串「跟随 Lead」）、Lead 置顶行（标识 + 状态；useSession
 // 桥可用走会话运行态，桥缺席/形状异常降级消息活跃度推导两分支）、折叠态、空名册、容器初始展开。
+// M4 折入：React.memo 生效护栏（Minor#24）与 Lead 徽标紧凑 chip 静态样式断言（Minor#27）。
 // 注意：vitest 只收 *.test.ts（不收 .tsx），JSX 一律用 React.createElement（handoff 同款）。
+import fs from 'node:fs';
+import path from 'node:path';
 import * as React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 
 import { TEXTS, interpolate, type Translate } from '../../plugins/teamagents/src/ui/i18n.js';
-import { MemberBarView, TeamMemberBar } from '../../plugins/teamagents/src/ui/member-bar.js';
+import { MemberBarView, MemberRow, TeamMemberBar } from '../../plugins/teamagents/src/ui/member-bar.js';
 import type { MemberBarEntry, MemberStatus, RoomMessage } from '../../plugins/teamagents/src/ui/room-logic.js';
 
 function tr(locale: 'zh' | 'en' = 'zh'): Translate {
@@ -176,5 +179,28 @@ describe('成员栏：折叠与容器', () => {
     expect(html).toContain('data-collapsed="false"');
     expect(html).toContain('data-role-id="role-a"');
     expect(html).toContain('ta-memberbar-toggle');
+  });
+});
+
+describe('成员栏：memo 与样式护栏（M3-2 审查 Minor#24 / #27）', () => {
+  it('MemberRow 是 React.memo 包裹（roster 引用稳定机制有真实消费者，不闪）', () => {
+    const memoType = Symbol.for('react.memo');
+    expect((MemberRow as unknown as { $$typeof?: symbol }).$$typeof).toBe(memoType);
+  });
+
+  it('Lead 徽标 CSS 是紧凑 chip：flex:0 0 auto + margin-right:auto，无 flex:1 / width:fit-content 矛盾', () => {
+    const styles = fs.readFileSync(
+      path.resolve(import.meta.dirname, '..', '..', 'plugins', 'teamagents', 'src', 'styles.tsx'),
+      'utf8',
+    );
+    const start = styles.indexOf('.ta-memberbar-lead-badge{');
+    expect(start).toBeGreaterThan(-1);
+    const end = styles.indexOf('}', start);
+    const rule = styles.slice(start, end + 1);
+    expect(rule).toContain('flex:0 0 auto');
+    expect(rule).toContain('margin-right:auto');
+    expect(rule).not.toContain('flex:1');
+    expect(rule).not.toContain('width:fit-content');
+    expect(rule).not.toContain('min-width');
   });
 });

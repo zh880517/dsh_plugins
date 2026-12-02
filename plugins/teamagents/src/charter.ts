@@ -10,6 +10,23 @@ export function roomTitle(teamName: string | null): string {
   return teamName === null ? '手选角色阵容' : teamName;
 }
 
+/**
+ * 群聊消息正文头（§5.2/§9.2/§9.3 的统一下发口径）：`[群聊] <房间名> · <发送者> @<收件称呼>：<正文>`。
+ * 用户 @ 路由与成员 mention 中转共用（成员/Lead 收到的正文头一致，便于模型识别来源）。
+ * @param room 房间（teamName 缺省时用「手选角色阵容」）
+ * @param sender 发送者显示名（「用户」或角色名）
+ * @param content 正文
+ * @param addressee 收件称呼（缺省「你」；@Lead 用「Lead」）
+ */
+export function renderChatHead(
+  room: { teamName: string | null },
+  sender: string,
+  content: string,
+  addressee = '你',
+): string {
+  return `[群聊] ${roomTitle(room.teamName)} · ${sender} @${addressee}：${content}`;
+}
+
 /** 名册段：每成员一行「名：一行描述」（设计 §7.1 同款格式） */
 function rosterLines(members: Array<RoomMemberSnapshot & { roleId: string }>): string[] {
   if (members.length === 0) return ['（名册为空）'];
@@ -51,15 +68,17 @@ export function renderLeadCharter(
 
 /**
  * 成员章程全文（M3-1，设计 §7.1 模板逐段落地）：身份声明 / 职责原文 / 工作方式 /
- * 名册（@ 交接用，渲染全房间成员，取 room.members）/ 交接规则 / Lead 派发的任务 /
- * 补充上下文（可选）。dispatch 拉起子代理时的首 prompt 就是这份全文（一次模型
- * 调用完成入群+开工，D13）。任务为空段时占位提示；补充上下文缺省时整段不出现。
+ * 名册（@ 交接用，渲染全房间成员，取 room.members）/ 交接规则 / 任务段 / 补充上下文
+ * （可选）。dispatch / 用户 @ / 成员 @ 拉起子代理时的首 prompt 就是这份全文（一次
+ * 模型调用完成入群+开工，D13）；任务段标题按触发源区分（dispatch=Lead 派发、
+ * 用户 @、成员 @ 交接），正文不变。
  */
 export function renderMemberCharter(
   room: LeadRoom,
   member: RoomMemberSnapshot & { roleId: string },
   task: string,
   context?: string,
+  taskLabel = 'Lead 派发的任务',
 ): string {
   const duty = member.prompt === '' ? '（角色未配置职责提示词）' : member.prompt;
   const lines: string[] = [
@@ -74,8 +93,8 @@ export function renderMemberCharter(
     '交接规则：任务完成即正常结束（Lead 会收到完成通知并决定下一步）；',
     '只有当你确知下一步该谁做时才用 teamagents_mention @ 他（含 @Lead）；',
     '不确定就收尾，不要为了交接而交接。',
-    '[Lead 派发的任务]',
-    task === '' ? '（Lead 未给出任务正文）' : task,
+    `[${taskLabel}]`,
+    task === '' ? '（任务正文为空）' : task,
   ];
   if (context !== undefined && context !== '') {
     lines.push('[补充上下文]', context);

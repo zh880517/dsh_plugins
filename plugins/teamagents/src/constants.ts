@@ -20,3 +20,10 @@ export const ROUTE_PREFIX = '/teamagents';
 export function isRoleColor(value: string): value is RoleColor {
   return (ROLE_COLORS as readonly string[]).includes(value);
 }
+
+/**
+ * 真实用户发言的 source.kind 集合（设计 §8.3/§9.2 的既有口径，M2-2 投影与 M4 pre-step
+ * 路由共用）：只有这三类进 @ 解析与路由；subagent-settled / agent-message / 注入等一律
+ * 放行给 Lead（投影路径同样只把它们当用户气泡）。
+ */
+export const USER_MESSAGE_SOURCE_KINDS = ['user', 'user-rpc', 'retry-rpc'] as const;

@@ -238,7 +238,29 @@ describe('RoomTracker 轮询循环', () => {
     const snapshot = tracker.getSnapshot();
     expect(snapshot.enabled).toBe(false);
     expect(snapshot.messages).toEqual([]);
+    expect(snapshot.roster).toEqual([]); // M3-2 审查 Minor#28：复位路径补护栏
     expect(snapshot.failureCount).toBe(0); // 404 不计失败
+    tracker.dispose();
+  });
+
+  it('外部 disable（state 轮看到 enabled:false）→ 房间面整体复位（含 roster）', async () => {
+    const { tracker, setState } = rig();
+    tracker.subscribe(() => undefined);
+    tracker.setSession('s1');
+    setState(enabledState('G'));
+    tracker.setViewOpen(true);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(tracker.getSnapshot().enabled).toBe(true);
+    expect(tracker.getSnapshot().roster).toHaveLength(2);
+
+    setState({ enabled: false }); // 另一窗口 disable：下一次 state 轮看到
+    await vi.advanceTimersByTimeAsync(2000);
+    const snapshot = tracker.getSnapshot();
+    expect(snapshot.enabled).toBe(false);
+    expect(snapshot.teamName).toBeNull();
+    expect(snapshot.memberCount).toBe(0);
+    expect(snapshot.roster).toEqual([]); // Minor#28：外部 disable 复位断言
+    expect(snapshot.messages).toEqual([]);
     tracker.dispose();
   });
 
@@ -261,6 +283,7 @@ describe('RoomTracker 轮询循环', () => {
     const snapshot = tracker.getSnapshot();
     expect(snapshot.sessionId).toBe('s2');
     expect(snapshot.enabled).toBe(false); // 旧会话的 enabled 不污染新会话
+    expect(snapshot.roster).toEqual([]); // Minor#28：setSession 复位断言
     tracker.dispose();
   });
 
@@ -358,13 +381,13 @@ describe('M3-2 roster 数据流（成员栏数据源）', () => {
     tracker.subscribe(() => undefined);
     tracker.setSession('s1');
     setState(enabledState('G'));
-    await vi.advanceTimersByTimeAsync(6000); // t=6000：翻转轮（state#1+messages）+ 6s 轮（messages）
-    tracker.setViewOpen(true); // 切进页签：立即一轮（state 距上次 6s ≥ 闸 → state#2）+ 升 2s 节奏
+    await vi.advanceTimersByTimeAsync(6000); // t=0 探测（state#1 未开启）；t=6000 翻转轮（state#2 + 首拉 messages + 翻转补拉）
+    tracker.setViewOpen(true); // 切进页签：立即一轮（state 距上次 0ms < 闸 → 只补 messages）+ 升 2s 节奏
     await vi.advanceTimersByTimeAsync(0);
 
     const stateBaseline = calls.filter((c) => c.kind === 'state').length;
     const messageBaseline = calls.filter((c) => c.kind === 'messages').length;
-    expect(stateBaseline).toBe(2);
+    expect(stateBaseline).toBe(2); // t=0 与 t=6000 各一次（Minor#29：原注释把翻转轮标成 state#1 有误）
     await vi.advanceTimersByTimeAsync(1999); // 2s 节奏：1999 未到点
     expect(calls.filter((c) => c.kind === 'state')).toHaveLength(stateBaseline);
     expect(calls.filter((c) => c.kind === 'messages')).toHaveLength(messageBaseline);
@@ -447,6 +470,26 @@ describe('M3-2 roster 数据流（成员栏数据源）', () => {
     const snapshot = tracker.getSnapshot();
     expect(snapshot.failureCount).toBe(0);
     expect(snapshot.lastError).toBeNull();
+    tracker.dispose();
+  });
+
+  it('系统时钟回拨不静默停刷 state（单调时钟；M3-2 审查 Minor#23）', async () => {
+    const { tracker, calls, setState } = rig();
+    tracker.subscribe(() => undefined);
+    tracker.setSession('s1');
+    setState(enabledState('G'));
+    await vi.advanceTimersByTimeAsync(0); // t=0：state#1（未开启）
+    tracker.setViewOpen(true);
+    await vi.advanceTimersByTimeAsync(2000); // t=2000：state#2（同拍闸放行）
+    const baseline = calls.filter((call) => call.kind === 'state').length;
+    expect(baseline).toBeGreaterThanOrEqual(2);
+
+    // 系统时钟回拨 1 小时：wall-clock 型门槛会永远判「不足间隔」→ roster 静默停刷。
+    vi.setSystemTime(new Date(Date.now() - 60 * 60 * 1000));
+    await vi.advanceTimersByTimeAsync(2000);
+    await vi.advanceTimersByTimeAsync(2000);
+    const after = calls.filter((call) => call.kind === 'state').length;
+    expect(after).toBeGreaterThanOrEqual(baseline + 2); // 回拨后仍每 2s 一拍
     tracker.dispose();
   });
 });

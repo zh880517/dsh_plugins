@@ -27,20 +27,27 @@ interface Mounted {
   ctx: any;
   /** fake subagents 的 startActivation 调用记录（dispatch 集成断言用） */
   subagentStarts: unknown[];
+  /** fake subagents.interrupt 调用记录（M4 interrupt 路由断言用） */
+  subagentInterrupts: Array<{ targetSessionId: string; authority: unknown }>;
+  /** fake subagents.sendMessage 调用记录（M4 mention @Lead 断言用） */
+  sendMessages: Array<{ sender: unknown; targetId: string; content: unknown; options: unknown }>;
 }
 
-/** fake live Agent：记录章程 section 注册与 dispose（attachLeadScope 走 agent.ctx） */
+/** fake live Agent：记录章程 section 注册与 dispose（attachLeadScope 走 agent.ctx）、pre-step 监听注册 */
 interface FakeAgent {
   id: string;
   sections: Array<{ input: { name: string; order: number; text: string }; disposed: boolean }>;
+  preStepListeners: Array<{ handler: (...args: unknown[]) => Promise<unknown>; disposed: boolean }>;
   ctx: unknown;
 }
 
 function fakeAgent(id: string): FakeAgent {
   const sections: FakeAgent['sections'] = [];
+  const preStepListeners: FakeAgent['preStepListeners'] = [];
   return {
     id,
     sections,
+    preStepListeners,
     ctx: {
       effect(fn: () => unknown): () => void {
         const inner = fn() as () => void;
@@ -49,6 +56,13 @@ function fakeAgent(id: string): FakeAgent {
           if (!active) return;
           active = false;
           inner();
+        };
+      },
+      on(_event: string, handler: (...args: unknown[]) => Promise<unknown>) {
+        const record = { handler, disposed: false };
+        preStepListeners.push(record);
+        return () => {
+          record.disposed = true;
         };
       },
       systemPrompt: {
@@ -76,6 +90,9 @@ function mountHost(llmRef: { value: unknown }, initialAgents: FakeAgent[] = []):
   const sessionQuery: { value: unknown } = { value: undefined };
   /** fake subagents 的 startActivation 调用记录（dispatch 集成断言用） */
   const subagentStarts: unknown[] = [];
+  /** M4：interrupt / sendMessage 调用记录（路由与 mention 的宿主通道断言） */
+  const subagentInterrupts: Mounted['subagentInterrupts'] = [];
+  const sendMessages: Mounted['sendMessages'] = [];
   const ctx = {
     effect(fn: () => unknown) {
       const dispose = fn();
@@ -112,6 +129,13 @@ function mountHost(llmRef: { value: unknown }, initialAgents: FakeAgent[] = []):
       async prompt() {
         return { messageId: 'm2' };
       },
+      interrupt(targetSessionId: string, authority: unknown) {
+        subagentInterrupts.push({ targetSessionId, authority });
+      },
+      async sendMessage(sender: unknown, targetId: string, content: unknown, options: unknown) {
+        sendMessages.push({ sender, targetId, content, options });
+        return 'msg-sent';
+      },
     },
     on(event: string, listener: (...args: unknown[]) => void) {
       const list = listeners.get(event) ?? [];
@@ -143,6 +167,8 @@ function mountHost(llmRef: { value: unknown }, initialAgents: FakeAgent[] = []):
     ctx,
     /** fake subagents 的 startActivation 调用记录 */
     subagentStarts,
+    subagentInterrupts,
+    sendMessages,
   };
 }
 
@@ -557,9 +583,10 @@ describe('sessions 房间路由（M2-1）', () => {
 });
 
 describe('Lead 工具与 agent/created 重挂（M2-1）', () => {
-  it('apply 注册四件 Lead 工具，与路由共存；when 由房间表派生', async () => {
+  it('apply 注册四件 Lead 工具 + 一件成员 mention，与路由共存；when 由房间表/成员表派生', async () => {
     expect(mounted.tools.map((tool) => tool.name).sort()).toEqual([
       'teamagents_dispatch',
+      'teamagents_mention',
       'teamagents_post',
       'teamagents_room_context',
       'teamagents_roster',
@@ -568,6 +595,12 @@ describe('Lead 工具与 agent/created 重挂（M2-1）', () => {
     mounted.sessionQuery.value = blankSessions('sess-tool-1');
     await call(mounted, 'POST', '/teamagents/sessions/sess-tool-1/enable', { roleIds: [role.id] });
     for (const tool of mounted.tools) {
+      if (tool.name === 'teamagents_mention') {
+        // 成员工具：Lead 会话不可见（还不是任何房间的成员子会话）
+        expect(tool.when({ agent: { id: 'sess-tool-1' } })).toBe(false);
+        expect(tool.when({ agent: { id: 'sess-no-room' } })).toBe(false);
+        continue;
+      }
       expect(tool.when({ agent: { id: 'sess-tool-1' } })).toBe(true);
       expect(tool.when({ agent: { id: 'sess-no-room' } })).toBe(false);
     }
@@ -610,9 +643,10 @@ describe('Lead 工具与 agent/created 重挂（M2-1）', () => {
       expect(agent.sections).toHaveLength(1);
       expect(agent.sections[0]!.input.name).toBe('teamagents:lead-charter');
       expect(agent.sections[0]!.input.text).toContain('SweepRole');
-      // 新 host 也注册了同款四件工具（多 host 实例共存无冲突）
+      // 新 host 也注册了同款四件 Lead 工具 + 一件成员 mention（多 host 实例共存无冲突）
       expect(fresh.tools.map((tool) => tool.name).sort()).toEqual([
         'teamagents_dispatch',
+        'teamagents_mention',
         'teamagents_post',
         'teamagents_room_context',
         'teamagents_roster',
@@ -1110,5 +1144,71 @@ describe('库不可用（高版本拒启）', () => {
       closeDatabase();
       fs.rmSync(badHome, { recursive: true, force: true });
     }
+  });
+});
+
+// ---- M4-1：成员中断 REST 路由 -----------------------------------------------------------
+describe('POST /teamagents/sessions/:id/interrupt（M4-1）', () => {
+  /** enable 一个房间并返回其唯一成员 roleId */
+  async function enableRoomWithRole(sessionId: string, roleName: string): Promise<string> {
+    const role = await createRole(roleName);
+    mounted.sessionQuery.value = blankSessions(sessionId);
+    const enabled = await call(mounted, 'POST', `/teamagents/sessions/${sessionId}/enable`, { roleIds: [role.id] });
+    expect(enabled.status).toBe(200);
+    return role.id as string;
+  }
+
+  function setMemberRow(sessionId: string, roleId: string, childSessionId: string, status: string): void {
+    openDatabase()
+      .prepare('UPDATE room_members SET child_session_id = ?, child_name = ?, member_status = ? WHERE room_id = ? AND role_id = ?')
+      .run(childSessionId, childSessionId, status, sessionId, roleId);
+  }
+
+  it('running → 200 {ok, member:{name,status:ended}}；宿主 interrupt(child,{kind:user})；状态机落 system', async () => {
+    const roleId = await enableRoomWithRole('sess-int-1', 'IntRole');
+    setMemberRow('sess-int-1', roleId, 'child-int-1', 'running');
+    const { status, json } = await call(mounted, 'POST', '/teamagents/sessions/sess-int-1/interrupt', { roleId });
+    expect(status).toBe(200);
+    expect(json).toEqual({ ok: true, member: { name: 'IntRole', status: 'ended' } });
+    expect(mounted.subagentInterrupts.at(-1)).toEqual({ targetSessionId: 'child-int-1', authority: { kind: 'user' } });
+    // 状态与系统消息都落库（用户可感知）
+    const state = (await call(mounted, 'GET', '/teamagents/sessions/sess-int-1')).json;
+    expect(state.roster[0].memberStatus).toBe('ended');
+    const messages = (await call(mounted, 'GET', '/teamagents/sessions/sess-int-1/messages')).json;
+    expect(messages.messages.at(-1).content).toBe('IntRole 已停止');
+  });
+
+  it('error 成员 → 200 回收 ended；不重复调用宿主 interrupt', async () => {
+    const roleId = await enableRoomWithRole('sess-int-2', 'IntErrRole');
+    setMemberRow('sess-int-2', roleId, 'child-int-2', 'error');
+    const before = mounted.subagentInterrupts.length;
+    const { status, json } = await call(mounted, 'POST', '/teamagents/sessions/sess-int-2/interrupt', { roleId });
+    expect(status).toBe(200);
+    expect(json).toEqual({ ok: true, member: { name: 'IntErrRole', status: 'ended' } });
+    expect(mounted.subagentInterrupts).toHaveLength(before); // error 无 live 执行
+  });
+
+  it('非名册成员 → 404 三段式；idle 成员 → 400 三段式', async () => {
+    const roleId = await enableRoomWithRole('sess-int-3', 'IntIdleRole');
+    const notMember = expectSelfHealing(
+      await call(mounted, 'POST', '/teamagents/sessions/sess-int-3/interrupt', { roleId: 'role-missing' }),
+      404,
+    );
+    expect(notMember.summary).toContain('role-missing');
+
+    setMemberRow('sess-int-3', roleId, 'child-int-3', 'idle');
+    const idle = expectSelfHealing(
+      await call(mounted, 'POST', '/teamagents/sessions/sess-int-3/interrupt', { roleId }),
+      400,
+    );
+    expect(idle.summary).toContain('不可停止');
+  });
+
+  it('未开启房间 → 400；GET → 405；缺 roleId → 400', async () => {
+    const notRoom = expectSelfHealing(await call(mounted, 'POST', '/teamagents/sessions/sess-int-none/interrupt', { roleId: 'r' }), 400);
+    expect(notRoom.summary).toContain('未开启');
+    expectSelfHealing(await call(mounted, 'GET', '/teamagents/sessions/sess-int-none/interrupt'), 405);
+    const missing = expectSelfHealing(await call(mounted, 'POST', '/teamagents/sessions/sess-int-none/interrupt', {}), 400);
+    expect(missing.summary).toContain('roleId');
   });
 });

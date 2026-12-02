@@ -53,8 +53,13 @@ function ModelBadge({ model, t }: { model: string; t: Translate }): React.ReactE
   );
 }
 
-/** 名册行：色点 + 角色名 + 状态徽标 + 模型徽标（title 悬停给身份描述全文；M3 无交互） */
-function MemberRow({ entry, t }: { entry: MemberBarEntry; t: Translate }): React.ReactElement {
+/**
+ * 名册行：色点 + 角色名 + 状态徽标 + 模型徽标（title 悬停给身份描述全文；M3 无交互）。
+ * React.memo（M3-2 审查 Minor#24：让 room-store 的 roster 引用稳定机制真正生效）：
+ * entry 与 t 引用稳定时（room-store 仅 roster 内容变化才换引用；t 来自 locale hook），
+ * 一次消息轮询的 publish 不再重渲染全部成员行。导出给展示层测试断言 memo 包裹。
+ */
+export const MemberRow = React.memo(function MemberRow({ entry, t }: { entry: MemberBarEntry; t: Translate }): React.ReactElement {
   return (
     <div className="ta-memberbar-row" data-role-id={entry.roleId} title={entry.description}>
       <ColorDot color={entry.color} />
@@ -63,7 +68,7 @@ function MemberRow({ entry, t }: { entry: MemberBarEntry; t: Translate }): React
       <ModelBadge model={entry.model} t={t} />
     </div>
   );
-}
+});
 
 /** Lead 置顶行状态：useSession 桥可用 → 会话运行态；否则消息活跃度推导（降级方案） */
 function LeadStatusBadge(props: { t: Translate; useSession: unknown; messages: readonly RoomMessage[] }): React.ReactElement {

@@ -1,11 +1,12 @@
-// Lead 派发服务（M3-1，设计 §5.3 时序 + §7 拉起/投递 + §10 契约）。
-// 纯逻辑（零 node:）：subagents 服务与 llm 预检由外部注入（host.ts 用 ctx.subagents /
-// ctx.get('llm') 装配，测试给假件——设计 §14「不真拉 Agent」）。矩阵：
-// - running → 三段式自愈拒绝（等完成通知或稍后重试）；
+// 成员投递与 Lead 派发服务（M3-1 派发矩阵 + M4 三处共用投递出口，设计 §5.3 时序 +
+// §7 拉起/投递 + §9.4 投递矩阵 + §10 契约）。纯逻辑（零 node:）：subagents 服务与 llm
+// 预检由外部注入（host.ts 用 ctx.subagents / ctx.get('llm') 装配，测试给假件——设计 §14
+// 「不真拉 Agent」）。矩阵（deliverToMember，dispatch / pre-step @ 路由 / mention 共用）：
 // - idle / error（子会话仍在）→ 复用 subagents.prompt（delivery:'queue'）；
 // - not_started / ended（及 child 缺失的自愈）→ startActivation 拉起（新 childId 覆盖）。
-// 成功统一落：成员行（child/状态/计数）+ 拉起时的「已入群」system 消息 + lead 定向
-// 气泡（meta.to_role，正文 @<名> <task>）。
+// dispatch 额外先拦 running（三段式：等完成通知或稍后重试）。
+// dispatch 成功统一落：成员行（child/状态/计数）+ 拉起时的「已入群」system 消息 + lead
+// 定向气泡（meta.to_role，正文 @<名> <task>），后两者与成员行同事务。
 //
 // 源码核实口径（结论进任务报告）：
 // - startActivation 返回 {childId, name, messageId?, result, dispose}（SubagentActivation，
@@ -18,7 +19,9 @@
 // - 限值错误：ACTIVATION_LIMIT_REACHED（activation.ts:23-29）/ SubagentDepthError
 //   （child-agent.ts:32-37，name 判定）；撞名 DUPLICATE_AGENT_NAME（names.ts:94-99，
 //   宿主抛错不自动 -2）→ 插件侧预生成唯一 slug + 有界重试。
-import { renderMemberCharter, roomTitle } from './charter.js';
+// - M4：subagents.sendMessage / interrupt 的形状见 M3-1 任务报告与 subagents 服务源码
+//   （dsh-subagent/src/index.ts:368-375 与 :392-394；authority {kind:'user'}）。
+import { renderChatHead, renderMemberCharter } from './charter.js';
 import type { IdGen, SqlWriter } from './db.js';
 import {
   insertRoomMessage,
@@ -69,6 +72,52 @@ export interface SubagentPromptRequestLike {
 export interface SubagentsService {
   startActivation(spec: SubagentStartSpec): Promise<SubagentActivationLike>;
   prompt(request: SubagentPromptRequestLike, signal: AbortSignal): Promise<{ messageId?: unknown }>;
+  /**
+   * 成员 → 另一名成员 / Lead 的原生消息中转（M4 mention：宿主 subagents.sendMessage，
+   * dsh-subagent/src/index.ts:368-375「同 subagent 树内 steer 一条模型消息」）。
+   * 宿主 inject 保证在位；测试假件可不实现（mention 走三段式拒绝）。
+   */
+  sendMessage?(
+    sender: unknown,
+    targetId: string,
+    content: ReadonlyArray<{ type: 'text'; text: string }>,
+    options: { signal: AbortSignal },
+  ): Promise<unknown>;
+  /**
+   * 用户侧中断（M4 interrupt 路由：宿主 subagents.interrupt 的 fire-and-return 面，
+   * dsh-subagent/src/index.ts:392-394；authority `{kind:'user'}` 是可信用户操作）。
+   */
+  interrupt?(targetSessionId: string, authority: { kind: 'user' }): void;
+}
+
+/**
+ * 成员投递的通用输入（M4 三处共用同一张 §9.4 投递矩阵）：dispatch 工具（Lead→成员）、
+ * pre-step @ 路由（用户→成员）、teamagents_mention（成员→成员）。拉起/复用判定、slug
+ * 铸造、预检、成员行落库、入群 system 消息都在 {@link deliverToMember} 一处收口。
+ */
+export interface MemberDelivery {
+  readonly room: DispatchRoom;
+  readonly member: DispatchMember;
+  /** 拉起路径：拼进成员章程任务段的正文 */
+  readonly spawnTask: string;
+  /** 拉起路径：拼进成员章程的补充上下文（可选） */
+  readonly spawnContext?: string;
+  /** 拉起路径：任务段标题（缺省「Lead 派发的任务」） */
+  readonly spawnTaskLabel?: string;
+  /** 复用路径（idle/error）：subagents.prompt 的正文 */
+  readonly promptText: string;
+  /** startActivation 的 parent（宿主校验精确 live Agent；成员 @ 由 Host 中转传 Lead） */
+  readonly parent: unknown;
+  readonly signal: AbortSignal;
+  /** 投递成功后在同一事务里追加的房内消息（dispatch 的 lead 气泡 / mention 的 member 气泡） */
+  readonly appendBubble?: (db: SqlWriter) => number | null;
+}
+
+/** 成员投递回执：走了哪条通道、目标子会话、追加消息的房内 seq（无则 null） */
+export interface MemberDeliveryReceipt {
+  readonly mode: 'spawn' | 'prompt';
+  readonly childSessionId: string;
+  readonly seq: number | null;
 }
 
 /** 模型预检面（llm 可用时注入；缺省跳过预检，§2 原则 5 的确定性注入仍由宿主合并保证） */
@@ -190,60 +239,90 @@ export async function dispatchToMember(db: SqlWriter, input: DispatchInput, deps
 
   const signal = input.signal ?? new AbortController().signal;
   const context = input.context !== undefined && input.context !== '' ? input.context : undefined;
-  // idle / error 且子会话仍在 → 复用（error 可重试→running，§4.3；冷恢复由宿主 prompt 处理）；
-  // not_started / ended（及 child 缺失的自愈兜底）→ 拉起（ended 重拉 = 新 childId 覆盖）。
-  const reusable = member.childSessionId !== null && (member.memberStatus === 'idle' || member.memberStatus === 'error');
-  return reusable ? reuseMember(db, room, member, input, deps, signal, context) : spawnMember(db, room, member, input, deps, signal, context);
-}
-
-/** 复用派发（§7.2）：subagents.prompt 投递「人→子代理」官方通道（queue 开新回合）。 */
-async function reuseMember(
-  db: SqlWriter,
-  room: DispatchRoom,
-  member: DispatchMember,
-  input: DispatchInput,
-  deps: DispatchDeps,
-  signal: AbortSignal,
-  context: string | undefined,
-): Promise<DispatchResult> {
-  const text =
-    `[群聊] ${roomTitle(room.teamName)} · Lead @你：${input.task}`
-    + (context === undefined ? '' : `\n\n[补充上下文]\n${context}`);
-  try {
-    await deps.subagents.prompt(
-      {
-        requestId: deps.requestId(),
-        childSessionId: member.childSessionId!,
-        delivery: 'queue',
-        content: [{ type: 'text', text }],
-      },
+  const receipt = await deliverToMember(
+    db,
+    {
+      room,
+      member,
+      spawnTask: input.task,
+      ...(context === undefined ? {} : { spawnContext: context }),
+      // 复用正文与 M3-1 逐字一致（报告口径不变）：`[群聊] <名> · Lead @你：<task>` + 可选补充上下文
+      promptText: renderChatHead(room, 'Lead', input.task) + (context === undefined ? '' : `\n\n[补充上下文]\n${context}`),
+      parent: input.parent,
       signal,
-    );
-  } catch (error) {
-    throw dispatchFailure(error, input.sessionId, member);
-  }
-  const seq = db.transaction(() => {
-    recordDispatchReuse(db, { roomId: room.sessionId, roleId: member.roleId });
-    return postLeadMessage(db, room.sessionId, `@${member.name} ${input.task}`, deps.gen, JSON.stringify({ to_role: member.name }));
-  })();
-  return { ok: true, member: { name: member.name, status: 'running', childSessionId: member.childSessionId! }, seq };
+      // 定向气泡与成员行落库同事务（M3-1 口径）；appendBubble 恒提供，seq 必非 null
+      appendBubble: (writer) => postLeadMessage(writer, room.sessionId, `@${member.name} ${input.task}`, deps.gen, JSON.stringify({ to_role: member.name })),
+    },
+    deliveryDepsOf(deps),
+  );
+  return {
+    ok: true,
+    member: { name: member.name, status: 'running', childSessionId: receipt.childSessionId },
+    seq: receipt.seq ?? 0,
+  };
 }
 
-/** 拉起派发（§7.1）：成员章程+任务+补充上下文一次调用入群开工（D13 惰性创建）。 */
-async function spawnMember(
+/** DispatchDeps → 投递能力（去 undefined 字段，便于 spread 语义清晰） */
+function deliveryDepsOf(deps: DispatchDeps): MemberDeliveryDeps {
+  return {
+    subagents: deps.subagents,
+    gen: deps.gen,
+    requestId: deps.requestId,
+    ...(deps.llm === undefined ? {} : { llm: deps.llm }),
+    ...(deps.parentRoute === undefined ? {} : { parentRoute: deps.parentRoute }),
+  };
+}
+
+/** 投递矩阵的外部能力（DispatchDeps 的子集；route/mention 与 dispatch 共用） */
+export type MemberDeliveryDeps = Pick<DispatchDeps, 'subagents' | 'gen' | 'requestId'> &
+  Pick<Partial<DispatchDeps>, 'llm' | 'parentRoute'>;
+
+/**
+ * 成员投递矩阵（M4 三处共用；§9.4 统一视图）：
+ * - 子会话在群且状态可续投（idle / running / error）→ 复用 `subagents.prompt`（delivery:'queue'；
+ *   running 成员本轮忙，queue 天然排到它下一回合；error 可重试→running）；
+ * - not_started / ended（及 child 缺失的自愈兜底）→ `startActivation` 拉起（ended 重拉 =
+ *   新 childId 覆盖），首 prompt = 成员章程 + 任务；拉起成功落「已入群」system 消息。
+ * dispatch 工具在调用本函数前先拦 running（三段式：等完成通知或稍后重试）——那是「派任务」
+ * 的编排语义；用户 @ 与成员 @ 走同一矩阵的 queue 语义（设计 §9.2「忙碌排队下一回合」）。
+ * 成员行落库与 caller 追加的房内消息（appendBubble）在同一事务里提交；失败映射三段式
+ * DispatchError（调用方按场景转 system 消息或直接抛给模型）。
+ */
+export async function deliverToMember(
   db: SqlWriter,
-  room: DispatchRoom,
-  member: DispatchMember,
-  input: DispatchInput,
-  deps: DispatchDeps,
-  signal: AbortSignal,
-  context: string | undefined,
-): Promise<DispatchResult> {
-  const agentOptions = assembleAgentOptions(input.sessionId, member);
-  await preflightRoute(deps, input.sessionId, member, agentOptions, input.parent, signal);
+  delivery: MemberDelivery,
+  deps: MemberDeliveryDeps,
+): Promise<MemberDeliveryReceipt> {
+  const { room, member, signal } = delivery;
+  const reusable =
+    member.childSessionId !== null && member.memberStatus !== 'not_started' && member.memberStatus !== 'ended';
+  if (reusable) {
+    const childSessionId = member.childSessionId!;
+    try {
+      await deps.subagents.prompt(
+        {
+          requestId: deps.requestId(),
+          childSessionId,
+          delivery: 'queue',
+          content: [{ type: 'text', text: delivery.promptText }],
+        },
+        signal,
+      );
+    } catch (error) {
+      throw dispatchFailure(error, room.sessionId, member);
+    }
+    const seq = db.transaction(() => {
+      recordDispatchReuse(db, { roomId: room.sessionId, roleId: member.roleId });
+      return delivery.appendBubble?.(db) ?? null;
+    })();
+    return { mode: 'prompt', childSessionId, seq };
+  }
+
+  const agentOptions = assembleAgentOptions(room.sessionId, member);
+  await preflightRoute(deps, room.sessionId, member, agentOptions, delivery.parent, signal);
 
   const prompt: ReadonlyArray<{ type: 'text'; text: string }> = [
-    { type: 'text', text: renderMemberCharter(room, member, input.task, context) },
+    { type: 'text', text: renderMemberCharter(room, member, delivery.spawnTask, delivery.spawnContext, delivery.spawnTaskLabel) },
   ];
   const label = member.description === '' ? member.name : member.description;
   const taken = room.members
@@ -261,7 +340,7 @@ async function spawnMember(
         label,
         name: slug,
         prompt,
-        parent: input.parent,
+        parent: delivery.parent,
         signal,
         delivery: 'parent',
         ...(agentOptions === undefined ? {} : { agentOptions }),
@@ -272,7 +351,7 @@ async function spawnMember(
         slug = childSlug(member.name, taken);
         continue;
       }
-      throw dispatchSpawnFailure(error, input.sessionId, member);
+      throw dispatchSpawnFailure(error, room.sessionId, member);
     }
     const ts = deps.gen.now();
     const seq = db.transaction(() => {
@@ -294,9 +373,9 @@ async function spawnMember(
         sourceSeq: null,
         meta: null,
       });
-      return postLeadMessage(db, room.sessionId, `@${member.name} ${input.task}`, deps.gen, JSON.stringify({ to_role: member.name }));
+      return delivery.appendBubble?.(db) ?? null;
     })();
-    return { ok: true, member: { name: member.name, status: 'running', childSessionId: activation.childId }, seq };
+    return { mode: 'spawn', childSessionId: activation.childId, seq };
   }
 }
 
@@ -429,7 +508,7 @@ function dispatchFailure(error: unknown, sessionId: string, member: DispatchMemb
     'subagent-failed',
     sessionId,
     `向成员 ${member.name} 投递任务失败：${errorText(error)}`,
-    '稍后重试；若持续失败，用 teamagents_roster 查看成员状态（子会话可能已失效，可等待其置 ended 后重拉）。',
+    '稍后重试；若持续失败，用 teamagents_roster 查看成员状态。子会话可能已失效：先 POST /teamagents/sessions/<sessionId>/disable 再重新 enable 重建名册，然后重新派发。',
     '请求未被处理，成员状态未改动。',
   );
 }

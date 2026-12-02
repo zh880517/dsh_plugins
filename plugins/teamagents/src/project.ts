@@ -12,7 +12,9 @@
 //   纯跳过）；compaction/end 带 error（压缩失败，上下文未变）同样纯跳过。
 // - 未知事件类型（含 plugin:* 记录与宿主未来新增的 type）→ 跳过不抛错（前向兼容）。
 // - 降噪：tool/*、reasoning、settlement 通知、注入类 user 消息都不进群消息流。
+import { USER_MESSAGE_SOURCE_KINDS } from './constants.js';
 import { parseMentions } from './mentions.js';
+import { textOfMessageContent } from './message-text.js';
 import type { SqlWriter } from './db.js';
 import {
   insertRoomMessage,
@@ -49,14 +51,11 @@ export type FoldOutcome =
   | { action: 'skipped' }
   | { action: 'duplicate' };
 
-/** 矩阵里会投影成 kind=user 的 user/message 来源（真实用户发言：composer/重试） */
-const USER_SOURCE_KINDS: ReadonlySet<string> = new Set(['user', 'user-rpc', 'retry-rpc']);
+/** 矩阵里会投影成 kind=user 的 user/message 来源（真实用户发言：composer/重试；常量与 M4 路由共用） */
+const USER_SOURCE_KINDS: ReadonlySet<string> = new Set(USER_MESSAGE_SOURCE_KINDS);
 
 /** 压缩 system 消息文案（Lead 会话用规范原文；成员会话换成成员名，§5.5「成员子会话同理」） */
 const COMPACTION_NOTICE_SUFFIX = '上下文已压缩（群聊记录不受影响）';
-
-/** relay 前缀（宿主 createAgentMessage 拼的首块：`Agent <名> sent a message: `），投影时剥掉 */
-const RELAY_PREFIX_PATTERN = /^Agent .+ sent a message: $/;
 
 /**
  * 折叠一条会话事件（§8.3 矩阵全表）。不抛错：库约束冲突按 duplicate 归一，事件形态
@@ -130,7 +129,7 @@ export function foldEvent(db: SqlWriter, input: FoldInput): FoldOutcome {
     if (isLead) {
       if (USER_SOURCE_KINDS.has(sourceKind)) {
         // 真实用户发言 → kind=user，@ 文本解析出 meta.mentions（§9.2，名册来自房间快照）
-        const text = textOf(data?.content);
+        const text = textOfMessageContent(data?.content);
         return insertProjection(db, room, {
           roomId: room.sessionId,
           kind: 'user',
@@ -153,7 +152,7 @@ export function foldEvent(db: SqlWriter, input: FoldInput): FoldOutcome {
           kind: 'member',
           authorRoleId: sender.roleId,
           authorName: sender.name,
-          content: textOf(data?.content, { stripRelayPrefix: true }),
+          content: textOfMessageContent(data?.content, { stripRelayPrefix: true }),
           ts: eventTime(event),
           sourceSession: sessionId,
           sourceSeq: event.seq,
@@ -170,7 +169,7 @@ export function foldEvent(db: SqlWriter, input: FoldInput): FoldOutcome {
         kind: 'lead',
         authorRoleId: null,
         authorName: 'Lead',
-        content: textOf(data?.content, { stripRelayPrefix: true }),
+        content: textOfMessageContent(data?.content, { stripRelayPrefix: true }),
         ts: eventTime(event),
         sourceSession: sessionId,
         sourceSeq: event.seq,
@@ -187,7 +186,7 @@ export function foldEvent(db: SqlWriter, input: FoldInput): FoldOutcome {
     // 形态守卫（M3-1 折入加固 ①）：content 非数组 → skipped（同 user/message 分支）。
     const rawContent = (event.data as { message?: { content?: unknown } } | undefined)?.message?.content;
     if (!Array.isArray(rawContent)) return { action: 'skipped' };
-    const content = textOf(rawContent);
+    const content = textOfMessageContent(rawContent);
     if (isLead) {
       return insertProjection(db, room, {
         roomId: room.sessionId,
@@ -260,24 +259,4 @@ function eventTime(event: FoldEvent): string {
 /** 是否带 replace surfaceOp（压缩摘要/剪枝替换的表面事件；SurfaceOp 的对象分支） */
 function isReplaceSurfaceOp(surfaceOp: FoldEvent['surfaceOp']): boolean {
   return typeof surfaceOp === 'object' && surfaceOp !== null && surfaceOp.op === 'replace';
-}
-
-/**
- * 从消息 content 块里抽纯文本（text 块按行拼接；reasoning/image/file/tool-call 块
- * 降噪丢弃）。relay 前缀（宿主 createAgentMessage 的首块 `Agent <名> sent a message: `）
- * 按需剥掉——群聊视图显示成员自己的话，不显示中转标记。
- */
-function textOf(content: unknown, options: { stripRelayPrefix?: boolean } = {}): string {
-  if (!Array.isArray(content)) return '';
-  const blocks: string[] = [];
-  for (const block of content) {
-    const record = block as { type?: unknown; text?: unknown } | null | undefined;
-    if (record === null || typeof record !== 'object') continue;
-    if (record.type !== 'text' || typeof record.text !== 'string') continue; // reasoning/图片/文件等不进群
-    blocks.push(record.text);
-  }
-  if (options.stripRelayPrefix && blocks.length > 0 && RELAY_PREFIX_PATTERN.test(blocks[0]!)) {
-    blocks.shift();
-  }
-  return blocks.join('\n');
 }

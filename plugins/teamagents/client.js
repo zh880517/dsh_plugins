@@ -649,10 +649,10 @@ var css = `
 .ta-memberbar-name{flex:1;min-width:0;font-size:12px;line-height:1.35;
   overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .ta-memberbar-lead{cursor:default}
-.ta-memberbar-lead-badge{flex:1;min-width:0;display:inline-flex;padding:1px 7px;border-radius:999px;
+.ta-memberbar-lead-badge{flex:0 0 auto;margin-right:auto;display:inline-flex;padding:1px 7px;border-radius:999px;
   border:1px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-layer-1);
   font-size:10px;line-height:1.3;font-weight:600;color:var(--dsw-alias-label-secondary);
-  white-space:nowrap;width:fit-content}
+  white-space:nowrap}
 /* 状态徽标五态：not_started 灰 / idle 绿 / running 品牌色动态（呼吸）/ ended 暗 / error 红 */
 .ta-memberbar-status{flex:none;padding:1px 7px;border-radius:999px;
   border:1px solid var(--dsw-alias-border-l2);font-size:10px;line-height:1.3;
@@ -2268,8 +2268,13 @@ function ModelBadge({ model, t }) {
 		title: model
 	}, model);
 }
-/** 名册行：色点 + 角色名 + 状态徽标 + 模型徽标（title 悬停给身份描述全文；M3 无交互） */
-function MemberRow({ entry, t }) {
+/**
+* 名册行：色点 + 角色名 + 状态徽标 + 模型徽标（title 悬停给身份描述全文；M3 无交互）。
+* React.memo（M3-2 审查 Minor#24：让 room-store 的 roster 引用稳定机制真正生效）：
+* entry 与 t 引用稳定时（room-store 仅 roster 内容变化才换引用；t 来自 locale hook），
+* 一次消息轮询的 publish 不再重渲染全部成员行。导出给展示层测试断言 memo 包裹。
+*/
+var MemberRow = react.memo(function MemberRow({ entry, t }) {
 	return /* @__PURE__ */ react.createElement("div", {
 		className: "ta-memberbar-row",
 		"data-role-id": entry.roleId,
@@ -2281,7 +2286,7 @@ function MemberRow({ entry, t }) {
 		model: entry.model,
 		t
 	}));
-}
+});
 /** Lead 置顶行状态：useSession 桥可用 → 会话运行态；否则消息活跃度推导（降级方案） */
 function LeadStatusBadge(props) {
 	if (typeof props.useSession !== "function") return /* @__PURE__ */ react.createElement(StatusBadge, {
@@ -2665,8 +2670,14 @@ function createRoomTracker(options) {
 	let catchUp = false;
 	let catchUpRounds = 0;
 	let forceState = false;
-	/** 最近一次成功 state 探测的时间（同拍闸用；fake timers 下 Date.now 同步被冻结） */
+	/**
+	* 最近一次成功 state 探测的单调时刻（同拍闸用；M3-2 审查 Minor#23：不能用 wall clock——
+	* 系统时钟回拨会让 `now - lastStatePollAt >= 闸` 恒 false、roster 静默停刷。performance.now()
+	* 单调不受回拨影响；无 performance 的环境回落 Date.now（仅 old-browser 兜底，正常宿主都有）。
+	*/
 	let lastStatePollAt = 0;
+	/** 单调时钟（同拍闸专用） */
+	const monotonicNow = () => typeof performance !== "undefined" && typeof performance.now === "function" ? performance.now() : Date.now();
 	const publish = (patch) => {
 		state = {
 			...state,
@@ -2745,7 +2756,7 @@ function createRoomTracker(options) {
 		const parsed = parseRoomState(await api.fetchState(sessionId));
 		if (parsed === null) throw new Error("无法识别的房间状态响应");
 		applyRoomState(sessionId, parsed);
-		lastStatePollAt = Date.now();
+		lastStatePollAt = monotonicNow();
 	};
 	const fetchMessages = async (sessionId, after) => {
 		const page = parseMessagesPage(await api.fetchMessages(sessionId, after));
@@ -2769,7 +2780,7 @@ function createRoomTracker(options) {
 		const sessionId = state.sessionId;
 		if (sessionId === null || hidden()) return;
 		const wasEnabled = state.enabled;
-		const stateDue = !state.enabled || forceState || viewOpen && Date.now() - lastStatePollAt >= STATE_POLL_MIN_GAP_MS;
+		const stateDue = !state.enabled || forceState || viewOpen && monotonicNow() - lastStatePollAt >= STATE_POLL_MIN_GAP_MS;
 		const errors = [];
 		if (stateDue) {
 			forceState = false;

@@ -25,13 +25,19 @@ interface RegisteredTool {
 }
 
 /** fake subagents 服务：记录调用形状（断言用），返回确定性 childId */
-function fakeSubagents(): SubagentsService & { starts: SubagentStartSpec[]; prompts: Array<{ request: SubagentPromptRequestLike; signal?: AbortSignal }> } {
+function fakeSubagents(): SubagentsService & {
+  starts: SubagentStartSpec[];
+  prompts: Array<{ request: SubagentPromptRequestLike; signal?: AbortSignal }>;
+  sends: Array<{ sender: unknown; targetId: string; content: unknown }>;
+} {
   let n = 0;
   const starts: SubagentStartSpec[] = [];
   const prompts: Array<{ request: SubagentPromptRequestLike; signal?: AbortSignal }> = [];
+  const sends: Array<{ sender: unknown; targetId: string; content: unknown }> = [];
   return {
     starts,
     prompts,
+    sends,
     async startActivation(spec: SubagentStartSpec): Promise<SubagentActivationLike> {
       starts.push(spec);
       n += 1;
@@ -40,6 +46,10 @@ function fakeSubagents(): SubagentsService & { starts: SubagentStartSpec[]; prom
     async prompt(request: SubagentPromptRequestLike, signal?: AbortSignal): Promise<{ messageId?: unknown }> {
       prompts.push({ request, signal });
       return { messageId: `msg-prompt-${prompts.length}` };
+    },
+    async sendMessage(sender: unknown, targetId: string, content: unknown) {
+      sends.push({ sender, targetId, content });
+      return 'msg-sent';
     },
   };
 }
@@ -116,9 +126,10 @@ async function expectToolError(promise: Promise<unknown>, ...phrases: string[]):
 }
 
 describe('工具注册形状', () => {
-  it('注册恰好四件 Lead 工具（post/roster/room_context/dispatch），描述短句化', () => {
+  it('注册四件 Lead 工具 + 一件成员 mention（post/roster/room_context/dispatch/mention），描述短句化', () => {
     expect(tools.map((tool) => tool.name).sort()).toEqual([
       'teamagents_dispatch',
+      'teamagents_mention',
       'teamagents_post',
       'teamagents_room_context',
       'teamagents_roster',
@@ -131,7 +142,7 @@ describe('工具注册形状', () => {
   });
 });
 
-describe('when 条件可见（Lead 集合由房间表派生）', () => {
+describe('when 条件可见（Lead/成员集合由房间表派生）', () => {
   it('房间 Lead 会话可见；普通会话/无身份不可见', () => {
     expect(toolOf('teamagents_post').when({ agent: { id: 'session-lead' } })).toBe(true);
     expect(toolOf('teamagents_post').when({ agent: { id: 'session-stranger' } })).toBe(false);
@@ -139,11 +150,14 @@ describe('when 条件可见（Lead 集合由房间表派生）', () => {
     expect(toolOf('teamagents_room_context').when({})).toBe(false);
   });
 
-  it('四件工具的 when 同源（任一件对同一 agent 结论一致）', () => {
+  it('Lead 四件 when 同源（任一件对同一 agent 结论一致）；mention 只对成员子会话可见', () => {
     for (const tool of tools) {
-      expect(tool.when({ agent: { id: 'session-lead' } })).toBe(true);
+      const visible = tool.name !== 'teamagents_mention';
+      expect(tool.when({ agent: { id: 'session-lead' } })).toBe(visible);
       expect(tool.when({ agent: { id: 'other' } })).toBe(false);
     }
+    // mention 的 when：成员子会话（room_members.child_session_id）才可见
+    expect(toolOf('teamagents_mention').when({ agent: { id: 'child-1' } })).toBe(false); // 尚未拉起（无 child）
   });
 
   it('库不可用时 when 降级为不可见（安全侧，不抛错）', () => {
@@ -281,5 +295,77 @@ describe('teamagents_dispatch（工具层身份与参数校验；矩阵细节在
     expect(result.member).toEqual({ name: 'Dev', status: 'running', childSessionId: 'child-1' });
     expect(typeof result.seq).toBe('number');
     expect(Object.keys(result).sort()).toEqual(['member', 'ok', 'seq']);
+  });
+});
+
+// ---- M4-1：teamagents_mention（工具层身份 / when / 回执；矩阵细节在 mention.test.ts） -----
+describe('teamagents_mention（工具层）', () => {
+  /** 名册里某角色的 roleId（json snapshot 的 name 匹配） */
+  function roleIdByName(name: string): string {
+    const rows = openDatabase()
+      .prepare('SELECT role_id, snapshot FROM room_members WHERE room_id = ?')
+      .all('session-lead') as Array<{ role_id: string; snapshot: string }>;
+    const row = rows.find((entry) => (JSON.parse(entry.snapshot) as { name?: string }).name === name);
+    if (row === undefined) throw new Error(`名册里没有 ${name}`);
+    return row.role_id;
+  }
+
+  /** 把 Dev 置为「已入群 idle」的成员会话（mention 的身份锚点） */
+  function setUpMember(): string {
+    const devRoleId = roleIdByName('Dev');
+    openDatabase()
+      .prepare("UPDATE room_members SET child_session_id = 'child-mention', child_name = 'dev', member_status = 'idle' WHERE room_id = ? AND role_id = ?")
+      .run('session-lead', devRoleId);
+    return 'child-mention';
+  }
+
+  it('when：成员子会话可见；Lead 会话 / 陌生会话不可见', async () => {
+    const memberSessionId = setUpMember();
+    expect(toolOf('teamagents_mention').when({ agent: { id: memberSessionId } })).toBe(true);
+    expect(toolOf('teamagents_mention').when({ agent: { id: 'session-lead' } })).toBe(false);
+    expect(toolOf('teamagents_mention').when({ agent: { id: 'session-stranger' } })).toBe(false);
+  });
+
+  it('非成员身份调用 → 三段式拒绝', async () => {
+    setUpMember();
+    await expectToolError(toolOf('teamagents_mention').execute({ role: 'Architect', content: '接手' }, { agent: { id: 'session-not-a-member' } }), '成员子代理');
+  });
+
+  it('参数校验：role/content 空或非字符串 → 三段式', async () => {
+    const memberSessionId = setUpMember();
+    const exec = { agent: { id: memberSessionId } };
+    await expectToolError(toolOf('teamagents_mention').execute({}, exec), 'role');
+    await expectToolError(toolOf('teamagents_mention').execute({ role: '  ', content: 'x' }, exec), 'role');
+    await expectToolError(toolOf('teamagents_mention').execute({ role: 'Architect' }, exec), 'content');
+    await expectToolError(toolOf('teamagents_mention').execute({ role: 'Architect', content: 42 }, exec), 'content');
+    await expectToolError(toolOf('teamagents_mention').execute({ role: '所有人', content: 'x' }, exec), '逐个 @');
+  });
+
+  it('@成员：回执形状 {ok, target, memberStatus, seq}；Architect 被拉起并落 member 定向气泡', async () => {
+    const memberSessionId = setUpMember();
+    const result = (await toolOf('teamagents_mention').execute(
+      { role: 'Architect', content: '接手审查' },
+      { agent: { id: memberSessionId } },
+    )) as { ok: boolean; target: { name: string; kind: string }; memberStatus: string; seq: number };
+    expect(result.ok).toBe(true);
+    expect(result.target).toEqual({ name: 'Architect', kind: 'member' });
+    expect(result.memberStatus).toBe('running');
+    expect(typeof result.seq).toBe('number');
+    expect(Object.keys(result).sort()).toEqual(['memberStatus', 'ok', 'seq', 'target']);
+    const bubble = openDatabase()
+      .prepare("SELECT kind, author_name, meta FROM room_messages WHERE room_id = 'session-lead' AND kind = 'member' ORDER BY seq DESC LIMIT 1")
+      .get() as { kind: string; author_name: string; meta: string };
+    expect(bubble.kind).toBe('member');
+    expect(bubble.author_name).toBe('Dev');
+    expect(JSON.parse(bubble.meta)).toEqual({ to_role: 'Architect' });
+  });
+
+  it('@Lead：走原生 sendMessage（target=Lead 会话），回执 kind=lead', async () => {
+    const memberSessionId = setUpMember();
+    const result = (await toolOf('teamagents_mention').execute(
+      { role: 'Lead', content: '完成，请决定下一步' },
+      { agent: { id: memberSessionId } },
+    )) as { ok: boolean; target: { name: string; kind: string }; memberStatus: null; seq: null };
+    expect(result).toEqual({ ok: true, target: { name: 'Lead', kind: 'lead' }, memberStatus: null, seq: null });
   });
 });

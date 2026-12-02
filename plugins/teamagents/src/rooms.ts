@@ -442,9 +442,8 @@ export function loadProjectionRoom(db: SqlDatabase, sessionId: string): Projecti
 
 /**
  * 事件来源会话 → 所属投影房间：先按 Lead 会话查（rooms 主键），再按成员子会话查
- * （room_members.child_session_id；v2 无该列索引，房间规模下全表扫描可接受，
- * 加索引属 schema 变更——本任务零 schema 变更，报告已记录）。都不是返回 undefined
- * （监听方零开销返回）。
+ * （room_members.child_session_id；v3 起由 idx_room_members_child 反查，M2-1 审查
+ * Minor#19 修正：旧注释「v2 无该列索引」已过时）。都不是返回 undefined（监听方零开销返回）。
  */
 export function resolveRoomForSession(db: SqlDatabase, sessionId: string): ProjectionRoom | undefined {
   const lead = loadProjectionRoom(db, sessionId);
@@ -454,6 +453,64 @@ export function resolveRoomForSession(db: SqlDatabase, sessionId: string): Proje
     | undefined;
   if (member === undefined) return undefined;
   return loadProjectionRoom(db, member.room_id);
+}
+
+/** M4 mention/interrupt 的身份反查：成员子会话 → 所属房间 + 成员行（未命中=非本插件成员，零开销） */
+export function loadMemberRoomByChildSession(
+  db: SqlDatabase,
+  childSessionId: string,
+): { room: DispatchRoom; member: DispatchMember } | undefined {
+  const row = db.prepare('SELECT room_id, role_id FROM room_members WHERE child_session_id = ? LIMIT 1').get(childSessionId) as
+    | { room_id: string; role_id: string }
+    | undefined;
+  if (row === undefined) return undefined;
+  const room = loadDispatchRoom(db, row.room_id);
+  if (room === undefined) return undefined;
+  const member = room.members.find((entry) => entry.roleId === row.role_id);
+  if (member === undefined) return undefined;
+  return { room, member };
+}
+
+/** 会话是否是某房间的成员子会话（M4 teamagents_mention 的 `when` 条件可见；库异常=false 安全侧） */
+export function isRoomMemberSession(db: SqlDatabase, sessionId: string): boolean {
+  return db.prepare('SELECT 1 AS one FROM room_members WHERE child_session_id = ? LIMIT 1').get(sessionId) !== undefined;
+}
+
+/**
+ * 插件自产的 system 群消息（M4 投递失败自愈 / 中断提示共用）：source 空、无去重键；
+ * ts 由调用方注入时钟；返回房内 seq。
+ */
+export function postSystemMessage(db: SqlWriter, roomId: string, content: string, gen: IdGen): number {
+  return db.transaction(() =>
+    insertRoomMessage(db, {
+      roomId,
+      kind: 'system',
+      authorRoleId: null,
+      authorName: 'TeamAgents',
+      content,
+      ts: gen.now(),
+      sourceSession: null,
+      sourceSeq: null,
+      meta: null,
+    }),
+  )();
+}
+
+/**
+ * 成员行状态直接迁移到 ended（M4 用户主动中断）：带 child_session_id 守卫——
+ * 成员重拉后旧 child 的迟到事件/旧请求不覆盖新行。
+ * @returns 是否命中并迁移（未命中=false）
+ */
+export function markMemberEnded(
+  db: SqlWriter,
+  input: { roomId: string; roleId: string; childSessionId: string },
+): boolean {
+  const result = db
+    .prepare(
+      "UPDATE room_members SET member_status = 'ended' WHERE room_id = ? AND role_id = ? AND child_session_id = ?",
+    )
+    .run(input.roomId, input.roleId, input.childSessionId);
+  return Number(result.changes) > 0;
 }
 
 /** 全部房间 id（重放对齐遍历用，按 id 升序稳定） */

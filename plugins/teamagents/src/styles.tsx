@@ -303,10 +303,10 @@ export const css = `
 .ta-memberbar-name{flex:1;min-width:0;font-size:12px;line-height:1.35;
   overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .ta-memberbar-lead{cursor:default}
-.ta-memberbar-lead-badge{flex:1;min-width:0;display:inline-flex;padding:1px 7px;border-radius:999px;
+.ta-memberbar-lead-badge{flex:0 0 auto;margin-right:auto;display:inline-flex;padding:1px 7px;border-radius:999px;
   border:1px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-layer-1);
   font-size:10px;line-height:1.3;font-weight:600;color:var(--dsw-alias-label-secondary);
-  white-space:nowrap;width:fit-content}
+  white-space:nowrap}
 /* 状态徽标五态：not_started 灰 / idle 绿 / running 品牌色动态（呼吸）/ ended 暗 / error 红 */
 .ta-memberbar-status{flex:none;padding:1px 7px;border-radius:999px;
   border:1px solid var(--dsw-alias-border-l2);font-size:10px;line-height:1.3;

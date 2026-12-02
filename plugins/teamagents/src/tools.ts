@@ -1,10 +1,11 @@
-// Lead 工具（M2-1 三件 + M3-1 dispatch）：teamagents_post / roster / room_context /
-// dispatch。全局注册 + `when: ({agent}) => isRoomLead(agent.id)` 条件可见（Agent Teams
-// 插件同款先例，dsh-tool-agent-team/src/index.ts:141）；when 每 step 解析，enable/disable
-// 即时生效（设计 §6.2）。工具第一步校验调用者身份（exec.agent.id ∈ rooms）；返回过
-// jsonSafe；拒绝与失败走三段式自愈（summary/hint/state 一句话串成 Error message——宿主
-// 把工具抛错原文回给模型）。dispatch 的矩阵与拉起/复用逻辑在 dispatch.ts（纯逻辑，
-// subagents/llm 由本层 deps 注入）；mention 是 M4。
+// Lead 工具（M2-1 三件 + M3-1 dispatch + M4 mention）：teamagents_post / roster /
+// room_context / dispatch（when: isRoomLead）与 teamagents_mention（when: isRoomMember，
+// 成员之间 @ 交接）。全局注册 + `when` 条件可见（Agent Teams 插件同款先例，
+// dsh-tool-agent-team/src/index.ts:141）；when 每 step 解析，enable/disable 即时生效
+// （设计 §6.2）。工具第一步校验调用者身份（exec.agent.id ∈ rooms / room_members）；
+// 返回过 jsonSafe；拒绝与失败走三段式自愈（summary/hint/state 一句话串成 Error message——
+// 宿主把工具抛错原文回给模型）。dispatch 的矩阵与拉起/复用逻辑在 dispatch.ts，
+// mention 的交接/防乒乓在 mention.ts（纯逻辑，subagents/llm 由本层 deps 注入）。
 import { UnknownRoleIdsError, type IdGen, type SqlWriter } from './db.js';
 import {
   DispatchError,
@@ -14,7 +15,16 @@ import {
   type LlmPreflight,
   type SubagentsService,
 } from './dispatch.js';
-import { RoomError, describeRoomError, postLeadMessage, roomContext, rosterSummary, roomExists } from './rooms.js';
+import { describeMentionError, MentionError, mentionInRoom } from './mention.js';
+import {
+  isRoomMemberSession,
+  RoomError,
+  describeRoomError,
+  postLeadMessage,
+  roomContext,
+  rosterSummary,
+  roomExists,
+} from './rooms.js';
 import { describeOpenError } from './sqlite.js';
 
 /**
@@ -32,6 +42,8 @@ export interface LeadToolsDeps {
   resolveLlm?: () => LlmPreflight | undefined;
   /** M3-1：Lead 当前路由读取（effort-only 快照的预检挂靠；best-effort） */
   parentRoute?: (parent: unknown) => { provider?: string; model?: string } | undefined;
+  /** M4：房间 Lead 的 live Agent 读取（成员 @ 另一成员时拉起子代理的 parent；best-effort） */
+  leadAgentOf?: (sessionId: string) => unknown | undefined;
 }
 
 /** 工具执行上下文的最小形状（宿主 ToolRunContext：exec.agent 即调用者 live Agent——dispatch 需要整个 agent 作 startActivation 的 parent） */
@@ -52,11 +64,18 @@ interface LeadToolDefinition {
   execute(args: unknown, exec: ToolExec): Promise<unknown>;
 }
 
-/** 注册 Lead 四件工具（全局 + when），返回一次性释放句柄 */
+/** 注册 Lead 四件 + 成员 mention 一件工具（全局 + when），返回一次性释放句柄 */
 export function registerLeadTools(ctx: { tools: { register(definition: LeadToolDefinition, options: { when: (context: { agent?: { id?: unknown } }) => boolean }): () => void } }, deps: LeadToolsDeps): () => void {
   const when = ({ agent }: { agent?: { id?: unknown } }): boolean => isRoomLead(deps, agent?.id);
-  const disposers = [postTool(deps), rosterTool(deps), roomContextTool(deps), dispatchTool(deps)].map((definition) =>
-    ctx.tools.register(definition, { when }),
+  const whenMember = ({ agent }: { agent?: { id?: unknown } }): boolean => isRoomMember(deps, agent?.id);
+  const disposers = [
+    postTool(deps),
+    rosterTool(deps),
+    roomContextTool(deps),
+    dispatchTool(deps),
+    mentionTool(deps),
+  ].map((definition) =>
+    ctx.tools.register(definition, { when: definition.name === 'teamagents_mention' ? whenMember : when }),
   );
   return () => {
     for (const dispose of disposers.reverse()) {
@@ -79,6 +98,16 @@ function isRoomLead(deps: LeadToolsDeps, agentId: unknown): boolean {
   }
 }
 
+/** 成员身份判定（room_members.child_session_id 反查，M4 mention 的 when；库不可用=不可见） */
+function isRoomMember(deps: LeadToolsDeps, agentId: unknown): boolean {
+  if (typeof agentId !== 'string' || agentId === '') return false;
+  try {
+    return isRoomMemberSession(deps.openDb(), agentId);
+  } catch {
+    return false;
+  }
+}
+
 function textResult(value: unknown): Array<{ type: 'text'; text: string }> {
   return [{ type: 'text', text: typeof value === 'string' ? value : JSON.stringify(value, null, 2) }];
 }
@@ -96,6 +125,10 @@ function adaptError(error: unknown): never {
   }
   if (error instanceof DispatchError) {
     const parts = describeDispatchError(error);
+    toolError(parts.summary, parts.hint, parts.state);
+  }
+  if (error instanceof MentionError) {
+    const parts = describeMentionError(error);
     toolError(parts.summary, parts.hint, parts.state);
   }
   if (error instanceof UnknownRoleIdsError) {
@@ -382,15 +415,106 @@ function dispatchTool(deps: LeadToolsDeps): LeadToolDefinition {
           '请求未被处理，数据未改动。',
         );
       }
-      const dispatchDeps: DispatchDeps = {
-        subagents: deps.subagents,
-        gen: deps.gen,
-        requestId: deps.requestId,
-        ...(deps.resolveLlm === undefined ? {} : { llm: deps.resolveLlm() }),
-        ...(deps.parentRoute === undefined ? {} : { parentRoute: deps.parentRoute }),
-      };
       try {
-        const result = await dispatchToMember(openOrExplain(deps), { sessionId, role, task, ...(context === undefined ? {} : { context }), parent: exec.agent, signal: exec.signal }, dispatchDeps);
+        const result = await dispatchToMember(
+          openOrExplain(deps),
+          { sessionId, role, task, ...(context === undefined ? {} : { context }), parent: exec.agent, signal: exec.signal },
+          dispatchDepsOf(deps),
+        );
+        return jsonSafe(result);
+      } catch (error) {
+        adaptError(error);
+      }
+    },
+  };
+}
+
+/** dispatch/mention 共用的宿主能力组装（llm 每步解析：服务可选、best-effort） */
+function dispatchDepsOf(deps: LeadToolsDeps): DispatchDeps {
+  return {
+    subagents: deps.subagents,
+    gen: deps.gen,
+    requestId: deps.requestId,
+    ...(deps.resolveLlm === undefined ? {} : { llm: deps.resolveLlm() }),
+    ...(deps.parentRoute === undefined ? {} : { parentRoute: deps.parentRoute }),
+  };
+}
+
+/** 取成员会话 id（mention 的身份锚点：exec.agent.id = room_members.child_session_id） */
+function memberSessionIdOf(exec: ToolExec): string {
+  const id = exec.agent?.id;
+  if (typeof id !== 'string' || id === '') {
+    toolError(
+      '无法识别调用者会话：teamagents_mention 只能在 TeamAgents 房间的成员子代理里调用。',
+      '这个工具只对房间成员可见；Lead 用 teamagents_dispatch 派发，用户用原生输入框 @ 成员。',
+      '请求未被处理，数据未改动。',
+    );
+  }
+  return id;
+}
+
+function mentionTool(deps: LeadToolsDeps): LeadToolDefinition {
+  return {
+    name: 'teamagents_mention',
+    description:
+      '成员之间交接：按角色名 @ 另一名成员（Host 中转投递，未入群的会自动入群），或 @Lead 让 Lead 决定下一步。用法：role 传名册角色名或 Lead，content 传交接正文。',
+    parameters: {
+      type: 'object',
+      properties: {
+        role: { type: 'string', description: '目标：名册里的角色名（不区分大小写）或 Lead' },
+        content: { type: 'string', description: '交接正文：要交给对方的具体下一步' },
+      },
+      required: ['role', 'content'],
+      additionalProperties: false,
+    },
+    output: {
+      schema: {
+        type: 'object',
+        properties: {
+          ok: { type: 'boolean' },
+          target: {
+            type: 'object',
+            properties: {
+              name: { type: 'string' },
+              kind: { type: 'string' },
+            },
+            required: ['name', 'kind'],
+            additionalProperties: false,
+          },
+          memberStatus: { oneOf: [{ type: 'string' }, { type: 'null' }] },
+          seq: { oneOf: [{ type: 'integer' }, { type: 'null' }] },
+        },
+        required: ['ok', 'target', 'memberStatus', 'seq'],
+        additionalProperties: false,
+      },
+      render: (_args, value) => textResult(value),
+    },
+    async execute(args, exec) {
+      const callerSessionId = memberSessionIdOf(exec);
+      const input = (args as { role?: unknown; content?: unknown } | undefined) ?? {};
+      const role = input.role;
+      const content = input.content;
+      if (typeof role !== 'string' || role.trim() === '') {
+        toolError('role 必须是非空字符串。', 'role 传名册里的角色名（不区分大小写）或 Lead，例如 {"role":"Reviewer","content":"请审查这段实现"}；不能 @所有人。', '请求未被处理，数据未改动。');
+      }
+      if (typeof content !== 'string' || content.trim() === '') {
+        toolError('content 必须是非空字符串。', 'content 传要交给对方的具体下一步；只有确知该谁接手时才 @。', '请求未被处理，数据未改动。');
+      }
+      try {
+        const result = await mentionInRoom(
+          openOrExplain(deps),
+          {
+            callerSessionId,
+            caller: exec.agent,
+            role,
+            content,
+            ...(exec.signal === undefined ? {} : { signal: exec.signal }),
+          },
+          {
+            delivery: dispatchDepsOf(deps),
+            leadAgentOf: deps.leadAgentOf ?? (() => undefined),
+          },
+        );
         return jsonSafe(result);
       } catch (error) {
         adaptError(error);

@@ -121,8 +121,16 @@ export function createRoomTracker(options: RoomTrackerOptions): RoomTracker {
   let catchUp = false;
   let catchUpRounds = 0;
   let forceState = false;
-  /** 最近一次成功 state 探测的时间（同拍闸用；fake timers 下 Date.now 同步被冻结） */
+  /**
+   * 最近一次成功 state 探测的单调时刻（同拍闸用；M3-2 审查 Minor#23：不能用 wall clock——
+   * 系统时钟回拨会让 `now - lastStatePollAt >= 闸` 恒 false、roster 静默停刷。performance.now()
+   * 单调不受回拨影响；无 performance 的环境回落 Date.now（仅 old-browser 兜底，正常宿主都有）。
+   */
   let lastStatePollAt = 0;
+
+  /** 单调时钟（同拍闸专用） */
+  const monotonicNow = (): number =>
+    typeof performance !== 'undefined' && typeof performance.now === 'function' ? performance.now() : Date.now();
 
   const publish = (patch: Partial<RoomTrackerSnapshot>): void => {
     state = { ...state, ...patch };
@@ -216,7 +224,7 @@ export function createRoomTracker(options: RoomTrackerOptions): RoomTracker {
     const parsed = parseRoomState(body);
     if (parsed === null) throw new Error('无法识别的房间状态响应');
     applyRoomState(sessionId, parsed);
-    lastStatePollAt = Date.now();
+    lastStatePollAt = monotonicNow();
   };
 
   // ———— 消息拉取 ————
@@ -251,7 +259,7 @@ export function createRoomTracker(options: RoomTrackerOptions): RoomTracker {
     const stateDue =
       !state.enabled
       || forceState
-      || (viewOpen && Date.now() - lastStatePollAt >= STATE_POLL_MIN_GAP_MS);
+      || (viewOpen && monotonicNow() - lastStatePollAt >= STATE_POLL_MIN_GAP_MS);
     const errors: unknown[] = [];
     if (stateDue) {
       forceState = false;

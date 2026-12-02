@@ -1,10 +1,13 @@
 // Host 半入口：注册 REST 前缀 /teamagents 并分发（M1：state / roles / teams / models；
 // M2-1：sessions/:id 房间路由 + enable/disable + Lead 章程挂载与 teamagents_* 工具；
 // M2-2：session/event 投影监听 + 启动重放对齐 + sessions/:id/messages 增量轮询；
-// M3-1：subagents 服务接入（dispatch 拉起/复用成员）+ subagent/start|end 状态机监听）。
+// M3-1：subagents 服务接入（dispatch 拉起/复用成员）+ subagent/start|end 状态机监听；
+// M4-1：pre-step @ 路由挂载（随章程同一 disposer）+ teamagents_mention 工具 +
+// POST sessions/:id/interrupt 成员中断）。
 // 数据层在 sqlite.ts（懒打开 node:sqlite）与 db.ts/rooms.ts/project.ts/dispatch.ts/
-// member-status.ts（纯 CRUD/房间服务/投影折叠/派发/状态机）；打开/迁移诊断记进
-// GET /teamagents/state。错误一律三段式自愈：error.{summary, hint, state}。
+// route.ts/mention.ts/interrupt.ts/member-status.ts（纯 CRUD/房间/投影/投递/路由/交接/
+// 中断/状态机）；打开/迁移诊断记进 GET /teamagents/state。错误一律三段式自愈：
+// error.{summary, hint, state}。
 import { randomUUID } from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { ROLE_ID_PREFIX, ROUTE_PREFIX, TEAM_ID_PREFIX } from './constants.js';
@@ -24,7 +27,8 @@ import {
   type IdGen,
   type SqlWriter,
 } from './db.js';
-import type { LlmPreflight, SubagentsService } from './dispatch.js';
+import type { LlmPreflight, MemberDeliveryDeps, SubagentsService } from './dispatch.js';
+import { describeInterruptError, interruptMember, InterruptError } from './interrupt.js';
 import {
   LeadScopeRegistry,
   attachAgentIfRoom,
@@ -32,6 +36,7 @@ import {
 } from './lead-scope.js';
 import { applySubagentEnd, applySubagentStart } from './member-status.js';
 import { foldEvent, type FoldEvent } from './project.js';
+import type { PreStepRouteDeps } from './route.js';
 import {
   RoomError,
   describeRoomError,
@@ -75,10 +80,10 @@ class BadRequestError extends Error {
   }
 }
 
-/** 目标实体不存在（路由层转 404 三段式；room = 会话未开启群聊） */
+/** 目标实体不存在（路由层转 404 三段式；room = 会话未开启群聊，member = 名册无此 roleId） */
 class NotFoundError extends Error {
   constructor(
-    readonly kind: 'role' | 'team' | 'room',
+    readonly kind: 'role' | 'team' | 'room' | 'member',
     readonly id: string,
   ) {
     super(`${kind} ${id} 不存在`);
@@ -170,12 +175,33 @@ function loadRoomForCharter(sessionId: string) {
   return loadLeadRoom(openDb(), sessionId);
 }
 
-/** enable 成功后立即挂章程：拿 live Agent 直接挂；拿不到（未 live）等 agent/created 兜底 */
+/**
+ * pre-step @ 路由依赖（M4；Host 装配）：库、与 dispatch 工具同一组投递能力
+ * （ctx.subagents/gen/requestId/llm 预检/Lead 路由读取）与诊断 logger。
+ * 每次 attach 重建一份——路由实例的 messageId 幂等记忆按 Lead attach 生命周期（报告口径）。
+ */
+function leadRouteDeps(): PreStepRouteDeps {
+  const llm = pluginCtx?.get?.('llm') as LlmPreflight | undefined;
+  const logger = pluginCtx?.logger as { warn?: (message: string) => void } | undefined;
+  return {
+    openDb,
+    delivery: {
+      subagents: pluginCtx?.subagents as SubagentsService,
+      gen: idGen,
+      requestId: () => randomUUID(),
+      ...(llm === undefined ? {} : { llm }),
+      parentRoute: leadRouteOf,
+    } satisfies MemberDeliveryDeps,
+    ...(logger === undefined ? {} : { logger }),
+  };
+}
+
+/** enable 成功后立即挂章程 + pre-step 路由：拿 live Agent 直接挂；拿不到（未 live）等 agent/created 兜底 */
 function attachToLiveAgent(sessionId: string): void {
   try {
     const agent = pluginCtx?.agents?.get?.(sessionId) as LeadAgent | undefined;
     if (agent !== undefined && typeof agent.id === 'string' && agent.ctx !== undefined) {
-      attachAgentIfRoom(agent, { loadRoom: loadRoomForCharter, registry: leadScopes });
+      attachAgentIfRoom(agent, { loadRoom: loadRoomForCharter, registry: leadScopes, route: leadRouteDeps() });
     }
   } catch {
     // 挂载失败不影响 enable 的结果（房间已落库）；agent/created 监听会兜底重挂
@@ -198,9 +224,10 @@ export function apply(ctx: any): void {
     };
   });
 
-  // Lead 四件工具（全局注册 + when 条件可见，enable/disable 即时生效）；dispatch 工具
-  // 的宿主能力：subagents 服务（inject 保证在位）、requestId 铸造、llm 预检 best-effort、
-  // Lead 当前路由读取（effort-only 快照的预检挂靠）。
+  // Lead 四件 + 成员 mention 一件工具（全局注册 + when 条件可见，enable/disable 即时生效）；
+  // dispatch/mention 的宿主能力：subagents 服务（inject 保证在位）、requestId 铸造、llm
+  // 预检 best-effort、Lead 当前路由读取（effort-only 快照的预检挂靠）、Lead live Agent
+  // 读取（成员 @ 另一成员拉起子代理的 parent）。
   ctx.effect(() =>
     registerLeadTools(ctx, {
       openDb,
@@ -209,6 +236,7 @@ export function apply(ctx: any): void {
       requestId: () => randomUUID(),
       resolveLlm: () => pluginCtx?.get?.('llm') as LlmPreflight | undefined,
       parentRoute: leadRouteOf,
+      leadAgentOf: (sessionId: string) => pluginCtx?.agents?.get?.(sessionId) as LeadAgent | undefined,
     }),
   );
 
@@ -220,7 +248,7 @@ export function apply(ctx: any): void {
       const agent = payload?.agent;
       if (agent === undefined || typeof agent?.id !== 'string' || agent.ctx === undefined) return;
       try {
-        attachAgentIfRoom(agent, { loadRoom: loadRoomForCharter, registry: leadScopes });
+        attachAgentIfRoom(agent, { loadRoom: loadRoomForCharter, registry: leadScopes, route: leadRouteDeps() });
       } catch {
         // 单次挂载失败（库打不开/旧段同名冲突）跳过；下次 agent/created 或 enable 再挂
       }
@@ -232,7 +260,7 @@ export function apply(ctx: any): void {
         for (const agent of agents) {
           if (typeof agent?.id !== 'string' || agent.ctx === undefined) continue;
           try {
-            attachAgentIfRoom(agent, { loadRoom: loadRoomForCharter, registry: leadScopes });
+            attachAgentIfRoom(agent, { loadRoom: loadRoomForCharter, registry: leadScopes, route: leadRouteDeps() });
           } catch {
             // 单个 agent 挂载失败（如插件重载后旧段仍在）跳过，不拖垮启动
           }
@@ -316,10 +344,15 @@ interface LeadRouteAgent {
 
 /**
  * Lead 当前模型路由读取（dispatch 的 effort-only 快照预检挂靠）：最新请求头优先
- * （request-time 选择胜出，宿主 parentAgentOptionsForDelegation 同口径），Agent
- * 创建 options 兜底；都拿不到返回 undefined（调用方跳过预检）。形状按宿主源码：
- * ReactLoopAgent.options（dsh-agent-loop/src/agent.ts:140）与
+ * （request-time 选择胜出），Agent 创建 options 兜底；都拿不到返回 undefined（调用方跳过预检）。
+ * 形状按宿主源码：ReactLoopAgent.options（dsh-agent-loop/src/agent.ts:140）与
  * parent.session.requestHeader()?.config（dsh-subagent/src/child-agent.ts:68-70）。
+ *
+ * 与宿主 parentAgentOptionsForDelegation（child-agent.ts:68-85）的唯一口径偏差（M3-1 审查
+ * Minor#20 明示，而非镜像）：宿主在 requestHeader 存在时整体采用请求头的 provider/model
+ * （即使只带其一也覆盖）；本函数只在整个路由（provider+model）成对可读时采用，否则回落
+ * options。该偏差只影响 effort-only 快照「预检挂靠哪个路由」的忠实度，不影响实际继承合并
+ * （宿主 resolveChildAgentOptions 仍按请求头合并），失败也只是预检跳过（best-effort）。
  */
 function leadRouteOf(parent: unknown): { provider?: string; model?: string } | undefined {
   const agent = parent as LeadRouteAgent | null | undefined;
@@ -524,6 +557,27 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise
         send(res, 200, listRoomMessages(db, sessionId, after));
         return;
       }
+      if (parts.length === 3 && parts[2] === 'interrupt') {
+        // M4-1：用户停止成员（running/error 才可停；状态机 aborted→ended 复用 + 乐观快路径）
+        if (method !== 'POST') return methodNotAllowed(res, 'POST');
+        const sessionId = decodeSegment(parts[1]!);
+        const body = (await readJsonBody(req)) as { roleId?: unknown } | null;
+        const roleId = body?.roleId;
+        if (typeof roleId !== 'string' || roleId.trim() === '') {
+          throw new BadRequestError(
+            'roleId 必须是非空字符串',
+            `请求体形如 {"roleId":"role-…"}；roleId 取 GET /teamagents/sessions/${sessionId} 的 roster 里的成员 id。`,
+          );
+        }
+        try {
+          send(res, 200, interruptMember(openDb(), { sessionId, roleId }, { gen: idGen, subagents: pluginCtx?.subagents as SubagentsService | undefined }));
+        } catch (error) {
+          // 非名册成员 → 404（brief 口径）；其余（不可停/中断失败/房间未开启）按各自三段式出口
+          if (error instanceof InterruptError && error.code === 'member-not-found') throw new NotFoundError('member', roleId);
+          throw error;
+        }
+        return;
+      }
       if (parts.length === 3 && (parts[2] === 'enable' || parts[2] === 'disable')) {
         if (method !== 'POST') return methodNotAllowed(res, 'POST');
         const sessionId = decodeSegment(parts[1]!);
@@ -707,6 +761,16 @@ function sendFailure(res: ServerResponse, error: unknown): void {
       );
       return;
     }
+    if (error.kind === 'member') {
+      sendError(
+        res,
+        404,
+        `名册里没有成员 roleId「${error.id}」`,
+        'GET /teamagents/sessions/:sessionId 的 roster 取成员的 roleId 后再操作（成员栏停止按钮传的就是它）。',
+        '请求未被处理，数据未改动；成员 roleId 以 GET /teamagents/sessions/:sessionId 的 roster 为准。',
+      );
+      return;
+    }
     const label = error.kind === 'role' ? '角色' : '预分组';
     const list = error.kind === 'role' ? 'roles' : 'teams';
     sendError(
@@ -745,6 +809,12 @@ function sendFailure(res: ServerResponse, error: unknown): void {
   if (error instanceof RoomError) {
     // 房间层可预期失败：400 三段式（state 由 describeRoomError 按 code 统一产出）
     const parts = describeRoomError(error);
+    sendError(res, 400, parts.summary, parts.hint, parts.state);
+    return;
+  }
+  if (error instanceof InterruptError) {
+    // 中断的可预期失败（不可停/中断通道异常）：400 三段式（三段由 interrupt.ts 完整产出）
+    const parts = describeInterruptError(error);
     sendError(res, 400, parts.summary, parts.hint, parts.state);
     return;
   }
@@ -810,7 +880,7 @@ function sendNotFound(res: ServerResponse, pathname: string): void {
     res,
     404,
     `未知路由 ${pathname}`,
-    '可用路由：/teamagents/state、/teamagents/models、/teamagents/roles[/:id]、/teamagents/teams[/:id]、/teamagents/sessions/:sessionId[/enable|/disable|/messages]。',
+    '可用路由：/teamagents/state、/teamagents/models、/teamagents/roles[/:id]、/teamagents/teams[/:id]、/teamagents/sessions/:sessionId[/enable|/disable|/messages|/interrupt]。',
     '请求未被处理，数据未改动。',
   );
 }
