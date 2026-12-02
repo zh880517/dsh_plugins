@@ -1,6 +1,8 @@
 // import 纪律（TeamAgents 专属，比 aiworkflow 版更严）：本插件刻意不用 shared 层
 // （设计 §12），plugins/teamagents/src/** 只准引用自身相对路径、node: 内建与裸包名
-// `react`（Client 半唯一构建期依赖：运行期由宿主模块表提供，M1-2 起放行）；
+// `react` / `react-dom`（Client 半唯一的构建期依赖：运行期由宿主模块表提供；
+// react-dom 自 M4-2 起放行——composer.dock 的浮层按宿主契约必须 createPortal 到 body，
+// 见 dsh-client-ui-conversation/README.md:119 与 src/ui/overlay.tsx 头注）；
 // @shared/*、@deepseek-ai/* 与其它任何裸包名仍然一律禁止。
 import fs from 'node:fs';
 import path from 'node:path';
@@ -47,12 +49,12 @@ describe('TeamAgents 层次约束', () => {
     expect(walk(srcDir).length).toBeGreaterThan(0);
   });
 
-  it('只 import 自身相对路径、node: 内建与 react；@shared、@deepseek-ai、其它裸包名一律禁止', () => {
+  it('只 import 自身相对路径、node: 内建与 react/react-dom；@shared、@deepseek-ai、其它裸包名一律禁止', () => {
     const bad: string[] = [];
     for (const file of walk(srcDir)) {
       for (const specifier of specifiers(fs.readFileSync(file, 'utf8'))) {
         if (specifier.startsWith('node:')) continue;
-        if (specifier === 'react') continue; // Client 半唯一放行的裸包名（宿主模块表提供）
+        if (specifier === 'react' || specifier === 'react-dom') continue; // Client 半放行的裸包名（宿主模块表提供）
         if (specifier.startsWith('.')) {
           const resolved = path.resolve(path.dirname(file), specifier);
           const rel = path.relative(pluginDir, resolved);
@@ -66,11 +68,11 @@ describe('TeamAgents 层次约束', () => {
         } else if (specifier.startsWith('@deepseek-ai/')) {
           bad.push(`${path.relative(root, file)} → ${specifier}（禁止依赖宿主包）`);
         } else {
-          bad.push(`${path.relative(root, file)} → ${specifier}（裸包名/命名空间包未声明，仅 react 放行）`);
+          bad.push(`${path.relative(root, file)} → ${specifier}（裸包名/命名空间包未声明，仅 react/react-dom 放行）`);
         }
       }
     }
-    expect(bad, 'teamagents 只准自身相对路径、node: 内建与 react').toEqual([]);
+    expect(bad, 'teamagents 只准自身相对路径、node: 内建与 react/react-dom').toEqual([]);
   });
 
   it('相对导入都带 .js 扩展名（ESM 约定）', () => {

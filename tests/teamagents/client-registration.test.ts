@@ -1,12 +1,15 @@
-// client.tsx 注册面直测（M2-3）：fake ctx + 桩 fetch + fake timers + 注入 tracker 驱动 apply()。
-// 覆盖：四个 Client 面（M1 侧栏/主面板 + utilities 会话捕获 + hero.options）全部注册；
-// conversation.view 页签条件注册——enabled:false 不注册 / 状态轮询发现 enabled 注册（含
-// id/order/label 契约与 locale 命名空间）/ messages 404（外部 disable）后注销；
-// enable 动作等价物 refresh() 驱动注册（hero 提交后同一条链）；会话切换复位后注销。
+// client.tsx 注册面直测（M2-3 + M4-2）：fake ctx + 桩 fetch + fake timers + 注入 tracker 驱动 apply()。
+// 覆盖：四个常驻 Client 面（M1 侧栏/主面板 + utilities 会话捕获 + hero.options）全部注册；
+// conversation.view 页签与 conversation.composer.dock @按钮的条件注册——enabled:false 两处都不注册 /
+// 状态轮询发现 enabled 两处注册（id/order/label/locale 契约 + 组件 props 透传 inputActions/
+// useInput/memberApi）/ messages 404（外部 disable）后两处注销；enable 动作等价物 refresh() 驱动
+// 注册；会话切换复位后注销。M4-2 的 inputActions 透传是「成员栏行点击插入」的通道来源
+// （conversation.view 同属 session 作用域，报告 §一.2）。
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { apply } from '../../plugins/teamagents/src/client.js';
 import { TEXTS, interpolate } from '../../plugins/teamagents/src/ui/i18n.js';
+import type { MemberInterruptApi } from '../../plugins/teamagents/src/ui/room-logic.js';
 import { createTaRoomApi } from '../../plugins/teamagents/src/ui/room-api.js';
 import { createRoomTracker, type RoomTracker } from '../../plugins/teamagents/src/ui/room-store.js';
 
@@ -84,11 +87,13 @@ function rig() {
     },
   };
   const tracker: RoomTracker = createRoomTracker({ api: createTaRoomApi() }); // 生产同款 IO（taJson → 桩 fetch）
-  apply(ctx, { tracker });
+  const memberApi: MemberInterruptApi = { interrupt: vi.fn(async () => ({ ok: true, member: { name: 'A', status: 'ended' } })) };
+  apply(ctx, { tracker, memberApi });
   return {
     registrations,
     fetches,
     tracker,
+    memberApi,
     setScript(next: Script): void {
       script = next;
     },
@@ -109,7 +114,7 @@ describe('client 注册面（apply）', () => {
     vi.unstubAllGlobals();
   });
 
-  it('四个 Client 面注册齐：侧栏行 / 主面板 / utilities 会话捕获 / hero.options；未开启不注册群聊页签', async () => {
+  it('四个 Client 面注册齐：侧栏行 / 主面板 / utilities 会话捕获 / hero.options；未开启不注册群聊页签与 @按钮', async () => {
     const { registrations, tracker, dispose } = rig();
     tracker.setSession('s1');
     await vi.advanceTimersByTimeAsync(0);
@@ -121,12 +126,13 @@ describe('client 注册面（apply）', () => {
     expect(hero).toBeDefined();
     expect(hero?.options['order']).toBe(10);
     expect(hero?.options['locale']).toBe('teamagents');
-    // 状态探测返回未开启：页签不注册
+    // 状态探测返回未开启：页签与 @按钮都不注册
     expect(registrations.get('conversation.view:teamagents-chat')).toBeUndefined();
+    expect(registrations.get('conversation.composer.dock:teamagents-mention')).toBeUndefined();
     dispose();
   });
 
-  it('状态轮询发现 enabled → 注册群聊页签（id/order/label/locale 契约）；消息轮询随后开跑', async () => {
+  it('状态轮询发现 enabled → 注册群聊页签 + @按钮（id/order/label/locale 契约）；消息轮询随后开跑', async () => {
     const { registrations, fetches, tracker, setScript, dispose } = rig();
     setScript((url) => {
       if (url.includes('/messages')) return { messages: [], lastSeq: 0 };
@@ -139,13 +145,42 @@ describe('client 注册面（apply）', () => {
     expect(tab?.options['order']).toBe(15); // chat(0)/trajectory(10) 之后
     expect(tab?.options['locale']).toBe('teamagents');
     expect((tab?.options['label'] as () => string)()).toBe('群聊');
+    // M4-2 @按钮：composer.dock list 条目（id/order/locale 契约）
+    const dock = registrations.get('conversation.composer.dock:teamagents-mention');
+    expect(dock).toBeDefined();
+    expect(dock?.options['order']).toBe(20); // 宿主统计胶囊 0/1 之后
+    expect(dock?.options['locale']).toBe('teamagents');
     // 翻转后的立即消息轮（游标从 0 起），走生产 room-api 的真实 URL
     expect(fetches.some((url) => url.endsWith('/teamagents/sessions/s1/messages?after=0'))).toBe(true);
     expect(fetches.some((url) => url.endsWith('/teamagents/sessions/s1'))).toBe(true);
     dispose();
   });
 
-  it('messages 404（房间被外部 disable）→ 页签注销', async () => {
+  it('两处 slot 组件都从槽位 props 透传 session 作用域标准 props（inputActions/useInput/memberApi）', async () => {
+    const { registrations, tracker, setScript, memberApi, dispose } = rig();
+    setScript((url) => {
+      if (url.includes('/messages')) return { messages: [], lastSeq: 0 };
+      return enabledState();
+    });
+    tracker.setSession('s1');
+    await vi.advanceTimersByTimeAsync(0); // s1 首次探测即 enabled
+    // 槽位运行时下发的标准 props（inputActions/useInput 是同一份 per-session 面）
+    const inputActions = { captureInsertion: () => ({ from: 0, to: 0, draftRev: 1 }), insertText: () => true };
+    const useInput = (selector: (state: unknown) => unknown): unknown => selector({ draft: 'hi' });
+    const dockProps = { sessionId: 's1', inputActions, useInput } as Record<string, unknown>;
+    const dockElement = registrations.get('conversation.composer.dock:teamagents-mention')!.comp(dockProps) as { props: Record<string, unknown> };
+    expect(dockElement.props['inputActions']).toBe(inputActions);
+    expect(dockElement.props['useInput']).toBe(useInput);
+
+    const tabProps = { sessionId: 's1', inputActions, useInput, useSession: () => undefined } as Record<string, unknown>;
+    const tabElement = registrations.get('conversation.view:teamagents-chat')!.comp(tabProps) as { props: Record<string, unknown> };
+    expect(tabElement.props['inputActions']).toBe(inputActions);
+    expect(tabElement.props['useInput']).toBe(useInput);
+    expect(tabElement.props['memberApi']).toBe(memberApi);
+    dispose();
+  });
+
+  it('messages 404（房间被外部 disable）→ 页签与 @按钮一起注销', async () => {
     const { registrations, tracker, setScript, dispose } = rig();
     setScript((url) => {
       if (url.includes('/messages')) return { messages: [], lastSeq: 0 };
@@ -154,12 +189,14 @@ describe('client 注册面（apply）', () => {
     tracker.setSession('s1');
     await vi.advanceTimersByTimeAsync(6000);
     expect(registrations.get('conversation.view:teamagents-chat')).toBeDefined();
+    expect(registrations.get('conversation.composer.dock:teamagents-mention')).toBeDefined();
     setScript((url) => {
       if (url.includes('/messages')) return { status: 404, body: { error: { summary: '房间未开启', hint: '先 enable', state: '未改动' } } };
       return enabledState();
     });
-    await vi.advanceTimersByTimeAsync(6000); // 下一轮消息轮询 404 → 房间复位 → syncChatTab 注销
+    await vi.advanceTimersByTimeAsync(6000); // 下一轮消息轮询 404 → 房间复位 → syncRoomSurfaces 注销
     expect(registrations.get('conversation.view:teamagents-chat')).toBeUndefined();
+    expect(registrations.get('conversation.composer.dock:teamagents-mention')).toBeUndefined();
     dispose();
   });
 
@@ -173,16 +210,20 @@ describe('client 注册面（apply）', () => {
     tracker.setSession('s1');
     await vi.advanceTimersByTimeAsync(0);
     expect(registrations.get('conversation.view:teamagents-chat')).toBeDefined();
+    expect(registrations.get('conversation.composer.dock:teamagents-mention')).toBeDefined();
     // 动作后 refresh() 强制状态探测：幂等，不误注销
     tracker.refresh();
     await vi.advanceTimersByTimeAsync(0);
     expect(registrations.get('conversation.view:teamagents-chat')).toBeDefined();
-    // 会话切换：tracker 复位 enabled → 页签注销；新会话 s2 未开启，重探测后保持注销
+    expect(registrations.get('conversation.composer.dock:teamagents-mention')).toBeDefined();
+    // 会话切换：tracker 复位 enabled → 两处注销；新会话 s2 未开启，重探测后保持注销
     tracker.setSession('s2');
     await vi.advanceTimersByTimeAsync(0);
     expect(registrations.get('conversation.view:teamagents-chat')).toBeUndefined();
+    expect(registrations.get('conversation.composer.dock:teamagents-mention')).toBeUndefined();
     await vi.advanceTimersByTimeAsync(6000);
     expect(registrations.get('conversation.view:teamagents-chat')).toBeUndefined();
+    expect(registrations.get('conversation.composer.dock:teamagents-mention')).toBeUndefined();
     dispose();
   });
 });

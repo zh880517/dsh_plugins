@@ -30,6 +30,7 @@ var __toESM = (mod, isNodeMode, target) => (target = mod != null ? __create(__ge
 //#endregion
 let react = require("react");
 react = __toESM(react, 1);
+let react_dom = require("react-dom");
 //#region
 /**
 * 导航行图标（stock-push StockPushGlyph 同款形态）。
@@ -145,6 +146,25 @@ var ZH = {
 	"members.status.ended": "已结束",
 	"members.status.error": "出错",
 	"members.model.follow": "跟随 Lead",
+	"members.row.insertHint": "点击插入 @{name} 到输入框",
+	"members.stop": "停止",
+	"members.stopping": "停止中…",
+	"members.stop.title": "停止 {name}",
+	"members.stopFailed": "停止失败：返回体无法识别，请重试。",
+	"members.card.title": "{name} 的成员卡片",
+	"members.card.close": "关闭",
+	"members.card.model": "模型",
+	"members.card.noDescription": "（没有身份描述）",
+	"members.lead.description": "本会话的主 Agent（Lead）：负责拆解与派发，也是群聊里的调度方。",
+	"mention.dock.label": "@ 提及成员",
+	"mention.dock.text": "提及",
+	"mention.picker.title": "提及成员",
+	"mention.picker.subtitle": "勾选成员（可多选），确认后把 @名 序列插入输入框光标处。",
+	"mention.picker.all": "所有人",
+	"mention.picker.empty": "名册读取中…",
+	"mention.picker.submit": "插入",
+	"mention.picker.preview": "将插入：{text}",
+	"mention.insert.failed": "插入失败：输入框当前不可编辑（发送中或已冻结），请稍后重试。",
 	"form.name": "名称",
 	"form.name.hint": "群里 @ 提及用的名字：不能含空格、全角空格、Tab、换行等空白字符。",
 	"form.description": "身份描述",
@@ -257,6 +277,25 @@ var EN = {
 	"members.status.ended": "Ended",
 	"members.status.error": "Error",
 	"members.model.follow": "Follows Lead",
+	"members.row.insertHint": "Click to insert @{name} into the composer",
+	"members.stop": "Stop",
+	"members.stopping": "Stopping…",
+	"members.stop.title": "Stop {name}",
+	"members.stopFailed": "Stop failed: unrecognized response. Try again.",
+	"members.card.title": "Member card: {name}",
+	"members.card.close": "Close",
+	"members.card.model": "Model",
+	"members.card.noDescription": "(No identity description)",
+	"members.lead.description": "The Lead agent of this conversation: it breaks work down and dispatches it, and acts as the group-chat dispatcher.",
+	"mention.dock.label": "Mention a member",
+	"mention.dock.text": "Mention",
+	"mention.picker.title": "Mention members",
+	"mention.picker.subtitle": "Pick one or more members; the @name sequence is inserted at the composer caret.",
+	"mention.picker.all": "Everyone",
+	"mention.picker.empty": "Loading the member list…",
+	"mention.picker.submit": "Insert",
+	"mention.picker.preview": "Will insert: {text}",
+	"mention.insert.failed": "Insert failed: the composer is not editable right now (sending or frozen). Try again in a moment.",
 	"form.name": "Name",
 	"form.name.hint": "The name used to @-mention in group chat: no spaces, full-width spaces, tabs or line breaks.",
 	"form.description": "Identity description",
@@ -642,13 +681,22 @@ var css = `
 .ta-memberbar-toggle{margin-left:auto;flex:none}
 .ta-memberbar-toggle-glyph{font-size:11px;line-height:1}
 .ta-memberbar-list{display:flex;flex-direction:column;gap:3px;min-width:0}
-/* 行：色点 + 角色名 + 状态徽标 + 模型徽标（M3 无点击交互——hover 底色是 M4 快捷 @ 的预留） */
+/* 行容器：行本体 +（失败时）行内错误小字 */
+.ta-memberbar-item{display:flex;flex-direction:column;gap:2px;min-width:0}
+/* 行：色点 + 角色名 + 状态徽标 + 模型徽标 + 停止按钮（M4-2：行点击快捷 @，hover 底色即点击反馈） */
 .ta-memberbar-row{display:flex;align-items:center;gap:6px;min-width:0;
   padding:4px 6px;border-radius:7px;cursor:default}
-.ta-memberbar-row:hover{background:var(--dsw-alias-bg-layer-1)}
+.ta-memberbar-row[data-clickable="true"]{cursor:pointer}
+.ta-memberbar-row[data-clickable="true"]:hover{background:var(--dsw-alias-bg-layer-1)}
+.ta-memberbar-row[data-clickable="true"]:focus-visible{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:-2px}
 .ta-memberbar-name{flex:1;min-width:0;font-size:12px;line-height:1.35;
   overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .ta-memberbar-lead{cursor:default}
+/* 停止按钮：running/error 行右端；busy 时 disabled（防双击） */
+.ta-memberbar-stop{flex:none;min-height:18px;padding:0 6px;font-size:10px}
+/* 行内错误小字：一句话 + title 全文（不阻塞其余行） */
+.ta-memberbar-row-error{margin:0;padding:0 6px 2px;font-size:10px;line-height:1.4;
+  color:var(--dsw-alias-state-error-primary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .ta-memberbar-lead-badge{flex:0 0 auto;margin-right:auto;display:inline-flex;padding:1px 7px;border-radius:999px;
   border:1px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-layer-1);
   font-size:10px;line-height:1.3;font-weight:600;color:var(--dsw-alias-label-secondary);
@@ -687,6 +735,52 @@ var css = `
   letter-spacing:.04em;color:var(--dsw-alias-label-secondary);text-transform:lowercase}
 .ta-md-link{color:var(--dsw-alias-brand-primary);text-decoration:underline;text-underline-offset:2px}
 .ta-bubble-user .ta-md-link{color:var(--dsw-alias-bg-base)}
+
+/* ---- M4-2 composer.dock @按钮（输入框卡片下方条目区） ---- */
+.ta-composer-dock{display:flex;align-items:center;gap:6px;min-height:20px;padding:1px 2px}
+.ta-composer-mention{gap:4px}
+.ta-composer-mention-glyph{font-weight:700;font-size:12px;line-height:1;letter-spacing:0}
+/* 成员选择浮层（portal 到 body，见 ui/overlay.tsx；类名仍 ta-composer-* 前缀） */
+.ta-composer-picker{max-width:min(92vw,460px)}
+.ta-composer-picker-hint{margin:0;font-size:11px;line-height:1.5;color:var(--dsw-alias-label-secondary)}
+.ta-composer-picker-quick{display:flex;gap:6px;flex-wrap:wrap}
+.ta-composer-pick-chip[aria-pressed="true"]{border-color:var(--dsw-alias-brand-primary);
+  background:color-mix(in srgb, var(--dsw-alias-brand-primary) 14%, transparent);
+  color:var(--dsw-alias-brand-primary)}
+.ta-composer-picker-list{display:flex;flex-direction:column;gap:4px;max-height:min(46vh,320px);
+  overflow-y:auto;min-width:0}
+.ta-composer-picker-member{display:flex;align-items:center;gap:7px;min-width:0;cursor:pointer;
+  padding:4px 8px;border:1px solid var(--dsw-alias-border-l1);border-radius:7px;
+  background:var(--dsw-alias-bg-base)}
+.ta-composer-picker-member:hover{border-color:var(--dsw-alias-brand-primary)}
+.ta-composer-picker-member input{accent-color:var(--dsw-alias-brand-primary);flex:none;margin:0}
+.ta-composer-picker-name{flex:1;min-width:0;font-size:12px;line-height:1.35;
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ta-composer-picker-empty{margin:0;padding:8px 2px;font-size:11px;line-height:1.5;
+  color:var(--dsw-alias-label-secondary)}
+.ta-composer-picker-error{margin:0;font-size:11px;line-height:1.5;color:var(--dsw-alias-state-error-primary)}
+.ta-composer-picker-preview{margin:0;font-size:10.5px;line-height:1.5;color:var(--dsw-alias-label-secondary);
+  font-family:ui-monospace,Menlo,Consolas,monospace;word-break:break-all}
+
+/* ---- M4-2 消息正文 @高亮 chip（点击成员/Lead chip 开成员卡片） ---- */
+.ta-md-mention{display:inline;padding:0 2px;border-radius:4px;border:none;background:transparent;
+  color:var(--dsw-alias-brand-primary);font-family:inherit;font-size:inherit;line-height:inherit;
+  word-break:break-word}
+button.ta-md-mention{cursor:pointer}
+button.ta-md-mention:hover{background:color-mix(in srgb, var(--dsw-alias-brand-primary) 14%, transparent)}
+button.ta-md-mention:focus-visible{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:0}
+.ta-bubble-user .ta-md-mention{color:var(--dsw-alias-bg-base);text-decoration:underline;text-underline-offset:2px}
+
+/* ---- M4-2 成员卡片浮层（@chip 点击；成员栏 Badge 复用） ---- */
+.ta-membercard{max-width:min(92vw,360px)}
+.ta-membercard-head{display:flex;align-items:center;gap:7px;min-width:0}
+.ta-membercard-name{flex:1;min-width:0;font-size:13px;font-weight:600;line-height:1.35;
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ta-membercard-close{margin-left:auto;flex:none;min-height:20px;padding:0 6px;font-size:13px;line-height:1}
+.ta-membercard-desc{margin:0;font-size:11.5px;line-height:1.55;color:var(--dsw-alias-label-secondary);
+  word-break:break-word}
+.ta-membercard-model{display:flex;align-items:center;gap:7px;min-width:0}
+.ta-membercard-model-label{flex:none;font-size:10.5px;color:var(--dsw-alias-label-secondary)}
 `;
 /** 把插件样式作为 <style> 元素渲染；随组件卸载一起移除。 */
 function Styles() {
@@ -1832,6 +1926,106 @@ function parseEnableResult(body) {
 function parseDisableResult(body) {
 	return isObject(body) && body.ok === true;
 }
+/**
+* 中断响应 → 回执；非契约形状（ok 非 true / member 缺失 / name 非字符串）→ null
+* （调用方按「拿不到契约体」当失败提示，与 M2-3/M3-2 的防御口径一致）。
+* status 只做字符串校验不锁值：契约当前恒为 'ended'，但客户端不需要用它（乐观显示自己置 ended）。
+*/
+function parseInterruptResult(body) {
+	if (!isObject(body) || body.ok !== true) return null;
+	if (!isObject(body.member)) return null;
+	const name = readString(body.member.name);
+	if (name === null || name === "") return null;
+	const status = readString(body.member.status);
+	if (status === null) return null;
+	return {
+		name,
+		status
+	};
+}
+/** 可停状态（Host interrupt.ts:36 同口径）：running=有执行可中断；error=回收出错实例 */
+function stoppableStatus(status) {
+	return status === "running" || status === "error";
+}
+/**
+* 成员行的展示状态：停止请求成功后的乐观 ended 只在成员实际状态仍是 running/error
+* （轮询尚未对齐）时生效；实际状态一旦离开这两态（ended/idle/not_started/新任务 running
+* 之前先 ended 等）就用实际值——乐观覆盖自动失效，不会把后来的重新拉起也显示成已停止。
+*/
+function optimisticMemberStatus(actual, optimisticEnded) {
+	if (!optimisticEnded) return actual;
+	return stoppableStatus(actual) ? "ended" : actual;
+}
+var EMPTY_MEMBER_INTERACTIONS = {
+	busy: /* @__PURE__ */ new Set(),
+	ended: /* @__PURE__ */ new Set(),
+	errors: /* @__PURE__ */ new Map()
+};
+/**
+* 发起停止请求的占位：busy 置位、清掉该行旧错误。重复调用返回同一引用
+* （幂等；容器另外用 interruptBlocked 挡住双击）。
+*/
+function beginInterrupt(state, roleId) {
+	if (state.busy.has(roleId)) return state;
+	const busy = new Set(state.busy);
+	busy.add(roleId);
+	const errors = new Map(state.errors);
+	errors.delete(roleId);
+	return {
+		busy,
+		ended: state.ended,
+		errors
+	};
+}
+/**
+* 调中断 REST 并把结果折叠成 InterruptOutcome——**绝不抛错**（行内错误提示，不阻塞其余行）。
+* 失败文案优先服务端三段式 summary；网络/非契约体走 locale 兜底。
+*/
+async function requestMemberInterrupt(api, sessionId, roleId, t) {
+	try {
+		const receipt = parseInterruptResult(await api.interrupt(sessionId, roleId));
+		if (receipt === null) return {
+			kind: "failed",
+			message: t("members.stopFailed")
+		};
+		return {
+			kind: "stopped",
+			name: receipt.name
+		};
+	} catch (error) {
+		const view = classifyTaError(error);
+		if (view.kind === "triple") return {
+			kind: "failed",
+			message: view.summary
+		};
+		if (view.kind === "network") return {
+			kind: "failed",
+			message: t("error.network")
+		};
+		if (view.kind === "unrecognized") return {
+			kind: "failed",
+			message: t("error.unrecognized", { status: view.status })
+		};
+		return {
+			kind: "failed",
+			message: t("error.unknown")
+		};
+	}
+}
+/** 结果落进交互态：stopped → 乐观 ended + 清 busy；failed → 行内错误 + 清 busy */
+function applyInterruptOutcome(state, roleId, outcome) {
+	const busy = new Set(state.busy);
+	busy.delete(roleId);
+	const ended = new Set(state.ended);
+	const errors = new Map(state.errors);
+	if (outcome.kind === "stopped") ended.add(roleId);
+	else errors.set(roleId, outcome.message);
+	return {
+		busy,
+		ended,
+		errors
+	};
+}
 /** 页签打开且会话可见 */
 var POLL_OPEN_MS = 2e3;
 /** 页签未选（房间仍开启）或状态探测（房间未开启） */
@@ -2245,6 +2439,89 @@ function HeroPickerDialog(props) {
 		onClick: props.onCancel
 	}, t("form.cancel")))));
 }
+/**
+* 选中项 → 插入文本：`@A @B `（保序；多选以空格分隔、末尾留一个空格——与手打 `@名 ` 后继续
+* 输入的自然形态一致）。空选中/空名 → ''。
+*/
+function mentionSequence(names) {
+	const tokens = names.filter((name) => typeof name === "string" && name !== "").map((name) => `@${name}`);
+	return tokens.length === 0 ? "" : `${tokens.join(" ")} `;
+}
+/** 退化兜底：草稿末尾追加（草稿非空且不以空白结尾时补一个空格分隔） */
+function appendDraft(draft, text) {
+	if (draft === "") return text;
+	return /\s$/.test(draft) ? `${draft}${text}` : `${draft} ${text}`;
+}
+/** 一次尝试：抛错/返回非 true 都按未成功处理（绝不把异常抛给点击处理方） */
+function attempt(run) {
+	try {
+		return run();
+	} catch {
+		return false;
+	}
+}
+/**
+* 把 `text` 插到输入框光标处（首选 captureInsertion + insertText，保留引用 chips 与光标位置）。
+*
+* 降级链（报告 §一 记录）：
+* 1. `insertText(text, span)` 返回 true → 'inserted'（正常路径；返回 false = 草稿已变/发送锁定，
+*    **不再 setDraft**——那会用陈旧草稿覆盖用户内容，直接 'failed' 让 UI 提示重试）；
+* 2. captureInsertion 不可用但 insertText 在 → 不带 span 试一次（宿主兼容性未知的降级）；
+* 3. insertText 也不可用 → setDraft(appendDraft(draft, text)) 追加（会清 chips，退化宿主才走）；
+* 4. 全不可用 / 抛错 → 'failed'。
+* @param actions 槽位下发的 inputActions（形状异常按不可用处理）
+* @param text mentionSequence 产出的插入文本
+* @param draft 当前草稿（仅退化追加分支使用）
+*/
+function insertMentions(actions, text, draft = "") {
+	if (text === "") return "failed";
+	if (typeof actions !== "object" || actions === null) return "failed";
+	const face = actions;
+	const capture = typeof face.captureInsertion === "function" ? face.captureInsertion : null;
+	const insert = typeof face.insertText === "function" ? face.insertText : null;
+	if (capture !== null && insert !== null) {
+		let span;
+		if (attempt(() => {
+			span = capture();
+			return true;
+		}) && attempt(() => insert(text, span) === true)) return "inserted";
+		return "failed";
+	}
+	if (insert !== null && attempt(() => insert(text, void 0) === true)) return "inserted";
+	const setDraft = typeof face.setDraft === "function" ? face.setDraft : null;
+	if (setDraft !== null && attempt(() => {
+		setDraft(appendDraft(draft, text));
+		return true;
+	})) return "replaced";
+	return "failed";
+}
+/**
+* 选中项直接插入（@按钮浮层与成员栏行点击共用）：mentionSequence + insertMentions。
+* @param actions 槽位下发的 inputActions
+* @param draft 当前草稿（退化追加分支用）
+* @param names 选中目标（名册规范名 / `所有人` / `Lead`；保序）
+*/
+function insertMentionTokens(actions, draft, names) {
+	return insertMentions(actions, mentionSequence(names), draft);
+}
+/** InputState 的最小消费面（input.ts:306-326：draft 是编辑器文本投影） */
+var selectDraft = (state) => {
+	if (state === null || typeof state !== "object") return void 0;
+	const draft = state.draft;
+	return typeof draft === "string" ? draft : void 0;
+};
+/** 桥缺席时的占位 hook：没有内部 hook，调用序稳定（只把 undefined 透给 selector） */
+var absentSelectorHook = (selector) => selector(void 0);
+/** 读当前草稿：session 作用域标准 prop `useInput` 是 selector hook（slots.ts:398-399），
+* 在组件渲染期无条件调用一次。`useInput` 的在场与否由槽位作用域决定、挂载期内不会翻转
+* （成员栏/输入按钮同属 session 作用域），因此这里用「桥缺席 → 占位 hook」的分支是安全的
+* （与 member-bar.tsx 的 SessionRunningBadge 同一论证）。
+* @returns 草稿字符串；读不到（桥缺席/快照形状异常）→ ''
+*/
+function readDraft(useInput) {
+	const draft = (typeof useInput === "function" ? useInput : absentSelectorHook)(selectDraft);
+	return typeof draft === "string" ? draft : "";
+}
 //#endregion
 //#region
 /** useSession 桥的 selector：只取 running（快照形状异常按「读不到」处理，走降级） */
@@ -2253,14 +2530,14 @@ var selectSessionRunning = (state) => {
 	const running = state.running;
 	return typeof running === "boolean" ? running : void 0;
 };
-/** 状态徽标：五态文案（locale）+ data-status 样式钩子（灰/绿/品牌色动态/暗/红） */
+/** 状态徽标：五态文案（locale）+ data-status 样式钩子（灰/绿/品牌色动态/暗/红）；成员卡片复用 */
 function StatusBadge({ status, t }) {
 	return /* @__PURE__ */ react.createElement("span", {
 		className: "ta-memberbar-status",
 		"data-status": status
 	}, t(`members.status.${status}`));
 }
-/** 模型徽标：非空 provider/model（CSS 截断 + title 全文）；空串「跟随 Lead」（locale） */
+/** 模型徽标：非空 provider/model（CSS 截断 + title 全文）；空串「跟随 Lead」（locale）；成员卡片复用 */
 function ModelBadge({ model, t }) {
 	if (model === "") return /* @__PURE__ */ react.createElement("span", { className: "ta-memberbar-model ta-memberbar-model-follow" }, t("members.model.follow"));
 	return /* @__PURE__ */ react.createElement("span", {
@@ -2269,23 +2546,53 @@ function ModelBadge({ model, t }) {
 	}, model);
 }
 /**
-* 名册行：色点 + 角色名 + 状态徽标 + 模型徽标（title 悬停给身份描述全文；M3 无交互）。
-* React.memo（M3-2 审查 Minor#24：让 room-store 的 roster 引用稳定机制真正生效）：
-* entry 与 t 引用稳定时（room-store 仅 roster 内容变化才换引用；t 来自 locale hook），
-* 一次消息轮询的 publish 不再重渲染全部成员行。导出给展示层测试断言 memo 包裹。
+* 名册行：色点 + 角色名 + 状态徽标 + 模型徽标 +（可停时）停止按钮。
+* React.memo（M3-2 审查 Minor#24）——交互回调由容器用 useCallback 保持引用稳定，
+* entry/t/布尔量不变时一次轮询 publish 不重渲染全部成员行。导出给展示层测试断言 memo 包裹。
 */
-var MemberRow = react.memo(function MemberRow({ entry, t }) {
+var MemberRow = react.memo(function MemberRow(props) {
+	const { entry, t, status, onInsert, onStop } = props;
+	const insert = onInsert === void 0 ? void 0 : () => {
+		onInsert(entry.name);
+	};
+	const insertKeyDown = onInsert === void 0 ? void 0 : (event) => {
+		if (event.key !== "Enter" && event.key !== " ") return;
+		event.preventDefault();
+		onInsert(entry.name);
+	};
 	return /* @__PURE__ */ react.createElement("div", {
+		className: "ta-memberbar-item",
+		"data-role-id": entry.roleId
+	}, /* @__PURE__ */ react.createElement("div", {
 		className: "ta-memberbar-row",
-		"data-role-id": entry.roleId,
-		title: entry.description
+		"data-clickable": onInsert === void 0 ? "false" : "true",
+		role: onInsert === void 0 ? void 0 : "button",
+		tabIndex: onInsert === void 0 ? void 0 : 0,
+		title: entry.description,
+		"aria-label": onInsert === void 0 ? void 0 : t("members.row.insertHint", { name: entry.name }),
+		onClick: insert,
+		onKeyDown: insertKeyDown
 	}, /* @__PURE__ */ react.createElement(ColorDot, { color: entry.color }), /* @__PURE__ */ react.createElement("span", { className: "ta-memberbar-name" }, entry.name), /* @__PURE__ */ react.createElement(StatusBadge, {
-		status: entry.memberStatus,
+		status,
 		t
 	}), /* @__PURE__ */ react.createElement(ModelBadge, {
 		model: entry.model,
 		t
-	}));
+	}), props.canStop && onStop !== void 0 && /* @__PURE__ */ react.createElement("button", {
+		type: "button",
+		className: "ta-btn ta-btn-mini ta-memberbar-stop",
+		disabled: props.busy,
+		title: t("members.stop.title", { name: entry.name }),
+		"aria-label": t("members.stop.title", { name: entry.name }),
+		onClick: (event) => {
+			event.stopPropagation();
+			onStop(entry.roleId);
+		}
+	}, props.busy ? t("members.stopping") : t("members.stop"))), props.error !== null && /* @__PURE__ */ react.createElement("p", {
+		className: "ta-memberbar-row-error",
+		role: "alert",
+		title: props.error
+	}, props.error));
 });
 /** Lead 置顶行状态：useSession 桥可用 → 会话运行态；否则消息活跃度推导（降级方案） */
 function LeadStatusBadge(props) {
@@ -2314,20 +2621,76 @@ function SessionRunningBadge(props) {
 		t: props.t
 	});
 }
-/** Lead 置顶行：Lead 标识 + 状态（无模型徽标——Lead 用宿主原生会话模型菜单） */
+/** 成员卡片复用 Lead 状态徽标（@Lead chip → 卡片） */
+function LeadStatus(props) {
+	return /* @__PURE__ */ react.createElement(LeadStatusBadge, {
+		t: props.t,
+		useSession: props.useSession,
+		messages: props.messages
+	});
+}
+/** Lead 置顶行：Lead 标识 + 状态（无模型徽标——Lead 用宿主原生会话模型菜单）+ 行点击 @Lead */
 function LeadRow(props) {
-	return /* @__PURE__ */ react.createElement("div", { className: "ta-memberbar-row ta-memberbar-lead" }, /* @__PURE__ */ react.createElement("span", { className: "ta-memberbar-lead-badge" }, "Lead"), /* @__PURE__ */ react.createElement(LeadStatusBadge, {
+	const insert = props.onInsert === void 0 ? void 0 : () => {
+		props.onInsert?.("Lead");
+	};
+	const insertKeyDown = props.onInsert === void 0 ? void 0 : (event) => {
+		if (event.key !== "Enter" && event.key !== " ") return;
+		event.preventDefault();
+		props.onInsert?.("Lead");
+	};
+	return /* @__PURE__ */ react.createElement("div", {
+		className: "ta-memberbar-row ta-memberbar-lead",
+		"data-clickable": props.onInsert === void 0 ? "false" : "true",
+		role: props.onInsert === void 0 ? void 0 : "button",
+		tabIndex: props.onInsert === void 0 ? void 0 : 0,
+		title: props.onInsert === void 0 ? void 0 : props.t("members.row.insertHint", { name: "Lead" }),
+		onClick: insert,
+		onKeyDown: insertKeyDown
+	}, /* @__PURE__ */ react.createElement("span", { className: "ta-memberbar-lead-badge" }, "Lead"), /* @__PURE__ */ react.createElement(LeadStatusBadge, {
 		t: props.t,
 		useSession: props.useSession,
 		messages: props.messages
 	}));
 }
 /**
-* 成员栏容器（chat-view 的 aside）：折叠状态唯一的所有者。视图拆分给 MemberBarView，
-* 静态渲染测试两形态直测（hero-option 的 HeroOption/HeroOptionView 同款手法）。
+* 成员栏容器（chat-view 的 aside）：折叠状态 + 停止/接入交互态的唯一所有者。视图拆分给
+* MemberBarView，静态渲染测试两形态直测（hero-option 的 HeroOption/HeroOptionView 同款手法）。
 */
 function TeamMemberBar(props) {
 	const [collapsed, setCollapsed] = react.useState(false);
+	const [interactions, setInteractions] = react.useState(EMPTY_MEMBER_INTERACTIONS);
+	/** 同步在飞集合：两次点击落在同一渲染帧内也能挡住（state 要等重渲染才可见） */
+	const inFlight = react.useRef(/* @__PURE__ */ new Set());
+	const draft = readDraft(props.useInput);
+	const draftRef = react.useRef("");
+	draftRef.current = draft;
+	const insertMention = react.useCallback((name) => {
+		insertMentionTokens(props.inputActions, draftRef.current, [name]);
+	}, [props.inputActions]);
+	react.useEffect(() => {
+		inFlight.current.clear();
+		setInteractions(EMPTY_MEMBER_INTERACTIONS);
+	}, [props.sessionId]);
+	const stopMember = react.useCallback((roleId) => {
+		const api = props.api;
+		const sessionId = props.sessionId;
+		if (api === void 0 || sessionId === void 0) return;
+		if (inFlight.current.has(roleId)) return;
+		inFlight.current.add(roleId);
+		setInteractions((current) => beginInterrupt(current, roleId));
+		(async () => {
+			const outcome = await requestMemberInterrupt(api, sessionId, roleId, props.t);
+			inFlight.current.delete(roleId);
+			setInteractions((current) => applyInterruptOutcome(current, roleId, outcome));
+			if (outcome.kind === "stopped") props.onChanged?.();
+		})();
+	}, [
+		props.api,
+		props.sessionId,
+		props.t,
+		props.onChanged
+	]);
 	return /* @__PURE__ */ react.createElement(MemberBarView, {
 		t: props.t,
 		roster: props.roster,
@@ -2336,11 +2699,15 @@ function TeamMemberBar(props) {
 		collapsed,
 		onToggleCollapsed: () => {
 			setCollapsed((value) => !value);
-		}
+		},
+		onInsertMention: insertMention,
+		onStopMember: props.api === void 0 || props.sessionId === void 0 ? void 0 : stopMember,
+		interactions
 	});
 }
 /** 成员栏纯视图：展开（头 + Lead 行 + 名册行）/ 折叠（窄条只剩展开按钮）两形态 */
 function MemberBarView(props) {
+	const interactions = props.interactions ?? EMPTY_MEMBER_INTERACTIONS;
 	if (props.collapsed) return /* @__PURE__ */ react.createElement("aside", {
 		className: "ta-memberbar",
 		"data-collapsed": "true",
@@ -2376,12 +2743,161 @@ function MemberBarView(props) {
 	}, "«"))), /* @__PURE__ */ react.createElement("div", { className: "ta-memberbar-list" }, /* @__PURE__ */ react.createElement(LeadRow, {
 		t: props.t,
 		useSession: props.useSession,
+		messages: props.messages,
+		onInsert: props.onInsertMention
+	}), props.roster.map((entry) => {
+		const status = optimisticMemberStatus(entry.memberStatus, interactions.ended.has(entry.roleId));
+		return /* @__PURE__ */ react.createElement(MemberRow, {
+			key: entry.roleId,
+			entry,
+			t: props.t,
+			status,
+			busy: interactions.busy.has(entry.roleId),
+			error: interactions.errors.get(entry.roleId) ?? null,
+			canStop: stoppableStatus(status) && props.onStopMember !== void 0,
+			onInsert: props.onInsertMention,
+			onStop: props.onStopMember
+		});
+	})));
+}
+//#endregion
+//#region
+/**
+* 用名册建 @ 解析器（与 Host parseMentions 同优先级：名册 > `所有人`/`all` > `Lead`）。
+* 名册名重复（数据畸形）取首个；空名跳过。
+*/
+function createMentionLookup(roster) {
+	const byName = /* @__PURE__ */ new Map();
+	for (const entry of roster) {
+		if (entry.name === "") continue;
+		const key = entry.name.toLowerCase();
+		if (!byName.has(key)) byName.set(key, entry);
+	}
+	return (candidate) => {
+		if (typeof candidate !== "string" || candidate === "") return null;
+		const key = candidate.toLowerCase();
+		const member = byName.get(key);
+		if (member !== void 0) return {
+			kind: "member",
+			entry: member
+		};
+		if (key === "all" || candidate === "所有人") return { kind: "all" };
+		if (key === "lead") return { kind: "lead" };
+		return null;
+	};
+}
+/**
+* 把一段**纯文本**切成 text/mention 片段：空白分隔的每个 token 独立判定（与 Host 切段同边界，
+* 因此 `@Dev，`、`hi@Dev`、全角 `＠Dev` 都保持原样）。非名册的 @ 原样进 text 片段。
+* 只处理调用方给的纯文本——代码块/行内代码由 chat-view 的 markdown 层保证不进这里（设计 §11.3）。
+* @param text 纯文本（可以含空白与换行）
+* @param resolve token 候选名 → 目标（通常 createMentionLookup 的产物）
+*/
+function scanMentionTokens(text, resolve) {
+	if (text === "") return [];
+	const pieces = [];
+	let cursor = 0;
+	for (const match of text.matchAll(/\S+/g)) {
+		const token = match[0];
+		const index = match.index ?? 0;
+		const target = token.startsWith("@") && token.length > 1 ? resolve(token.slice(1)) : null;
+		if (target === null) continue;
+		if (index > cursor) pieces.push({
+			kind: "text",
+			text: text.slice(cursor, index)
+		});
+		pieces.push({
+			kind: "mention",
+			text: token,
+			target
+		});
+		cursor = index + token.length;
+	}
+	if (cursor === 0) return [{
+		kind: "text",
+		text
+	}];
+	if (cursor < text.length) pieces.push({
+		kind: "text",
+		text: text.slice(cursor)
+	});
+	return pieces;
+}
+//#endregion
+//#region
+/**
+* @ 高亮 chip：成员/Lead 是 `<button>`（点击开卡片），`所有人` 是 `<span>`（无卡片）。
+* `onOpen` 缺席时成员也退化为 span（只读渲染，例如未接卡片的孤立调用）。
+* @param props.text - 原文 token（`@Dev`；保留用户书写的大小写与形式）
+* @param props.target - @ 解析目标（member/lead/all）
+* @param props.onOpen - 点击开卡片（target + 原文 token）
+*/
+function MentionChip(props) {
+	const { text, target } = props;
+	const open = props.onOpen;
+	if (target.kind === "all" || open === void 0) return /* @__PURE__ */ react.createElement("span", {
+		className: "ta-md-mention",
+		"data-kind": target.kind
+	}, text);
+	const roleId = target.kind === "member" ? target.entry.roleId : void 0;
+	return /* @__PURE__ */ react.createElement("button", {
+		type: "button",
+		className: "ta-md-mention ta-md-mention-action",
+		"data-kind": target.kind,
+		"data-role-id": roleId,
+		onClick: (event) => {
+			event.stopPropagation();
+			open(target, text);
+		}
+	}, text);
+}
+/**
+* 成员卡片浮层：名册成员显示状态/身份描述/模型徽标；@Lead 显示会话运行态 + Lead 身份说明；
+* `所有人` 不支持（返回 null——调用方不会为它开卡片）。遮罩点击/关闭按钮关闭。
+*/
+function MemberCardDialog(props) {
+	const { t, target } = props;
+	if (target.kind === "all") return null;
+	const member = target.kind === "member" ? target.entry : null;
+	const name = member === null ? "Lead" : member.name;
+	return /* @__PURE__ */ react.createElement("div", {
+		className: "ta-dialog-mask",
+		onClick: props.onClose
+	}, /* @__PURE__ */ react.createElement("div", {
+		className: "ta-dialog ta-membercard",
+		role: "dialog",
+		"aria-modal": "true",
+		"aria-label": t("members.card.title", { name }),
+		onClick: (event) => {
+			event.stopPropagation();
+		}
+	}, /* @__PURE__ */ react.createElement("div", { className: "ta-membercard-head" }, member === null ? /* @__PURE__ */ react.createElement("span", { className: "ta-memberbar-lead-badge" }, "Lead") : /* @__PURE__ */ react.createElement(ColorDot, { color: member.color }), /* @__PURE__ */ react.createElement("span", { className: "ta-membercard-name" }, name), member === null ? /* @__PURE__ */ react.createElement(LeadStatus, {
+		t,
+		useSession: props.useSession,
 		messages: props.messages
-	}), props.roster.map((entry) => /* @__PURE__ */ react.createElement(MemberRow, {
-		key: entry.roleId,
-		entry,
-		t: props.t
-	}))));
+	}) : /* @__PURE__ */ react.createElement(StatusBadge, {
+		status: member.memberStatus,
+		t
+	}), /* @__PURE__ */ react.createElement("button", {
+		type: "button",
+		className: "ta-btn ta-btn-mini ta-membercard-close",
+		onClick: props.onClose,
+		"aria-label": t("members.card.close")
+	}, "×")), /* @__PURE__ */ react.createElement("p", { className: "ta-membercard-desc" }, member === null ? t("members.lead.description") : member.description === "" ? t("members.card.noDescription") : member.description), member !== null && /* @__PURE__ */ react.createElement("div", { className: "ta-membercard-model" }, /* @__PURE__ */ react.createElement("span", { className: "ta-membercard-model-label" }, t("members.card.model")), /* @__PURE__ */ react.createElement(ModelBadge, {
+		model: member.model,
+		t
+	})), /* @__PURE__ */ react.createElement("div", { className: "ta-dialog-actions" }, /* @__PURE__ */ react.createElement("button", {
+		type: "button",
+		className: "ta-btn",
+		onClick: props.onClose
+	}, t("members.card.close")))));
+}
+//#endregion
+//#region
+/** 把浮层子树挂到 document.body（无 document 时内联） */
+function OverlayLayer({ children }) {
+	if (typeof document === "undefined" || document.body === void 0 || document.body === null) return /* @__PURE__ */ react.createElement(react.Fragment, null, children);
+	return (0, react_dom.createPortal)(/* @__PURE__ */ react.createElement(react.Fragment, null, children), document.body);
 }
 //#endregion
 //#region
@@ -2500,26 +3016,33 @@ function parseMarkdownInline(text) {
 //#endregion
 //#region
 /** 行内段渲染（结构化解析即安全：React 文本节点转义，无 dangerouslySetInnerHTML） */
-function InlineSegments({ segments }) {
-	return /* @__PURE__ */ react.createElement(react.Fragment, null, segments.map((segment, index) => {
-		if (segment.kind === "code") return /* @__PURE__ */ react.createElement("code", {
+function InlineSegments(props) {
+	const { mentionLookup, onMentionOpen } = props;
+	return /* @__PURE__ */ react.createElement(react.Fragment, null, props.segments.flatMap((segment, index) => {
+		if (segment.kind === "code") return [/* @__PURE__ */ react.createElement("code", {
 			key: index,
 			className: "ta-md-code"
-		}, segment.text);
-		if (segment.kind === "bold") return /* @__PURE__ */ react.createElement("strong", { key: index }, segment.text);
-		if (segment.kind === "link") return /* @__PURE__ */ react.createElement("a", {
+		}, segment.text)];
+		if (segment.kind === "bold") return [/* @__PURE__ */ react.createElement("strong", { key: index }, segment.text)];
+		if (segment.kind === "link") return [/* @__PURE__ */ react.createElement("a", {
 			key: index,
 			className: "ta-md-link",
 			href: segment.href,
 			target: "_blank",
 			rel: "noreferrer noopener"
-		}, segment.text);
-		return /* @__PURE__ */ react.createElement(react.Fragment, { key: index }, segment.text);
+		}, segment.text)];
+		if (mentionLookup === void 0) return [/* @__PURE__ */ react.createElement(react.Fragment, { key: index }, segment.text)];
+		return scanMentionTokens(segment.text, mentionLookup).map((piece, pieceIndex) => piece.kind === "mention" ? /* @__PURE__ */ react.createElement(MentionChip, {
+			key: `${index}-${pieceIndex}`,
+			text: piece.text,
+			target: piece.target,
+			onOpen: onMentionOpen
+		}) : /* @__PURE__ */ react.createElement(react.Fragment, { key: `${index}-${pieceIndex}` }, piece.text));
 	}));
 }
-/** 正文渲染：围栏代码块（等宽 + 语言标签）+ 段落（pre-wrap 保留换行） */
-function MessageContent({ content }) {
-	const blocks = react.useMemo(() => splitMarkdownBlocks(content), [content]);
+/** 正文渲染：围栏代码块（等宽 + 语言标签）+ 段落（pre-wrap 保留换行）+ 段落内 @高亮 */
+function MessageContent(props) {
+	const blocks = react.useMemo(() => splitMarkdownBlocks(props.content), [props.content]);
 	return /* @__PURE__ */ react.createElement("div", { className: "ta-md" }, blocks.map((block, index) => {
 		if (block.kind === "code") return /* @__PURE__ */ react.createElement("pre", {
 			key: index,
@@ -2529,7 +3052,11 @@ function MessageContent({ content }) {
 		return /* @__PURE__ */ react.createElement("p", {
 			key: index,
 			className: "ta-md-para"
-		}, /* @__PURE__ */ react.createElement(InlineSegments, { segments }));
+		}, /* @__PURE__ */ react.createElement(InlineSegments, {
+			segments,
+			mentionLookup: props.mentionLookup,
+			onMentionOpen: props.onMentionOpen
+		}));
 	}));
 }
 /** meta.to_role 的「→ @名」小标 + meta.mentions 的 @小 chip（纯展示，M5 才有交互） */
@@ -2547,8 +3074,10 @@ function MessageMetaChips({ message }) {
 /**
 * 一条群消息的气泡。四 kind 布局（设计 §11.3）：user 右侧主色（不署名——就是本用户）；
 * lead 左侧带 Lead 徽标；member 左侧带角色色边（角色色走 CSS 变量映射）；system 居中灰字。
+* M4-2：正文接 @解析器（文本节点高亮，代码块不解析）。
 */
-function MessageBubble({ message }) {
+function MessageBubble(props) {
+	const { message } = props;
 	if (message.kind === "system") return /* @__PURE__ */ react.createElement("div", {
 		className: "ta-bubble ta-bubble-system",
 		"data-seq": message.seq
@@ -2563,7 +3092,11 @@ function MessageBubble({ message }) {
 	}, message.kind === "lead" ? /* @__PURE__ */ react.createElement("span", { className: "ta-bubble-lead-badge" }, "Lead") : /* @__PURE__ */ react.createElement("span", { className: "ta-bubble-author-name" }, message.authorName)), /* @__PURE__ */ react.createElement("div", {
 		className: `ta-bubble ta-bubble-${message.kind}`,
 		"data-color": message.kind === "member" ? message.authorColor : void 0
-	}, /* @__PURE__ */ react.createElement(MessageContent, { content: message.content }), /* @__PURE__ */ react.createElement(MessageMetaChips, { message })));
+	}, /* @__PURE__ */ react.createElement(MessageContent, {
+		content: message.content,
+		mentionLookup: props.mentionLookup,
+		onMentionOpen: props.onMentionOpen
+	}), /* @__PURE__ */ react.createElement(MessageMetaChips, { message })));
 }
 /**
 * 群聊页签根组件（conversation.view 槽位渲染）。
@@ -2572,11 +3105,33 @@ function MessageBubble({ message }) {
 * @param props.tracker - RoomTracker（client.tsx 建的实例）
 * @param props.useSession - 槽位 standardProps 的会话快照 selector 桥（Lead 行状态；
 *   桥缺席时成员栏内部降级消息活跃度推导）
+* @param props.inputActions - 槽位 standardProps 的输入动作面（成员栏行点击快捷 @；
+*   与 composer.dock 是同一份 per-session 对象，不需要跨槽位桥接）
+* @param props.useInput - 槽位 standardProps 的输入快照 selector 桥（读草稿供退化追加）
+* @param props.memberApi - 成员操作 IO（停止按钮；client.tsx 注入，缺省时按钮不显示）
 */
 function TeamChatView(props) {
 	const { t, tracker } = props;
 	const snapshot = react.useSyncExternalStore(tracker.subscribe, tracker.getSnapshot, tracker.getSnapshot);
 	const listRef = react.useRef(null);
+	const [card, setCard] = react.useState(null);
+	const mentionLookup = react.useMemo(() => createMentionLookup(snapshot.roster), [snapshot.roster]);
+	const openCard = react.useCallback((target, text) => {
+		if (target.kind === "all") return;
+		setCard({
+			text,
+			target
+		});
+	}, []);
+	const closeCard = react.useCallback(() => {
+		setCard(null);
+	}, []);
+	const onMemberChanged = react.useCallback(() => {
+		tracker.refresh();
+	}, [tracker]);
+	react.useEffect(() => {
+		setCard(null);
+	}, [props.sessionId]);
 	react.useEffect(() => {
 		if (props.sessionId === void 0) return;
 		tracker.setViewOpen(true);
@@ -2596,13 +3151,129 @@ function TeamChatView(props) {
 		ref: listRef
 	}, !snapshot.initialLoaded && snapshot.messages.length === 0 && /* @__PURE__ */ react.createElement(LoadingState, { text: t("chat.loading") }), snapshot.initialLoaded && snapshot.messages.length === 0 && /* @__PURE__ */ react.createElement("div", { className: "ta-empty ta-chat-empty" }, /* @__PURE__ */ react.createElement("p", { className: "ta-empty-title" }, t("chat.empty.title")), /* @__PURE__ */ react.createElement("p", { className: "ta-empty-hint" }, t("chat.empty.hint"))), snapshot.messages.map((message) => /* @__PURE__ */ react.createElement(MessageBubble, {
 		key: message.seq,
-		message
+		message,
+		mentionLookup,
+		onMentionOpen: openCard
 	}))))), /* @__PURE__ */ react.createElement(TeamMemberBar, {
 		t,
 		roster: snapshot.roster,
 		messages: snapshot.messages,
-		useSession: props.useSession
-	}));
+		useSession: props.useSession,
+		sessionId: props.sessionId,
+		inputActions: props.inputActions,
+		useInput: props.useInput,
+		api: props.memberApi,
+		onChanged: onMemberChanged
+	}), card !== null && /* @__PURE__ */ react.createElement(OverlayLayer, null, /* @__PURE__ */ react.createElement(MemberCardDialog, {
+		t,
+		target: card.target,
+		useSession: props.useSession,
+		messages: snapshot.messages,
+		onClose: closeCard
+	})));
+}
+//#endregion
+//#region
+/** @按钮 + 成员选择浮层容器：持有「开/选中集/插入失败」状态，数据来自 tracker 快照 */
+function MentionDock(props) {
+	const snapshot = react.useSyncExternalStore(props.tracker.subscribe, props.tracker.getSnapshot, props.tracker.getSnapshot);
+	const [open, setOpen] = react.useState(false);
+	const [selected, setSelected] = react.useState([]);
+	const [insertFailed, setInsertFailed] = react.useState(false);
+	const draft = readDraft(props.useInput);
+	const openPicker = () => {
+		setSelected([]);
+		setInsertFailed(false);
+		setOpen(true);
+	};
+	const toggle = (token) => {
+		setSelected((current) => current.includes(token) ? current.filter((item) => item !== token) : [...current, token]);
+	};
+	const confirm = () => {
+		if (insertMentionTokens(props.inputActions, draft, selected) === "failed") {
+			setInsertFailed(true);
+			return;
+		}
+		setOpen(false);
+		setSelected([]);
+		setInsertFailed(false);
+	};
+	return /* @__PURE__ */ react.createElement(MentionDockView, {
+		t: props.t,
+		roster: snapshot.roster,
+		selected,
+		open,
+		insertFailed,
+		onOpen: openPicker,
+		onToggle: toggle,
+		onConfirm: confirm,
+		onClose: () => {
+			setOpen(false);
+		}
+	});
+}
+/**
+* @按钮 + 浮层纯视图（静态渲染测试直测）：按钮一行；浮层 = 快捷项（所有人/Lead）+
+* 名册复选（色点 + 名字 + 状态徽标）+ 插入失败提示 + 取消/插入。
+*/
+function MentionDockView(props) {
+	const { t } = props;
+	return /* @__PURE__ */ react.createElement("div", { className: "ta-composer-dock" }, /* @__PURE__ */ react.createElement(Styles, null), /* @__PURE__ */ react.createElement("button", {
+		type: "button",
+		className: "ta-btn ta-btn-mini ta-composer-mention",
+		title: t("mention.dock.label"),
+		"aria-label": t("mention.dock.label"),
+		"aria-haspopup": "dialog",
+		"aria-expanded": props.open,
+		disabled: props.open,
+		onClick: props.onOpen
+	}, /* @__PURE__ */ react.createElement("span", {
+		className: "ta-composer-mention-glyph",
+		"aria-hidden": "true"
+	}, "@"), /* @__PURE__ */ react.createElement("span", null, t("mention.dock.text"))), props.open && /* @__PURE__ */ react.createElement(OverlayLayer, null, /* @__PURE__ */ react.createElement("div", {
+		className: "ta-dialog-mask",
+		onClick: props.onClose
+	}, /* @__PURE__ */ react.createElement("div", {
+		className: "ta-dialog ta-composer-picker",
+		role: "dialog",
+		"aria-modal": "true",
+		"aria-label": t("mention.picker.title"),
+		onClick: (event) => {
+			event.stopPropagation();
+		}
+	}, /* @__PURE__ */ react.createElement("h3", { className: "ta-dialog-title" }, t("mention.picker.title")), /* @__PURE__ */ react.createElement("p", { className: "ta-composer-picker-hint" }, t("mention.picker.subtitle")), /* @__PURE__ */ react.createElement("div", { className: "ta-composer-picker-quick" }, /* @__PURE__ */ react.createElement("button", {
+		type: "button",
+		className: "ta-btn ta-btn-mini ta-composer-pick-chip",
+		"aria-pressed": props.selected.includes("所有人"),
+		onClick: () => props.onToggle("所有人")
+	}, t("mention.picker.all")), /* @__PURE__ */ react.createElement("button", {
+		type: "button",
+		className: "ta-btn ta-btn-mini ta-composer-pick-chip",
+		"aria-pressed": props.selected.includes("Lead"),
+		onClick: () => props.onToggle("Lead")
+	}, "Lead")), /* @__PURE__ */ react.createElement("div", { className: "ta-composer-picker-list" }, props.roster.length === 0 && /* @__PURE__ */ react.createElement("p", { className: "ta-composer-picker-empty" }, t("mention.picker.empty")), props.roster.map((entry) => /* @__PURE__ */ react.createElement("label", {
+		key: entry.roleId,
+		className: "ta-composer-picker-member"
+	}, /* @__PURE__ */ react.createElement("input", {
+		type: "checkbox",
+		checked: props.selected.includes(entry.name),
+		onChange: () => props.onToggle(entry.name)
+	}), /* @__PURE__ */ react.createElement(ColorDot, { color: entry.color }), /* @__PURE__ */ react.createElement("span", { className: "ta-composer-picker-name" }, entry.name), /* @__PURE__ */ react.createElement(StatusBadge, {
+		status: entry.memberStatus,
+		t
+	})))), props.insertFailed && /* @__PURE__ */ react.createElement("p", {
+		className: "ta-composer-picker-error",
+		role: "alert"
+	}, t("mention.insert.failed")), /* @__PURE__ */ react.createElement("div", { className: "ta-dialog-actions" }, /* @__PURE__ */ react.createElement("button", {
+		type: "button",
+		className: "ta-btn",
+		onClick: props.onClose
+	}, t("form.cancel")), /* @__PURE__ */ react.createElement("button", {
+		type: "button",
+		className: "ta-btn ta-btn-primary",
+		disabled: props.selected.length === 0,
+		onClick: props.onConfirm
+	}, t("mention.picker.submit"))), /* @__PURE__ */ react.createElement("p", { className: "ta-composer-picker-preview" }, props.selected.length === 0 ? "" : t("mention.picker.preview", { text: mentionSequence(props.selected) }))))));
 }
 //#endregion
 //#region
@@ -2627,6 +3298,16 @@ function createTaHeroApi() {
 		}),
 		disable: (sessionId) => taJson(sessionPath(sessionId, "/disable"), { method: "POST" })
 	};
+}
+/**
+* 成员操作 IO（M4-2 成员栏停止按钮）：POST /sessions/:id/interrupt {roleId}。
+* 返回原始体，由 room-logic.parseInterruptResult 防御解析。
+*/
+function createTaMemberApi() {
+	return { interrupt: (sessionId, roleId) => taJson(sessionPath(sessionId, "/interrupt"), {
+		method: "POST",
+		body: { roleId }
+	}) };
 }
 //#endregion
 //#region
@@ -2924,12 +3605,18 @@ var HEADER_UTILITIES_SLOT = "conversation.session.header.utilities";
 var HERO_OPTIONS_SLOT = "conversation.hero.options";
 /** 会话页顶部页签槽（条件注册的群聊页签）。 */
 var CONVERSATION_VIEW_SLOT = "conversation.view";
+/** 输入框卡片下方条目区槽（M4-2 条件注册的 @按钮；list 槽，宿主自己的统计胶囊也在这）。 */
+var COMPOSER_DOCK_SLOT = "conversation.composer.dock";
 /** 会话捕获条目 id（utilities 槽内不渲染可见节点，顺序位随意——照 kinemesh 取 45）。 */
 var SESSION_CAPTURE_ID = "teamagents-session";
 /** hero 选项条目 id（`ta-` 之外条目级命名仍带 teamagents 前缀防撞）。 */
 var HERO_ENTRY_ID = "teamagents-hero";
 /** 群聊页签条目 id（conversation.view 的 ViewTab 身份，进 per-session 页签偏好存储）。 */
 var CHAT_TAB_ID = "teamagents-chat";
+/** @按钮条目 id（composer.dock 的 list 条目身份；`ta-` 之外条目级命名带 teamagents 前缀防撞）。 */
+var MENTION_DOCK_ID = "teamagents-mention";
+/** @按钮在 dock 条目区的顺序位（宿主统计胶囊占 0/1，本插件排在它们之后）。 */
+var MENTION_DOCK_ORDER = 20;
 /**
 * 页签顺序位：排在原生对话页签（chat=0）与 trajectory（10）之后、aiworkflow 运行图（20）
 * 之前（宿主注册位实测：dsh-client-ui-chat apply.ts / dsh-client-ui-trajectory index.ts）。
@@ -2945,50 +3632,82 @@ function SessionCapture(props) {
 	return null;
 }
 /**
-* 插件入口：注册字典、左侧导航行、主区域面板、会话捕获、hero 分组选择与（条件的）群聊页签。
+* 插件入口：注册字典、左侧导航行、主区域面板、会话捕获、hero 分组选择与（条件的）群聊页签 / @按钮。
 * @param ctx - Client 上下文（依赖的服务已注入）。
-* @param deps - 可选依赖注入（测试驱动 tracker；生产缺省自建）。
+* @param deps - 可选依赖注入（测试驱动 tracker / IO；生产缺省自建）。
 */
 function apply(ctx, deps) {
 	const disposeTexts = registerTexts(ctx);
 	const t = bindTranslate(ctx);
 	const tracker = deps?.tracker ?? createRoomTracker({ api: createTaRoomApi() });
 	const heroApi = deps?.heroApi ?? createTaHeroApi();
+	const memberApi = deps?.memberApi ?? createTaMemberApi();
 	ctx.effect(() => () => {
 		tracker.dispose();
 		disposeTexts();
 	});
 	let chatTabDispose = null;
-	const syncChatTab = () => {
+	let mentionDockDispose = null;
+	const syncRoomSurfaces = () => {
 		const enabled = tracker.getSnapshot().enabled;
 		try {
-			if (enabled && chatTabDispose === null) chatTabDispose = ctx.slots.inject(CONVERSATION_VIEW_SLOT, () => ctx.slots.register({
-				name: CONVERSATION_VIEW_SLOT,
-				id: CHAT_TAB_ID,
-				order: CHAT_TAB_ORDER,
-				label: () => t("chat.tab.label"),
-				locale: NS
-			}, (props) => /* @__PURE__ */ react.createElement(TeamChatView, {
-				t: translateOf(props),
-				sessionId: typeof props.sessionId === "string" ? props.sessionId : void 0,
-				tracker,
-				useSession: typeof props.useSession === "function" ? props.useSession : void 0
-			})));
-			else if (!enabled && chatTabDispose !== null) {
+			if (enabled) {
+				if (chatTabDispose === null) chatTabDispose = ctx.slots.inject(CONVERSATION_VIEW_SLOT, () => ctx.slots.register({
+					name: CONVERSATION_VIEW_SLOT,
+					id: CHAT_TAB_ID,
+					order: CHAT_TAB_ORDER,
+					label: () => t("chat.tab.label"),
+					locale: NS
+				}, (props) => /* @__PURE__ */ react.createElement(TeamChatView, {
+					t: translateOf(props),
+					sessionId: typeof props.sessionId === "string" ? props.sessionId : void 0,
+					tracker,
+					useSession: typeof props.useSession === "function" ? props.useSession : void 0,
+					inputActions: props.inputActions,
+					useInput: typeof props.useInput === "function" ? props.useInput : void 0,
+					memberApi
+				})));
+				if (mentionDockDispose === null) mentionDockDispose = registerMentionDock();
+				return;
+			}
+			if (chatTabDispose !== null) {
 				const dispose = chatTabDispose;
 				chatTabDispose = null;
 				dispose();
 			}
+			if (mentionDockDispose !== null) {
+				const dispose = mentionDockDispose;
+				mentionDockDispose = null;
+				dispose();
+			}
 		} catch {}
 	};
+	/** 注册 @按钮（composer.dock list 条目；inputActions/useInput 原样透传） */
+	const registerMentionDock = () => ctx.slots.inject(COMPOSER_DOCK_SLOT, () => ctx.slots.register({
+		name: COMPOSER_DOCK_SLOT,
+		id: MENTION_DOCK_ID,
+		order: MENTION_DOCK_ORDER,
+		locale: NS
+	}, (props) => /* @__PURE__ */ react.createElement(MentionDock, {
+		key: typeof props.sessionId === "string" ? props.sessionId : "none",
+		t: translateOf(props),
+		tracker,
+		inputActions: props.inputActions,
+		useInput: typeof props.useInput === "function" ? props.useInput : void 0
+	})));
 	ctx.effect(() => {
-		const off = tracker.subscribe(syncChatTab);
-		syncChatTab();
+		syncRoomSurfaces();
+		const off = tracker.subscribe(syncRoomSurfaces);
 		return () => {
 			off();
 			if (chatTabDispose !== null) {
 				const dispose = chatTabDispose;
 				chatTabDispose = null;
+				dispose();
+			}
+			if (mentionDockDispose !== null) {
+				const dispose = mentionDockDispose;
+				mentionDockDispose = null;
 				dispose();
 			}
 		};

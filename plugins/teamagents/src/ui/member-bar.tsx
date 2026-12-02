@@ -1,23 +1,37 @@
-// 成员栏（M3-2，设计 §11.3 成员栏部分）：群聊页签主区右侧的可折叠栏——Lead 置顶行
-// （Lead 标识 + 会话运行态）+ 名册行（色点 + 角色名 + 状态徽标 + 模型徽标）。
+// 成员栏（M3-2 + M4-2 交互，设计 §11.3 成员栏部分）：群聊页签主区右侧的可折叠栏——Lead 置顶行
+// （Lead 标识 + 会话运行态）+ 名册行（色点 + 角色名 + 状态徽标 + 模型徽标 + 停止按钮）。
 //
-// - 数据：RoomTracker 快照的 roster（state 轮刷新）+ messages（Lead 行降级方案）；
-// - Lead 行状态优先读 conversation.view standardProps 的 useSession 桥
-//   （SessionSnapshotSelector → SessionSnapshot.running，槽位契约源码核实，见任务报告）；
-//   桥缺席或读不到布尔时降级为消息活跃度推导（leadStatusFromMessages，最近一条 lead
-//   消息 < 15s → 执行任务中）。桥 hook 的调用只在 SessionRunningBadge 内部无条件发生，
-//   桥缺席时父级改挂降级分支（不同组件类型，不违反 React hooks 恒定调用序）；
-// - 行 hover/点击 M3 无操作（行点击插入 @名 与停止按钮归 M4）——行结构已预留，不挂事件；
-// - 「未编入名册子代理」只读行：M3 无此场景，不实现（名册对账是后续项）。
-// - 折叠态复用 hero 的容器/视图拆分（TeamMemberBar 持状态 + MemberBarView 纯视图），
-//   静态渲染测试直测两种形态。
+// M4-2 新增：
+// - **行点击快捷 @**（仅非折叠态）：插入 `@名 ` 到原生输入框。插入姿势走 mention-insert.ts 的
+//   insertMentionTokens（captureInsertion + insertText，不 setDraft）。跨槽位插入能力来源：
+//   conversation.view 与 composer.dock 同属 **session 作用域**，都从 `ctx.uiSession.provide`
+//   拿到 `inputActions` / `useInput` 标准 prop（slots.ts:395-402、input.ts:258-293，报告 §一）——
+//   所以不搞模块级桥接，直接由 client.tsx 从槽位 props 透传（报告 §二 记录该核实结论）。
+// - **停止按钮**（running/error 才显示）：POST /sessions/:id/interrupt {roleId}；成功后乐观把该行
+//   显示成 ended（optimisticMemberStatus 只在轮询未对齐时生效）+ 关闭按钮，随即 onChanged()
+//   驱动 RoomTracker 刷新——群内「<名> 已停止」system 消息随下一拍轮询落地；失败给行内小字，
+//   不阻塞其余行；busy 防双击（同步 ref + disabled）。
+// - Lead 行点击插入 `@Lead `（与名册行同一插入姿势；Lead 无停止按钮——它是宿主原生会话）。
+//
+// 其余 M3-2 口径不变：数据来自 RoomTracker 快照（roster + messages）；Lead 行状态优先读
+// conversation.view standardProps 的 useSession 桥，桥缺席时降级消息活跃度推导；折叠态复用
+// hero 的容器/视图拆分（TeamMemberBar 持状态 + MemberBarView 纯视图），静态渲染测试直测两形态。
 import * as React from 'react';
 
 import { ColorDot } from './widgets.js';
 import type { Translate } from './i18n.js';
+import { insertMentionTokens, readDraft } from './mention-insert.js';
 import {
+  applyInterruptOutcome,
+  beginInterrupt,
+  EMPTY_MEMBER_INTERACTIONS,
   leadStatusFromMessages,
+  optimisticMemberStatus,
+  requestMemberInterrupt,
+  stoppableStatus,
   type MemberBarEntry,
+  type MemberInteractions,
+  type MemberInterruptApi,
   type MemberStatus,
   type RoomMessage,
 } from './room-logic.js';
@@ -32,8 +46,8 @@ const selectSessionRunning = (state: unknown): unknown => {
   return typeof running === 'boolean' ? running : undefined;
 };
 
-/** 状态徽标：五态文案（locale）+ data-status 样式钩子（灰/绿/品牌色动态/暗/红） */
-function StatusBadge({ status, t }: { status: MemberStatus; t: Translate }): React.ReactElement {
+/** 状态徽标：五态文案（locale）+ data-status 样式钩子（灰/绿/品牌色动态/暗/红）；成员卡片复用 */
+export function StatusBadge({ status, t }: { status: MemberStatus; t: Translate }): React.ReactElement {
   return (
     <span className="ta-memberbar-status" data-status={status}>
       {t(`members.status.${status}`)}
@@ -41,8 +55,8 @@ function StatusBadge({ status, t }: { status: MemberStatus; t: Translate }): Rea
   );
 }
 
-/** 模型徽标：非空 provider/model（CSS 截断 + title 全文）；空串「跟随 Lead」（locale） */
-function ModelBadge({ model, t }: { model: string; t: Translate }): React.ReactElement {
+/** 模型徽标：非空 provider/model（CSS 截断 + title 全文）；空串「跟随 Lead」（locale）；成员卡片复用 */
+export function ModelBadge({ model, t }: { model: string; t: Translate }): React.ReactElement {
   if (model === '') {
     return <span className="ta-memberbar-model ta-memberbar-model-follow">{t('members.model.follow')}</span>;
   }
@@ -54,18 +68,72 @@ function ModelBadge({ model, t }: { model: string; t: Translate }): React.ReactE
 }
 
 /**
- * 名册行：色点 + 角色名 + 状态徽标 + 模型徽标（title 悬停给身份描述全文；M3 无交互）。
- * React.memo（M3-2 审查 Minor#24：让 room-store 的 roster 引用稳定机制真正生效）：
- * entry 与 t 引用稳定时（room-store 仅 roster 内容变化才换引用；t 来自 locale hook），
- * 一次消息轮询的 publish 不再重渲染全部成员行。导出给展示层测试断言 memo 包裹。
+ * 名册行：色点 + 角色名 + 状态徽标 + 模型徽标 +（可停时）停止按钮。
+ * React.memo（M3-2 审查 Minor#24）——交互回调由容器用 useCallback 保持引用稳定，
+ * entry/t/布尔量不变时一次轮询 publish 不重渲染全部成员行。导出给展示层测试断言 memo 包裹。
  */
-export const MemberRow = React.memo(function MemberRow({ entry, t }: { entry: MemberBarEntry; t: Translate }): React.ReactElement {
+export const MemberRow = React.memo(function MemberRow(props: {
+  entry: MemberBarEntry;
+  t: Translate;
+  /** 展示状态（已应用乐观 ended） */
+  status: MemberStatus;
+  /** 该行停止请求在飞 */
+  busy: boolean;
+  /** 行内错误（一句话；无错为 null） */
+  error: string | null;
+  /** 是否显示停止按钮（可停状态 + 容器提供了停止通道） */
+  canStop: boolean;
+  /** 行点击快捷 @（插入 `@名 `）；undefined = 不做行点击（折叠/只读形态） */
+  onInsert?: (name: string) => void;
+  /** 停止该成员（roleId） */
+  onStop?: (roleId: string) => void;
+}): React.ReactElement {
+  const { entry, t, status, onInsert, onStop } = props;
+  const insert = onInsert === undefined ? undefined : (): void => {
+    onInsert(entry.name);
+  };
+  const insertKeyDown = onInsert === undefined ? undefined : (event: React.KeyboardEvent<HTMLDivElement>): void => {
+    if (event.key !== 'Enter' && event.key !== ' ') return;
+    event.preventDefault();
+    onInsert(entry.name);
+  };
   return (
-    <div className="ta-memberbar-row" data-role-id={entry.roleId} title={entry.description}>
-      <ColorDot color={entry.color} />
-      <span className="ta-memberbar-name">{entry.name}</span>
-      <StatusBadge status={entry.memberStatus} t={t} />
-      <ModelBadge model={entry.model} t={t} />
+    <div className="ta-memberbar-item" data-role-id={entry.roleId}>
+      <div
+        className="ta-memberbar-row"
+        data-clickable={onInsert === undefined ? 'false' : 'true'}
+        role={onInsert === undefined ? undefined : 'button'}
+        tabIndex={onInsert === undefined ? undefined : 0}
+        title={entry.description}
+        aria-label={onInsert === undefined ? undefined : t('members.row.insertHint', { name: entry.name })}
+        onClick={insert}
+        onKeyDown={insertKeyDown}
+      >
+        <ColorDot color={entry.color} />
+        <span className="ta-memberbar-name">{entry.name}</span>
+        <StatusBadge status={status} t={t} />
+        <ModelBadge model={entry.model} t={t} />
+        {props.canStop && onStop !== undefined && (
+          <button
+            type="button"
+            className="ta-btn ta-btn-mini ta-memberbar-stop"
+            disabled={props.busy}
+            title={t('members.stop.title', { name: entry.name })}
+            aria-label={t('members.stop.title', { name: entry.name })}
+            onClick={(event) => {
+              event.stopPropagation();
+              onStop(entry.roleId);
+            }}
+          >
+            {props.busy ? t('members.stopping') : t('members.stop')}
+          </button>
+        )}
+      </div>
+      {props.error !== null && (
+        <p className="ta-memberbar-row-error" role="alert" title={props.error}>
+          {props.error}
+        </p>
+      )}
     </div>
   );
 });
@@ -90,10 +158,36 @@ function SessionRunningBadge(props: { t: Translate; useSession: SessionRunningHo
   return <StatusBadge status={running ? 'running' : 'idle'} t={props.t} />;
 }
 
-/** Lead 置顶行：Lead 标识 + 状态（无模型徽标——Lead 用宿主原生会话模型菜单） */
-function LeadRow(props: { t: Translate; useSession: unknown; messages: readonly RoomMessage[] }): React.ReactElement {
+/** 成员卡片复用 Lead 状态徽标（@Lead chip → 卡片） */
+export function LeadStatus(props: { t: Translate; useSession: unknown; messages: readonly RoomMessage[] }): React.ReactElement {
+  return <LeadStatusBadge t={props.t} useSession={props.useSession} messages={props.messages} />;
+}
+
+/** Lead 置顶行：Lead 标识 + 状态（无模型徽标——Lead 用宿主原生会话模型菜单）+ 行点击 @Lead */
+function LeadRow(props: {
+  t: Translate;
+  useSession: unknown;
+  messages: readonly RoomMessage[];
+  onInsert?: (name: string) => void;
+}): React.ReactElement {
+  const insert = props.onInsert === undefined ? undefined : (): void => {
+    props.onInsert?.('Lead');
+  };
+  const insertKeyDown = props.onInsert === undefined ? undefined : (event: React.KeyboardEvent<HTMLDivElement>): void => {
+    if (event.key !== 'Enter' && event.key !== ' ') return;
+    event.preventDefault();
+    props.onInsert?.('Lead');
+  };
   return (
-    <div className="ta-memberbar-row ta-memberbar-lead">
+    <div
+      className="ta-memberbar-row ta-memberbar-lead"
+      data-clickable={props.onInsert === undefined ? 'false' : 'true'}
+      role={props.onInsert === undefined ? undefined : 'button'}
+      tabIndex={props.onInsert === undefined ? undefined : 0}
+      title={props.onInsert === undefined ? undefined : props.t('members.row.insertHint', { name: 'Lead' })}
+      onClick={insert}
+      onKeyDown={insertKeyDown}
+    >
       <span className="ta-memberbar-lead-badge">Lead</span>
       <LeadStatusBadge t={props.t} useSession={props.useSession} messages={props.messages} />
     </div>
@@ -101,8 +195,8 @@ function LeadRow(props: { t: Translate; useSession: unknown; messages: readonly 
 }
 
 /**
- * 成员栏容器（chat-view 的 aside）：折叠状态唯一的所有者。视图拆分给 MemberBarView，
- * 静态渲染测试两形态直测（hero-option 的 HeroOption/HeroOptionView 同款手法）。
+ * 成员栏容器（chat-view 的 aside）：折叠状态 + 停止/接入交互态的唯一所有者。视图拆分给
+ * MemberBarView，静态渲染测试两形态直测（hero-option 的 HeroOption/HeroOptionView 同款手法）。
  */
 export function TeamMemberBar(props: {
   t: Translate;
@@ -110,8 +204,52 @@ export function TeamMemberBar(props: {
   messages: readonly RoomMessage[];
   /** conversation.view standardProps 的 useSession 桥（可能缺席——降级推导） */
   useSession: unknown;
+  /** 当前会话（停止请求的路由参数；缺席时停止按钮不显示） */
+  sessionId?: string;
+  /** conversation.view standardProps 的 inputActions（行点击快捷 @；缺席时退化提示） */
+  inputActions?: unknown;
+  /** conversation.view standardProps 的 useInput（读草稿供退化追加） */
+  useInput?: unknown;
+  /** 成员操作 IO（生产 = client.tsx 的 createTaMemberApi；缺席时停止按钮不显示） */
+  api?: MemberInterruptApi;
+  /** 停止成功后的通知（chat-view 接 RoomTracker.refresh：状态与「已停止」system 随轮询对齐） */
+  onChanged?: () => void;
 }): React.ReactElement {
   const [collapsed, setCollapsed] = React.useState(false);
+  const [interactions, setInteractions] = React.useState<MemberInteractions>(EMPTY_MEMBER_INTERACTIONS);
+  /** 同步在飞集合：两次点击落在同一渲染帧内也能挡住（state 要等重渲染才可见） */
+  const inFlight = React.useRef<Set<string>>(new Set());
+  // 草稿只服务「退化追加」分支；captureInsertion/insertText 可用时不会读它做覆盖写。
+  // 走 ref 读避免把 draft 放进回调依赖（否则每次键入都换 insertMention 引用，成员行 memo 失效）。
+  const draft = readDraft(props.useInput);
+  const draftRef = React.useRef('');
+  draftRef.current = draft;
+
+  const insertMention = React.useCallback((name: string) => {
+    insertMentionTokens(props.inputActions, draftRef.current, [name]);
+  }, [props.inputActions]);
+
+  // 会话切换：交互态（busy/乐观 ended/行内错误）不带到下一个房间
+  React.useEffect(() => {
+    inFlight.current.clear();
+    setInteractions(EMPTY_MEMBER_INTERACTIONS);
+  }, [props.sessionId]);
+
+  const stopMember = React.useCallback((roleId: string) => {
+    const api = props.api;
+    const sessionId = props.sessionId;
+    if (api === undefined || sessionId === undefined) return;
+    if (inFlight.current.has(roleId)) return; // busy 防双击（同步集合；state 的 disabled 是第二道保险）
+    inFlight.current.add(roleId);
+    setInteractions((current) => beginInterrupt(current, roleId));
+    void (async () => {
+      const outcome = await requestMemberInterrupt(api, sessionId, roleId, props.t);
+      inFlight.current.delete(roleId);
+      setInteractions((current) => applyInterruptOutcome(current, roleId, outcome));
+      if (outcome.kind === 'stopped') props.onChanged?.(); // 轮询对齐 + 「已停止」system 消息
+    })();
+  }, [props.api, props.sessionId, props.t, props.onChanged]);
+
   return (
     <MemberBarView
       t={props.t}
@@ -122,6 +260,9 @@ export function TeamMemberBar(props: {
       onToggleCollapsed={() => {
         setCollapsed((value) => !value);
       }}
+      onInsertMention={insertMention}
+      onStopMember={props.api === undefined || props.sessionId === undefined ? undefined : stopMember}
+      interactions={interactions}
     />
   );
 }
@@ -134,7 +275,14 @@ export function MemberBarView(props: {
   useSession: unknown;
   collapsed: boolean;
   onToggleCollapsed: () => void;
+  /** 行点击快捷 @（Lead 行传 'Lead'）；undefined = 只读形态（折叠/无插入通道） */
+  onInsertMention?: (name: string) => void;
+  /** 停止成员；undefined = 无停止通道（隐藏按钮） */
+  onStopMember?: (roleId: string) => void;
+  /** 交互态（busy/乐观 ended/行内错误）；缺省空态 */
+  interactions?: MemberInteractions;
 }): React.ReactElement {
+  const interactions = props.interactions ?? EMPTY_MEMBER_INTERACTIONS;
   if (props.collapsed) {
     return (
       <aside className="ta-memberbar" data-collapsed="true" aria-label={props.t('members.title')}>
@@ -170,10 +318,28 @@ export function MemberBarView(props: {
         </button>
       </div>
       <div className="ta-memberbar-list">
-        <LeadRow t={props.t} useSession={props.useSession} messages={props.messages} />
-        {props.roster.map((entry) => (
-          <MemberRow key={entry.roleId} entry={entry} t={props.t} />
-        ))}
+        <LeadRow
+          t={props.t}
+          useSession={props.useSession}
+          messages={props.messages}
+          onInsert={props.onInsertMention}
+        />
+        {props.roster.map((entry) => {
+          const status = optimisticMemberStatus(entry.memberStatus, interactions.ended.has(entry.roleId));
+          return (
+            <MemberRow
+              key={entry.roleId}
+              entry={entry}
+              t={props.t}
+              status={status}
+              busy={interactions.busy.has(entry.roleId)}
+              error={interactions.errors.get(entry.roleId) ?? null}
+              canStop={stoppableStatus(status) && props.onStopMember !== undefined}
+              onInsert={props.onInsertMention}
+              onStop={props.onStopMember}
+            />
+          );
+        })}
       </div>
     </aside>
   );

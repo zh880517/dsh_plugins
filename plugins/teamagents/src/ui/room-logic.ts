@@ -7,6 +7,7 @@
 // - GET  /teamagents/sessions/:id/messages?after → {messages, lastSeq, dropped?}（dropped 条件字段 ?? 0）
 // - POST /teamagents/sessions/:id/enable       → {room:{sessionId, teamName, memberCount}}
 import type { RoomMessageKind } from '../rooms.js';
+import { classifyTaError } from './logic.js';
 
 /**
  * 成员状态五态（REST 契约 memberStatus 词表 = 设计 §4.3 状态机的五个落点；
@@ -198,6 +199,119 @@ export function parseEnableResult(body: unknown): EnableResult | null {
 /** disable 成功响应（{ok:true}）→ true；非契约形状（含 200 + 垃圾体）→ false */
 export function parseDisableResult(body: unknown): boolean {
   return isObject(body) && body.ok === true;
+}
+
+// ———————— M4-2 成员中断（POST /sessions/:id/interrupt） ————————
+
+/** 中断 IO 面（默认实现 room-api.createTaMemberApi；组件测试注入假件） */
+export interface MemberInterruptApi {
+  interrupt(sessionId: string, roleId: string): Promise<unknown>;
+}
+
+/** 中断回执（Host interrupt.ts:122 → {ok:true, member:{name, status:'ended'}}） */
+export interface InterruptReceipt {
+  name: string;
+  status: string;
+}
+
+/**
+ * 中断响应 → 回执；非契约形状（ok 非 true / member 缺失 / name 非字符串）→ null
+ * （调用方按「拿不到契约体」当失败提示，与 M2-3/M3-2 的防御口径一致）。
+ * status 只做字符串校验不锁值：契约当前恒为 'ended'，但客户端不需要用它（乐观显示自己置 ended）。
+ */
+export function parseInterruptResult(body: unknown): InterruptReceipt | null {
+  if (!isObject(body) || body.ok !== true) return null;
+  if (!isObject(body.member)) return null;
+  const name = readString(body.member.name);
+  if (name === null || name === '') return null;
+  const status = readString(body.member.status);
+  if (status === null) return null;
+  return { name, status };
+}
+
+/** 可停状态（Host interrupt.ts:36 同口径）：running=有执行可中断；error=回收出错实例 */
+export function stoppableStatus(status: MemberStatus): boolean {
+  return status === 'running' || status === 'error';
+}
+
+/**
+ * 成员行的展示状态：停止请求成功后的乐观 ended 只在成员实际状态仍是 running/error
+ * （轮询尚未对齐）时生效；实际状态一旦离开这两态（ended/idle/not_started/新任务 running
+ * 之前先 ended 等）就用实际值——乐观覆盖自动失效，不会把后来的重新拉起也显示成已停止。
+ */
+export function optimisticMemberStatus(actual: MemberStatus, optimisticEnded: boolean): MemberStatus {
+  if (!optimisticEnded) return actual;
+  return stoppableStatus(actual) ? 'ended' : actual;
+}
+
+/**
+ * 成员栏交互态（M4-2）：停止请求在飞 / 乐观已停止 / 行内错误。三张表不可变更新，
+ * 供 TeamMemberBar 用 useState 持有；纯函数便于直测状态机。
+ */
+export interface MemberInteractions {
+  /** 停止请求在飞的 roleId（busy 防双击） */
+  busy: ReadonlySet<string>;
+  /** 乐观已停止的 roleId（轮询对齐后由 optimisticMemberStatus 自然失效） */
+  ended: ReadonlySet<string>;
+  /** 行内错误文案（roleId → 一句话；成功后清除） */
+  errors: ReadonlyMap<string, string>;
+}
+
+export const EMPTY_MEMBER_INTERACTIONS: MemberInteractions = { busy: new Set(), ended: new Set(), errors: new Map() };
+
+/** busy 判定（容器防双击：同一 roleId 的请求在飞时不重复发起） */
+export function interruptBlocked(state: MemberInteractions, roleId: string): boolean {
+  return state.busy.has(roleId);
+}
+
+/**
+ * 发起停止请求的占位：busy 置位、清掉该行旧错误。重复调用返回同一引用
+ * （幂等；容器另外用 interruptBlocked 挡住双击）。
+ */
+export function beginInterrupt(state: MemberInteractions, roleId: string): MemberInteractions {
+  if (state.busy.has(roleId)) return state;
+  const busy = new Set(state.busy);
+  busy.add(roleId);
+  const errors = new Map(state.errors);
+  errors.delete(roleId);
+  return { busy, ended: state.ended, errors };
+}
+
+/** 停止请求结果（stopped=服务端已收口到 ended；failed 带行内一句话） */
+export type InterruptOutcome = { kind: 'stopped'; name: string } | { kind: 'failed'; message: string };
+
+/**
+ * 调中断 REST 并把结果折叠成 InterruptOutcome——**绝不抛错**（行内错误提示，不阻塞其余行）。
+ * 失败文案优先服务端三段式 summary；网络/非契约体走 locale 兜底。
+ */
+export async function requestMemberInterrupt(
+  api: MemberInterruptApi,
+  sessionId: string,
+  roleId: string,
+  t: (key: string, params?: Record<string, string | number>) => string,
+): Promise<InterruptOutcome> {
+  try {
+    const receipt = parseInterruptResult(await api.interrupt(sessionId, roleId));
+    if (receipt === null) return { kind: 'failed', message: t('members.stopFailed') };
+    return { kind: 'stopped', name: receipt.name };
+  } catch (error) {
+    const view = classifyTaError(error);
+    if (view.kind === 'triple') return { kind: 'failed', message: view.summary };
+    if (view.kind === 'network') return { kind: 'failed', message: t('error.network') };
+    if (view.kind === 'unrecognized') return { kind: 'failed', message: t('error.unrecognized', { status: view.status }) };
+    return { kind: 'failed', message: t('error.unknown') };
+  }
+}
+
+/** 结果落进交互态：stopped → 乐观 ended + 清 busy；failed → 行内错误 + 清 busy */
+export function applyInterruptOutcome(state: MemberInteractions, roleId: string, outcome: InterruptOutcome): MemberInteractions {
+  const busy = new Set(state.busy);
+  busy.delete(roleId);
+  const ended = new Set(state.ended);
+  const errors = new Map(state.errors);
+  if (outcome.kind === 'stopped') ended.add(roleId);
+  else errors.set(roleId, outcome.message);
+  return { busy, ended, errors };
 }
 
 // ———————— 轮询节奏（§8.4 + aiworkflow store.ts 同款：打开 2s / 关闭 6s / 隐藏暂停） ————————

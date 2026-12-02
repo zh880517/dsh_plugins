@@ -296,13 +296,22 @@ export const css = `
 .ta-memberbar-toggle{margin-left:auto;flex:none}
 .ta-memberbar-toggle-glyph{font-size:11px;line-height:1}
 .ta-memberbar-list{display:flex;flex-direction:column;gap:3px;min-width:0}
-/* 行：色点 + 角色名 + 状态徽标 + 模型徽标（M3 无点击交互——hover 底色是 M4 快捷 @ 的预留） */
+/* 行容器：行本体 +（失败时）行内错误小字 */
+.ta-memberbar-item{display:flex;flex-direction:column;gap:2px;min-width:0}
+/* 行：色点 + 角色名 + 状态徽标 + 模型徽标 + 停止按钮（M4-2：行点击快捷 @，hover 底色即点击反馈） */
 .ta-memberbar-row{display:flex;align-items:center;gap:6px;min-width:0;
   padding:4px 6px;border-radius:7px;cursor:default}
-.ta-memberbar-row:hover{background:var(--dsw-alias-bg-layer-1)}
+.ta-memberbar-row[data-clickable="true"]{cursor:pointer}
+.ta-memberbar-row[data-clickable="true"]:hover{background:var(--dsw-alias-bg-layer-1)}
+.ta-memberbar-row[data-clickable="true"]:focus-visible{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:-2px}
 .ta-memberbar-name{flex:1;min-width:0;font-size:12px;line-height:1.35;
   overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .ta-memberbar-lead{cursor:default}
+/* 停止按钮：running/error 行右端；busy 时 disabled（防双击） */
+.ta-memberbar-stop{flex:none;min-height:18px;padding:0 6px;font-size:10px}
+/* 行内错误小字：一句话 + title 全文（不阻塞其余行） */
+.ta-memberbar-row-error{margin:0;padding:0 6px 2px;font-size:10px;line-height:1.4;
+  color:var(--dsw-alias-state-error-primary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .ta-memberbar-lead-badge{flex:0 0 auto;margin-right:auto;display:inline-flex;padding:1px 7px;border-radius:999px;
   border:1px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-layer-1);
   font-size:10px;line-height:1.3;font-weight:600;color:var(--dsw-alias-label-secondary);
@@ -341,6 +350,52 @@ export const css = `
   letter-spacing:.04em;color:var(--dsw-alias-label-secondary);text-transform:lowercase}
 .ta-md-link{color:var(--dsw-alias-brand-primary);text-decoration:underline;text-underline-offset:2px}
 .ta-bubble-user .ta-md-link{color:var(--dsw-alias-bg-base)}
+
+/* ---- M4-2 composer.dock @按钮（输入框卡片下方条目区） ---- */
+.ta-composer-dock{display:flex;align-items:center;gap:6px;min-height:20px;padding:1px 2px}
+.ta-composer-mention{gap:4px}
+.ta-composer-mention-glyph{font-weight:700;font-size:12px;line-height:1;letter-spacing:0}
+/* 成员选择浮层（portal 到 body，见 ui/overlay.tsx；类名仍 ta-composer-* 前缀） */
+.ta-composer-picker{max-width:min(92vw,460px)}
+.ta-composer-picker-hint{margin:0;font-size:11px;line-height:1.5;color:var(--dsw-alias-label-secondary)}
+.ta-composer-picker-quick{display:flex;gap:6px;flex-wrap:wrap}
+.ta-composer-pick-chip[aria-pressed="true"]{border-color:var(--dsw-alias-brand-primary);
+  background:color-mix(in srgb, var(--dsw-alias-brand-primary) 14%, transparent);
+  color:var(--dsw-alias-brand-primary)}
+.ta-composer-picker-list{display:flex;flex-direction:column;gap:4px;max-height:min(46vh,320px);
+  overflow-y:auto;min-width:0}
+.ta-composer-picker-member{display:flex;align-items:center;gap:7px;min-width:0;cursor:pointer;
+  padding:4px 8px;border:1px solid var(--dsw-alias-border-l1);border-radius:7px;
+  background:var(--dsw-alias-bg-base)}
+.ta-composer-picker-member:hover{border-color:var(--dsw-alias-brand-primary)}
+.ta-composer-picker-member input{accent-color:var(--dsw-alias-brand-primary);flex:none;margin:0}
+.ta-composer-picker-name{flex:1;min-width:0;font-size:12px;line-height:1.35;
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ta-composer-picker-empty{margin:0;padding:8px 2px;font-size:11px;line-height:1.5;
+  color:var(--dsw-alias-label-secondary)}
+.ta-composer-picker-error{margin:0;font-size:11px;line-height:1.5;color:var(--dsw-alias-state-error-primary)}
+.ta-composer-picker-preview{margin:0;font-size:10.5px;line-height:1.5;color:var(--dsw-alias-label-secondary);
+  font-family:ui-monospace,Menlo,Consolas,monospace;word-break:break-all}
+
+/* ---- M4-2 消息正文 @高亮 chip（点击成员/Lead chip 开成员卡片） ---- */
+.ta-md-mention{display:inline;padding:0 2px;border-radius:4px;border:none;background:transparent;
+  color:var(--dsw-alias-brand-primary);font-family:inherit;font-size:inherit;line-height:inherit;
+  word-break:break-word}
+button.ta-md-mention{cursor:pointer}
+button.ta-md-mention:hover{background:color-mix(in srgb, var(--dsw-alias-brand-primary) 14%, transparent)}
+button.ta-md-mention:focus-visible{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:0}
+.ta-bubble-user .ta-md-mention{color:var(--dsw-alias-bg-base);text-decoration:underline;text-underline-offset:2px}
+
+/* ---- M4-2 成员卡片浮层（@chip 点击；成员栏 Badge 复用） ---- */
+.ta-membercard{max-width:min(92vw,360px)}
+.ta-membercard-head{display:flex;align-items:center;gap:7px;min-width:0}
+.ta-membercard-name{flex:1;min-width:0;font-size:13px;font-weight:600;line-height:1.35;
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ta-membercard-close{margin-left:auto;flex:none;min-height:20px;padding:0 6px;font-size:13px;line-height:1}
+.ta-membercard-desc{margin:0;font-size:11.5px;line-height:1.55;color:var(--dsw-alias-label-secondary);
+  word-break:break-word}
+.ta-membercard-model{display:flex;align-items:center;gap:7px;min-width:0}
+.ta-membercard-model-label{flex:none;font-size:10.5px;color:var(--dsw-alias-label-secondary)}
 `;
 
 /** 把插件样式作为 <style> 元素渲染；随组件卸载一起移除。 */

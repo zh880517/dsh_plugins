@@ -1,4 +1,4 @@
-// Client 半入口：TeamAgents 的四个 Client 面 ——
+// Client 半入口：TeamAgents 的五个 Client 面 ——
 // 1. M1-2 配置页：`sidebar.panellist` 出导航行（id `teamagents`）+ `main` 槽同 id 整页面板；
 // 2. M2-3 会话捕获：`conversation.session.header.utilities` 渲染空组件，把当前 sessionId
 //    喂给 RoomTracker（kinemesh SessionCapture / aiworkflow 胶囊同款机制）；
@@ -6,11 +6,19 @@
 //    session 作用域 list 槽；无宿主占用者，本插件是第一个）——选分组开启房间；
 // 4. M2-3 群聊页签：`conversation.view` 条件注册（房间 enabled 才注册，aiworkflow
 //    syncRunTab / kinemesh syncPreviewTab 同款动态注册范式）；M3-2 页签内渲染成员栏
-//    （Lead 行状态优先读 standardProps 的 useSession 桥，缺席时组件内降级推导）。
+//    （Lead 行状态优先读 standardProps 的 useSession 桥，缺席时组件内降级推导）；
+// 5. M4-2 @按钮：`conversation.composer.dock` 条件注册（同一 enabled 状态驱动）——输入框
+//    卡片下方条目区的 @ 按钮 + 成员选择浮层，插入姿势 captureInsertion+insertText（见
+//    ui/mention-dock.tsx）；dock 天然只在非 hero 相位渲染（InputBar.tsx:597-599）。
 //
 // - React 只从宿主拿（`import * as React from 'react'`），禁止 `react/jsx-runtime`
-//   （构建已 alias 到 shim；tsx 全部走 React.createElement 经典转换）；
+//   （构建已 alias 到 shim；tsx 全部走 React.createElement 经典转换）；浮层 portal 用的
+//   `react-dom` 同样由宿主模块表提供（构建已 external，scripts/build-plugin.mjs:87）；
 // - RoomTracker 是全局单例（当前会话的房间状态 + 消息轮询，2s/6s/暂停三档节奏）；
+// - conversation.view / composer.dock 都是 session 作用域：槽位运行时下发的 standardProps
+//   含 `sessionId` / `useInput` / `inputActions`（slots.ts:395-402 + input.ts:258-293），
+//   本文件把同一份 `inputActions`/`useInput` 原样透传给页签与 @ 按钮（同一 per-session 面，
+//   不需要跨槽位桥接——报告 §一.2 记录核实链）；
 // - 文案在 ui/i18n.ts，REST 走 ui/ta-fetch.ts（ta-fetch 封装）+ ui/room-api.ts；
 // - keyed/list 槽用 try/catch 注册（冲突不影响其余插槽，stock-push/kinemesh 同款）。
 import * as React from 'react';
@@ -20,7 +28,9 @@ import { NS, bindTranslate, registerTexts, translateOf } from './ui/i18n.js';
 import { TeamAgentsConfigPage } from './ui/config-page.js';
 import { HeroOption } from './ui/hero-option.js';
 import { TeamChatView } from './ui/chat-view.js';
-import { createTaHeroApi, createTaRoomApi, type HeroRoomApi } from './ui/room-api.js';
+import { MentionDock } from './ui/mention-dock.js';
+import { createTaHeroApi, createTaMemberApi, createTaRoomApi, type HeroRoomApi } from './ui/room-api.js';
+import type { MemberInterruptApi } from './ui/room-logic.js';
 import { createRoomTracker, type RoomTracker } from './ui/room-store.js';
 
 /** 需要的 Client 服务；缺任一服务时插件根不激活（DSH 约定）。 */
@@ -47,6 +57,9 @@ const HERO_OPTIONS_SLOT = 'conversation.hero.options';
 /** 会话页顶部页签槽（条件注册的群聊页签）。 */
 const CONVERSATION_VIEW_SLOT = 'conversation.view';
 
+/** 输入框卡片下方条目区槽（M4-2 条件注册的 @按钮；list 槽，宿主自己的统计胶囊也在这）。 */
+const COMPOSER_DOCK_SLOT = 'conversation.composer.dock';
+
 /** 会话捕获条目 id（utilities 槽内不渲染可见节点，顺序位随意——照 kinemesh 取 45）。 */
 const SESSION_CAPTURE_ID = 'teamagents-session';
 
@@ -55,6 +68,12 @@ const HERO_ENTRY_ID = 'teamagents-hero';
 
 /** 群聊页签条目 id（conversation.view 的 ViewTab 身份，进 per-session 页签偏好存储）。 */
 const CHAT_TAB_ID = 'teamagents-chat';
+
+/** @按钮条目 id（composer.dock 的 list 条目身份；`ta-` 之外条目级命名带 teamagents 前缀防撞）。 */
+const MENTION_DOCK_ID = 'teamagents-mention';
+
+/** @按钮在 dock 条目区的顺序位（宿主统计胶囊占 0/1，本插件排在它们之后）。 */
+const MENTION_DOCK_ORDER = 20;
 
 /**
  * 页签顺序位：排在原生对话页签（chat=0）与 trajectory（10）之后、aiworkflow 运行图（20）
@@ -74,11 +93,14 @@ function SessionCapture(props: { sessionId: string | null; tracker: RoomTracker 
 }
 
 /**
- * 插件入口：注册字典、左侧导航行、主区域面板、会话捕获、hero 分组选择与（条件的）群聊页签。
+ * 插件入口：注册字典、左侧导航行、主区域面板、会话捕获、hero 分组选择与（条件的）群聊页签 / @按钮。
  * @param ctx - Client 上下文（依赖的服务已注入）。
- * @param deps - 可选依赖注入（测试驱动 tracker；生产缺省自建）。
+ * @param deps - 可选依赖注入（测试驱动 tracker / IO；生产缺省自建）。
  */
-export function apply(ctx: any, deps?: { tracker?: RoomTracker; heroApi?: HeroRoomApi }): void {
+export function apply(
+  ctx: any,
+  deps?: { tracker?: RoomTracker; heroApi?: HeroRoomApi; memberApi?: MemberInterruptApi },
+): void {
   // 先注册字典再 bind：切语言时槽位重渲染，thunk 会重新读。
   const disposeTexts = registerTexts(ctx);
   const t = bindTranslate(ctx);
@@ -86,55 +108,96 @@ export function apply(ctx: any, deps?: { tracker?: RoomTracker; heroApi?: HeroRo
   // 当前会话的房间追踪器（状态 + 消息轮询）；hero 动作成功后 refresh() 驱动页签重注册。
   const tracker = deps?.tracker ?? createRoomTracker({ api: createTaRoomApi() });
   const heroApi = deps?.heroApi ?? createTaHeroApi();
+  const memberApi = deps?.memberApi ?? createTaMemberApi();
 
   ctx.effect(() => () => {
     tracker.dispose();
     disposeTexts();
   });
 
-  // ———— 群聊页签：房间 enabled 才注册（aiworkflow syncRunTab 同款动态注册范式） ————
-  // enabled 由状态探测/enable 动作/会话切换驱动（tracker 快照变更即 re-check）；未开启注销。
+  // ———— 房间会话面（群聊页签 + @按钮）：enabled 才注册（aiworkflow syncRunTab 同款动态注册范式） ————
+  // enabled 由状态探测/enable 动作/会话切换驱动（tracker 快照变更即 re-check）；未开启注销两处。
+  // dock 的相位由宿主保证：composer.dock 只在非 hero 相位渲染（InputBar.tsx:597-599）。
   let chatTabDispose: (() => void) | null = null;
-  const syncChatTab = (): void => {
+  let mentionDockDispose: (() => void) | null = null;
+  const syncRoomSurfaces = (): void => {
     const enabled = tracker.getSnapshot().enabled;
     try {
-      if (enabled && chatTabDispose === null) {
-        chatTabDispose = ctx.slots.inject(CONVERSATION_VIEW_SLOT, () =>
-          ctx.slots.register(
-            {
-              name: CONVERSATION_VIEW_SLOT,
-              id: CHAT_TAB_ID,
-              order: CHAT_TAB_ORDER,
-              label: () => t('chat.tab.label'),
-              locale: NS,
-            },
-            (props: Record<string, unknown>) => (
-              <TeamChatView
-                t={translateOf(props)}
-                sessionId={typeof props.sessionId === 'string' ? props.sessionId : undefined}
-                tracker={tracker}
-                useSession={typeof props.useSession === 'function' ? props.useSession : undefined}
-              />
+      if (enabled) {
+        if (chatTabDispose === null) {
+          chatTabDispose = ctx.slots.inject(CONVERSATION_VIEW_SLOT, () =>
+            ctx.slots.register(
+              {
+                name: CONVERSATION_VIEW_SLOT,
+                id: CHAT_TAB_ID,
+                order: CHAT_TAB_ORDER,
+                label: () => t('chat.tab.label'),
+                locale: NS,
+              },
+              (props: Record<string, unknown>) => (
+                <TeamChatView
+                  t={translateOf(props)}
+                  sessionId={typeof props.sessionId === 'string' ? props.sessionId : undefined}
+                  tracker={tracker}
+                  useSession={typeof props.useSession === 'function' ? props.useSession : undefined}
+                  inputActions={props.inputActions}
+                  useInput={typeof props.useInput === 'function' ? props.useInput : undefined}
+                  memberApi={memberApi}
+                />
+              ),
             ),
-          ),
-        );
-      } else if (!enabled && chatTabDispose !== null) {
+          );
+        }
+        if (mentionDockDispose === null) mentionDockDispose = registerMentionDock();
+        return;
+      }
+      if (chatTabDispose !== null) {
         const dispose = chatTabDispose;
         chatTabDispose = null;
         dispose();
       }
+      if (mentionDockDispose !== null) {
+        const dispose = mentionDockDispose;
+        mentionDockDispose = null;
+        dispose();
+      }
     } catch {
-      // 页签注册失败不阻塞其余插槽
+      // 槽位注册失败不阻塞其余插槽
     }
   };
+
+  /** 注册 @按钮（composer.dock list 条目；inputActions/useInput 原样透传） */
+  const registerMentionDock = (): () => void =>
+    ctx.slots.inject(COMPOSER_DOCK_SLOT, () =>
+      ctx.slots.register(
+        { name: COMPOSER_DOCK_SLOT, id: MENTION_DOCK_ID, order: MENTION_DOCK_ORDER, locale: NS },
+        // key 按会话重置组件状态（切会话时浮层/选中集不带到下一个房间）
+        (props: Record<string, unknown>) => (
+          <MentionDock
+            key={typeof props.sessionId === 'string' ? props.sessionId : 'none'}
+            t={translateOf(props)}
+            tracker={tracker}
+            inputActions={props.inputActions}
+            useInput={typeof props.useInput === 'function' ? props.useInput : undefined}
+          />
+        ),
+      ),
+    );
+
+  // 首轮（含外部 enable 被发现）与后续每次 enabled 翻转都由订阅驱动两处的注册/注销。
   ctx.effect(() => {
-    const off = tracker.subscribe(syncChatTab);
-    syncChatTab();
+    syncRoomSurfaces();
+    const off = tracker.subscribe(syncRoomSurfaces);
     return () => {
       off();
       if (chatTabDispose !== null) {
         const dispose = chatTabDispose;
         chatTabDispose = null;
+        dispose();
+      }
+      if (mentionDockDispose !== null) {
+        const dispose = mentionDockDispose;
+        mentionDockDispose = null;
         dispose();
       }
     };
