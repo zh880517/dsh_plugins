@@ -172,7 +172,7 @@ function mountHost(llmRef: { value: unknown }, initialAgents: FakeAgent[] = []):
   };
 }
 
-function fakeReq(method: string, url: string, body?: unknown): unknown {
+function fakeReq(method: string, url: string, body?: unknown, headers: Record<string, string> = {}): unknown {
   const stream = Readable.from(body === undefined ? [] : [Buffer.from(JSON.stringify(body))]) as unknown as {
     method: string;
     url: string;
@@ -180,7 +180,7 @@ function fakeReq(method: string, url: string, body?: unknown): unknown {
   };
   stream.method = method;
   stream.url = url;
-  stream.headers = {};
+  stream.headers = headers;
   return stream;
 }
 
@@ -273,20 +273,94 @@ describe('state 与 OPTIONS', () => {
 
   it('OPTIONS 预检 → 204 + CORS 放行（file:// null origin 桌面壳）', async () => {
     const res = fakeRes();
-    await mounted.handler(fakeReq('OPTIONS', '/teamagents/roles'), res);
+    await mounted.handler(fakeReq('OPTIONS', '/teamagents/roles', undefined, { origin: 'null' }), res);
     expect(res.statusCode).toBe(204);
-    expect(res.headers['access-control-allow-origin']).toBe('*');
+    expect(res.headers['access-control-allow-origin']).toBe('null');
     expect(String(res.headers['access-control-allow-methods'])).toContain('POST');
     expect(String(res.headers['access-control-allow-methods'])).toContain('DELETE');
+    expect(res.headers['vary']).toBe('Origin');
     expect(res.text).toBe('');
   });
 
-  it('成功响应也带 CORS 头与 JSON content-type', async () => {
+  it('成功响应也带 CORS 头与 JSON content-type（允许的 origin 回显）', async () => {
     const res = fakeRes();
-    await mounted.handler(fakeReq('GET', '/teamagents/state'), res);
-    expect(res.headers['access-control-allow-origin']).toBe('*');
+    await mounted.handler(fakeReq('GET', '/teamagents/state', undefined, { origin: 'null' }), res);
+    expect(res.headers['access-control-allow-origin']).toBe('null');
     expect(res.headers['content-type']).toBe('application/json; charset=utf-8');
     expect(res.headers['cache-control']).toBe('no-store');
+  });
+});
+
+/** 带 Origin 的请求 + 响应头（CORS 矩阵直测；路由本身在其它 describe 覆盖） */
+async function callWithOrigin(
+  method: string,
+  url: string,
+  origin: string | undefined,
+  options: { body?: unknown; host?: string } = {},
+): Promise<{ status: number; headers: Record<string, string | number>; json: any }> {
+  const headers: Record<string, string> = {};
+  if (origin !== undefined) headers['origin'] = origin;
+  if (options.host !== undefined) headers['host'] = options.host;
+  const res = fakeRes();
+  await mounted.handler(fakeReq(method, url, options.body, headers), res);
+  return { status: res.statusCode, headers: res.headers, json: res.text === '' ? undefined : JSON.parse(res.text) };
+}
+
+describe('CORS（A1：按 Origin 分层，不再无条件 `ACAO: *`）', () => {
+  it('三种允许的 origin 都回显：null（file:// 桌面壳）/ dsh-app:// / 同源 host（dsh web）', async () => {
+    const desktop = await callWithOrigin('GET', '/teamagents/state', 'null');
+    expect(desktop.status).toBe(200);
+    expect(desktop.headers['access-control-allow-origin']).toBe('null');
+
+    const shell = await callWithOrigin('GET', '/teamagents/state', 'dsh-app://desktop');
+    expect(shell.headers['access-control-allow-origin']).toBe('dsh-app://desktop');
+
+    const sameOrigin = 'http://127.0.0.1:52684';
+    const web = await callWithOrigin('GET', '/teamagents/state', sameOrigin, { host: '127.0.0.1:52684' });
+    expect(web.headers['access-control-allow-origin']).toBe(sameOrigin);
+
+    for (const response of [desktop, shell, web]) {
+      expect(response.headers['vary']).toBe('Origin');
+      expect(String(response.headers['access-control-allow-methods'])).toContain('POST');
+    }
+  });
+
+  it('陌生 origin（外部网页）不回显 ACAO：读路由拿不到响应体', async () => {
+    const response = await callWithOrigin('GET', '/teamagents/state', 'https://evil.example', { host: '127.0.0.1:52684' });
+    expect(response.status).toBe(200); // 服务端照常应答；浏览器侧读不到
+    expect(response.headers['access-control-allow-origin']).toBeUndefined();
+    expect(response.headers['vary']).toBe('Origin');
+  });
+
+  it('陌生 origin 的写路由同样不回显 ACAO（预检被拦，浏览器发不出写请求）', async () => {
+    const write = await callWithOrigin('POST', '/teamagents/roles', 'https://evil.example', {
+      body: { name: 'A1CorsWrite' },
+      host: '127.0.0.1:52684',
+    });
+    expect(write.status).toBe(200);
+    expect(write.headers['access-control-allow-origin']).toBeUndefined();
+    // 允许的 origin 写成功：回显 ACAO
+    const allowed = await callWithOrigin('POST', '/teamagents/roles', 'null', { body: { name: 'A1CorsAllow' } });
+    expect(allowed.status).toBe(200);
+    expect(allowed.headers['access-control-allow-origin']).toBe('null');
+
+    // OPTIONS 预检：陌生 origin 不给 ACAO，允许 origin 正常放行
+    const preflightForeign = fakeRes();
+    await mounted.handler(fakeReq('OPTIONS', '/teamagents/roles', undefined, { origin: 'https://evil.example', host: '127.0.0.1:52684' }), preflightForeign);
+    expect(preflightForeign.statusCode).toBe(204);
+    expect(preflightForeign.headers['access-control-allow-origin']).toBeUndefined();
+
+    const preflightAllowed = fakeRes();
+    await mounted.handler(fakeReq('OPTIONS', '/teamagents/roles', undefined, { origin: 'null' }), preflightAllowed);
+    expect(preflightAllowed.statusCode).toBe(204);
+    expect(preflightAllowed.headers['access-control-allow-origin']).toBe('null');
+  });
+
+  it('没有 Origin（同源请求 / 非浏览器）不设 ACAO，但保留 Vary: Origin', async () => {
+    const response = await callWithOrigin('GET', '/teamagents/state', undefined);
+    expect(response.status).toBe(200);
+    expect(response.headers['access-control-allow-origin']).toBeUndefined();
+    expect(response.headers['vary']).toBe('Origin');
   });
 });
 
@@ -987,6 +1061,22 @@ describe('重放对齐（M2-2：插件离线期间错过的投影补齐）', () 
     mounted.sessionQuery.value = fakeSessionQuery({}); // 里面一间房间都没有：全部 NOT_FOUND
     await expect(replayAlignRooms()).resolves.toBeUndefined();
     expect(totalMessageRows()).toBe(before);
+  });
+
+  it('A3：连接在 readSession await 期间被关 → 重放对齐干净停止，不抛 unhandled rejection', async () => {
+    // 两个房间：第一间在 await 期间关连接，第二间 loadProjectionRoom 撞上已关句柄——
+    // 修复前 SQLITE_MISUSE 会逃出 fire-and-forget 的 promise（Node 默认终止宿主进程）。
+    const role = await createRole('A3Role');
+    await call(mounted, 'POST', '/teamagents/sessions/sess-a3-a/enable', { roleIds: [role.id] });
+    await call(mounted, 'POST', '/teamagents/sessions/sess-a3-b/enable', { roleIds: [role.id] });
+    mounted.sessionQuery.value = {
+      async readSession() {
+        closeDatabase(); // 模拟插件卸载 / 另一请求的 503·500 路径关掉共享连接
+        return { events: [] };
+      },
+    };
+    await expect(replayAlignRooms()).resolves.toBeUndefined();
+    mounted.sessionQuery.value = undefined; // 复原：后续用例按各自剧本设置（懒打开会重开连接）
   });
 });
 

@@ -265,8 +265,10 @@ export function apply(ctx: any): void {
   // 重放对齐（§8.3 v1 只对齐 Lead 会话）：启动时对每个房间回读原始日志全量重折叠，
   // (source_session, source_seq) 去重键保证只补缺；首条用户消息的锁定随投影自然生效。
   // 失败（sessionQuery 缺失/会话读不出）记诊断不抛错；enable 时无需重放（前置校验
-  // 已保证空白）。fire-and-forget：apply 不等待，插件照常服务请求。
-  void replayAlignRooms();
+  // 已保证空白）。fire-and-forget：apply 不等待，插件照常服务请求——但必须挂 catch：
+  // 共享连接在某个 await 期间被关掉（插件卸载 / 503·500 路径 closeDatabase）会让
+  // SQLITE_MISUSE 逃出 promise，成为 unhandled rejection（Node 默认终止宿主进程，A3）。
+  void replayAlignRooms().catch((error) => warnDiagnostic('重放对齐异常退出', error));
 
   // subagent/start|end 状态机监听（M3-1，设计 §8.2）：事件按子代理树根 scoped 派发，
   // 无作用域的插件根监听收到宿主全部子代理活动（含非本插件的——反查未命中零开销）。
@@ -392,24 +394,32 @@ export async function replayAlignRooms(): Promise<void> {
     return;
   }
   for (const roomId of listRoomIds(db)) {
-    const room = loadProjectionRoom(db, roomId);
-    if (room === undefined) continue;
-    let events: readonly unknown[];
+    // A3：循环体整体兜住——每轮之间都有 await（readSession），共享连接可能在 await 期间
+    // 被关掉（插件卸载 / 另一请求的 503·500 closeDatabase），随后 loadProjectionRoom 会
+    // 抛 SQLITE_MISUSE。坏库时干净停止（记诊断）而不是把 reject 抛给 fire-and-forget 调用方。
     try {
-      const snapshot = await sessionQuery.readSession(roomId);
-      const raw = (snapshot as { events?: unknown } | null | undefined)?.events;
-      events = Array.isArray(raw) ? raw : [];
-    } catch (error) {
-      // 会话不存在/读失败：记诊断继续下一个房间（对齐是尽力而为，不抛错）
-      warnDiagnostic(`重放对齐跳过房间 ${roomId}：原始日志读取失败`, error);
-      continue;
-    }
-    for (const event of events) {
+      const room = loadProjectionRoom(db, roomId);
+      if (room === undefined) continue;
+      let events: readonly unknown[];
       try {
-        foldEvent(db, { sessionId: roomId, event: event as FoldEvent, room });
-      } catch {
-        // 单条折叠失败不拖垮整个对齐；其余事件继续
+        const snapshot = await sessionQuery.readSession(roomId);
+        const raw = (snapshot as { events?: unknown } | null | undefined)?.events;
+        events = Array.isArray(raw) ? raw : [];
+      } catch (error) {
+        // 会话不存在/读失败：记诊断继续下一个房间（对齐是尽力而为，不抛错）
+        warnDiagnostic(`重放对齐跳过房间 ${roomId}：原始日志读取失败`, error);
+        continue;
       }
+      for (const event of events) {
+        try {
+          foldEvent(db, { sessionId: roomId, event: event as FoldEvent, room });
+        } catch {
+          // 单条折叠失败不拖垮整个对齐；其余事件继续
+        }
+      }
+    } catch (error) {
+      warnDiagnostic('重放对齐提前结束', error);
+      return; // 连接级异常（库已关/坏）：后续房间必然同样失败，停止整轮
     }
   }
 }
@@ -430,10 +440,13 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise
     const url = new URL(req.url ?? '/', 'http://127.0.0.1');
     const method = req.method ?? 'GET';
 
+    // A1：CORS 在分发前按 Origin 分层判定（同 stock-push/handoff 范式）——所有出口
+    // （含 404/405/500）都拿到同一份判定，不会再出现无条件 `ACAO: *` 覆盖写路由。
+    setCorsHeaders(req, res);
+
     if (method === 'OPTIONS') {
-      // 桌面壳用 file:// 载入渲染器时页面源是 null，需要显式放行跨源读写
+      // 预检：源不在允许名单时 setCorsHeaders 不设 ACAO，浏览器会直接拦下随后的写请求
       res.statusCode = 204;
-      setCorsHeaders(res);
       res.end();
       return;
     }
@@ -462,7 +475,10 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise
           return;
         }
         if (method === 'POST') {
-          send(res, 200, { role: createRole(openDb(), await readJsonBody(req), idGen) });
+          // C1：先 await 读体再开库——挂起期间连接可能被别的请求关掉（503/500 路径），
+          // 提前捕获的 DatabaseSync 会成为陈旧句柄（会话路由已是「先 await 后 openDb」的顺序）。
+          const body = await readJsonBody(req);
+          send(res, 200, { role: createRole(openDb(), body, idGen) });
           return;
         }
         return methodNotAllowed(res, 'GET, POST');
@@ -470,7 +486,9 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise
       if (parts.length === 2) {
         const id = decodeSegment(parts[1]!);
         if (method === 'PUT') {
-          const role = updateRole(openDb(), id, await readJsonBody(req), idGen);
+          // C1：同 roles POST——await 之后才取库句柄
+          const body = await readJsonBody(req);
+          const role = updateRole(openDb(), id, body, idGen);
           if (role === undefined) throw new NotFoundError('role', id);
           send(res, 200, { role });
           return;
@@ -493,7 +511,9 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise
           return;
         }
         if (method === 'POST') {
-          send(res, 200, { team: createTeam(openDb(), await readJsonBody(req), idGen) });
+          // C1：先 await 读体再开库（同 roles POST）
+          const body = await readJsonBody(req);
+          send(res, 200, { team: createTeam(openDb(), body, idGen) });
           return;
         }
         return methodNotAllowed(res, 'GET, POST');
@@ -501,7 +521,9 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise
       if (parts.length === 2) {
         const id = decodeSegment(parts[1]!);
         if (method === 'PUT') {
-          const team = updateTeam(openDb(), id, await readJsonBody(req), idGen);
+          // C1：同 teams POST——await 之后才取库句柄
+          const body = await readJsonBody(req);
+          const team = updateTeam(openDb(), id, body, idGen);
           if (team === undefined) throw new NotFoundError('team', id);
           send(res, 200, { team });
           return;
@@ -868,16 +890,49 @@ function send(res: ServerResponse, status: number, body: unknown): void {
   res.statusCode = status;
   res.setHeader('content-type', 'application/json; charset=utf-8');
   res.setHeader('cache-control', 'no-store');
-  setCorsHeaders(res);
+  // CORS 头已在 handleRequest 入口按 Origin 设好（A1），这里不再重复设置
   res.end(JSON.stringify(body));
 }
 
 /**
- * 只读本地配置数据的跨源放行：页面可能来自 `dsh web`（同源，无需 CORS），也可能来自
- * 桌面壳的 file:// 渲染器（源为 null），后者必须显式允许（与 aiworkflow/kinemesh 同款）。
+ * 跨源放行，规则照抄 stock-push / handoff（按 Origin 分层，绝不再无条件 `ACAO: *`）：
+ *
+ * - 没有 `Origin`（同源请求 / 非浏览器）→ 不设 ACAO（同源本来不受 CORS 限制）；
+ * - `Origin: null`（桌面壳 `file://` 渲染器）→ `ACAO: null`；
+ * - `Origin: dsh-app://…`（Desktop 壳页面源）→ 回显该 origin（防御：客户端已走原生协议转发）；
+ * - `Origin` 的 host 与 `req.headers.host` 相同（`dsh web` 同源页面）→ 回显该 origin；
+ * - 其它（陌生网页）→ 不设 ACAO，浏览器读不到响应体、也发不出带凭据的写请求。
+ *
+ * 始终带 `Vary: Origin`：响应是否带 ACAO 随 Origin 变化，中间缓存必须按 Origin 分桶。
+ * 允许的方法覆盖本插件的全部写路由（角色/预分组 CRUD、enable/disable/interrupt）。
+ * @param req - 原生请求（取 Origin 与 Host）。
+ * @param res - 原生响应。
  */
-function setCorsHeaders(res: ServerResponse): void {
-  res.setHeader('access-control-allow-origin', '*');
+function setCorsHeaders(req: IncomingMessage, res: ServerResponse): void {
+  res.setHeader('vary', 'Origin');
+  const origin = typeof req.headers.origin === 'string' ? req.headers.origin : undefined;
+  if (origin === undefined || origin === '') return;
+
+  let allow: string | undefined;
+  if (origin === 'null') {
+    allow = 'null';
+  } else if (origin.startsWith('dsh-app://')) {
+    allow = origin;
+  } else {
+    let originHost: string | undefined;
+    try {
+      originHost = new URL(origin).host;
+    } catch {
+      originHost = undefined;
+    }
+    const requestHost = req.headers.host;
+    if (originHost !== undefined && typeof requestHost === 'string' && originHost === requestHost) {
+      allow = origin;
+    }
+  }
+  if (allow === undefined) return;
+
+  res.setHeader('access-control-allow-origin', allow);
   res.setHeader('access-control-allow-methods', 'GET, POST, PUT, DELETE, OPTIONS');
   res.setHeader('access-control-allow-headers', 'accept, content-type');
   res.setHeader('access-control-max-age', '600');

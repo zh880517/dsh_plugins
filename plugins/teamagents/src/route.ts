@@ -6,7 +6,8 @@
 //
 // 四步（§5.2）：
 // 1. 解析：对进入 step 的 **真实用户消息**（source.kind ∈ USER_MESSAGE_SOURCE_KINDS）
-//    跑 parseMentions(text, 名册名)；settlement/agent-message/注入等一律放行不解析。
+//    先剥围栏/行内代码 span（message-text.stripCodeSpans，A2）再跑 parseMentions(text, 名册名)；
+//    settlement/agent-message/注入等一律放行不解析。
 // 2. 投递：每个被 @ 成员走 dispatch.ts 的 deliverToMember（未入群拉起 / idle·error
 //    prompt / running 排队——宿主 prompt queue 天然排队下一回合）。@所有人→全体成员（不含 Lead）。
 // 3. 过滤：消息含成员 @ 且不含 @Lead → 从 decision.messages 剔除（保留列表为空 → 第 4 步）；
@@ -44,7 +45,7 @@ import {
   type MemberDeliveryDeps,
 } from './dispatch.js';
 import { parseMentions, type Mention } from './mentions.js';
-import { textOfMessageContent } from './message-text.js';
+import { stripCodeSpans, textOfMessageContent } from './message-text.js';
 import { insertRoomMessage, loadDispatchRoom, postSystemMessage, type DispatchMember, type DispatchRoom } from './rooms.js';
 
 /** 宿主 UserMessage 的插件侧读取面（id/role/content/source；只用不造） */
@@ -181,7 +182,9 @@ async function routeDecision(
     if (messageId === undefined) continue;
     const text = textOfMessageContent(message.content);
     if (text === '') continue;
-    const mentions = parseMentions(text, rosterNames);
+    // A2：先剥围栏/行内代码再解析——展示层不扫描代码段，路由也必须不认（否则代码里的
+    // `@Dev` 会被投递却无 chip）。投递正文仍用原文 text（成员应看到完整消息含代码）。
+    const mentions = parseMentions(stripCodeSpans(text), rosterNames);
     if (mentions.length === 0) continue;
     // @Lead 优先保留；@所有人 → 全体成员（不含 Lead）；其余按名册名解析（parseMentions 已归一）。
     const keepForLead = mentions.includes('lead');

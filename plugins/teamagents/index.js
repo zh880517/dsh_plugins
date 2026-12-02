@@ -1464,6 +1464,40 @@ function parseMentions(text, rosterNames) {
 //#region
 /** relay 前缀（宿主 createAgentMessage 拼的首块：`Agent <名> sent a message: `） */
 var RELAY_PREFIX_PATTERN = /^Agent .+ sent a message: $/;
+var FENCE_OPEN = /^```[ \t]*([^\n`]*)[ \t]*$/;
+var FENCE_CLOSE = /^```[ \t]*$/;
+var INLINE_CODE = /`[^`\n]+`/g;
+/**
+* 剥掉一段正文里的围栏代码块与行内代码 span（@ 解析专用；不是通用 markdown 清理）。
+*
+* 只用于「是否 @ 了谁」的判定：展示层（ui/markdown.ts 的块/行内解析）天然不扫描代码段，
+* 路由若直接解析原文就会把代码里的 `@Dev` 当成提及投递出去（并 reject Lead step）——
+* 用户看不到 chip 却已被路由，是 A2 定义的边界不一致。剥完再 parseMentions 即与展示同边界；
+* 粗体不需要剥（token 以 `**` 开头，两侧天然都不认）。
+*
+* 被剥掉的片段替换为空格/空行（不删空），避免前后文字粘成一个 token。
+* @param text 消息纯文本（textOfMessageContent 的产物）
+* @returns 去掉代码 span 的文本（无代码时原样返回）
+*/
+function stripCodeSpans(text) {
+	if (!text.includes("`")) return text;
+	const lines = text.split("\n");
+	const kept = [];
+	let index = 0;
+	while (index < lines.length) {
+		const line = lines[index];
+		if (FENCE_OPEN.test(line)) {
+			let close = index + 1;
+			while (close < lines.length && !FENCE_CLOSE.test(lines[close])) close += 1;
+			kept.push("");
+			index = close < lines.length ? close + 1 : lines.length;
+			continue;
+		}
+		kept.push(line.replace(INLINE_CODE, " "));
+		index += 1;
+	}
+	return kept.join("\n");
+}
 /**
 * 从消息 content 块里抽纯文本。
 * @param content 宿主 UserMessage.content（unknown：投影/路由拿到的是事件原文）
@@ -1561,7 +1595,7 @@ async function routeDecision(deps, routed, payload, decision) {
 		if (messageId === void 0) continue;
 		const text = textOfMessageContent(message.content);
 		if (text === "") continue;
-		const mentions = parseMentions(text, rosterNames);
+		const mentions = parseMentions(stripCodeSpans(text), rosterNames);
 		if (mentions.length === 0) continue;
 		const keepForLead = mentions.includes("lead");
 		const deliverAll = mentions.includes("all");
@@ -1844,7 +1878,7 @@ function foldEvent(db, input) {
 					ts: eventTime(event),
 					sourceSession: sessionId,
 					sourceSeq: event.seq,
-					meta: JSON.stringify({ mentions: parseMentions(text, room.members.map((entry) => entry.name)) })
+					meta: JSON.stringify({ mentions: parseMentions(stripCodeSpans(text), room.members.map((entry) => entry.name)) })
 				});
 			}
 			if (sourceKind === "subagent-settled") return { action: "skipped" };
@@ -1860,7 +1894,7 @@ function foldEvent(db, input) {
 					ts: eventTime(event),
 					sourceSession: sessionId,
 					sourceSeq: event.seq,
-					meta: null
+					meta: JSON.stringify({ to_role: "Lead" })
 				});
 			}
 			return { action: "skipped" };
@@ -2852,7 +2886,7 @@ function apply(ctx) {
 			foldLiveSessionEvent(session, event);
 		} catch {}
 	}));
-	replayAlignRooms();
+	replayAlignRooms().catch((error) => warnDiagnostic("重放对齐异常退出", error));
 	ctx.effect(() => {
 		const disposeStart = ctx.on("subagent/start", (info) => {
 			try {
@@ -2963,7 +2997,7 @@ async function replayAlignRooms() {
 		warnDiagnostic("重放对齐跳过：sessionQuery 服务不可用（缺 readSession）", void 0);
 		return;
 	}
-	for (const roomId of listRoomIds(db)) {
+	for (const roomId of listRoomIds(db)) try {
 		const room = loadProjectionRoom(db, roomId);
 		if (room === void 0) continue;
 		let events;
@@ -2981,6 +3015,9 @@ async function replayAlignRooms() {
 				room
 			});
 		} catch {}
+	} catch (error) {
+		warnDiagnostic("重放对齐提前结束", error);
+		return;
 	}
 }
 /** 诊断日志（宿主 ctx.logger 可选；测试 fake ctx 没有它时静默）——失败记档不抛错 */
@@ -2995,9 +3032,9 @@ async function handleRequest(req, res) {
 	try {
 		const url = new URL(req.url ?? "/", "http://127.0.0.1");
 		const method = req.method ?? "GET";
+		setCorsHeaders(req, res);
 		if (method === "OPTIONS") {
 			res.statusCode = 204;
-			setCorsHeaders(res);
 			res.end();
 			return;
 		}
@@ -3022,7 +3059,8 @@ async function handleRequest(req, res) {
 					return;
 				}
 				if (method === "POST") {
-					send(res, 200, { role: createRole(openDb(), await readJsonBody(req), idGen) });
+					const body = await readJsonBody(req);
+					send(res, 200, { role: createRole(openDb(), body, idGen) });
 					return;
 				}
 				return methodNotAllowed(res, "GET, POST");
@@ -3030,7 +3068,8 @@ async function handleRequest(req, res) {
 			if (parts.length === 2) {
 				const id = decodeSegment(parts[1]);
 				if (method === "PUT") {
-					const role = updateRole(openDb(), id, await readJsonBody(req), idGen);
+					const body = await readJsonBody(req);
+					const role = updateRole(openDb(), id, body, idGen);
 					if (role === void 0) throw new NotFoundError("role", id);
 					send(res, 200, { role });
 					return;
@@ -3055,7 +3094,8 @@ async function handleRequest(req, res) {
 					return;
 				}
 				if (method === "POST") {
-					send(res, 200, { team: createTeam(openDb(), await readJsonBody(req), idGen) });
+					const body = await readJsonBody(req);
+					send(res, 200, { team: createTeam(openDb(), body, idGen) });
 					return;
 				}
 				return methodNotAllowed(res, "GET, POST");
@@ -3063,7 +3103,8 @@ async function handleRequest(req, res) {
 			if (parts.length === 2) {
 				const id = decodeSegment(parts[1]);
 				if (method === "PUT") {
-					const team = updateTeam(openDb(), id, await readJsonBody(req), idGen);
+					const body = await readJsonBody(req);
+					const team = updateTeam(openDb(), id, body, idGen);
 					if (team === void 0) throw new NotFoundError("team", id);
 					send(res, 200, { team });
 					return;
@@ -3347,15 +3388,41 @@ function send(res, status, body) {
 	res.statusCode = status;
 	res.setHeader("content-type", "application/json; charset=utf-8");
 	res.setHeader("cache-control", "no-store");
-	setCorsHeaders(res);
 	res.end(JSON.stringify(body));
 }
 /**
-* 只读本地配置数据的跨源放行：页面可能来自 `dsh web`（同源，无需 CORS），也可能来自
-* 桌面壳的 file:// 渲染器（源为 null），后者必须显式允许（与 aiworkflow/kinemesh 同款）。
+* 跨源放行，规则照抄 stock-push / handoff（按 Origin 分层，绝不再无条件 `ACAO: *`）：
+*
+* - 没有 `Origin`（同源请求 / 非浏览器）→ 不设 ACAO（同源本来不受 CORS 限制）；
+* - `Origin: null`（桌面壳 `file://` 渲染器）→ `ACAO: null`；
+* - `Origin: dsh-app://…`（Desktop 壳页面源）→ 回显该 origin（防御：客户端已走原生协议转发）；
+* - `Origin` 的 host 与 `req.headers.host` 相同（`dsh web` 同源页面）→ 回显该 origin；
+* - 其它（陌生网页）→ 不设 ACAO，浏览器读不到响应体、也发不出带凭据的写请求。
+*
+* 始终带 `Vary: Origin`：响应是否带 ACAO 随 Origin 变化，中间缓存必须按 Origin 分桶。
+* 允许的方法覆盖本插件的全部写路由（角色/预分组 CRUD、enable/disable/interrupt）。
+* @param req - 原生请求（取 Origin 与 Host）。
+* @param res - 原生响应。
 */
-function setCorsHeaders(res) {
-	res.setHeader("access-control-allow-origin", "*");
+function setCorsHeaders(req, res) {
+	res.setHeader("vary", "Origin");
+	const origin = typeof req.headers.origin === "string" ? req.headers.origin : void 0;
+	if (origin === void 0 || origin === "") return;
+	let allow;
+	if (origin === "null") allow = "null";
+	else if (origin.startsWith("dsh-app://")) allow = origin;
+	else {
+		let originHost;
+		try {
+			originHost = new URL(origin).host;
+		} catch {
+			originHost = void 0;
+		}
+		const requestHost = req.headers.host;
+		if (originHost !== void 0 && typeof requestHost === "string" && originHost === requestHost) allow = origin;
+	}
+	if (allow === void 0) return;
+	res.setHeader("access-control-allow-origin", allow);
 	res.setHeader("access-control-allow-methods", "GET, POST, PUT, DELETE, OPTIONS");
 	res.setHeader("access-control-allow-headers", "accept, content-type");
 	res.setHeader("access-control-max-age", "600");

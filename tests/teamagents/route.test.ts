@@ -493,3 +493,44 @@ describe('reject 边界（I1：不得丢弃同批 claim 的非用户消息）', 
     expect(userMessages(db, room.roomId)).toEqual([]);
   });
 });
+
+describe('代码 span 不参与 @ 解析（A2：展示与路由同边界）', () => {
+  it('围栏代码块里的 @Dev 不路由：decision 原样放行、零投递、无投影行', async () => {
+    const db = openMemoryDb();
+    const room = await seedRoom(db);
+    const subagents = fakeSubagents();
+    const router = createPreStepRouter(depsOf(subagents, db));
+    const messages = [userMessage('a2-fence', '帮我解释这段：\n```ts\n@Dev 你负责这里\n```')];
+    const decision = enter(messages);
+    const result = await router({ agent: { id: room.roomId }, messages }, async () => decision);
+    expect(result).toBe(decision); // 无提及：不改写、不 reject
+    expect(subagents.starts).toEqual([]);
+    expect(subagents.prompts).toEqual([]);
+    expect(userMessages(db, room.roomId)).toEqual([]); // 路由自落投影也不该有
+  });
+
+  it('行内代码 `@Dev` 不路由；代码外的 @Architect 正常投递（同一消息内）', async () => {
+    const db = openMemoryDb();
+    const room = await seedRoom(db);
+    const subagents = fakeSubagents();
+    const router = createPreStepRouter(depsOf(subagents, db));
+    const result = await routeOnce(router, room.roomId, [userMessage('a2-inline', '看 `@Dev` 的写法， @Architect 复核')]);
+    expect(result).toEqual({ kind: 'reject' }); // 纯成员 @（Architect）→ 不留给 Lead
+    expect(subagents.starts).toHaveLength(1);
+    expect(subagents.starts[0]!.name).toBe('architect'); // 只投代码外的那个
+    // 投递正文仍是原文（成员要看到完整消息，含行内代码）
+    const prompt = subagents.starts[0]!.prompt.map((block) => block.text).join('\n');
+    expect(prompt).toContain('看 `@Dev` 的写法， @Architect 复核');
+  });
+
+  it('普通 @Dev（无代码）仍正常路由（回归：剥离不能误伤正文）', async () => {
+    const db = openMemoryDb();
+    const room = await seedRoom(db);
+    const subagents = fakeSubagents();
+    const router = createPreStepRouter(depsOf(subagents, db));
+    const result = await routeOnce(router, room.roomId, [userMessage('a2-plain', '@Dev 看下这个 bug')]);
+    expect(result).toEqual({ kind: 'reject' });
+    expect(subagents.starts).toHaveLength(1);
+    expect(subagents.starts[0]!.name).toBe('dev');
+  });
+});

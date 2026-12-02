@@ -4349,6 +4349,18 @@ function createRoomTracker(options) {
 				wake = true;
 			} else {
 				const roster = sameRoster(state.roster, parsed.roster) ? state.roster : parsed.roster;
+				if (parsed.teamName !== state.teamName || rosterCount !== state.memberCount) {
+					publish({
+						teamName: parsed.teamName,
+						memberCount: rosterCount,
+						roster,
+						locked: parsed.locked,
+						messages: [],
+						lastSeq: 0,
+						initialLoaded: false
+					});
+					return;
+				}
 				publish({
 					teamName: parsed.teamName,
 					memberCount: rosterCount,

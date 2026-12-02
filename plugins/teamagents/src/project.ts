@@ -14,7 +14,7 @@
 // - 降噪：tool/*、reasoning、settlement 通知、注入类 user 消息都不进群消息流。
 import { USER_MESSAGE_SOURCE_KINDS } from './constants.js';
 import { parseMentions } from './mentions.js';
-import { textOfMessageContent } from './message-text.js';
+import { stripCodeSpans, textOfMessageContent } from './message-text.js';
 import type { SqlWriter } from './db.js';
 import {
   insertRoomMessage,
@@ -130,7 +130,8 @@ export function foldEvent(db: SqlWriter, input: FoldInput): FoldOutcome {
 
     if (isLead) {
       if (USER_SOURCE_KINDS.has(sourceKind)) {
-        // 真实用户发言 → kind=user，@ 文本解析出 meta.mentions（§9.2，名册来自房间快照）
+        // A2：meta.mentions 与路由同口径——先剥围栏/行内代码 span 再解析（展示层不扫描
+        // 代码段，这里也不能把代码里的 `@Dev` 记成提及）。content 仍保留原文。
         const text = textOfMessageContent(data?.content);
         return insertProjection(db, room, {
           roomId: room.sessionId,
@@ -141,7 +142,7 @@ export function foldEvent(db: SqlWriter, input: FoldInput): FoldOutcome {
           ts: eventTime(event),
           sourceSession: sessionId,
           sourceSeq: event.seq,
-          meta: JSON.stringify({ mentions: parseMentions(text, room.members.map((entry) => entry.name)) }),
+          meta: JSON.stringify({ mentions: parseMentions(stripCodeSpans(text), room.members.map((entry) => entry.name)) }),
         });
       }
       if (sourceKind === 'subagent-settled') return { action: 'skipped' }; // 成员产出已投影，降噪去重
@@ -158,7 +159,9 @@ export function foldEvent(db: SqlWriter, input: FoldInput): FoldOutcome {
           ts: eventTime(event),
           sourceSession: sessionId,
           sourceSeq: event.seq,
-          meta: null,
+          // C2：成员→Lead 是定向投递，补 to_role 让群聊气泡显示「→ @Lead」（与 dispatch lead
+          // 气泡、成员子会话 lead 兜底投影同口径；D17 统一用角色名，Lead 即该值）。
+          meta: JSON.stringify({ to_role: 'Lead' }),
         });
       }
       return { action: 'skipped' }; // 其余来源（注入/续轮等）：非用户发言，不投影

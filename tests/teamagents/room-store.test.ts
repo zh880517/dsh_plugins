@@ -264,6 +264,35 @@ describe('RoomTracker 轮询循环', () => {
     tracker.dispose();
   });
 
+  it('C3 改选分组：稳态里 teamName/人数变化 → 消息面复位并按 0 重拉新房间首屏', async () => {
+    const { tracker, calls, setState, setMessages } = rig();
+    tracker.subscribe(() => undefined);
+    tracker.setSession('s1');
+    setState(enabledState('旧分组', 2));
+    await vi.advanceTimersByTimeAsync(6000); // 未开启 → 开启翻转
+    tracker.setViewOpen(true);
+    setMessages(page([1, 2]));
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(tracker.getSnapshot().teamName).toBe('旧分组');
+    expect(tracker.getSnapshot().messages.map((m) => m.seq)).toEqual([1, 2]);
+    expect(tracker.getSnapshot().lastSeq).toBe(2);
+
+    // 改选分组 = disable+enable 落在两次 state 探测之间（enabled 从未翻转为 false）：
+    // 旧房间行已被 disable 删掉、新房间 seq 从 1 重来。若不复位，旧 system 行残留，
+    // 且游标停在 2 → 新房间 seq 1 永远拉不到。
+    setState(enabledState('新分组', 3));
+    setMessages(page([1]));
+    await vi.advanceTimersByTimeAsync(2000);
+    const snapshot = tracker.getSnapshot();
+    expect(snapshot.teamName).toBe('新分组');
+    expect(snapshot.memberCount).toBe(3);
+    expect(snapshot.messages.map((m) => m.seq)).toEqual([1]); // 旧 m2 不残留
+    expect(snapshot.lastSeq).toBe(1);
+    expect(snapshot.initialLoaded).toBe(true);
+    expect(calls.filter((c) => c.kind === 'messages').at(-1)?.after).toBe(0); // 复位后从 0 重拉
+    tracker.dispose();
+  });
+
   it('会话切换：房间面复位并立即重探测；在飞请求的迟到响应对旧会话丢弃', async () => {
     const { tracker, stateImpl } = rig();
     tracker.subscribe(() => undefined);

@@ -202,6 +202,23 @@ export function createRoomTracker(options: RoomTrackerOptions): RoomTracker {
       } else {
         // 稳态：roster 进快照（成员状态变化驱动成员栏重渲染）；内容未变沿用旧引用
         const roster = sameRoster(state.roster, parsed.roster) ? state.roster : parsed.roster;
+        if (parsed.teamName !== state.teamName || rosterCount !== state.memberCount) {
+          // C3：稳态里分组名/人数变了 = 改选分组（disable+enable 落在两次 state 探测之间，
+          // 客户端没观察到 enabled 翻转）。旧房间行已被 disable 删掉、新房间 seq 从 1 重来；
+          // 不清消息面就会保留旧「群聊已开启，共 N 名成员」system 行，且游标停在旧 lastSeq
+          // （新消息 seq 更小，永远拉不到）。复位后同一轮 fetchMessages 会按 lastSeq=0 拉新首屏。
+          // （同分组重选：名册快照相同，旧行与新行内容一致，不复位也不可见——不额外放宽条件。）
+          publish({
+            teamName: parsed.teamName,
+            memberCount: rosterCount,
+            roster,
+            locked: parsed.locked,
+            messages: [],
+            lastSeq: 0,
+            initialLoaded: false,
+          });
+          return;
+        }
         publish({ teamName: parsed.teamName, memberCount: rosterCount, roster, locked: parsed.locked });
       }
     } else if (state.enabled) {

@@ -107,6 +107,24 @@ describe('§8.3 矩阵：Lead 会话行', () => {
     db.close();
   });
 
+  it('A2：围栏/行内代码里的 @ 不进 meta.mentions；content 保留原文', async () => {
+    const db = openMemoryDb();
+    const room0 = await seedRoom(db);
+    const room = loadProjectionRoom(db, room0.roomId)!;
+    const text = '看这段：\n```\n@Dev\n```\n还有 `@Architect`，最后 @Dev 复核';
+    const outcome = foldEvent(db, {
+      sessionId: room0.roomId,
+      event: ev('user/message', 6, userMessage({ kind: 'user' }, text)),
+      room,
+    });
+    expect(outcome).toMatchObject({ action: 'projected', kind: 'user' });
+    const row = rows(db, room0.roomId).find((entry) => entry.source_seq === 6)!;
+    expect(row.content).toBe(text); // 群聊正文是原文（代码段照常展示）
+    // 只认代码外的 @Dev：围栏里的 @Dev 与行内 `@Architect` 都不算提及（与展示同边界）
+    expect(JSON.parse(row.meta!)).toEqual({ mentions: ['Dev'] });
+    db.close();
+  });
+
   it('user/message，source.kind=subagent-settled → 跳过（降噪去重）', async () => {
     const db = openMemoryDb();
     const room0 = await seedRoom(db);
@@ -140,7 +158,9 @@ describe('§8.3 矩阵：Lead 会话行', () => {
     });
     expect(outcome).toMatchObject({ action: 'projected', kind: 'member', sourceSeq: 9 });
     const row = rows(db, room0.roomId).find((r) => r.source_seq === 9)!;
-    expect(row).toMatchObject({ kind: 'member', author_role_id: room0.devRoleId, author_name: 'Dev', content: '任务完成了', meta: null });
+    // C2：成员→Lead 是定向投递 → meta.to_role='Lead'（气泡显示「→ @Lead」）
+    expect(row).toMatchObject({ kind: 'member', author_role_id: room0.devRoleId, author_name: 'Dev', content: '任务完成了' });
+    expect(JSON.parse(row.meta!)).toEqual({ to_role: 'Lead' });
 
     // 未知 sender（不在名册）：跳过，不猜作者
     const unknown = foldEvent(db, {
