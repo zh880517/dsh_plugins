@@ -38,11 +38,11 @@
       "versions": [
         {
           "version": "0.1.5",
-          "publishTimestamp": 1796199066,
+          "publishTimestamp": 1796202522,
           "source": {
             "type": "git",
             "url": "https://github.com/zh880517/dsh_plugins",
-            "commit": "d9f2c10d162f6a2effacabc00aa4968543bc9bae",
+            "commit": "e18cdf55cd5bbde602c3cad18f29bd1adc37fe05",
             "path": "plugins/aiworkflow"
           }
         },
@@ -87,11 +87,11 @@
       "versions": [
         {
           "version": "0.1.2",
-          "publishTimestamp": 1796199066,
+          "publishTimestamp": 1796202522,
           "source": {
             "type": "git",
             "url": "https://github.com/zh880517/dsh_plugins",
-            "commit": "d9f2c10d162f6a2effacabc00aa4968543bc9bae",
+            "commit": "e18cdf55cd5bbde602c3cad18f29bd1adc37fe05",
             "path": "plugins/handoff"
           }
         },
@@ -151,11 +151,11 @@
       "versions": [
         {
           "version": "0.10.5",
-          "publishTimestamp": 1796199066,
+          "publishTimestamp": 1796202522,
           "source": {
             "type": "git",
             "url": "https://github.com/zh880517/dsh_plugins",
-            "commit": "d9f2c10d162f6a2effacabc00aa4968543bc9bae",
+            "commit": "e18cdf55cd5bbde602c3cad18f29bd1adc37fe05",
             "path": "plugins/kinemesh"
           }
         },
@@ -251,11 +251,11 @@
       "versions": [
         {
           "version": "0.3.5",
-          "publishTimestamp": 1796199066,
+          "publishTimestamp": 1796202522,
           "source": {
             "type": "git",
             "url": "https://github.com/zh880517/dsh_plugins",
-            "commit": "d9f2c10d162f6a2effacabc00aa4968543bc9bae",
+            "commit": "e18cdf55cd5bbde602c3cad18f29bd1adc37fe05",
             "path": "plugins/stock-push"
           }
         },
@@ -338,8 +338,8 @@
         "zh": "TeamAgents"
       },
       "description": {
-        "en": "Role-based multi-agent group chat: define roles and pre-grouped teams, turn a new session into an IM room where the Lead dispatches tasks to real subagent members. @mentions route messages to specific members, the member bar shows live status with a stop button, and members can @-hand off to each other. The chat view highlights mentions, opens member cards and copies file paths with one click.",
-        "zh": "角色化多 Agent 群聊协作：预定义角色与预分组，把新建会话变成 IM 群聊房间，Lead 派发任务给真实子代理成员；@成员 定向路由、成员栏实时状态与停止、成员间 @ 交接，群聊视图支持 @高亮、成员卡片与一键复制文件路径。"
+        "en": "Role-based multi-agent group chat: define roles and pre-grouped teams, turn a new session into an IM room where the Lead dispatches tasks to real subagent members. @mentions route messages to specific members, the member bar shows live status with a stop button, and members can @-hand off to each other. The chat view highlights mentions, opens member cards and copies file paths with one click. Agents can also create and edit roles and teams directly through tools, without opening the config page.",
+        "zh": "角色化多 Agent 群聊协作：预定义角色与预分组，把新建会话变成 IM 群聊房间，Lead 派发任务给真实子代理成员；@成员 定向路由、成员栏实时状态与停止、成员间 @ 交接，群聊视图支持 @高亮、成员卡片与一键复制文件路径。AI 可直接管理角色与分组（配置工具），不用打开配置页。"
       },
       "icon": "../plugins/teamagents/icon.svg",
       "author": "zh880517",
@@ -361,6 +361,16 @@
         ]
       },
       "versions": [
+        {
+          "version": "1.1.0",
+          "publishTimestamp": 1796202522,
+          "source": {
+            "type": "git",
+            "url": "https://github.com/zh880517/dsh_plugins",
+            "commit": "e18cdf55cd5bbde602c3cad18f29bd1adc37fe05",
+            "path": "plugins/teamagents"
+          }
+        },
         {
           "version": "1.0.1",
           "publishTimestamp": 1796199066,
