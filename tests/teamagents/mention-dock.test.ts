@@ -14,9 +14,12 @@ import {
   CLOSED_MENTION_DOCK,
   closeMentionDock,
   confirmMentionDock,
+  mentionPreviewText,
+  mentionPreviewTokens,
   openMentionDock,
   toggleMentionToken,
 } from '../../plugins/teamagents/src/ui/mention-dock-logic.js';
+import { mentionSequence } from '../../plugins/teamagents/src/ui/mention-insert.js';
 import type { MemberBarEntry } from '../../plugins/teamagents/src/ui/room-logic.js';
 
 function tr(locale: 'zh' | 'en' = 'zh'): Translate {
@@ -89,11 +92,12 @@ describe('@按钮（composer.dock 条目）', () => {
     expect(html).not.toContain('ta-composer-picker');
   });
 
-  it('展开态：标题/说明 + 快捷项（所有人、Lead）+ 名册复选（色点/名字/状态徽标）+ 取消/插入', () => {
+  it('展开态：标题/说明 + 快捷项（全体成员（不含 Lead）、Lead）+ 名册复选（色点/名字/状态徽标）+ 取消/插入', () => {
     const html = markup(viewProps({ open: true }));
     expect(html).toContain('ta-composer-picker');
     expect(html).toContain('勾选成员');
-    expect(html).toContain('所有人');
+    // M5 P1-1：措辞改为「全体成员（不含 Lead）」（语义诚实：@所有人 不投给 Lead）
+    expect(html).toContain('全体成员（不含 Lead）');
     expect(html).toContain('Lead');
     expect(html).toContain('ta-composer-picker-member');
     expect(html).toContain('>Dev<');
@@ -105,22 +109,23 @@ describe('@按钮（composer.dock 条目）', () => {
     expect(html).toMatch(/<button type="button" class="ta-btn ta-btn-primary" disabled=""/);
   });
 
-  it('选中集反映到控件：成员 checkbox checked、快捷 chip aria-pressed=true；预览按选中顺序', () => {
+  it('选中集反映到控件：成员 checkbox checked、快捷 chip aria-pressed=true；预览按选中顺序并展开 @所有人', () => {
     const html = markup(viewProps({ open: true, selected: ['所有人', 'Dev'] }));
-    // 所有人 chip 已按下
-    const allChip = html.slice(html.indexOf('>所有人<') - 300, html.indexOf('>所有人<'));
+    // 所有人 chip 已按下（按新措辞定位）
+    const allLabel = '全体成员（不含 Lead）';
+    const allChip = html.slice(html.indexOf(`>${allLabel}<`) - 300, html.indexOf(`>${allLabel}<`));
     expect(allChip).toContain('aria-pressed="true"');
     // Dev 的 checkbox 选中
     const devSegment = html.slice(html.indexOf('>Dev<') - 200, html.indexOf('>Dev<'));
     expect(devSegment).toContain('checked=""');
-    // 预览按点击序（所有人先、Dev 后）
-    expect(html).toContain('将插入：@所有人 @Dev');
+    // 预览按点击序（所有人先、Dev 后）；组提及展开成员数（M5 P1-1）
+    expect(html).toContain('将插入：@所有人（2 名成员，不含 Lead） @Dev');
   });
 
   it('名册为空：快捷项仍可用 + 「名册读取中」提示', () => {
     const html = markup(viewProps({ open: true, roster: [] }));
     expect(html).toContain('名册读取中');
-    expect(html).toContain('所有人');
+    expect(html).toContain('全体成员（不含 Lead）');
     expect(html).not.toContain('ta-composer-picker-member');
   });
 
@@ -134,7 +139,7 @@ describe('@按钮（composer.dock 条目）', () => {
   it('英文界面文案（locale 走真字典）', () => {
     const html = markup(viewProps({ t: tr('en'), open: true }));
     expect(html).toContain('Mention members');
-    expect(html).toContain('Everyone');
+    expect(html).toContain('All members (excl. Lead)');
     expect(html).toContain('Insert');
     expect(html).not.toContain('勾选成员');
   });
@@ -268,5 +273,27 @@ describe('@按钮浮层状态机（mention-dock-logic）', () => {
     expect(result.outcome).toBe('failed');
     expect(result.state).toBe(state);
     expect(calls).toEqual([]);
+  });
+});
+
+// ———————————————— M5 P1-1：@所有人 预览展开 ————————————————
+
+describe('@所有人 预览展开（M5 P1-1）', () => {
+  it('组 token 展开为「所有人（N 名成员，不含 Lead）」，其余 token 原样 @名', () => {
+    expect(mentionPreviewTokens(['所有人'], 3, tr())).toEqual(['@所有人（3 名成员，不含 Lead）']);
+    expect(mentionPreviewTokens(['Dev', '所有人', 'QA'], 3, tr())).toEqual([
+      '@Dev',
+      '@所有人（3 名成员，不含 Lead）',
+      '@QA',
+    ]);
+    expect(mentionPreviewText(['所有人', 'Dev'], 3, tr())).toBe('@所有人（3 名成员，不含 Lead） @Dev');
+    expect(mentionPreviewText([], 3, tr())).toBe('');
+    // 英文 locale
+    expect(mentionPreviewText(['所有人'], 2, tr('en'))).toBe('@All members (2 total, Lead excluded)');
+  });
+
+  it('插入文本不变（仍是 @所有人），路由语义不受文案影响', () => {
+    expect(mentionSequence(['所有人'])).toBe('@所有人 ');
+    expect(mentionSequence(['所有人', 'Dev'])).toBe('@所有人 @Dev ');
   });
 });

@@ -24,11 +24,12 @@ import {
   CLOSED_MENTION_DOCK,
   closeMentionDock,
   confirmMentionDock,
+  mentionPreviewText,
   openMentionDock,
   toggleMentionToken,
   type MentionDockState,
 } from './mention-dock-logic.js';
-import { MENTION_ALL_TOKEN, MENTION_LEAD_TOKEN, mentionSequence, readDraft } from './mention-insert.js';
+import { MENTION_ALL_TOKEN, MENTION_LEAD_TOKEN, readDraft } from './mention-insert.js';
 import type { RoomTracker } from './room-store.js';
 
 /** @按钮 + 成员选择浮层容器：持有浮层状态机，数据来自 tracker 快照 */
@@ -169,7 +170,9 @@ export function MentionDockView(props: {
                 </button>
               </div>
               <p className="ta-composer-picker-preview">
-                {props.selected.length === 0 ? '' : t('mention.picker.preview', { text: mentionSequence(props.selected) })}
+                {props.selected.length === 0
+                  ? ''
+                  : t('mention.picker.preview', { text: mentionPreviewText(props.selected, props.roster.length, t) })}
               </p>
             </div>
           </div>

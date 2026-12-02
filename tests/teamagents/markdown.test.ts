@@ -94,3 +94,65 @@ describe('parseMarkdownInline：行内四件（code / bold / 链接 / 自动链�
     expect(parseMarkdownInline('**跨\n行**')).toEqual([{ kind: 'text', text: '**跨\n行**' }]);
   });
 });
+
+// ———————————————— M5 P1-11：文件路径 token（设计 §11.3「文件链接」） ————————————————
+
+describe('parseMarkdownInline：路径识别矩阵', () => {
+  /** 只取 kind 序列（便于矩阵断言） */
+  const kinds = (text: string): string[] => parseMarkdownInline(text).map((segment) => segment.kind);
+
+  it('Windows 盘符绝对路径（含 :行号 / :行:列）整段成 path', () => {
+    expect(parseMarkdownInline('改 F:\\mltrunk\\Battle\\Skill.cs:120 这里')).toEqual([
+      { kind: 'text', text: '改 ' },
+      { kind: 'path', text: 'F:\\mltrunk\\Battle\\Skill.cs:120' },
+      { kind: 'text', text: ' 这里' },
+    ]);
+    expect(parseMarkdownInline('C:/a/b.ts:12:5')).toEqual([{ kind: 'path', text: 'C:/a/b.ts:12:5' }]);
+    // 中文目录名同样识别（PATH_ANY 允许非 ASCII）
+    expect(parseMarkdownInline('F:\\mltrunk\\战斗\\Skill.cs')).toEqual([{ kind: 'path', text: 'F:\\mltrunk\\战斗\\Skill.cs' }]);
+  });
+
+  it('./ 与 ../ 开头的相对路径', () => {
+    expect(kinds('看 ./src/a.ts 与 ../docs/design.md')).toEqual(['text', 'path', 'text', 'path']);
+    expect(parseMarkdownInline('../docs/design.md')).toEqual([{ kind: 'path', text: '../docs/design.md' }]);
+  });
+
+  it('含分隔符的相对路径（≥2 段）与「已知扩展名的裸文件名」', () => {
+    expect(parseMarkdownInline('src/ui/chat-view.tsx')).toEqual([{ kind: 'path', text: 'src/ui/chat-view.tsx' }]);
+    expect(parseMarkdownInline('docs/plugins/teamagents/design.md')).toEqual([{ kind: 'path', text: 'docs/plugins/teamagents/design.md' }]);
+    expect(parseMarkdownInline('README.md')).toEqual([{ kind: 'path', text: 'README.md' }]);
+    expect(parseMarkdownInline('main.ts:12')).toEqual([{ kind: 'path', text: 'main.ts:12' }]);
+  });
+
+  it('尾部句读不算路径（剥离后回填纯文本）', () => {
+    expect(parseMarkdownInline('见 src/a.ts。')).toEqual([
+      { kind: 'text', text: '见 ' },
+      { kind: 'path', text: 'src/a.ts' },
+      { kind: 'text', text: '。' },
+    ]);
+    expect(parseMarkdownInline('(F:\\a\\b.cs)')).toEqual([
+      { kind: 'text', text: '(' },
+      { kind: 'path', text: 'F:\\a\\b.cs' },
+      { kind: 'text', text: ')' },
+    ]);
+  });
+
+  it('普通英文单词 / 版本号 / 邮箱 / 域名片段不误判成路径', () => {
+    expect(parseMarkdownInline('hello world and more words')).toEqual([{ kind: 'text', text: 'hello world and more words' }]);
+    expect(parseMarkdownInline('版本 v1.2 与 u8')).toEqual([{ kind: 'text', text: '版本 v1.2 与 u8' }]);
+    expect(parseMarkdownInline('邮件 a@b.com 收')).toEqual([{ kind: 'text', text: '邮件 a@b.com 收' }]);
+    expect(kinds('例子 e.g. 说明')).not.toContain('path');
+  });
+
+  it('URL 优先于路径规则（裸 URL / markdown 链接都不会被当路径）', () => {
+    expect(parseMarkdownInline('https://example.com/a/b.ts')).toEqual([
+      { kind: 'link', text: 'https://example.com/a/b.ts', href: 'https://example.com/a/b.ts' },
+    ]);
+    expect(kinds('见 [文档](https://example.com/a/b.ts)')).toEqual(['text', 'link']);
+    expect(kinds('https://e.x/y')).toEqual(['link']);
+  });
+
+  it('行内代码里的路径仍是代码（不识别为 path）', () => {
+    expect(parseMarkdownInline('`src/a.ts`')).toEqual([{ kind: 'code', text: 'src/a.ts' }]);
+  });
+});

@@ -57,8 +57,10 @@ export type RoomErrorCode =
   | 'already-enabled'
   | 'team-not-found'
   | 'team-empty'
+  | 'team-no-enabled-members'
   | 'roles-empty'
   | 'roles-duplicate'
+  | 'role-disabled'
   | 'room-not-enabled'
   | 'room-locked';
 
@@ -181,6 +183,19 @@ export function loadLeadRoom(db: SqlDatabase, sessionId: string): LeadRoom | und
   };
 }
 
+/**
+ * roleIds 里已停用的角色（M5 P1-6：Lead 裁定「enabled 真生效」）。
+ * 保持入参顺序；不存在的 id 跳过——存在性另由 assertRolesExist 判定（错误优先级不变）。
+ */
+function disabledRolesOf(db: SqlDatabase, roleIds: readonly string[]): Role[] {
+  const disabled: Role[] = [];
+  for (const roleId of roleIds) {
+    const role = getRole(db, roleId);
+    if (role !== undefined && !role.enabled) disabled.push(role);
+  }
+  return disabled;
+}
+
 /** 已开启过的统一拒绝文案（外层检查与事务内并发复查共用，避免两份漂移） */
 function raiseAlreadyEnabled(sessionId: string): never {
   throw new RoomError(
@@ -193,6 +208,8 @@ function raiseAlreadyEnabled(sessionId: string): never {
 
 /**
  * 开启房间（校验链全 400 三段式，顺序固定：会话存在 → 空白 → 未开启过 → 分组/角色有效）。
+ * M5 P1-6：角色的「启用」开关真生效——roleIds 含停用角色 → 400；按分组开启时跳过停用成员
+ * （全停用 → 400）。已开启房间仍按快照运行（不受角色库后续改动影响）。
  * 动作（单事务）：插 rooms 行 + room_members 快照（全员 not_started，**不拉起任何子代理**，
  * D13 惰性）+ 落一条 system 消息「群聊已开启，共 N 名成员」。
  */
@@ -243,7 +260,18 @@ export async function enableRoom(
     }
     teamId = team.id;
     teamName = team.name;
-    roleIds = team.roles.map((entry) => entry.roleId);
+    // M5 P1-6：按预分组开启时跳过停用成员（名册只含启用角色）；一个都不剩 → 400 三段式。
+    const teamRoleIds = team.roles.map((entry) => entry.roleId);
+    const disabledIds = new Set(disabledRolesOf(db, teamRoleIds).map((role) => role.id));
+    roleIds = teamRoleIds.filter((roleId) => !disabledIds.has(roleId));
+    if (roleIds.length === 0) {
+      throw new RoomError(
+        'team-no-enabled-members',
+        sessionId,
+        `预分组「${team.name}」没有启用的成员`,
+        '该分组的角色都处于停用状态；在 TeamAgents 配置页启用至少一个角色，或改用手选角色方式开启。',
+      );
+    }
   } else {
     teamId = null;
     teamName = null;
@@ -272,6 +300,17 @@ export async function enableRoom(
       seen.add(roleId);
     }
     assertRolesExist(db, roleIds); // 无效 id → UnknownRoleIdsError（路由已有 400 映射）
+    // M5 P1-6：停用角色不能被编进房间（存在性判过之后才看 enabled，错误优先级：无效 id > 停用）。
+    const disabled = disabledRolesOf(db, roleIds);
+    if (disabled.length > 0) {
+      const names = disabled.map((role) => `「${role.name}」`).join('、');
+      throw new RoomError(
+        'role-disabled',
+        sessionId,
+        `角色${names}已停用`,
+        '停用的角色不能编入房间；在 TeamAgents 配置页启用它，或从清单中移除后重试。',
+      );
+    }
   }
 
   const now = deps.gen.now();
@@ -815,9 +854,13 @@ export function roomErrorState(code: RoomErrorCode, sessionId: string): string {
     case 'team-not-found':
     case 'team-empty':
       return '请求未被处理，数据未改动；分组校验未通过。';
+    case 'team-no-enabled-members':
+      return '请求未被处理，数据未改动；该分组的成员全部处于停用状态。';
     case 'roles-empty':
     case 'roles-duplicate':
       return '请求未被处理，数据未改动；手选角色清单校验未通过。';
+    case 'role-disabled':
+      return '请求未被处理，数据未改动；清单里有已停用的角色。';
     case 'room-not-enabled':
       return `该会话尚未开启 TeamAgents 群聊（GET /teamagents/sessions/${sessionId} 返回 enabled:false）。`;
     case 'room-locked':

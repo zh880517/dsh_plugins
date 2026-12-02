@@ -13,7 +13,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 
 import { TEXTS, interpolate, type Translate } from '../../plugins/teamagents/src/ui/i18n.js';
-import { MemberBarView, MemberRow, TeamMemberBar } from '../../plugins/teamagents/src/ui/member-bar.js';
+import { MemberBarView, MemberRow, TeamMemberBar, INSERT_ERROR_CLEAR_MS, insertRowError, type MemberInsertError } from '../../plugins/teamagents/src/ui/member-bar.js';
 import { insertMentionTokens } from '../../plugins/teamagents/src/ui/mention-insert.js';
 import {
   EMPTY_MEMBER_INTERACTIONS,
@@ -86,12 +86,14 @@ describe('成员栏：名册行', () => {
     }
   });
 
-  it('色点 + 角色名 + 行 title（身份描述）三件都在行里', () => {
+  it('色点 + 角色名 + 行 title（角色名——M5 P0-1 名字截断后仍可悬停找回）三件都在行里', () => {
     const html = renderBar({ roster: [entry({ roleId: 'role-b', name: 'Dev', description: '改代码', color: 'green', memberStatus: 'running' })] });
     expect(html).toContain('data-role-id="role-b"');
     expect(html).toContain('data-color="green"'); // ColorDot 的角色色
     expect(html).toContain('>Dev<');
-    expect(html).toContain('title="改代码"');
+    // P0-1：行 title 换成名字（此前是身份描述，名字被截断后无从找回）
+    expect(html).toContain('title="Dev"');
+    expect(html).not.toContain('title="改代码"');
   });
 
   it('模型徽标两形态：非空 provider/model（title 给截断前全文）；空串「跟随 Lead」', () => {
@@ -267,7 +269,7 @@ function memberRowDom(props: Parameters<typeof MemberBarView>[0], roleId: string
   return row;
 }
 
-/** 取 Lead 置顶行的行 DOM（LeadRow 是普通函数组件，直接调用安全） */
+/** 取 Lead 置顶行的行 DOM（LeadRow 是普通函数组件；M5 P0-1 起行外层多了一层 item 容器） */
 function leadRowDom(props: Parameters<typeof MemberBarView>[0]): React.ReactElement {
   const tree = MemberBarView(props);
   const element = collect(tree).find((node) => {
@@ -277,7 +279,13 @@ function leadRowDom(props: Parameters<typeof MemberBarView>[0]): React.ReactElem
     return Object.hasOwn(candidate, 'messages') && Object.hasOwn(candidate, 'onInsert') && typeof candidate.t === 'function';
   });
   if (element === undefined) throw new Error('no lead row');
-  return (element.type as (input: unknown) => React.ReactElement)(element.props);
+  const item = (element.type as (input: unknown) => React.ReactElement)(element.props);
+  const row = collect(item).find((node) => {
+    const className = (node.props as { className?: unknown }).className;
+    return typeof className === 'string' && className.split(/\s+/).includes('ta-memberbar-row');
+  });
+  if (row === undefined) throw new Error('no lead row DOM');
+  return row;
 }
 
 /** 记录插入调用形状的假 inputActions（TokenSpan 按宿主真实形状 {start,end,draftRev}） */
@@ -324,14 +332,14 @@ describe('成员栏：行点击快捷 @（M4-2）', () => {
     expect((readOnly.props as { 'data-clickable'?: string })['data-clickable']).toBe('false');
   });
 
-  it('键盘 Enter/Space 也触发插入（行是 role=button）', () => {
+  it('键盘 Enter/Space 也触发插入（行是 role=button；回调带 roleId 供行内错误定位）', () => {
     const onInsertMention = vi.fn();
     const row = memberRowDom(viewProps({ roster: [entry({ roleId: 'role-a', name: 'Dev' })], onInsertMention }), 'role-a');
     const handler = (row.props as { onKeyDown?: (event: { key: string; preventDefault: () => void }) => void }).onKeyDown;
     handler?.({ key: 'Enter', preventDefault: () => undefined });
     handler?.({ key: 'x', preventDefault: () => undefined });
     expect(onInsertMention).toHaveBeenCalledTimes(1);
-    expect(onInsertMention).toHaveBeenCalledWith('Dev');
+    expect(onInsertMention).toHaveBeenCalledWith('Dev', 'role-a');
   });
 
   it('M1：行内停止按钮的键盘激活不插 @名（keydown 的 target 不是行本身时行 handler 直接返回）', () => {
@@ -354,7 +362,7 @@ describe('成员栏：行点击快捷 @（M4-2）', () => {
     // 行自己的 Enter（target === currentTarget）才插入
     const self = { nodeName: 'DIV' };
     handler?.({ key: 'Enter', target: self, currentTarget: self, preventDefault: () => undefined });
-    expect(onInsertMention).toHaveBeenCalledWith('Dev');
+    expect(onInsertMention).toHaveBeenCalledWith('Dev', 'role-a');
     // 停止按钮自身的 keydown 会 stopPropagation（不冒泡到行）
     const stop = collect(row).find((node) => {
       const className = (node.props as { className?: unknown }).className;
@@ -500,5 +508,117 @@ describe('成员栏：乐观 ended 与行内错误（M4-2）', () => {
     expect(revived).toContain('data-status="running"');
     expect(revived).toContain('ta-memberbar-stop');
     expect(revived).toContain('停止');
+  });
+});
+
+// ———————————————— M5 P0-1：成员栏两行布局（230px 宽度预算） ————————————————
+
+describe('成员栏两行布局（M5 P0-1）', () => {
+  it('行结构：第一行 row-main（色点 + 角色名），第二行 row-meta（状态 + 模型 + 停止）', () => {
+    const html = renderBar({
+      roster: [entry({ roleId: 'role-a', name: 'Dev', model: 'deepseek/deepseek-reasoner', memberStatus: 'running' })],
+      onStopMember: () => undefined,
+    });
+    // 从该成员行的 item 容器开始切（Lead 行也有 row-main，不能取第一个）
+    const itemStart = html.indexOf('data-role-id="role-a"');
+    const mainStart = html.indexOf('ta-memberbar-row-main', itemStart);
+    const metaStart = html.indexOf('ta-memberbar-row-meta', itemStart);
+    expect(mainStart).toBeGreaterThan(itemStart);
+    expect(metaStart).toBeGreaterThan(mainStart);
+    const main = html.slice(mainStart, metaStart);
+    // 名字独占第一行：状态徽标 / 模型徽标 / 停止按钮都不在 main 里
+    expect(main).toContain('>Dev<');
+    expect(main).toContain('ta-dot');
+    expect(main).not.toContain('ta-memberbar-status');
+    expect(main).not.toContain('ta-memberbar-model');
+    expect(main).not.toContain('ta-memberbar-stop');
+    // 第二行承载其余三件
+    const meta = html.slice(metaStart);
+    expect(meta).toContain('ta-memberbar-status');
+    expect(meta).toContain('data-status="running"');
+    expect(meta).toContain('ta-memberbar-model');
+    expect(meta).toContain('deepseek/deepseek-reasoner');
+    expect(meta).toContain('ta-memberbar-stop');
+  });
+
+  it('样式护栏：栏宽 230px + overflow-x:hidden；名字 min-width:6em；模型 max-width 72px；行是列布局', () => {
+    const styles = fs.readFileSync(
+      path.resolve(import.meta.dirname, '..', '..', 'plugins', 'teamagents', 'src', 'styles.tsx'),
+      'utf8',
+    );
+    /** 取一条 CSS 规则原文（按选择器起始定位到第一个 }） */
+    const rule = (selector: string): string => {
+      const start = styles.indexOf(`${selector}{`);
+      expect(start, selector).toBeGreaterThan(-1);
+      const end = styles.indexOf('}', start);
+      return styles.slice(start, end + 1);
+    };
+    const bar = rule('.ta-memberbar');
+    expect(bar).toContain('width:230px');
+    // 只写 overflow-y:auto 会让另一轴被算成 auto → 横向滚动条；显式 hidden 收口
+    expect(bar).toContain('overflow-x:hidden');
+    expect(rule('.ta-memberbar-row')).toContain('flex-direction:column');
+    expect(rule('.ta-memberbar-name')).toContain('min-width:6em');
+    expect(rule('.ta-memberbar-model')).toContain('max-width:72px');
+    // P2：偏好减少动效时关闭 spinner 与 running 呼吸
+    expect(styles).toContain('prefers-reduced-motion: reduce');
+    expect(styles.match(/animation:none/g)?.length).toBeGreaterThanOrEqual(2);
+  });
+});
+
+// ———————————————— M5 P1-2：行点击插入失败不再静默 ————————————————
+
+describe('成员栏行点击插入失败提示（M5 P1-2）', () => {
+  it('insertRowError：失败给 {key,message}，成功（inserted/replaced）清空', () => {
+    expect(insertRowError('role-a', 'failed', '插入失败：输入框当前不可编辑')).toEqual({
+      key: 'role-a',
+      message: '插入失败：输入框当前不可编辑',
+    });
+    expect(insertRowError('role-a', 'inserted', '插入失败：输入框当前不可编辑')).toBeNull();
+    expect(insertRowError('role-a', 'replaced', '插入失败：输入框当前不可编辑')).toBeNull();
+    // 3s 自动清：常量口径与 brief 一致
+    expect(INSERT_ERROR_CLEAR_MS).toBe(3000);
+  });
+
+  it('fake inputActions 返回 false → 插入结果 failed → 行内错误渲染（真链路）', () => {
+    const actions = {
+      captureInsertion: () => ({ start: 0, end: 0, draftRev: 1 }),
+      insertText: () => false,
+      setDraft: () => undefined,
+    };
+    const outcome = insertMentionTokens(actions, '', ['Dev']);
+    expect(outcome).toBe('failed');
+    const error = insertRowError('role-a', outcome, tr()('mention.insert.failed'))!;
+    const html = renderBar({ roster: [entry({ roleId: 'role-a', name: 'Dev' })], insertError: error });
+    expect(html).toContain('ta-memberbar-row-error');
+    expect(html).toContain('role="alert"');
+    expect(html).toContain('插入失败：输入框当前不可编辑');
+    // 错误挂在该行的 item 容器里（按 data-role-id 切段）
+    const segments = html.split('data-role-id="');
+    const roleA = segments.find((segment) => segment.startsWith('role-a"'));
+    expect(roleA).toContain('插入失败');
+  });
+
+  it('Lead 行同样处理：key="Lead" → Lead 行下方显示错误；名册行不受影响', () => {
+    const error: MemberInsertError = { key: 'Lead', message: '插入失败：输入框当前不可编辑（发送中或已冻结），请稍后重试。' };
+    const html = renderBar({ roster: [entry({ roleId: 'role-a', name: 'Dev' })], insertError: error });
+    const leadSegment = html.slice(html.indexOf('ta-memberbar-lead'), html.indexOf('data-role-id="role-a"'));
+    expect(leadSegment).toContain('ta-memberbar-row-error');
+    expect(leadSegment).toContain('插入失败');
+    const roleA = html.split('data-role-id="').find((segment) => segment.startsWith('role-a"'));
+    expect(roleA).not.toContain('插入失败');
+  });
+
+  it('插入成功不显示错误；插入错误与停止失败的既有行内提示共存时以停止错误优先', () => {
+    const noError = renderBar({ roster: [entry({ roleId: 'role-a' })], insertError: insertRowError('role-a', 'inserted', 'x') });
+    expect(noError).not.toContain('ta-memberbar-row-error');
+    const both = renderBar({
+      roster: [entry({ roleId: 'role-a', name: 'Dev', memberStatus: 'running' })],
+      onStopMember: () => undefined,
+      interactions: interactions({ errors: new Map([['role-a', '成员 Dev 当前状态是「空闲」，不可停止']]) }),
+      insertError: { key: 'role-a', message: '插入失败' },
+    });
+    expect(both).toContain('不可停止');
+    expect(both.match(/ta-memberbar-row-error/g)?.length).toBe(1);
   });
 });

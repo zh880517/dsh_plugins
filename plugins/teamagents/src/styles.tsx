@@ -142,6 +142,8 @@ export const css = `
 .ta-member{display:flex;align-items:center;gap:7px;min-width:0;
   padding:5px 9px;border:1px solid var(--dsw-alias-border-l1);border-radius:7px;
   background:var(--dsw-alias-bg-base)}
+/* P1-6：已选成员里被停用的角色保留展示但弱化（不静默删，免得悄悄改成员表） */
+.ta-member[data-disabled="true"]{opacity:.7}
 .ta-member-name{flex:1;min-width:0;font-size:12px;line-height:1.35;word-break:break-word}
 .ta-member-actions{display:inline-flex;align-items:center;gap:4px;flex:none}
 .ta-member-add{display:flex;align-items:center;gap:7px;min-width:0;flex-wrap:wrap}
@@ -241,10 +243,21 @@ export const css = `
 /* 主区（错误横幅 + 消息流）与成员栏并排；成员栏是 .ta-chat 的 aside */
 .ta-chat-main{flex:1;min-width:0;min-height:0;display:flex;flex-direction:column}
 .ta-chat-error{flex:none;padding:0 16px 10px;max-width:560px}
-.ta-chat-stream{flex:1;min-height:0;display:flex;overflow:hidden}
+.ta-chat-stream{position:relative;flex:1;min-height:0;display:flex;overflow:hidden}
 .ta-chat-list{flex:1;min-width:0;display:flex;flex-direction:column;gap:10px;
   overflow-y:auto;padding:2px 16px 14px;scrollbar-gutter:stable}
 .ta-chat-empty{min-height:200px}
+/* M5 P1-4：不在底部时新消息不抢滚动，浮一个「有新消息 ↓」按钮（点击回到底部并恢复跟随） */
+.ta-chat-jump{position:absolute;left:50%;bottom:10px;transform:translateX(-50%);z-index:2;
+  display:inline-flex;align-items:center;gap:4px;padding:3px 11px;
+  border:1px solid var(--dsw-alias-border-l2);border-radius:999px;
+  background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-primary);
+  font-family:inherit;font-size:11px;line-height:1.35;cursor:pointer;
+  box-shadow:0 2px 10px rgba(0,0,0,.18)}
+.ta-chat-jump:hover{border-color:var(--dsw-alias-brand-primary)}
+.ta-chat-jump:focus-visible{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:2px}
+/* M5 P1-11：路径复制结果提示（复用 NoticeLine 样式，靠主区左缘留白） */
+.ta-chat-notice{flex:none;padding:0 16px 8px;max-width:560px}
 
 /* 气泡行：user 右对齐（不署名——就是本用户），其余左对齐 */
 .ta-bubble-row{display:flex;align-items:flex-end;gap:7px;min-width:0;max-width:min(78%,760px)}
@@ -283,8 +296,10 @@ export const css = `
 .ta-bubble-user .ta-meta-mention,.ta-bubble-user .ta-meta-to{border-color:color-mix(in srgb, var(--dsw-alias-bg-base) 45%, transparent);color:var(--dsw-alias-bg-base)}
 
 /* ---- M3-2 成员栏（群聊页签右侧，可折叠） ---- */
+/* P0-1：overflow-x 显式 hidden——只写 overflow-y:auto 时按 CSS Overflow 规范另一轴会被算成
+   auto，行一旦超出 230px 就会在栏底长出横向滚动条。 */
 .ta-memberbar{flex:none;width:230px;min-height:0;display:flex;flex-direction:column;gap:8px;
-  box-sizing:border-box;padding:8px 10px 10px;overflow-y:auto;
+  box-sizing:border-box;padding:8px 10px 10px;overflow-y:auto;overflow-x:hidden;
   border-left:1px solid var(--dsw-alias-border-l1)}
 .ta-memberbar[data-collapsed="true"]{width:30px;padding:8px 4px;align-items:center;overflow:visible}
 .ta-memberbar-head{flex:none;display:flex;align-items:center;gap:6px;min-width:0;
@@ -298,17 +313,22 @@ export const css = `
 .ta-memberbar-list{display:flex;flex-direction:column;gap:3px;min-width:0}
 /* 行容器：行本体 +（失败时）行内错误小字 */
 .ta-memberbar-item{display:flex;flex-direction:column;gap:2px;min-width:0}
-/* 行：色点 + 角色名 + 状态徽标 + 模型徽标 + 停止按钮（M4-2：行点击快捷 @，hover 底色即点击反馈） */
-.ta-memberbar-row{display:flex;align-items:center;gap:6px;min-width:0;
-  padding:4px 6px;border-radius:7px;cursor:default}
+/* 行（M5 P0-1 改两行）：第一行 色点 + 角色名，第二行 状态/模型/停止。
+   行内宽 = 230 - 栏 padding 20 - 行 padding 12 = 198px；名字独占第一行（可读性不再被徽标挤掉），
+   第二行总宽预算见任务报告（≤198px），并留 flex-wrap 兜底——任何情况下都不横向溢出。 */
+.ta-memberbar-row{display:flex;flex-direction:column;align-items:stretch;gap:1px;min-width:0;
+  overflow:hidden;padding:4px 6px;border-radius:7px;cursor:default}
+.ta-memberbar-row-main{display:flex;align-items:center;gap:6px;min-width:0}
+.ta-memberbar-row-meta{display:flex;align-items:center;gap:4px;min-width:0;flex-wrap:wrap}
 .ta-memberbar-row[data-clickable="true"]{cursor:pointer}
 .ta-memberbar-row[data-clickable="true"]:hover{background:var(--dsw-alias-bg-layer-1)}
 .ta-memberbar-row[data-clickable="true"]:focus-visible{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:-2px}
-.ta-memberbar-name{flex:1;min-width:0;font-size:12px;line-height:1.35;
+/* 角色名：第一行唯一可伸缩项，min-width:6em 保证 230px 栏宽下名字至少 6 个字宽 */
+.ta-memberbar-name{flex:1;min-width:6em;font-size:12px;line-height:1.35;
   overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .ta-memberbar-lead{cursor:default}
 /* 停止按钮：running/error 行右端；busy 时 disabled（防双击） */
-.ta-memberbar-stop{flex:none;min-height:18px;padding:0 6px;font-size:10px}
+.ta-memberbar-stop{flex:none;min-height:18px;padding:0 5px;font-size:10px}
 /* 行内错误小字：一句话 + title 全文（不阻塞其余行） */
 .ta-memberbar-row-error{margin:0;padding:0 6px 2px;font-size:10px;line-height:1.4;
   color:var(--dsw-alias-state-error-primary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -329,8 +349,10 @@ export const css = `
 .ta-memberbar-status[data-status="error"]{color:var(--dsw-alias-state-error-primary);
   border-color:var(--dsw-alias-state-error-primary)}
 @keyframes ta-memberbar-pulse{0%,100%{opacity:1}50%{opacity:.55}}
-/* 模型徽标：有值 provider/model（等宽 + CSS 截断，title 全文）；空串「跟随 Lead」 */
-.ta-memberbar-model{flex:none;max-width:104px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+/* 模型徽标：有值 provider/model（等宽 + CSS 截断，title 全文）；空串「跟随 Lead」。
+   P0-1：max-width 压到 72px 且允许收缩（flex-shrink:1）——第二行「状态+模型+停止」总宽受控，
+   完整模型串在 title 里。 */
+.ta-memberbar-model{flex:0 1 auto;min-width:0;max-width:72px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
   font-size:9.5px;line-height:1.4;color:var(--dsw-alias-label-secondary);
   font-family:ui-monospace,Menlo,Consolas,monospace}
 .ta-memberbar-model-follow{max-width:none;font-family:inherit}
@@ -350,6 +372,15 @@ export const css = `
   letter-spacing:.04em;color:var(--dsw-alias-label-secondary);text-transform:lowercase}
 .ta-md-link{color:var(--dsw-alias-brand-primary);text-decoration:underline;text-underline-offset:2px}
 .ta-bubble-user .ta-md-link{color:var(--dsw-alias-bg-base)}
+/* M5 P1-11：路径类 token（设计 §11.3「文件链接」）——button 而非 <a>（点击复制路径，非导航）。
+   等宽便于辨认路径；下划虚线表示可点，不抢正文可读性。 */
+.ta-md-path{display:inline;padding:0 2px;border:none;border-radius:4px;background:transparent;
+  color:var(--dsw-alias-brand-primary);font-family:ui-monospace,Menlo,Consolas,monospace;
+  font-size:.94em;line-height:inherit;cursor:pointer;text-align:left;
+  text-decoration:underline dotted;text-underline-offset:2px;word-break:break-all}
+.ta-md-path:hover{background:color-mix(in srgb, var(--dsw-alias-brand-primary) 14%, transparent)}
+.ta-md-path:focus-visible{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:0}
+.ta-bubble-user .ta-md-path{color:var(--dsw-alias-bg-base)}
 
 /* ---- M4-2 composer.dock @按钮（输入框卡片下方条目区） ---- */
 .ta-composer-dock{display:flex;align-items:center;gap:6px;min-height:20px;padding:1px 2px}
@@ -396,6 +427,12 @@ button.ta-md-mention:focus-visible{outline:2px solid var(--dsw-alias-brand-prima
   word-break:break-word}
 .ta-membercard-model{display:flex;align-items:center;gap:7px;min-width:0}
 .ta-membercard-model-label{flex:none;font-size:10.5px;color:var(--dsw-alias-label-secondary)}
+
+/* ---- M5 P2 可访问性：偏好减少动效时关掉 spinner 与 running 呼吸动画 ---- */
+@media (prefers-reduced-motion: reduce){
+  .ta-spinner{animation:none}
+  .ta-memberbar-status[data-status="running"]{animation:none}
+}
 `;
 
 /** 把插件样式作为 <style> 元素渲染；随组件卸载一起移除。 */

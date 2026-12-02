@@ -12,7 +12,8 @@ export type MarkdownInline =
   | { kind: 'text'; text: string }
   | { kind: 'code'; text: string }
   | { kind: 'bold'; text: string }
-  | { kind: 'link'; text: string; href: string };
+  | { kind: 'link'; text: string; href: string }
+  | { kind: 'path'; text: string };
 
 const FENCE_OPEN = /^```[ \t]*([^\n`]*)[ \t]*$/;
 const FENCE_CLOSE = /^```[ \t]*$/;
@@ -49,11 +50,42 @@ export function splitMarkdownBlocks(text: string): MarkdownBlock[] {
 }
 
 // 行内 token 的合并扫描：`code` 优先（内部不解析其余标记），其后 **bold**、链接、自动链接
-// （自动链接不吞空白与 ASCII `)`——成对的闭符/句读允许进匹配，由尾部剥离规则收口）
-const INLINE_TOKEN = /(`([^`\n]+)`)|(\*\*([^*\n]+)\*\*)|(\[([^\]\n]+)\]\((https?:\/\/[^)\s]+)\))|(https?:\/\/[^\s)]+)/;
+// （自动链接不吞空白与 ASCII `)`——成对的闭符/句读允许进匹配，由尾部剥离规则收口），
+// 最后才是文件路径（M5 P1-11）。顺序关键：URL 的备选在前，因此 `https://a/b` 永远按链接解析，
+// 不会被「含分隔符的相对路径」规则抢走。
+const INLINE_CORE = /(`([^`\n]+)`)|(\*\*([^*\n]+)\*\*)|(\[([^\]\n]+)\]\((https?:\/\/[^)\s]+)\))|(https?:\/\/[^\s)]+)/;
 
-/** 尾部句读（含全角闭符）：不算 URL 的一部分，剥离后回填为纯文本 */
+/** 尾部句读（含全角闭符）：不算 URL / 路径的一部分，剥离后回填为纯文本 */
 const TRAILING_PUNCTUATION = /[.,;:!?'")\]）」』】》〉〕，。；：！？、…]+$/u;
+
+// —— 文件路径 token（M5 P1-11，设计 §11.3「文件链接」）——
+// 识别四类（避免把普通英文单词误判成路径——裸词必须带已知扩展名）：
+// 1. Windows 盘符绝对路径：`F:\mltrunk\Battle\Skill.cs`、`C:/a/b.ts`（可带 `:120` / `:120:5` 行号）；
+// 2. `./` `../` 开头的相对路径；
+// 3. 含分隔符的相对路径（至少两段）——`src/ui/chat-view.tsx`、`docs/plugins/teamagents/design.md`；
+// 4. 无分隔符但带已知扩展名——`README.md`、`main.ts:12`（前置守卫：不粘在单词/@/点后，防邮箱 a@b.com）。
+const PATH_LINE_SUFFIX = '(?::\\d+(?::\\d+)?)?';
+/** 绝对路径可含任意非空白字符（中文目录名也算），只排除明显非路径的分隔符 */
+const PATH_ANY = '[^\\s`"\'<>|?*]';
+/** 相对路径的一段：排除空白、冒号与路径分隔符本身 */
+const PATH_SEGMENT = '[^\\s`"\'<>|?*:\\\\/]';
+const PATH_EXTENSIONS =
+  'ts|tsx|js|jsx|mjs|cjs|json|md|markdown|txt|py|cs|cpp|h|hpp|csproj|sln|yaml|yml|toml|ini|cfg|conf|sh|ps1|bat|cmd|html|css|scss|less|sql|xml|proto|go|rs|java|kt|lua|asset|prefab|unity|meta|fbx|png|jpg|jpeg|gif|svg|log|csv';
+
+const PATH_TOKEN_SOURCE =
+  '(?:'
+  // 1. Windows 盘符绝对路径
+  + '[A-Za-z]:[\\\\/]' + PATH_ANY + '+' + PATH_LINE_SUFFIX
+  // 2. ./ 或 ../ 开头
+  + '|\\.{1,2}[\\\\/]' + PATH_ANY + '+' + PATH_LINE_SUFFIX
+  // 3. 含分隔符的相对路径（≥2 段，避免把 and/or 之类的单段当路径）
+  + '|' + PATH_SEGMENT + '+(?:[\\\\/]' + PATH_SEGMENT + '+)+' + PATH_LINE_SUFFIX
+  // 4. 已知扩展名的裸文件名（不能粘在单词/@/点后，防邮箱 a@b.com 与域名片段）
+  + '|(?<![A-Za-z0-9_@.])[A-Za-z0-9_.\\-]+\\.(?:' + PATH_EXTENSIONS + ')' + PATH_LINE_SUFFIX
+  + ')';
+
+/** 合并扫描正则：原有四件 + 路径（最后一条备选，URL 优先） */
+const INLINE_TOKEN = new RegExp(INLINE_CORE.source + '|(' + PATH_TOKEN_SOURCE + ')');
 
 /** 链接 href 只放行 http(s)（渲染 <a> 前的协议白名单） */
 function safeHref(href: string): string | null {
@@ -76,7 +108,7 @@ export function parseMarkdownInline(text: string): MarkdownInline[] {
     }
     const before = rest.slice(0, match.index);
     if (before !== '') segments.push({ kind: 'text', text: before });
-    const [whole, , codeText, , boldText, , linkText, linkHref, autoHref] = match;
+    const [whole, , codeText, , boldText, , linkText, linkHref, autoHref, pathText] = match;
     if (codeText !== undefined) {
       segments.push({ kind: 'code', text: codeText });
     } else if (boldText !== undefined) {
@@ -93,6 +125,16 @@ export function parseMarkdownInline(text: string): MarkdownInline[] {
       } else {
         segments.push({ kind: 'link', text: trimmed, href: trimmed });
         const tail = href!.slice(trimmed.length);
+        if (tail !== '') segments.push({ kind: 'text', text: tail });
+      }
+    } else if (pathText !== undefined) {
+      // 路径：尾部句读剥离后回填为纯文本（`F:\a\b.cs。` 的「。」不属于路径）
+      const path = pathText.replace(TRAILING_PUNCTUATION, '');
+      if (path === '') {
+        segments.push({ kind: 'text', text: whole });
+      } else {
+        segments.push({ kind: 'path', text: path });
+        const tail = whole.slice(path.length);
         if (tail !== '') segments.push({ kind: 'text', text: tail });
       }
     } else {

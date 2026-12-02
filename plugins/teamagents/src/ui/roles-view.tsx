@@ -22,7 +22,7 @@ import {
   type ModelCatalogEntry,
   type RoleDraft,
 } from './logic.js';
-import { ColorDot, ConfirmDialog, EmptyState, ErrorBanner, NoticeLine } from './widgets.js';
+import { ColorDot, ConfirmDialog, EmptyState, ErrorBanner, NoticeLine, useTransientNotice } from './widgets.js';
 
 /** 角色表单（新建/编辑复用）：同步禁空白校验 + 模型三项下拉（目录空时降级自由文本） */
 export function RoleForm(props: {
@@ -208,6 +208,8 @@ export function RoleForm(props: {
                 </option>
               ))}
             </select>
+            {/* P2：禁用态说明——未选提供方时模型下拉被禁用，告诉用户下一步做什么 */}
+            {provider === '' && <span className="ta-field-hint">{t('form.pickProviderFirst')}</span>}
           </label>
           <label className="ta-field">
             <span className="ta-field-label">{t('form.effort')}</span>
@@ -223,6 +225,8 @@ export function RoleForm(props: {
                 </option>
               ))}
             </select>
+            {/* P2：禁用态说明 */}
+            {model === '' && <span className="ta-field-hint">{t('form.pickModelFirst')}</span>}
           </label>
         </>
       )}
@@ -301,7 +305,8 @@ export function RolesView(props: {
   const [deleting, setDeleting] = React.useState<Role | null>(null);
   const [deleteBusy, setDeleteBusy] = React.useState(false);
   const [error, setError] = React.useState<unknown>(null);
-  const [notice, setNotice] = React.useState<string | null>(null);
+  // P2：删除成功的 notice 3s 自动清（不再永久占位，也不再靠下一次操作覆盖）
+  const [notice, setNotice] = useTransientNotice();
 
   const closeForm = (): void => {
     setEditing(null);

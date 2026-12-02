@@ -11,6 +11,7 @@ import {
   catalogEmpty,
   classifyTaError,
   effortOptionsFor,
+  enabledRoles,
   modelOptionsFor,
   moveMember,
   parseSortInput,
@@ -348,5 +349,26 @@ describe('i18n 字典', () => {
     expect(interpolate('{a}-{b}', { a: 1, b: 2 })).toBe('1-2');
     expect(interpolate('{missing}')).toBe('{missing}');
     expect(interpolate('{missing}', { other: 1 })).toBe('{missing}');
+  });
+});
+
+// ———————————————— M5 P1-6：角色 enabled 真生效（选择器过滤） ————————————————
+
+describe('角色启用过滤（M5 P1-6）', () => {
+  const roles = [
+    role({ id: 'role-a', name: 'ActiveA' }),
+    role({ id: 'role-b', name: 'PausedB', enabled: false }),
+    role({ id: 'role-c', name: 'ActiveC' }),
+  ];
+
+  it('selectableRoles：停用角色不出现在候选里（未选的启用角色按 sort 顺序保留）', () => {
+    expect(selectableRoles(roles, []).map((item) => item.id)).toEqual(['role-a', 'role-c']);
+    expect(selectableRoles(roles, ['role-a']).map((item) => item.id)).toEqual(['role-c']);
+  });
+
+  it('enabledRoles：只留启用角色（已选中的停用角色不静默删，由表单展示层保留并标注）', () => {
+    expect(enabledRoles(roles).map((item) => item.id)).toEqual(['role-a', 'role-c']);
+    // 已选集合里的停用 id 仍留在表单 memberIds 里（selectableRoles 只看候选，不改已选）
+    expect(selectableRoles(roles, ['role-b']).map((item) => item.id)).toEqual(['role-a', 'role-c']);
   });
 });

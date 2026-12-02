@@ -12,7 +12,7 @@ import { Styles } from '../styles.js';
 import type { Role, Team } from '../db.js';
 import { ColorDot, ErrorBanner } from './widgets.js';
 import type { Translate } from './i18n.js';
-import { classifyTaError } from './logic.js';
+import { classifyTaError, enabledRoles } from './logic.js';
 import {
   heroChipText,
   heroPhaseOf,
@@ -172,10 +172,14 @@ export function HeroOptionView(props: {
     <div className="ta-hero">
       <Styles />
       {phase === 'loading' && props.loadError === null && <span className="ta-hero-loading">{t('hero.probing')}</span>}
+      {/* M5 P1-5：探测失败给三段式说明 + 明确的「重试读取房间状态」按钮（此前只有一个无说明的「重试」） */}
       {props.loadError !== null && (
-        <button type="button" className="ta-btn ta-btn-mini" onClick={props.onRetry}>
-          {t('hero.probeRetry')}
-        </button>
+        <div className="ta-hero-error">
+          <ErrorBanner view={classifyTaError(props.loadError)} t={t} />
+          <button type="button" className="ta-btn ta-btn-mini" onClick={props.onRetry}>
+            {t('hero.probeRetry')}
+          </button>
+        </div>
       )}
       {props.loadError === null && phase === 'off' && (
         <button type="button" className="ta-btn ta-btn-mini ta-hero-entry" disabled={props.busy} onClick={props.onOpenPicker}>
@@ -185,7 +189,8 @@ export function HeroOptionView(props: {
       )}
       {props.loadError === null && summary !== null && summary.enabled && (
         <span className="ta-hero-chip" data-phase={phase}>
-          <span className="ta-hero-chip-text">{heroChipText(summary, t)}</span>
+          {/* P2：chip 文本 CSS 截断（max-width:220px），title 给全文让截断后能找回 */}
+          <span className="ta-hero-chip-text" title={heroChipText(summary, t)}>{heroChipText(summary, t)}</span>
           {phase === 'on' && (
             <>
               <button type="button" className="ta-btn ta-btn-mini" disabled={props.busy} onClick={props.onOpenPicker}>
@@ -354,7 +359,8 @@ export function HeroPickerDialog(props: {
 
   const submitManual = (): void => {
     if (roles === null) return;
-    props.onSubmit({ roleIds: orderedRoleIds(roles, selected) });
+    // P1-6：停用角色不进候选（下拉/复选都只列启用角色），提交序仍按显示序
+    props.onSubmit({ roleIds: orderedRoleIds(enabledRoles(roles), selected) });
   };
 
   return (
@@ -382,7 +388,7 @@ export function HeroPickerDialog(props: {
             <HeroTeamsList
               t={t}
               teams={teams}
-              roles={roles}
+              roles={enabledRoles(roles)}
               busy={props.busy}
               onPick={(teamId) => props.onSubmit({ teamId })}
               onManual={() => setManual(true)}
@@ -391,7 +397,7 @@ export function HeroPickerDialog(props: {
           {loadError === null && manual && roles !== null && (
             <HeroManualList
               t={t}
-              roles={roles}
+              roles={enabledRoles(roles)}
               selected={selected}
               busy={props.busy}
               onToggle={toggleRole}

@@ -8,7 +8,8 @@
 // - 确认：选中为空 → 不插、不动状态（按钮本身禁用，纯逻辑兜底）；插入成功 → 关闭并清空；
 //   插入失败（发送中/冻结/无通道）→ **保持打开 + 保留选中**，置失败提示让用户重试。
 import type { MentionInsertOutcome } from './mention-insert.js';
-import { insertMentionTokens } from './mention-insert.js';
+import { insertMentionTokens, MENTION_ALL_TOKEN } from './mention-insert.js';
+import type { Translate } from './i18n.js';
 
 /** 浮层状态（容器 useState 持有） */
 export interface MentionDockState {
@@ -44,6 +45,26 @@ export function toggleMentionToken(state: MentionDockState, token: string): Ment
 export interface MentionDockConfirmResult {
   state: MentionDockState;
   outcome: MentionInsertOutcome;
+}
+
+/**
+ * 预览行展开（M5 P1-1）：`@所有人` 的真实语义是「全体成员且**不含 Lead**」，快捷项文案已改
+ * 「全体成员（不含 Lead）」，预览里把 token 展开成 `@所有人（N 名成员，不含 Lead）`，
+ * 让插入前就能看到组提及到底覆盖谁；其余 token 原样 `@名`。
+ * 插入文本不变（仍是 `@所有人 `，路由词表口径不变）。
+ * @param selected 已选 token（顺序即插入顺序）
+ * @param memberCount 当前名册成员数（不含 Lead）
+ * @param t locale
+ */
+export function mentionPreviewTokens(selected: readonly string[], memberCount: number, t: Translate): string[] {
+  return selected
+    .filter((name) => name !== '')
+    .map((name) => (name === MENTION_ALL_TOKEN ? `@${t('mention.picker.allExpanded', { count: memberCount })}` : `@${name}`));
+}
+
+/** 预览行文本（空格连接；空选中为 ''） */
+export function mentionPreviewText(selected: readonly string[], memberCount: number, t: Translate): string {
+  return mentionPreviewTokens(selected, memberCount, t).join(' ');
 }
 
 /**

@@ -156,7 +156,8 @@ export function TeamAgentsConfigPage(props: { t: Translate }): React.ReactElemen
         <div className="ta-header-side">
           {phase === 'ready' && stateInfo !== null && (
             <span className="ta-stat">
-              {t('page.statLine', { roles: stateInfo.counts.roles, teams: stateInfo.counts.teams, version: stateInfo.db.version ?? '?' })}
+              {/* P2：配置页 header 不暴露 schema 版本（开发者信息；诊断空态里的 reason 仍保留） */}
+              {t('page.statLine', { roles: stateInfo.counts.roles, teams: stateInfo.counts.teams })}
             </span>
           )}
           <button type="button" className="ta-btn" onClick={() => void load(false)} disabled={phase === 'loading'}>

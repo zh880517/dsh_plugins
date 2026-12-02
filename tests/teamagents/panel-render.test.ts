@@ -132,6 +132,9 @@ describe('角色表单', () => {
     expect(html).toContain('value="deepseek"');
     expect(html).not.toContain('value="glm-5"'); // provider 跟随时模型下拉不列目录
     expect(html.match(/disabled/g)?.length).toBe(2); // 模型 + 强度两个 select
+    // M5 P2：禁用下拉不再只是灰掉，附一行「下一步做什么」
+    expect(html).toContain('先选提供方，再选模型。');
+    expect(html).toContain('先选模型，再选推理强度。');
   });
 
   it('目录为空：三项降级为自由文本输入（placeholder = 留空跟随）并带说明', () => {
@@ -199,8 +202,8 @@ describe('预分组表单（成员有序多选 + 上移/下移）', () => {
     );
     expect(html).toContain('Reviewer');
     expect(html).toContain('Dev');
-    // 首行上移 + 末行下移 + 未选候选时的「添加」按钮（pendingAdd 为空）共 3 处禁用
-    expect(html.match(/disabled/g)?.length).toBe(3);
+    // 首行上移 + 末行下移 + 未选候选时的「添加」按钮（pendingAdd 为空）共 3 处禁用属性
+    expect(html.match(/disabled=""/g)?.length).toBe(3);
     // 添加下拉不含已加入的 Reviewer/Dev，只含 QA
     expect(html).toContain('value="role-c"');
     expect(html).not.toContain('value="role-a"');
@@ -232,6 +235,48 @@ describe('预分组表单（成员有序多选 + 上移/下移）', () => {
       }),
     );
     expect(allJoined).toContain('全部角色都已加入');
+  });
+
+  // ———————————— M5 P1-6：停用角色的展示口径 ————————————
+  it('已选中的停用角色保留展示并标注「已停用」（不静默删）', () => {
+    const withDisabled = [
+      role({ id: 'role-a', name: 'Reviewer', sort: 0 }),
+      role({ id: 'role-b', name: 'Paused', color: 'red', sort: 1, enabled: false }),
+    ];
+    const html = render(
+      React.createElement(TeamForm, {
+        t: tr(),
+        roles: withDisabled,
+        initial: team({
+          roles: [
+            { roleId: 'role-a', name: 'Reviewer', description: '', color: 'blue', sort: 0 },
+            { roleId: 'role-b', name: 'Paused', description: '', color: 'red', sort: 1 },
+          ],
+        }),
+        onSubmit: async () => true,
+        onCancel: () => undefined,
+      }),
+    );
+    // 成员行仍在（保留展示），并且带「已停用」徽标与 data-disabled 弱化钩子
+    expect(html).toContain('>Paused<');
+    expect(html).toContain('data-disabled="true"');
+    expect(html).toContain('已停用');
+    // 停用角色不进添加下拉（此处启用角色已全部加入 → 候选空、提示「全部角色都已加入」）
+    expect(html).toContain('全部角色都已加入');
+    expect(html).not.toContain('value="role-b"');
+  });
+
+  it('剩余角色全停用 → 候选为空的原因文案是「没有启用」而不是「全部角色都已加入」', () => {
+    const allDisabled = [
+      role({ id: 'role-a', name: 'A', sort: 0, enabled: false }),
+      role({ id: 'role-b', name: 'B', sort: 1, enabled: false }),
+    ];
+    const html = render(
+      React.createElement(TeamForm, { t: tr(), roles: allDisabled, initial: team({ roles: [] }), onSubmit: async () => true, onCancel: () => undefined }),
+    );
+    expect(html).toContain('没有启用的角色可以加入');
+    expect(html).not.toContain('全部角色都已加入');
+    expect(html).not.toContain('还没有可选角色');
   });
 });
 

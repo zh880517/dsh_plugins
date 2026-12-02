@@ -15,7 +15,7 @@ import {
   type IssueText,
   type TeamDraft,
 } from './logic.js';
-import { ColorDot, ConfirmDialog, EmptyState, ErrorBanner, NoticeLine } from './widgets.js';
+import { ColorDot, ConfirmDialog, EmptyState, ErrorBanner, NoticeLine, useTransientNotice } from './widgets.js';
 
 /** 预分组表单（新建/编辑复用）：名称必填、描述、成员角色有序多选 */
 export function TeamForm(props: {
@@ -40,6 +40,8 @@ export function TeamForm(props: {
   const nameError: IssueText | null = attempted && nameIssue !== null ? teamNameIssueText(nameIssue, t) : null;
   const candidates = selectableRoles(props.roles, memberIds);
   const roleById = React.useMemo(() => new Map(props.roles.map((role) => [role.id, role])), [props.roles]);
+  // 候选耗尽的原因分三种（M5 P1-6：停用角色不进候选，不能再说「全部角色都已加入」）
+  const hasEnabledRoles = props.roles.some((role) => role.enabled);
 
   const addPending = (): void => {
     if (pendingAdd === '' || memberIds.includes(pendingAdd)) return;
@@ -103,9 +105,15 @@ export function TeamForm(props: {
             {memberIds.map((roleId, index) => {
               const role = roleById.get(roleId);
               return (
-                <li key={roleId} className="ta-member">
+                <li key={roleId} className="ta-member" data-disabled={role?.enabled === false ? 'true' : 'false'}>
                   <ColorDot color={role?.color ?? ''} title={role?.name ?? roleId} />
                   <span className="ta-member-name">{role?.name ?? roleId}</span>
+                  {/* P1-6：已选中的角色后来被停用 → 保留展示并标注，不静默删（免得悄悄改成员表） */}
+                  {role?.enabled === false && (
+                    <span className="ta-badge" data-kind="disabled">
+                      {t('roles.badge.disabled')}
+                    </span>
+                  )}
                   <span className="ta-member-actions">
                     <button
                       type="button"
@@ -142,6 +150,8 @@ export function TeamForm(props: {
         )}
         {props.roles.length === 0 ? (
           <p className="ta-form-note">{t('team.members.noRoles')}</p>
+        ) : !hasEnabledRoles && candidates.length === 0 ? (
+          <p className="ta-form-note">{t('team.members.noneEnabled')}</p>
         ) : candidates.length === 0 ? (
           <p className="ta-form-note">{t('team.members.noneAvailable')}</p>
         ) : (
@@ -190,7 +200,8 @@ export function TeamsView(props: {
   const [deleting, setDeleting] = React.useState<Team | null>(null);
   const [deleteBusy, setDeleteBusy] = React.useState(false);
   const [error, setError] = React.useState<unknown>(null);
-  const [notice, setNotice] = React.useState<string | null>(null);
+  // P2：删除成功的 notice 3s 自动清
+  const [notice, setNotice] = useTransientNotice();
 
   const closeForm = (): void => {
     setEditing(null);

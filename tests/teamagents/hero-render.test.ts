@@ -120,11 +120,21 @@ describe('hero 三态渲染', () => {
     expect(html).not.toContain('ta-btn-mini"');
   });
 
-  it('loading：探测中文案；探测失败：重试按钮（无选组入口）', () => {
+  it('loading：探测中文案；探测失败：三段式 ErrorBanner + 「重试读取房间状态」按钮同显（无选组入口）', () => {
     expect(renderHeroView({ phase: 'loading', summary: null })).toContain('读取房间状态');
     const failed = renderHeroView({ phase: 'loading', summary: null, loadError: TRIPLE_ERROR });
-    expect(failed).toContain('重试');
+    // M5 P1-5：不再是一个孤立无说明的「重试」——横幅说清错在哪/怎么改/当前状态
+    expect(failed).toContain('class="ta-error"');
+    expect(failed).toContain('该会话已有用户消息，不能开启房间');
+    expect(failed).toContain('开启窗口只在新会话的空白阶段');
+    expect(failed).toContain('请求未被处理，数据未改动');
+    expect(failed).toContain('重试读取房间状态');
     expect(failed).not.toContain('角色群组');
+  });
+
+  it('P2：chip 文本带 title 全文（CSS 截断后仍可悬停找回）', () => {
+    const html = renderHeroView({ phase: 'on', summary: SUMMARY_ON });
+    expect(html).toContain('title="已启用：评审组"');
   });
 
   it('actionError（浮层未开）：三段式横幅渲染在 hero 行内', () => {

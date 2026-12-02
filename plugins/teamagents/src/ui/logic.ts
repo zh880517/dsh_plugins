@@ -99,10 +99,19 @@ export function moveMember(roleIds: readonly string[], index: number, direction:
   return next;
 }
 
-/** 还没进分组的角色（添加下拉的数据源；保持 roles 的 sort 顺序） */
+/**
+ * 还没进分组的**启用**角色（添加下拉的数据源；保持 roles 的 sort 顺序）。
+ * M5 P1-6（Lead 裁定 enabled 真生效）：停用角色不出现在选择器里——`GET /roles` 不过滤
+ * （配置页要显示全部），过滤只发生在选择器候选与 enable 校验两侧。
+ */
 export function selectableRoles(roles: readonly Role[], selectedIds: readonly string[]): Role[] {
   const selected = new Set(selectedIds);
-  return roles.filter((role) => !selected.has(role.id));
+  return roles.filter((role) => role.enabled && !selected.has(role.id));
+}
+
+/** 启用中的角色（hero 手选列表、手动入口是否出现的数据源） */
+export function enabledRoles(roles: readonly Role[]): Role[] {
+  return roles.filter((role) => role.enabled);
 }
 
 // ———————— 模型目录 → 表单下拉选项 ————————

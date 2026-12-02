@@ -9,6 +9,7 @@ import {
   countRoles,
   createRole,
   createTeam,
+  listRoles,
   migrateSchema,
   updateRole,
   type IdGen,
@@ -435,8 +436,10 @@ describe('roomErrorState 文案（三段式 state 段）', () => {
       'already-enabled',
       'team-not-found',
       'team-empty',
+      'team-no-enabled-members',
       'roles-empty',
       'roles-duplicate',
+      'role-disabled',
       'room-not-enabled',
       'room-locked',
     ] as const) {
@@ -465,5 +468,77 @@ describe('readRoomEnableInput（enable 请求体收敛）', () => {
   it('非对象请求体拒绝', () => {
     expect(() => readRoomEnableInput(['role-1'])).toThrow(FieldValidationError);
     expect(() => readRoomEnableInput('x')).toThrow(FieldValidationError);
+  });
+});
+
+// ———————————————— M5 P1-6：角色 enabled 真生效（Lead 裁定） ————————————————
+
+describe('角色 enabled 真生效（M5 P1-6）', () => {
+  /** 造一个启用角色 + 一个停用角色（同一仓库、确定性 id） */
+  function seedEnabledPair(db: NodeSqliteDb): { active: { id: string }; paused: { id: string } } {
+    const gen = makeIdGen();
+    const active = createRole(db, { name: 'Active', description: '在用', color: 'blue' }, gen);
+    const paused = createRole(db, { name: 'Paused', description: '停用中', color: 'red', enabled: false }, gen);
+    return { active: { id: active.id }, paused: { id: paused.id } };
+  }
+
+  it('手选 roleIds 含停用角色 → 400 三段式 role-disabled（点名停用角色，房间未创建）', async () => {
+    const db = openMemoryDb();
+    const { active, paused } = seedEnabledPair(db);
+    const error = await enableRoom(db, { sessionId: 's-disabled', roleIds: [active.id, paused.id] }, ALWAYS).catch((e: unknown) => e);
+    const roomError = expectRoomError(error, 'role-disabled');
+    expect(roomError.summary).toContain('Paused');
+    expect(roomError.hint).toContain('启用');
+    expect(roomExists(db, 's-disabled')).toBe(false);
+    db.close();
+  });
+
+  it('按分组开启：跳过停用成员（名册只含启用角色），memberCount/system 消息按跳过后的数量', async () => {
+    const db = openMemoryDb();
+    const gen = makeIdGen();
+    const { active, paused } = seedEnabledPair(db);
+    const team = createTeam(db, { name: '混合组', roleIds: [active.id, paused.id] }, gen);
+    const room = await enableRoom(db, { sessionId: 's-skip', teamId: team.id }, ALWAYS);
+    expect(room.memberCount).toBe(1);
+    const state = getRoomState(db, 's-skip');
+    expect(state.enabled).toBe(true);
+    if (state.enabled) {
+      expect(state.roster.map((entry) => entry.roleId)).toEqual([active.id]);
+    }
+    db.close();
+  });
+
+  it('按分组开启：成员全停用 → 400 三段式 team-no-enabled-members（房间未创建）', async () => {
+    const db = openMemoryDb();
+    const gen = makeIdGen();
+    const p1 = createRole(db, { name: 'Off1', enabled: false }, gen);
+    const p2 = createRole(db, { name: 'Off2', enabled: false }, gen);
+    const team = createTeam(db, { name: '全停用组', roleIds: [p1.id, p2.id] }, gen);
+    const error = await enableRoom(db, { sessionId: 's-all-off', teamId: team.id }, ALWAYS).catch((e: unknown) => e);
+    const roomError = expectRoomError(error, 'team-no-enabled-members');
+    expect(roomError.summary).toContain('全停用组');
+    expect(roomExists(db, 's-all-off')).toBe(false);
+    db.close();
+  });
+
+  it('GET /roles 的 listRoles 不过滤停用角色（配置页要显示全部，过滤只在前端选择器）', () => {
+    const db = openMemoryDb();
+    seedEnabledPair(db);
+    const roles = listRoles(db);
+    expect(roles).toHaveLength(2);
+    expect(roles.filter((role) => !role.enabled).map((role) => role.name)).toEqual(['Paused']);
+    db.close();
+  });
+
+  it('已开启房间按快照运行：enable 后把角色停用，名册与消息不受影响', async () => {
+    const db = openMemoryDb();
+    const gen = makeIdGen();
+    const { active } = seedEnabledPair(db);
+    await enableRoom(db, { sessionId: 's-snap', roleIds: [active.id] }, ALWAYS);
+    updateRole(db, active.id, { enabled: false }, gen);
+    const state = getRoomState(db, 's-snap');
+    expect(state.enabled).toBe(true);
+    if (state.enabled) expect(state.roster).toHaveLength(1);
+    db.close();
   });
 });

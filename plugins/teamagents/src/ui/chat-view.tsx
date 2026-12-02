@@ -11,13 +11,16 @@
 //   与 markdown 自渲染协同）；点击成员/Lead chip 弹成员卡片浮层（成员卡片数据来自 roster）；
 // - 气泡：user 右侧主色；lead 左侧带 Lead 标识；member 左侧带角色色边；system 居中灰字；
 //   meta.to_role → 「→ @名」小标；meta.mentions → @小 chip（M2-3 口径保留，不受 @高亮影响）；
-// - 正文走 markdown.ts 的最小渲染（代码块等宽；行内代码/粗体/链接）；无宿主先例，报告留痕；
-// - 滚动：新消息到达始终跟随到底部（M2 简化，M5 打磨「在底部才跟随」）；
+// - 正文走 markdown.ts 的最小渲染（代码块等宽；行内代码/粗体/链接/路径）；
+// - 滚动（M5 P1-4）：只在「贴着底部」时自动跟随新消息；用户上翻读历史时不抢滚动，
+//   改为浮出「有新消息 ↓」按钮（规则在 chat-scroll.ts，纯逻辑直测）；
+// - 文件链接（M5 P1-11，设计 §11.3）：正文里的路径 token 渲染成 `ta-md-path` 按钮，点击复制
+//   路径并 toast（clipboard 不可用/被拒 → 「复制失败，请手动选中」；见 clipboard.ts）；
 // - 连续失败 ≥3 轮显示 ErrorBanner（成功即消）；空态 = 房间已开启但尚无群消息的窗口期。
 import * as React from 'react';
 
 import { Styles } from '../styles.js';
-import { ErrorBanner, LoadingState } from './widgets.js';
+import { ErrorBanner, LoadingState, NoticeLine } from './widgets.js';
 import type { Translate } from './i18n.js';
 import { classifyTaError } from './logic.js';
 import { pollErrorVisible, type MemberInterruptApi, type RoomMessage } from './room-logic.js';
@@ -27,14 +30,45 @@ import { MemberCardDialog, MentionChip } from './mention-view.js';
 import { OverlayLayer } from './overlay.js';
 import type { RoomTracker } from './room-store.js';
 import { parseMarkdownInline, splitMarkdownBlocks, type MarkdownInline } from './markdown.js';
+import {
+  applyNewMessages,
+  applyScroll,
+  FOLLOWING_CHAT_SCROLL,
+  INITIAL_CHAT_SCROLL,
+  type ChatScrollState,
+} from './chat-scroll.js';
+import { copyTextToClipboard, PATH_TOAST_CLEAR_MS, resolveClipboard } from './clipboard.js';
+
+/**
+ * 路径 token（M5 P1-11）：<button> 而非 <a>——点击是「复制路径」，不是导航语义。
+ * onCopy 缺席（孤立静态渲染）时按钮仍渲染（可聚焦），点击无效果。
+ */
+export function PathToken(props: { path: string; t?: Translate; onCopy?: (path: string) => void }): React.ReactElement {
+  const label = props.t === undefined ? undefined : props.t('chat.path.copyAria', { path: props.path });
+  return (
+    <button
+      type="button"
+      className="ta-md-path"
+      title={props.t === undefined ? undefined : props.t('chat.path.copy')}
+      aria-label={label}
+      onClick={() => {
+        props.onCopy?.(props.path);
+      }}
+    >
+      {props.path}
+    </button>
+  );
+}
 
 /** 行内段渲染（结构化解析即安全：React 文本节点转义，无 dangerouslySetInnerHTML） */
 function InlineSegments(props: {
   segments: readonly MarkdownInline[];
   mentionLookup: MentionLookup | undefined;
   onMentionOpen: ((target: MentionTarget, text: string) => void) | undefined;
+  t?: Translate;
+  onCopyPath?: (path: string) => void;
 }): React.ReactElement {
-  const { mentionLookup, onMentionOpen } = props;
+  const { mentionLookup, onMentionOpen, t, onCopyPath } = props;
   return (
     <>
       {props.segments.flatMap((segment, index) => {
@@ -46,6 +80,9 @@ function InlineSegments(props: {
               {segment.text}
             </a>,
           ];
+        }
+        if (segment.kind === 'path') {
+          return [<PathToken key={index} path={segment.text} t={t} onCopy={onCopyPath} />];
         }
         // 纯文本节点 → @token 高亮（代码块/行内代码/粗体内部不解析，保持原样文本）
         if (mentionLookup === undefined) return [<React.Fragment key={index}>{segment.text}</React.Fragment>];
@@ -61,13 +98,17 @@ function InlineSegments(props: {
   );
 }
 
-/** 正文渲染：围栏代码块（等宽 + 语言标签）+ 段落（pre-wrap 保留换行）+ 段落内 @高亮 */
+/** 正文渲染：围栏代码块（等宽 + 语言标签）+ 段落（pre-wrap 保留换行）+ 段落内 @高亮 / 路径链接 */
 export function MessageContent(props: {
   content: string;
   /** @ 解析器（chat-view 由 roster 构建；缺省不解析——静态渲染/孤立调用保持纯文本） */
   mentionLookup?: MentionLookup;
   /** 点击 @chip 开成员卡片（缺省 chip 只高亮不可点） */
   onMentionOpen?: (target: MentionTarget, text: string) => void;
+  /** locale 座位（路径按钮的 title/aria-label；缺省不渲染文案属性） */
+  t?: Translate;
+  /** 点击路径 token → 复制路径（缺省按钮只渲染不动作） */
+  onCopyPath?: (path: string) => void;
 }): React.ReactElement {
   const blocks = React.useMemo(() => splitMarkdownBlocks(props.content), [props.content]);
   return (
@@ -84,7 +125,13 @@ export function MessageContent(props: {
         const segments = parseMarkdownInline(block.text);
         return (
           <p key={index} className="ta-md-para">
-            <InlineSegments segments={segments} mentionLookup={props.mentionLookup} onMentionOpen={props.onMentionOpen} />
+            <InlineSegments
+              segments={segments}
+              mentionLookup={props.mentionLookup}
+              onMentionOpen={props.onMentionOpen}
+              t={props.t}
+              onCopyPath={props.onCopyPath}
+            />
           </p>
         );
       })}
@@ -92,9 +139,20 @@ export function MessageContent(props: {
   );
 }
 
-/** meta.to_role 的「→ @名」小标 + meta.mentions 的 @小 chip（纯展示，M5 才有交互） */
-export function MessageMetaChips({ message }: { message: RoomMessage }): React.ReactElement | null {
-  const meta = message.meta;
+/**
+ * meta.mentions 里的归一 token → 展示文案（M5 P1-3）：`lead`/`all` 是 Host 侧的归一值
+ * （mentions.ts:46-49），不是角色名——原样画出来就是内部词表泄漏。映射回 Lead / 所有人（走 locale）；
+ * 其余值按名册规范名原样展示。
+ */
+export function mentionChipLabel(name: string, t: Translate): string {
+  if (name === 'lead') return t('chat.meta.lead');
+  if (name === 'all') return t('chat.meta.all');
+  return name;
+}
+
+/** meta.to_role 的「→ @名」小标 + meta.mentions 的 @小 chip（纯展示，M5 修归一 token 泄漏） */
+export function MessageMetaChips(props: { message: RoomMessage; t: Translate }): React.ReactElement | null {
+  const meta = props.message.meta;
   if (meta === null) return null;
   const toRole = typeof meta.to_role === 'string' && meta.to_role !== '' ? meta.to_role : null;
   const mentions = Array.isArray(meta.mentions) ? meta.mentions.filter((name) => name !== '') : [];
@@ -103,7 +161,7 @@ export function MessageMetaChips({ message }: { message: RoomMessage }): React.R
     <span className="ta-bubble-meta">
       {toRole !== null && <span className="ta-meta-to">→ @{toRole}</span>}
       {mentions.map((name) => (
-        <span key={name} className="ta-meta-mention">@{name}</span>
+        <span key={name} className="ta-meta-mention">@{mentionChipLabel(name, props.t)}</span>
       ))}
     </span>
   );
@@ -116,12 +174,16 @@ export function MessageMetaChips({ message }: { message: RoomMessage }): React.R
  */
 export function MessageBubble(props: {
   message: RoomMessage;
+  /** locale 座位（meta chip 的 lead/all 映射、路径按钮文案） */
+  t: Translate;
   /** @ 解析器（成员卡片数据源）；缺省不解析 */
   mentionLookup?: MentionLookup;
   /** 点击 @chip 开成员卡片 */
   onMentionOpen?: (target: MentionTarget, text: string) => void;
+  /** 点击路径 token → 复制路径（缺省按钮只渲染不动作） */
+  onCopyPath?: (path: string) => void;
 }): React.ReactElement {
-  const { message } = props;
+  const { message, t } = props;
   if (message.kind === 'system') {
     return (
       <div className="ta-bubble ta-bubble-system" data-seq={message.seq}>
@@ -138,8 +200,8 @@ export function MessageBubble(props: {
         </span>
       )}
       <div className={`ta-bubble ta-bubble-${message.kind}`} data-color={message.kind === 'member' ? message.authorColor : undefined}>
-        <MessageContent content={message.content} mentionLookup={props.mentionLookup} onMentionOpen={props.onMentionOpen} />
-        <MessageMetaChips message={message} />
+        <MessageContent content={message.content} mentionLookup={props.mentionLookup} onMentionOpen={props.onMentionOpen} t={t} onCopyPath={props.onCopyPath} />
+        <MessageMetaChips message={message} t={t} />
       </div>
     </div>
   );
@@ -173,6 +235,13 @@ export function TeamChatView(props: {
   const listRef = React.useRef<HTMLDivElement | null>(null);
   // 成员卡片浮层：{ 原文 token, 解析目标 }；roster 引用随 state 轮刷新，@解析器跟着重建
   const [card, setCard] = React.useState<{ text: string; target: MentionTarget } | null>(null);
+  // M5 P1-4：滚动跟随状态（是否贴底 / 不在底部时是否来过新消息），规则在 chat-scroll.ts
+  const [scrollState, setScrollState] = React.useState<ChatScrollState>(INITIAL_CHAT_SCROLL);
+  // 滚动的 effect 需要同步读「当前是否跟随」，但 state 变化不应重跑 effect——用 ref 镜像
+  const scrollStateRef = React.useRef(scrollState);
+  scrollStateRef.current = scrollState;
+  // M5 P1-11：路径复制结果 toast（3s 自动清）
+  const [toast, setToast] = React.useState<string | null>(null);
   const mentionLookup = React.useMemo(() => createMentionLookup(snapshot.roster), [snapshot.roster]);
   const openCard = React.useCallback((target: MentionTarget, text: string) => {
     if (target.kind === 'all') return; // 组提及没有单人卡片（chip 本身也不是按钮）
@@ -185,6 +254,22 @@ export function TeamChatView(props: {
   const onMemberChanged = React.useCallback(() => {
     tracker.refresh();
   }, [tracker]);
+  // 路径复制：点击 ta-md-path → clipboard.writeText；失败降级为「请手动选中」提示
+  const copyPath = React.useCallback((path: string) => {
+    void (async () => {
+      const outcome = await copyTextToClipboard(path, resolveClipboard());
+      setToast(outcome === 'copied' ? t('chat.path.copied') : t('chat.path.copyFailed'));
+    })();
+  }, [t]);
+  React.useEffect(() => {
+    if (toast === null) return;
+    const timer = setTimeout(() => {
+      setToast(null);
+    }, PATH_TOAST_CLEAR_MS);
+    return () => {
+      clearTimeout(timer);
+    };
+  }, [toast]);
 
   // 会话切换：关掉上一个房间的成员卡片（component 若未按会话重挂载也不把浮层带过去）
   React.useEffect(() => {
@@ -201,23 +286,50 @@ export function TeamChatView(props: {
     };
   }, [tracker, props.sessionId]);
 
-  // M2 简化：新消息到达始终跟随到底部（M5 打磨「在底部才跟随，不在底部不抢滚动」）
-  React.useEffect(() => {
+  // M5 P1-4：滚动只报告「是否贴底」，由 applyScroll 决定跟随与「有新消息」标记
+  const onListScroll = React.useCallback(() => {
+    const element = listRef.current;
+    if (element === null) return;
+    setScrollState((current) => applyScroll(current, {
+      scrollTop: element.scrollTop,
+      scrollHeight: element.scrollHeight,
+      clientHeight: element.clientHeight,
+    }));
+  }, []);
+  const jumpToNewest = React.useCallback(() => {
     const element = listRef.current;
     if (element !== null) element.scrollTop = element.scrollHeight;
+    setScrollState(FOLLOWING_CHAT_SCROLL);
+  }, []);
+  // 新消息到达：贴底才自动跟随滚到底；否则不抢滚动，只点亮「有新消息 ↓」
+  React.useEffect(() => {
+    const element = listRef.current;
+    if (element === null) return;
+    if (scrollStateRef.current.nearBottom) {
+      element.scrollTop = element.scrollHeight;
+      setScrollState((current) => (current.hasNew ? { ...current, hasNew: false } : current));
+      return;
+    }
+    setScrollState(applyNewMessages);
   }, [snapshot.messages]);
 
   return (
     <div className="ta-chat">
       <Styles />
       <div className="ta-chat-main">
+        {/* P1-11：路径复制结果（成功/失败都出这一行，3s 自清） */}
+        {toast !== null && (
+          <div className="ta-chat-notice">
+            <NoticeLine text={toast} />
+          </div>
+        )}
         {pollErrorVisible(snapshot.failureCount) && (
           <div className="ta-chat-error">
             <ErrorBanner view={classifyTaError(snapshot.lastError)} t={t} />
           </div>
         )}
         <section className="ta-chat-stream">
-          <div className="ta-chat-list" ref={listRef}>
+          <div className="ta-chat-list" ref={listRef} onScroll={onListScroll}>
             {!snapshot.initialLoaded && snapshot.messages.length === 0 && <LoadingState text={t('chat.loading')} />}
             {snapshot.initialLoaded && snapshot.messages.length === 0 && (
               <div className="ta-empty ta-chat-empty">
@@ -226,9 +338,22 @@ export function TeamChatView(props: {
               </div>
             )}
             {snapshot.messages.map((message) => (
-              <MessageBubble key={message.seq} message={message} mentionLookup={mentionLookup} onMentionOpen={openCard} />
+              <MessageBubble
+                key={message.seq}
+                message={message}
+                t={t}
+                mentionLookup={mentionLookup}
+                onMentionOpen={openCard}
+                onCopyPath={copyPath}
+              />
             ))}
           </div>
+          {/* 不在底部时新消息不抢滚动，浮出回到底部的入口（M5 P1-4） */}
+          {scrollState.hasNew && (
+            <button type="button" className="ta-chat-jump" onClick={jumpToNewest}>
+              {t('chat.newMessages')}
+            </button>
+          )}
         </section>
       </div>
       {/* M3-2 成员栏：M2-3 预留的右侧栏位（布局 flex 行 + 主区 flex:1）；M4-2 接行点击/停止 */}

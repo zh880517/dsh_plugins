@@ -50,6 +50,28 @@ export function NoticeLine({ text }: { text: string }): React.ReactElement {
   );
 }
 
+/** 一次性结果提示的自动清除时长（P2：删除成功的 notice 不再永久占位） */
+export const NOTICE_CLEAR_MS = 3000;
+
+/**
+ * 一次性结果提示（删除成功等）：文案设定后 3s 自动清。
+ * 用 P2 「notice 永不过期」的收口——视图层不必自己写定时器。
+ * @returns [当前文案, 设置函数]（设 null 立即清）
+ */
+export function useTransientNotice(timeoutMs = NOTICE_CLEAR_MS): [string | null, (text: string | null) => void] {
+  const [notice, setNotice] = React.useState<string | null>(null);
+  React.useEffect(() => {
+    if (notice === null) return;
+    const timer = setTimeout(() => {
+      setNotice(null);
+    }, timeoutMs);
+    return () => {
+      clearTimeout(timer);
+    };
+  }, [notice, timeoutMs]);
+  return [notice, setNotice];
+}
+
 /**
  * 确认对话框：遮罩 + 卡片 + 取消/确认。确认按钮可置 busy（删除请求在飞时防双击）。
  * 点击遮罩或取消即退出；Esc 键盘管理不在 M1 范围（打磨阶段再说）。

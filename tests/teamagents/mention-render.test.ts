@@ -132,7 +132,7 @@ describe('消息正文 @高亮（MessageContent）', () => {
 
   it('既有 meta 小标不受影响（MessageBubble 仍渲染 to_role / mentions chip）', () => {
     const html = markup(
-      React.createElement(MessageBubble, { message: message({ meta: { to_role: 'Dev', mentions: ['QA'] } }), mentionLookup: lookup }),
+      React.createElement(MessageBubble, { t: tr(), message: message({ meta: { to_role: 'Dev', mentions: ['QA'] } }), mentionLookup: lookup }),
     );
     expect(html).toContain('→ @Dev');
     expect(html).toContain('@QA');

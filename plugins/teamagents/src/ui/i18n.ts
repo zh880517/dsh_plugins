@@ -24,7 +24,7 @@ const ZH: Record<string, string> = {
   'page.refresh': '刷新',
   'page.loading': '读取中…',
   'page.retry': '重试',
-  'page.statLine': '角色 {roles} · 预分组 {teams} · schema v{version}',
+  'page.statLine': '角色 {roles} · 预分组 {teams}',
   'page.unavailable.title': 'TeamAgents 数据库暂不可用',
   'page.unavailable.hint': '稍后重试；若持续失败，检查数据目录权限或升级 TeamAgents 插件后重启 DSH。',
   'page.unavailable.reason': '诊断：{reason}',
@@ -71,7 +71,7 @@ const ZH: Record<string, string> = {
   // —— hero 分组选择（M2-3：conversation.hero.options）——
   'hero.option.label': '角色群组',
   'hero.probing': '读取房间状态…',
-  'hero.probeRetry': '重试',
+  'hero.probeRetry': '重试读取房间状态',
   'hero.chip.enabled': '已启用：{name}',
   'hero.chip.manual': '已启用：手选 {count} 名角色',
   'hero.chip.reselect': '改选',
@@ -89,8 +89,18 @@ const ZH: Record<string, string> = {
   // —— 群聊页签（M2-3：conversation.view 条件注册）——
   'chat.tab.label': '群聊',
   'chat.loading': '读取群消息…',
-  'chat.empty.title': '房间已开启，还没有群消息',
-  'chat.empty.hint': '在下方输入框发第一条消息；用户与 Lead 的双向消息都会出现在这里。',
+  'chat.empty.title': '群里还没有对话',
+  'chat.empty.hint': '在下方输入框发第一条消息；用户与 Lead 的消息都会出现在这里。',
+  // M5 P1-4：不在底部时新消息不抢滚动，浮出的回到底部入口
+  'chat.newMessages': '有新消息 ↓',
+  // M5 P1-3：meta.mentions 的归一 token（Host 内部值 lead/all）→ 展示文案
+  'chat.meta.lead': 'Lead',
+  'chat.meta.all': '所有人',
+  // M5 P1-11：文件路径 token 点击复制
+  'chat.path.copy': '复制路径',
+  'chat.path.copyAria': '复制路径：{path}',
+  'chat.path.copied': '已复制路径',
+  'chat.path.copyFailed': '复制失败，请手动选中路径',
 
   // —— 成员栏（M3-2：群聊页签右侧，可折叠）——
   'members.title': '成员',
@@ -119,7 +129,9 @@ const ZH: Record<string, string> = {
   'mention.dock.text': '提及',
   'mention.picker.title': '提及成员',
   'mention.picker.subtitle': '勾选成员（可多选），确认后把 @名 序列插入输入框光标处。',
-  'mention.picker.all': '所有人',
+  'mention.picker.all': '全体成员（不含 Lead）',
+  // M5 P1-1：预览行把 `所有人` 展开（插入文本仍是 `@所有人`，路由语义不变）
+  'mention.picker.allExpanded': '所有人（{count} 名成员，不含 Lead）',
   'mention.picker.empty': '名册读取中…',
   'mention.picker.submit': '插入',
   'mention.picker.preview': '将插入：{text}',
@@ -146,17 +158,21 @@ const ZH: Record<string, string> = {
   'form.cancel': '取消',
   'form.saving': '保存中…',
   'form.nameError.required.summary': '角色名不能为空',
-  'form.nameError.required.hint': '名称必须是非空字符串，例如「Reviewer」。',
+  'form.nameError.required.hint': '名字至少填一个字，例如「Reviewer」。',
   'form.nameError.whitespace.summary': '角色名含空白字符（空格/全角空格/Tab/换行等）',
   'form.nameError.whitespace.hint': '角色名用于群里 @ 提及，@ 解析按空白切段，含空白的名字无法被精确 @；请改用不含任何空白的名字（中英文、数字、连字符都可以）。',
   'form.sortError.summary': '排序值必须是整数',
-  'form.sortError.hint': 'sort 传整数（缺省 0），例如 10；小数或非数字会被拒绝。',
+  'form.sortError.hint': '填整数，越小越靠前，例如 10；留空按 0。',
+  // M5 P2：下拉禁用时告诉用户下一步（此前只有「灰掉」没有说明）
+  'form.pickProviderFirst': '先选提供方，再选模型。',
+  'form.pickModelFirst': '先选模型，再选推理强度。',
 
   // —— 预分组表单 ——
   'team.members.label': '成员角色（顺序即名册顺序）',
-  'team.members.hint': '上移/下移调整顺序；提交时的顺序就是成员顺序（roleIds 有序）。',
+  'team.members.hint': '上移/下移调整顺序；提交顺序就是成员顺序。',
   'team.members.empty': '尚未选择成员',
   'team.members.noneAvailable': '全部角色都已加入',
+  'team.members.noneEnabled': '没有启用的角色可以加入：停用的角色不出现在候选里。',
   'team.members.noRoles': '还没有可选角色：先在「角色」视图里创建。',
   'team.members.selectPlaceholder': '选择要加入的角色',
   'team.members.add': '添加',
@@ -164,7 +180,7 @@ const ZH: Record<string, string> = {
   'team.members.down': '下移',
   'team.members.remove': '移除',
   'team.nameError.required.summary': '分组名不能为空',
-  'team.nameError.required.hint': '分组名必须是非空字符串（可以含空格、可以重名）。',
+  'team.nameError.required.hint': '名字至少填一个字（可以含空格、可以重名）。',
 };
 
 const EN: Record<string, string> = {
@@ -176,7 +192,7 @@ const EN: Record<string, string> = {
   'page.refresh': 'Refresh',
   'page.loading': 'Loading…',
   'page.retry': 'Retry',
-  'page.statLine': '{roles} roles · {teams} teams · schema v{version}',
+  'page.statLine': 'Roles: {roles} · Teams: {teams}',
   'page.unavailable.title': 'TeamAgents database is unavailable',
   'page.unavailable.hint':
     'Try again later; if it keeps failing, check the data directory permissions or upgrade the TeamAgents plugin and restart DSH.',
@@ -207,7 +223,7 @@ const EN: Record<string, string> = {
   'roles.delete.cancel': 'Cancel',
   'roles.delete.confirm': 'Delete',
   'roles.deleted': 'Deleted “{name}”',
-  'roles.deleted.removed': 'Deleted “{name}”; removed from {count} team(s)',
+  'roles.deleted.removed': 'Deleted “{name}”; removed from {count} teams',
 
   // —— teams view ——
   'teams.new': 'New team',
@@ -216,7 +232,7 @@ const EN: Record<string, string> = {
   'teams.empty.title': 'No teams yet',
   'teams.empty.hint':
     'A team is a prebuilt role line-up: pick one when starting a conversation and it becomes a TeamAgents group chat room.',
-  'teams.members': '{count} member(s)',
+  'teams.members': 'Members: {count}',
   'teams.noMembers': 'No members',
   'teams.delete.title': 'Delete team “{name}”?',
   'teams.delete.body': 'Deletion only affects conversations started afterwards; open rooms keep their snapshot.',
@@ -227,9 +243,9 @@ const EN: Record<string, string> = {
   // —— hero group picker (M2-3: conversation.hero.options) ——
   'hero.option.label': 'Role group',
   'hero.probing': 'Checking room…',
-  'hero.probeRetry': 'Retry',
+  'hero.probeRetry': 'Retry reading room state',
   'hero.chip.enabled': 'Enabled: {name}',
-  'hero.chip.manual': 'Enabled: {count} hand-picked role(s)',
+  'hero.chip.manual': 'Enabled: {count} hand-picked',
   'hero.chip.reselect': 'Change',
   'hero.chip.disable': 'Turn off',
   'hero.picker.title': 'Choose a role group',
@@ -246,12 +262,22 @@ const EN: Record<string, string> = {
   // —— team chat tab (M2-3: conditionally registered conversation.view) ——
   'chat.tab.label': 'Team Chat',
   'chat.loading': 'Loading team messages…',
-  'chat.empty.title': 'Room enabled, no messages yet',
-  'chat.empty.hint': 'Send the first message in the input below; both user and Lead messages appear here.',
+  'chat.empty.title': 'No messages in this group yet',
+  'chat.empty.hint': 'Send the first message in the input below; user and Lead messages both appear here.',
+  // M5 P1-4: jump-to-newest button when the reader has scrolled up
+  'chat.newMessages': 'New messages ↓',
+  // M5 P1-3: normalized meta.mentions tokens (Host-internal lead/all) → display labels
+  'chat.meta.lead': 'Lead',
+  'chat.meta.all': 'All members',
+  // M5 P1-11: click a file-path token to copy it
+  'chat.path.copy': 'Copy path',
+  'chat.path.copyAria': 'Copy path: {path}',
+  'chat.path.copied': 'Path copied',
+  'chat.path.copyFailed': 'Copy failed; select the path manually.',
 
   // —— member bar (M3-2: collapsible right rail of the team chat tab) ——
   'members.title': 'Members',
-  'members.count.title': '{count} member(s) (Lead excluded)',
+  'members.count.title': 'Members: {count} (Lead excluded)',
   'members.collapse': 'Collapse member list',
   'members.expand': 'Expand member list',
   'members.status.not_started': 'Not joined',
@@ -276,7 +302,9 @@ const EN: Record<string, string> = {
   'mention.dock.text': 'Mention',
   'mention.picker.title': 'Mention members',
   'mention.picker.subtitle': 'Pick one or more members; the @name sequence is inserted at the composer caret.',
-  'mention.picker.all': 'Everyone',
+  'mention.picker.all': 'All members (excl. Lead)',
+  // M5 P1-1: the preview expands 「所有人」 (inserted text stays `@所有人`)
+  'mention.picker.allExpanded': 'All members ({count} total, Lead excluded)',
   'mention.picker.empty': 'Loading the member list…',
   'mention.picker.submit': 'Insert',
   'mention.picker.preview': 'Will insert: {text}',
@@ -303,18 +331,22 @@ const EN: Record<string, string> = {
   'form.cancel': 'Cancel',
   'form.saving': 'Saving…',
   'form.nameError.required.summary': 'Role name cannot be empty',
-  'form.nameError.required.hint': 'The name must be a non-empty string, for example “Reviewer”.',
+  'form.nameError.required.hint': 'Enter at least one character, for example “Reviewer”.',
   'form.nameError.whitespace.summary': 'Role name contains whitespace (space / full-width space / tab / line break)',
   'form.nameError.whitespace.hint':
     'Role names are @-mentioned in group chat and @ parsing splits on whitespace, so a name with whitespace cannot be mentioned precisely; use a name without any whitespace (letters, digits and hyphens are all fine).',
   'form.sortError.summary': 'Order value must be an integer',
-  'form.sortError.hint': 'Pass an integer for sort (default 0), for example 10; decimals and non-numbers are rejected.',
+  'form.sortError.hint': 'Enter an integer; smaller sorts first, for example 10 (empty = 0).',
+  // M5 P2: explain disabled dropdowns (previously they were just greyed out)
+  'form.pickProviderFirst': 'Pick a provider first, then a model.',
+  'form.pickModelFirst': 'Pick a model first, then a reasoning effort.',
 
   // —— team form ——
   'team.members.label': 'Member roles (order = roster order)',
-  'team.members.hint': 'Move up/down to reorder; the submitted order is the member order (roleIds are ordered).',
+  'team.members.hint': 'Move up/down to reorder; the submitted order is the member order.',
   'team.members.empty': 'No members selected yet',
   'team.members.noneAvailable': 'All roles have joined',
+  'team.members.noneEnabled': 'No enabled roles to add: disabled roles are hidden from the list.',
   'team.members.noRoles': 'No roles available yet: create one in the “Roles” view first.',
   'team.members.selectPlaceholder': 'Pick a role to join',
   'team.members.add': 'Add',
@@ -322,7 +354,7 @@ const EN: Record<string, string> = {
   'team.members.down': 'Move down',
   'team.members.remove': 'Remove',
   'team.nameError.required.summary': 'Team name cannot be empty',
-  'team.nameError.required.hint': 'The team name must be a non-empty string (spaces and duplicates are allowed).',
+  'team.nameError.required.hint': 'Enter at least one character (spaces and duplicates are allowed).',
 };
 
 /** 运行时字典（测试用来断言中英 key 对齐、无空文案）。 */
