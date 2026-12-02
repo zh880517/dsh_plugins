@@ -1,6 +1,6 @@
-// M8 数据层守门（T1）：迁移 v4（roles.lifecycle + rooms.scratch_dir，只追加）、
-// 旧库（v3）升级后既有角色回填 resident、lifecycle 字段校验（缺省/显式/非法值）、
-// 角色 CRUD 的 lifecycle 读写与部分更新不回落。纯逻辑直测：内存 node:sqlite（旧库升级用
+// M8 数据层守门（T1）：迁移 v4 语义（roles.lifecycle + rooms.scratch_dir，只追加；M9 v5 追加后
+// 版本号断言已对齐到 5）、旧库（v3）升级后既有角色回填 resident、lifecycle 字段校验（缺省/显式/
+// 非法值）、角色 CRUD 的 lifecycle 读写与部分更新不回落。纯逻辑直测：内存 node:sqlite（旧库升级用
 // 临时文件 + 手工 apply 前 3 段迁移），不碰 TEAMAGENTS_HOME，不碰宿主。
 import fs from 'node:fs';
 import os from 'node:os';
@@ -71,12 +71,12 @@ afterAll(() => {
   fs.rmSync(tmp, { recursive: true, force: true });
 });
 
-describe('迁移 v4（M8：角色生命周期 + 会话临时目录）', () => {
-  it('MIGRATIONS 只追加到 4 段；新库 user_version=4、迁移记录 [1,2,3,4]', () => {
-    expect(MIGRATIONS).toHaveLength(4);
+describe('迁移 v4 语义（M8：角色生命周期 + 会话临时目录；v5 追加后版本号对齐）', () => {
+  it('MIGRATIONS 已追加到 5 段（v4 只加 lifecycle/scratch_dir）；新库 user_version=5、迁移记录 [1..5]', () => {
+    expect(MIGRATIONS).toHaveLength(5);
     const db = openMemoryDb();
-    expect(db.userVersion()).toBe(4);
-    expect(migrationVersions(db)).toEqual([1, 2, 3, 4]);
+    expect(db.userVersion()).toBe(5);
+    expect(migrationVersions(db)).toEqual([1, 2, 3, 4, 5]);
     // v4 两列就位：roles.lifecycle NOT NULL DEFAULT 'resident'；rooms.scratch_dir 可空
     const roleColumns = db.prepare('PRAGMA table_info(roles)').all() as Array<{ name: string; notnull: number; dflt_value: string | null }>;
     const lifecycle = roleColumns.find((column) => column.name === 'lifecycle');
@@ -86,14 +86,14 @@ describe('迁移 v4（M8：角色生命周期 + 会话临时目录）', () => {
     db.close();
   });
 
-  it('v3 库升级到 v4：既有角色 lifecycle 回填 resident、其余字段不丢；旧房间 scratch_dir 为 NULL', () => {
+  it('v3 库升级到 v5：既有角色 lifecycle 回填 resident、其余字段不丢；旧房间 scratch_dir 为 NULL', () => {
     const file = path.join(tmp, 'v3-upgrade.db');
     seedV3Database(file);
 
     const db = new NodeSqliteDb(file);
     migrateSchema(db);
-    expect(db.userVersion()).toBe(4);
-    expect(migrationVersions(db)).toEqual([1, 2, 3, 4]); // v4 只追加一条记录
+    expect(db.userVersion()).toBe(5);
+    expect(migrationVersions(db)).toEqual([1, 2, 3, 4, 5]); // v4/v5 各只追加一条记录
 
     // 既有角色数据原样保留，新列由 DEFAULT 回填 resident（这是本迁移唯一的回填语义）
     expect(getRole(db, 'role-old')).toMatchObject({
@@ -122,8 +122,8 @@ describe('迁移 v4（M8：角色生命周期 + 会话临时目录）', () => {
     // 重开幂等：再次 migrate 不重复追加迁移记录
     const reopened = new NodeSqliteDb(file);
     migrateSchema(reopened);
-    expect(reopened.userVersion()).toBe(4);
-    expect(migrationVersions(reopened)).toEqual([1, 2, 3, 4]);
+    expect(reopened.userVersion()).toBe(5);
+    expect(migrationVersions(reopened)).toEqual([1, 2, 3, 4, 5]);
     reopened.close();
   });
 

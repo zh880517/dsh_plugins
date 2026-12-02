@@ -118,6 +118,7 @@ flowchart LR
 | `provider` / `model` / `reasoningEffort` | string? | 默认模型与强度；空 = 跟随 Lead 当前路由（子代理 options 合并语义，child-agent.ts:98-119） |
 | `color` | string | 头像/气泡色（主题 token 索引） |
 | `lifecycle` | `resident` \| `task` | 成员生命周期：常驻成员 / 一次性任务成员（§19.1，D29）；缺省 `resident` |
+| `agentPreset` | string | 绑定的 Agent preset id（§20，D35）；空 = 继承 Lead 组合。preset 承载角色专属技能与工具集 |
 | `sort` / `enabled` | number / bool | 排序与停用 |
 
 ### 4.2 预分组 Team（同 v1）
@@ -129,7 +130,7 @@ flowchart LR
 | 表 | 关键列 |
 |---|---|
 | `rooms` | `id`（**= sessionId**）, `team_id?`, `team_name?`（快照）, `status: active\|archived`, `enabled_at`, `last_activity`, `scratch_dir?`（会话临时目录绝对路径，§19.2，迁移 v4） |
-| `room_members` | `room_id`, `role_id`, `snapshot`（json：name/description/prompt/provider/model/reasoningEffort/color/**lifecycle** **enable 时快照**）, `child_session_id?`, `child_name?`（子代理 catalog 名 slug，§7.1）, `member_status: not_started\|running\|idle\|ended\|error`, `joined_at`, `last_active_at`, `dispatch_count` |
+| `room_members` | `room_id`, `role_id`, `snapshot`（json：name/description/prompt/provider/model/reasoningEffort/color/**lifecycle/agentPreset** **enable 时快照**）, `child_session_id?`, `child_name?`（子代理 catalog 名 slug，§7.1）, `member_status: not_started\|running\|idle\|ended\|error`, `joined_at`, `last_active_at`, `dispatch_count` |
 | `room_messages` | 见 §4.4 |
 
 - **快照语义**：enable 即复制角色配置；此后角色库编辑不影响该房间（群内人格稳定）。房间内「同步最新角色配置」P2。
@@ -474,7 +475,7 @@ React 单实例/禁 jsx-runtime；不 require `@deepseek-ai/dsh-client-*`；`--d
 
 ### 13.1 包与激活（同 v1）
 
-`@teamagents/dsh-plugin` 1.2.0；`dsh.bundle.patch` + `dsh.client{platform:'web', immediately:true, inject:['@deepseek-ai/dsh-client-ui-conversation']}`；Host `inject = ['webServer','tools','agents','subagents']`（`llm` 与 `sessionQuery` 经 `ctx.get` 可选，缺席时预检/模型目录/重放对齐降级、enable 无法核验会话时 503 三段式）；命名前缀 `teamagents`/`ta-` 贯穿。
+`@teamagents/dsh-plugin` 1.3.0；`dsh.bundle.patch` + `dsh.client{platform:'web', immediately:true, inject:['@deepseek-ai/dsh-client-ui-conversation']}`；Host `inject = ['webServer','tools','agents','subagents']`（`llm` / `sessionQuery` / `agentPresets` 经 `ctx.get` 可选，缺席时预检/模型目录/重放对齐/预设列表降级、enable 无法核验会话时 503 三段式）；命名前缀 `teamagents`/`ta-` 贯穿。
 
 ### 13.2 REST 路由一览（v2：按会话寻址，去掉消息 POST 与房间 CRUD）
 
@@ -495,6 +496,7 @@ React 单实例/禁 jsx-runtime；不 require `@deepseek-ai/dsh-client-*`；`--d
 | PUT | `/teamagents/teams/:id` | 修改预分组 |
 | DELETE | `/teamagents/teams/:id` | 删除预分组 |
 | GET | `/teamagents/models` | 模型/强度目录（llm 可选） |
+| GET | `/teamagents/presets` | Agent preset 列表（`agentPresets` 服务可选；不可用 → `available:false` + reason） |
 
 集合路由只有 GET/POST，`/:id` 只有 PUT/DELETE——**没有** `GET /teamagents/roles/:id`、`GET /teamagents/teams/:id`（单条读取走列表）。
 
@@ -535,6 +537,7 @@ sequenceDiagram
 | M6 ✅ 已完成（v1.0.0） | 门禁全绿 + release + 本机安装验证 + 文档定稿 | `npm run check` 绿；市场条目就位 |
 | M7 ✅ 已完成（v1.1.0） | AI 配置管理工具（`teamagents_role` / `teamagents_team`）+ 关闭群聊文案修复 + 文档与发版安装 | 两工具契约测试绿；`npm run check` 绿；1.1.0 已发版安装 |
 | M8 ✅ 已完成（v1.2.0） | 一次性（任务型）成员 + 会话临时目录 `.teamagents/<sessionId>/` + 产物识别 + 容量口径修正（§19） | 单测 42 文件全绿（含跨层集成用例）；真机验证：真实库迁移 v4、AI 配置工具 lifecycle 往返、REST 旁证、测试数据清理；`npm run check` 绿。**群聊内的一次性成员派发 / 产物 chip / 退场 UI 待用户实机点一遍**（§19.6） |
+| M9 ✅ 已完成（v1.3.0） | 角色 Agent Preset 绑定：`roles.agent_preset`（迁移 v5）+ preset 列表路由 + 派发透传 + 配置页下拉（§20） | 单测 45 文件 / 916 例全绿；真机验证：真实库迁移 v5、`GET /presets`（含本地自定义 preset `role-doc-reader` 健康）、角色 `agentPreset` create/list/update(非法拒绝)/删除与清理；`npm run check` 绿。**群聊内 preset 派发与「角色技能仅角色可见」待用户实机点验**（§20.6） |
 
 ## 16. v1 范围外（v2 更新）
 
@@ -569,6 +572,7 @@ sequenceDiagram
 18. **服务端三段式文案只有中文**：Host 返回的 `error.{summary,hint,state}` 固定中文（`ui/i18n.ts` 顶部注释的仓库级约定：不做二次翻译），英文 UI 下错误信息仍是中文。
 19. **产物路径的识别边界**：只认会话临时目录下的路径，代码块 / 行内代码内不识别；路径含空格时以空白为 token 终止——cwd 含空格时写成绝对路径的产物不会被识别（相对 `.teamagents/<roomId>/…` 写法仍可识别，D34）。
 20. **一次性成员的上下文不跨任务**：`task` 成员每次派发新开子会话（§19.1 / D30），不记得上一轮任务；跨轮信息只能经群聊投影或产物文件传递。
+21. **新增/修改 Agent preset 的生效时机**：preset 声明在 DSH 启动时装载；实测修改 profile patch 后仅重载 TeamAgents 插件（plugin_manager 关/开）列表即更新，若未出现则重启 DSH。角色绑定 preset 本身可热更（§20.4 / D37）。
 
 ## 19. 一次性（任务型）成员与会话临时目录（v1.2.0 / M8）
 
@@ -628,7 +632,50 @@ sequenceDiagram
 - 真机：插件热重载 + 真实库迁移 v4 + AI 配置工具的 `lifecycle` 往返（create/list/update/changed）+ REST 旁证 + 测试数据清理。**已完成**（2026-12-02；预分组成员 lifecycle 为真机测试反馈后追加，仅单测覆盖）。
 - **待用户实机（需点一下新建会话，浏览器鉴权使自动化无法代点）**：新建空白会话 → 选含「一次性」角色的分组 → `state.scratchDir` 与磁盘目录就绪 → 派一次活（新子会话）→ 再派一次（新会话、旧上下文不在）→ 群聊产物 chip → 成员栏「已退场」→ Lead 派下游读产物。§19.5 的「顺序派发 ≥9 角色不触发容量上限」同批观察。
 
-## 18. 评审决策点（结论记录；D1–D13 = 2026-12-01 v2 评审，D14–D24 = 实现期决策 / v1.0.0 定稿，D25–D28 = M7 配置管理 / v1.1.x，D29–D34 = M8 一次性成员 / v1.2.0）
+## 20. 角色 Agent Preset 绑定：角色专属技能与工具集（v1.3.0 / M9）
+
+### 20.1 动机与机制
+
+角色需要「预设 Skill」但**不能作为通用技能出现在普通 Agent 的目录里**。DSH 的 skill 注册表是**宿主层 + 按 scope 分层**的：宿主/preset 之外的 provider 注册进全局层（全员可见），**由 agent preset 常驻组合挂载的 `skill-filesystem`（或技能包插件）注册进该 preset 的层**，每个 Agent 只读自己 scope 链合并出的目录（`dsh-web-app/cordis.patch.yml:545-552` 注释；内置 `cordis` preset 的 `dsh-doc` 技能即此机制）。因此：
+
+- **角色专属技能 = preset 里的技能目录**（`customSkillDirs` 或技能包插件），只对该 preset 的 Agent 可见；
+- preset 同时决定该角色的 **persona / 工具集**（最小权限，例如「取文档」角色只给 fs + web + skill，不给 bash）；
+- preset 层同名技能**覆盖**宿主同名技能（未来可给单角色定制通用技能行为）。
+
+### 20.2 数据与语义
+
+- `roles.agent_preset`（迁移 v5，默认 `''`）；空 = 不指定，成员沿用 Lead 的 Agent 组合（现状）。
+- enable 时进成员快照（`RoomMemberSnapshot.agentPreset`），房间内稳定。
+- 派发/`@` 拉起时 `startActivation({ ..., agentPreset })`；宿主把 preset 写进子会话 header（`agent-preset/selected`），冷恢复保持。
+- 保存校验只校验**格式**（非空须匹配 `^[a-z0-9][a-z0-9._-]{0,63}$`，无空白/路径分隔符）；**存在性与可部署性在派发时校验**——preset 未部署/已移除 → 三段式自愈（summary「角色绑定的 Agent preset 不存在」+ hint「在配置页重新选择，或清空为继承 Lead」+ state 当前绑定）。
+- 一次性（task）成员每次新开子会话仍用同一 preset，装备稳定。
+
+### 20.3 预设列表
+
+- `GET /teamagents/presets` → `{ available: boolean, presets: [{ id, name?, description?, broken? }], reason?: string }`。Host 经 `ctx.get('agentPresets')`（服务可选）取 `list()`；不可用时 `available:false` + 中文 reason，配置页降级为只保留「继承 Lead 的组合」与**当前绑定项**（避免保存时静默重置绑定）并提示预设服务不可用，**不阻塞**角色编辑的其它字段。
+- 角色 REST / `teamagents_role` 工具的读写都带 `agentPreset`；房间 state 的 roster 行带 `agentPreset`（成员栏/成员卡可显示 preset 名）。
+- 配置页：角色表单「Agent 组合」下拉（缺省「继承 Lead 的组合」）；角色卡片带 preset 徽标。
+
+### 20.4 技能包与 preset 投放（本地优先）
+
+- 技能：标准 `SKILL.md` 目录形态 `<role-skill-root>/<skill-name>/SKILL.md`。
+- preset：profile `cordis.patch.yml` 插入 `@deepseek-ai/dsh-agent-preset` 行，`skill-filesystem.customSkillDirs` 指向角色技能根，并挂 `tool-skill` + 角色所需工具；从 `standard` 精简复制一份即可（preset 无 extends，是完整组合）。
+- **目录选择**：角色技能根放 `~/.dsh/role-skills/<role>/`（或任意自定义目录），**不要**放 `~/.dsh/skills` 或项目 `.dsh/skills`——那两个是全局根，会全员可见。
+- **生效时机**：preset 声明在 DSH 启动时装载；实测修改 profile patch 后**仅重载 TeamAgents 插件（plugin_manager 关/开）preset 列表即更新**，若列表里没出现则重启 DSH。TeamAgents 插件侧改动只需热重载；角色绑定 preset 后可立即派发（preset 已在 roster 中时）。
+
+### 20.5 已知边界
+
+- preset 是**全局可选**的：用户也能手动用该 preset 开普通会话（等于「带着这个角色装备的会话」），不属于技能泄漏。
+- preset 的 `skill-filesystem` 默认 `includeDefaultRoots: true`，角色 Agent 仍能看到项目/用户根里的通用技能（通用能力 + 角色专属并存）；要「只给角色技能」可设 `includeDefaultRoots: false` 并显式列 `user-dsh` 等目录。
+- Lead 自己（房间会话）的组合由用户开会话时选择的 preset 决定，TeamAgents 不能在房间内改 Lead 的 preset。
+
+### 20.6 验收（M9）
+
+- 单测：迁移回填 `''`、格式校验、快照/roster/state 带 agentPreset、dispatch 带/不带 agentPreset、preset 不存在三段式、`GET /presets` 正常与降级。
+- 真机（已完成 2026-12-02）：插件热重载后真实库迁移 v5；`GET /teamagents/presets` 返回内置 4 个 + 本地自定义 `role-doc-reader`（技能目录 `~/.dsh/role-skills/doc-reader`，健康无 broken）；`teamagents_role` 的 `agentPreset` create/list/update（含非法值拒绝、原值不被改坏）/删除与测试数据清理全部通过。
+- **待用户实机**：房间内绑定 preset 派发（成员子会话 header 带该 preset、成员按 preset 的工具/技能运行）；「角色技能仅角色可见」——用该 preset 的角色成员能看到 `role-skill-demo`，普通会话 `skill` 工具查不到；绑定不存在 preset 的三段式提示。
+
+## 18. 评审决策点（结论记录；D1–D13 = 2026-12-01 v2 评审，D14–D24 = 实现期决策 / v1.0.0 定稿，D25–D28 = M7 配置管理 / v1.1.x，D29–D34 = M8 一次性成员 / v1.2.0，D35–D38 = M9 角色 Preset / v1.3.0）
 
 | # | 决策 | 结论 |
 |---|---|---|
@@ -666,3 +713,8 @@ sequenceDiagram
 | D32 | 会话临时目录 | `<会话 cwd>/.teamagents/<roomSessionId>/`，enable 时创建并幂等补齐；写 `.gitignore`（内容 `*`）防污染用户仓库；创建失败降级（`scratch_dir=NULL` + system 警告，不阻塞开启）；**不自动清理**（用户文件） |
 | D33 | 容量口径修正 | 宿主容量池 = **并发 activation**，空闲成员不占槽（§19.5 源码依据）；修正 §7.3 / 局限 3 / 局限 13 与 dispatch 报错文案；M8 用「顺序派发 ≥9 个角色」实测验收 |
 | D34 | 产物识别口径 | 只认本会话临时目录下的路径（绝对前缀 / `.teamagents/<roomId>/` 相对前缀），代码块内不识别，去重保序进 `meta.artifacts`；不做「任意路径都算产物」的猜测 |
+| D35 | 角色技能走 Agent Preset 作用域 | 角色专属技能与工具集做成 **Agent Preset**，角色只存 `agentPreset` 引用；不在 `~/.dsh/skills` / 项目 `.dsh/skills` 放角色技能（那是全局根，人人可见）。依据：skill 注册表 host+per-scope 分层，preset 挂载的 `skill-filesystem` 只进该 preset 层（§20.1） |
+| D36 | `roles.agent_preset` 语义 | 迁移 v5，默认 `''`；空 = 继承 Lead 组合（现状）。保存只校验格式，**存在性在派发时校验**（三段式），因为 preset 由 DSH 启动装载、可能晚于角色创建 |
+| D37 | 技能包本地投放 | 技能 = 标准 `SKILL.md` 目录；技能根放 `~/.dsh/role-skills/<role>/`；preset 声明进 profile `cordis.patch.yml`（从 `standard` 精简复制 + `customSkillDirs` + `tool-skill` + 角色所需工具）。**新增/修改 preset 需重启 DSH**，TeamAgents 侧热重载即可 |
+| D38 | 预设列表降级 | `GET /teamagents/presets` 经 `ctx.get('agentPresets')` 可选读取；服务缺失/读取失败 → `available:false` + 中文 reason，配置页只保留「继承 Lead 的组合」与**当前绑定项**（避免保存时静默重置绑定）并提示，**不阻塞**其它字段编辑 |
+

@@ -107,6 +107,25 @@ function readLifecycle(object) {
 	fail("lifecycle", `lifecycle 必须是 resident 或 task 之一（收到 ${JSON.stringify(value)}）`, "lifecycle 传 \"resident\"（常驻成员：跨任务复用同一子会话、保留上下文）或 \"task\"（一次性任务成员：每次投递新开子会话，任务完成即退场）；省略该字段 = resident。");
 }
 /**
+* Agent preset id 的格式（M9，D36）：空串合法（继承 Lead 组合）；非空必须是小写字母/数字
+* 开头、后续可含 `a-z0-9._-`、最长 64 字符（preset id 是 YAML 里的键，禁止空白与路径分隔符）。
+* 这里**只校验格式**——preset 是否存在/可部署由派发时的宿主服务校验（preset 启动期装载，
+* 可能晚于角色创建）。
+*/
+var AGENT_PRESET_PATTERN = /^[a-z0-9][a-z0-9._-]{0,63}$/;
+/**
+* 角色绑定的 Agent preset（M9，D36）：null 视为「置空」（继承 Lead），空串合法；
+* 非空必须是合法 preset id。
+*/
+function readAgentPreset(object) {
+	if (!Object.hasOwn(object, "agentPreset")) return void 0;
+	const value = object.agentPreset;
+	if (value === null) return "";
+	if (typeof value !== "string") fail("agentPreset", "字段 agentPreset 必须是字符串", "agentPreset 传 Agent preset id（空串 = 继承 Lead 组合）；创建时省略 = 继承 Lead，更新时省略 = 不改。可用 preset 见 GET /teamagents/presets。");
+	if (value !== "" && !AGENT_PRESET_PATTERN.test(value)) fail("agentPreset", `Agent preset id「${value}」格式不合法（须小写字母/数字开头，只含 a-z 0-9 . _ -，最长 64 字符）`, "agentPreset 传 preset id 原文（例如 \"cordis\"）；不要带空白、路径分隔符或大写。留空字符串表示继承 Lead 组合；可用值先用 GET /teamagents/presets 查。");
+	return value;
+}
+/**
 * POST /teamagents/roles 的请求体 → 全量字段（缺省补默认）。
 * name 必填；其余可省略。
 */
@@ -124,7 +143,8 @@ function readRoleInput(body) {
 		color: readColor(object) ?? "blue",
 		sort: readSort(object) ?? 0,
 		enabled: readEnabled(object) ?? true,
-		lifecycle: readLifecycle(object) ?? "resident"
+		lifecycle: readLifecycle(object) ?? "resident",
+		agentPreset: readAgentPreset(object) ?? ""
 	};
 }
 /**
@@ -153,6 +173,8 @@ function readRolePatch(body) {
 	if (enabled !== void 0) patch.enabled = enabled;
 	const lifecycle = readLifecycle(object);
 	if (lifecycle !== void 0) patch.lifecycle = lifecycle;
+	const agentPreset = readAgentPreset(object);
+	if (agentPreset !== void 0) patch.agentPreset = agentPreset;
 	return patch;
 }
 /** 分组名：必填非空，但允许空白与重名（分组名不参与 @ 解析） */
@@ -345,6 +367,12 @@ var MIGRATIONS = [
   -- 的绝对路径，可空——cwd 解析不到或创建失败时降级为 NULL（enable 照常成功）。
   ALTER TABLE roles ADD COLUMN lifecycle TEXT NOT NULL DEFAULT 'resident';
   ALTER TABLE rooms ADD COLUMN scratch_dir TEXT;
+  `,
+	`
+  -- v5（M9）：角色绑定 Agent preset（设计 §20 / D36）。只追加，不改历史迁移。
+  -- roles.agent_preset：preset id 引用（空串 = 继承 Lead 的组合）；旧库升级后既有角色由
+  -- DEFAULT 回填空串。只存引用与格式，preset 存在性/可部署性在派发时校验。
+  ALTER TABLE roles ADD COLUMN agent_preset TEXT NOT NULL DEFAULT '';
   `
 ];
 /**
@@ -360,7 +388,7 @@ function migrateSchema(db) {
 		db.prepare("INSERT INTO ta_migrations (version, applied_at) VALUES (?, ?)").run(v + 1, (/* @__PURE__ */ new Date()).toISOString());
 	})();
 }
-var ROLE_COLUMNS = "id, name, description, prompt, provider, model, reasoning_effort, color, sort, enabled, created_at, updated_at, lifecycle";
+var ROLE_COLUMNS = "id, name, description, prompt, provider, model, reasoning_effort, color, sort, enabled, created_at, updated_at, lifecycle, agent_preset";
 /** 库列 → lifecycle：只认两个字面量，其它值（历史脏数据）退回缺省 resident，读路径不崩 */
 function toLifecycle(raw) {
 	return raw === "task" ? "task" : "resident";
@@ -378,6 +406,7 @@ function toRole(row) {
 		sort: row.sort,
 		enabled: row.enabled === 1,
 		lifecycle: toLifecycle(row.lifecycle),
+		agentPreset: row.agent_preset,
 		createdAt: row.created_at,
 		updatedAt: row.updated_at
 	};
@@ -424,7 +453,7 @@ function createRole(db, input, gen) {
 	assertNameAvailable(db, fields.name, null);
 	const id = gen.roleId();
 	const now = gen.now();
-	db.prepare(`INSERT INTO roles (${ROLE_COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(id, fields.name, fields.description, fields.prompt, fields.provider, fields.model, fields.reasoningEffort, fields.color, fields.sort, fields.enabled ? 1 : 0, now, now, fields.lifecycle);
+	db.prepare(`INSERT INTO roles (${ROLE_COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(id, fields.name, fields.description, fields.prompt, fields.provider, fields.model, fields.reasoningEffort, fields.color, fields.sort, fields.enabled ? 1 : 0, now, now, fields.lifecycle, fields.agentPreset);
 	return getRole(db, id);
 }
 /**
@@ -442,7 +471,7 @@ function updateRole(db, id, input, gen) {
 		...patch
 	};
 	const now = gen.now();
-	db.prepare(`UPDATE roles SET name = ?, description = ?, prompt = ?, provider = ?, model = ?, reasoning_effort = ?, color = ?, sort = ?, enabled = ?, updated_at = ?, lifecycle = ? WHERE id = ?`).run(next.name, next.description, next.prompt, next.provider, next.model, next.reasoningEffort, next.color, next.sort, next.enabled ? 1 : 0, now, next.lifecycle, id);
+	db.prepare(`UPDATE roles SET name = ?, description = ?, prompt = ?, provider = ?, model = ?, reasoning_effort = ?, color = ?, sort = ?, enabled = ?, updated_at = ?, lifecycle = ?, agent_preset = ? WHERE id = ?`).run(next.name, next.description, next.prompt, next.provider, next.model, next.reasoningEffort, next.color, next.sort, next.enabled ? 1 : 0, now, next.lifecycle, next.agentPreset, id);
 	return {
 		...next,
 		updatedAt: now
@@ -567,13 +596,15 @@ function snapshotOfRole(role) {
 		model: role.model,
 		reasoningEffort: role.reasoningEffort,
 		color: role.color,
-		lifecycle: role.lifecycle
+		lifecycle: role.lifecycle,
+		agentPreset: role.agentPreset
 	});
 }
 /**
 * 快照 json → 成员视图（坏 json 不抛：缺字段退回空值，名册不崩）；导出给 member-status.ts 复用。
 * `lifecycle` 对 v4 之前写入的旧快照（没有该字段）回填 `resident`——旧房间语义就是常驻成员，
-* 升级后不需要迁移历史快照（M8 / D29）。
+* 升级后不需要迁移历史快照（M8 / D29）；`agentPreset` 对 v5 之前的旧快照回填空串（M9 / D36，
+* 空 = 继承 Lead 组合，与旧房间语义一致）。
 */
 function parseMemberSnapshot(row) {
 	let parsed = {};
@@ -588,7 +619,8 @@ function parseMemberSnapshot(row) {
 		model: typeof parsed.model === "string" ? parsed.model : "",
 		reasoningEffort: typeof parsed.reasoningEffort === "string" ? parsed.reasoningEffort : "",
 		color: typeof parsed.color === "string" ? parsed.color : "",
-		lifecycle: parsed.lifecycle === "task" ? "task" : "resident"
+		lifecycle: parsed.lifecycle === "task" ? "task" : "resident",
+		agentPreset: typeof parsed.agentPreset === "string" ? parsed.agentPreset : ""
 	};
 }
 function getRoomRow(db, sessionId) {
@@ -646,6 +678,7 @@ function raiseAlreadyEnabled(sessionId) {
 * （全停用 → 400）。已开启房间仍按快照运行（不受角色库后续改动影响）。
 * M8：成员快照同时固化角色的 `lifecycle`（D29，房间内稳定）；`scratchDir` 由 Host 解析并传入
 * （D32，本层只落库；未传/创建失败 = NULL，开启照常成功）。
+* M9：快照同时固化角色的 `agentPreset`（D36，房间内稳定）；空串照原样落库 = 继承 Lead 组合。
 * 动作（单事务）：插 rooms 行 + room_members 快照（全员 not_started，**不拉起任何子代理**，
 * D13 惰性）+ 落一条 system 消息「群聊已开启，共 N 名成员」。
 */
@@ -908,6 +941,7 @@ function getRoomState(db, sessionId) {
 				color: snapshot.color,
 				memberStatus: member.member_status,
 				lifecycle: snapshot.lifecycle,
+				agentPreset: snapshot.agentPreset,
 				model: modelBadgeOf(snapshot)
 			};
 		}),
@@ -983,6 +1017,7 @@ function rosterSummary(db, sessionId) {
 				color: snapshot.color,
 				memberStatus: member.member_status,
 				lifecycle: snapshot.lifecycle,
+				agentPreset: snapshot.agentPreset,
 				dispatchCount: member.dispatch_count,
 				lastMessage: last === void 0 ? null : {
 					seq: last.seq,
@@ -1063,7 +1098,8 @@ var ROLE_INPUT_FIELDS = [
 	"color",
 	"sort",
 	"enabled",
-	"lifecycle"
+	"lifecycle",
+	"agentPreset"
 ];
 /** 预分组输入字段（roleIds 有序即成员顺序） */
 var TEAM_INPUT_FIELDS = [
@@ -1087,6 +1123,10 @@ var ROLE_VIEW_SCHEMA = {
 			type: "string",
 			enum: ["resident", "task"],
 			description: "角色生命周期：resident 常驻成员（跨任务保留上下文）/ task 一次性任务成员（每次投递新开子会话，完成即退场）"
+		},
+		agentPreset: {
+			type: "string",
+			description: "绑定的 Agent preset id（该 preset 的 persona/工具/技能集）；空串 = 继承 Lead 组合"
 		},
 		provider: {
 			type: "string",
@@ -1122,6 +1162,7 @@ var ROLE_VIEW_SCHEMA = {
 		"sort",
 		"enabled",
 		"lifecycle",
+		"agentPreset",
 		"provider",
 		"modelId",
 		"reasoningEffort",
@@ -1336,6 +1377,7 @@ function roleView(role, withPrompt, teams) {
 		sort: role.sort,
 		enabled: role.enabled,
 		lifecycle: role.lifecycle,
+		agentPreset: role.agentPreset,
 		provider: role.provider,
 		modelId: role.model,
 		reasoningEffort: role.reasoningEffort,
@@ -1408,7 +1450,8 @@ function roleFields(role) {
 		color: role.color,
 		sort: role.sort,
 		enabled: role.enabled,
-		lifecycle: role.lifecycle
+		lifecycle: role.lifecycle,
+		agentPreset: role.agentPreset
 	};
 }
 /** 预分组 update 的前后比较投影（roleIds 顺序即成员顺序，顺序变化算改动） */
@@ -1422,7 +1465,7 @@ function teamFields(team) {
 function roleTool(deps) {
 	return {
 		name: "teamagents_role",
-		description: "管理角色库（新建/修改/删除/查看角色）。角色=成员的职责提示词与默认模型；删除会从所有预分组移除。用法：action 选 list/create/update/delete；update/delete 传 id，delete 还要 confirm: true。",
+		description: "管理角色库（新建/修改/删除/查看角色）。角色=成员的职责提示词与默认模型；可绑定 Agent preset（该 preset 的 persona/工具/技能集，空=继承 Lead 组合）；删除会从所有预分组移除。用法：action 选 list/create/update/delete；update/delete 传 id，delete 还要 confirm: true。",
 		parameters: {
 			type: "object",
 			properties: {
@@ -1476,6 +1519,10 @@ function roleTool(deps) {
 					type: "string",
 					enum: ["resident", "task"],
 					description: "角色生命周期：resident（常驻成员，缺省；跨任务复用同一子会话、保留上下文）/ task（一次性任务成员；每次投递新开子会话，任务完成即退场）"
+				},
+				agentPreset: {
+					type: "string",
+					description: "Agent preset id（该 preset 的 persona/工具/技能集；角色专属技能与工具走 preset 作用域）；空串或省略 = 继承 Lead 组合。可用值见 GET /teamagents/presets"
 				},
 				includePrompt: {
 					type: "boolean",
@@ -2157,7 +2204,8 @@ async function deliverToMember(db, delivery, deps) {
 				parent: delivery.parent,
 				signal,
 				delivery: "parent",
-				...agentOptions === void 0 ? {} : { agentOptions }
+				...agentOptions === void 0 ? {} : { agentOptions },
+				...member.agentPreset === "" ? {} : { agentPreset: member.agentPreset }
 			});
 		} catch (error) {
 			if (errorCodeOf(error) === "DUPLICATE_AGENT_NAME" && attempt < 4) {
@@ -2165,7 +2213,7 @@ async function deliverToMember(db, delivery, deps) {
 				slug = childSlug(member.name, taken);
 				continue;
 			}
-			throw dispatchSpawnFailure(error, room.sessionId, member);
+			throw dispatchSpawnFailure(error, room, member);
 		}
 		const ts = deps.gen.now();
 		const seq = db.transaction(() => {
@@ -2261,13 +2309,16 @@ async function preflightRoute(deps, sessionId, member, agentOptions, parent, sig
 		throw new DispatchError("model-preflight", sessionId, `角色「${member.name}」的模型路由预检失败：${errorText$2(error)}`, "修正角色配置（PUT /teamagents/roles/<id> 的 provider/model/reasoningEffort）或清空留为跟随 Lead；GET /teamagents/models 查看可用模型。", "请求未被处理，成员未拉起。");
 	}
 }
-/** 拉起失败 → 三段式映射（限值含 §7.3 指引；其余带原始错误摘要） */
-function dispatchSpawnFailure(error, sessionId, member) {
+/** 拉起失败 → 三段式映射（preset 先判：其自愈路径与容量/撞名全然不同；限值含 §7.3 指引） */
+function dispatchSpawnFailure(error, room, member) {
 	const code = errorCodeOf(error);
-	if (code === "ACTIVATION_LIMIT_REACHED") return new DispatchError("subagent-limit", sessionId, `并发子代理容量已满，无法拉起成员 ${member.name}`, "等待在跑成员结束（空闲成员不占槽，先跑完的会自动释放容量）后重试；或在 DSH 设置调高 maxActiveSubagents（默认 8）；或分批派发 / 改 @单人。", "请求未被处理，成员未拉起。");
-	if (isDepthError(error)) return new DispatchError("subagent-limit", sessionId, `派发深度超限，无法拉起成员 ${member.name}（${errorText$2(error)}）`, "在 DSH 设置调高 maxDepth（默认 1），或换用顶层的普通会话做 Lead 房间。", "请求未被处理，成员未拉起。");
-	if (code === "DUPLICATE_AGENT_NAME") return new DispatchError("name-conflict", sessionId, `成员 ${member.name} 的子代理名反复撞名（Lead 会话已有多名同名子代理）`, "用 teamagents_roster 查看已拉起的成员；或重命名角色（PUT /teamagents/roles/<id> 的 name）后重新派发。", "请求未被处理，成员未拉起。");
-	return new DispatchError("subagent-failed", sessionId, `拉起成员 ${member.name} 失败：${errorText$2(error)}`, "稍后重试；若持续失败，检查角色配置与宿主 subagents 服务状态后重试。", "请求未被处理，成员未拉起。");
+	if (code === "agent-preset/not-found") return new DispatchError("agent-preset", room.sessionId, `角色「${member.name}」绑定的 Agent preset「${member.agentPreset}」不存在`, "在 TeamAgents 配置页重新选择该角色的 Agent 组合，或清空为「继承 Lead」（GET /teamagents/presets 查可用列表）；preset 在 DSH 启动时装载，新建/修好该 preset 后需重启 DSH 再重派——房间名册是开启时的快照，改角色库只影响之后开启的房间，未锁定的房间也可 disable 后再 enable 重建名册。", presetState(room, member));
+	if (code === "PRESET_UNAVAILABLE") return new DispatchError("agent-preset", room.sessionId, `角色「${member.name}」的 Agent preset 不可用`, "当前 DSH 组合没有提供 agentPresets 服务，无法按 preset 拉起子代理：在配置页把该角色改回「继承 Lead」，或确认宿主的 agent-preset 插件已装载后重启 DSH（GET /teamagents/presets 查看服务是否可用）。", presetState(room, member));
+	if (code === "agent-preset/invalid") return new DispatchError("agent-preset", room.sessionId, `角色「${member.name}」的 Agent preset 不可用`, "该 preset 的声明不可部署（例如缺服务或技能目录，激活失败）：修好 preset 后重启 DSH 再重派，或在配置页把该角色改回「继承 Lead」（GET /teamagents/presets 的 broken 字段可查原因）。", presetState(room, member));
+	if (code === "ACTIVATION_LIMIT_REACHED") return new DispatchError("subagent-limit", room.sessionId, `并发子代理容量已满，无法拉起成员 ${member.name}`, "等待在跑成员结束（空闲成员不占槽，先跑完的会自动释放容量）后重试；或在 DSH 设置调高 maxActiveSubagents（默认 8）；或分批派发 / 改 @单人。", "请求未被处理，成员未拉起。");
+	if (isDepthError(error)) return new DispatchError("subagent-limit", room.sessionId, `派发深度超限，无法拉起成员 ${member.name}（${errorText$2(error)}）`, "在 DSH 设置调高 maxDepth（默认 1），或换用顶层的普通会话做 Lead 房间。", "请求未被处理，成员未拉起。");
+	if (code === "DUPLICATE_AGENT_NAME") return new DispatchError("name-conflict", room.sessionId, `成员 ${member.name} 的子代理名反复撞名（Lead 会话已有多名同名子代理）`, "用 teamagents_roster 查看已拉起的成员；或重命名角色（PUT /teamagents/roles/<id> 的 name）后重新派发。", "请求未被处理，成员未拉起。");
+	return new DispatchError("subagent-failed", room.sessionId, `拉起成员 ${member.name} 失败：${errorText$2(error)}`, "稍后重试；若持续失败，检查角色配置与宿主 subagents 服务状态后重试。", "请求未被处理，成员未拉起。");
 }
 /** 投递失败 → 三段式映射（prompt 通道：冷恢复不可达/权限/容量等 RemoteError 家族） */
 function dispatchFailure(error, sessionId, member) {
@@ -2289,6 +2340,15 @@ function rosterState(room) {
 	if (room.members.length === 0) return "当前名册为空。";
 	const entries = room.members.map((member) => `${member.name}（${memberStatusText$1(member.memberStatus, member.lifecycle)}）`).join("、");
 	return `当前名册共 ${room.members.length} 名成员：${entries}。`;
+}
+/**
+* preset 失败的三段式 state：名册 + 该成员当前绑定（M9 / D36）。房间名册是 enable 快照，
+* 所以这里展示的是房间内**生效中**的绑定而不是角色库当前值。绑定为空串时是「继承 Lead」
+* （正常不会走到 preset 错误，防御性展示）。
+*/
+function presetState(room, member) {
+	const binding = member.agentPreset === "" ? `角色「${member.name}」未绑定 Agent preset（继承 Lead 组合）。` : `角色「${member.name}」当前绑定的 agentPreset=${member.agentPreset}。`;
+	return rosterState(room) + binding;
 }
 /**
 * member_status 的中文标签（state 段可读性）。M8/D30：一次性成员的 `ended` 是「退场」
@@ -3333,6 +3393,10 @@ function rosterTool(deps) {
 									enum: ["resident", "task"],
 									description: "角色生命周期：resident 常驻成员，task 一次性任务成员（完成即退场，可再派）"
 								},
+								agentPreset: {
+									type: "string",
+									description: "绑定的 Agent preset id；空串 = 继承 Lead 的 Agent 组合"
+								},
 								dispatchCount: { type: "integer" },
 								lastMessage: { oneOf: [{
 									type: "object",
@@ -3358,6 +3422,7 @@ function rosterTool(deps) {
 								"color",
 								"memberStatus",
 								"lifecycle",
+								"agentPreset",
 								"dispatchCount",
 								"lastMessage"
 							],
@@ -4073,6 +4138,12 @@ async function handleRequest(req, res) {
 			send(res, 200, await listModelsCatalog());
 			return;
 		}
+		if (head === "presets") {
+			if (parts.length > 1) return sendNotFound(res, url.pathname);
+			if (method !== "GET") return methodNotAllowed(res, "GET");
+			send(res, 200, await listPresetCatalog());
+			return;
+		}
 		if (head === "roles") {
 			if (parts.length === 1) {
 				if (method === "GET") {
@@ -4306,6 +4377,58 @@ async function reasoningEffortsOf(llm, provider, model) {
 		return [];
 	}
 }
+/**
+* GET /teamagents/presets：Agent preset 列表（M9，设计 §20.3 / D38）。
+* `agentPresets` 是**可选**服务（`pluginCtx?.get?.('agentPresets')`，不新增 hard inject）：
+* - 服务缺失 / 服务对象无 `list()` / `list()` 抛错 / 返回非数组 → `{available:false, presets:[], reason}`
+*   （HTTP 200，reason 区分「未提供 agentPresets」「未提供 list()」与读取失败），
+*   配置页降级为「继承 Lead 的组合」+ 当前绑定项（不阻塞其它字段编辑）；
+* - 成功 → `{available:true, presets:[{id, name?, description?, broken?}]}`（`broken` 是 preset
+*   激活失败的中文/英文诊断原文，供配置页提示「该 preset 当前不可部署」）。
+*/
+async function listPresetCatalog() {
+	const presets = pluginCtx?.get?.("agentPresets");
+	if (presets === void 0) return {
+		available: false,
+		presets: [],
+		reason: "Agent preset 服务不可用（当前 DSH 组合未提供 agentPresets）：角色先按「继承 Lead 组合」运行；需要 preset 时请确认宿主的 agent-preset 插件已装载后重试。"
+	};
+	if (typeof presets.list !== "function") return {
+		available: false,
+		presets: [],
+		reason: "Agent preset 服务不可用（未提供 list()）：角色先按「继承 Lead 组合」运行；请确认宿主的 agentPreset 服务版本匹配后重试。"
+	};
+	let rows;
+	try {
+		rows = await presets.list();
+	} catch (error) {
+		return {
+			available: false,
+			presets: [],
+			reason: `Agent preset 列表读取失败：${errorText(error)}；角色可先按「继承 Lead 组合」运行，修复 preset 声明后重启 DSH 再试。`
+		};
+	}
+	if (!Array.isArray(rows)) return {
+		available: false,
+		presets: [],
+		reason: "Agent preset 服务返回了非数组结果：按「继承 Lead 组合」降级；稍后重试或重启 DSH。"
+	};
+	const list = [];
+	for (const row of rows) {
+		const entry = row;
+		if (typeof entry?.id !== "string" || entry.id === "") continue;
+		list.push({
+			id: entry.id,
+			...typeof entry.name === "string" ? { name: entry.name } : {},
+			...typeof entry.description === "string" ? { description: entry.description } : {},
+			...typeof entry.broken === "string" ? { broken: entry.broken } : {}
+		});
+	}
+	return {
+		available: true,
+		presets: list
+	};
+}
 /** 业务错误的 state 段：库通常健康；读不出来退回静态文案（不让 state 段把 400 变成崩溃） */
 function safeLibraryState() {
 	try {
@@ -4405,7 +4528,7 @@ function methodNotAllowed(res, allowed) {
 	sendError(res, 405, `不支持的方法（该端点允许：${allowed}）`, `改用 ${allowed} 里的方法访问这个端点。`, "请求未被处理，数据未改动。");
 }
 function sendNotFound(res, pathname) {
-	sendError(res, 404, `未知路由 ${pathname}`, "可用路由：/teamagents/state、/teamagents/models、/teamagents/roles[/:id]、/teamagents/teams[/:id]、/teamagents/sessions/:sessionId[/enable|/disable|/messages|/interrupt]。", "请求未被处理，数据未改动。");
+	sendError(res, 404, `未知路由 ${pathname}`, "可用路由：/teamagents/state、/teamagents/models、/teamagents/presets、/teamagents/roles[/:id]、/teamagents/teams[/:id]、/teamagents/sessions/:sessionId[/enable|/disable|/messages|/interrupt]。", "请求未被处理，数据未改动。");
 }
 function sendError(res, status, summary, hint, state) {
 	send(res, status, { error: {

@@ -10,6 +10,10 @@
 // dispatch 额外先拦 running（三段式：等完成通知或稍后重试；一次性成员文案专表「上一个一次性任务」）。
 // dispatch 成功统一落：成员行（child/状态/计数）+ 拉起时的「已入群」system 消息 + lead
 // 定向气泡（meta.to_role，正文 @<名> <task>），后两者与成员行同事务。
+// M9 / D36：拉起路径把角色快照的 `agentPreset` 透传给 `startActivation`（宿主写进子会话
+// header 并按该组合激活，persona/工具/技能都换）；空串不传键 = 继承 Lead 组合。preset 的
+// 存在性/可部署性只在派发时由宿主校验，失败映射三段式 `agent-preset`（配置页重新选择或
+// 修好 preset 后重启 DSH）。
 //
 // 源码核实口径（结论进任务报告）：
 // - startActivation 返回 {childId, name, messageId?, result, dispose}（SubagentActivation，
@@ -55,6 +59,12 @@ export interface SubagentStartSpec {
   readonly signal: AbortSignal;
   readonly delivery: 'parent' | 'caller';
   readonly agentOptions?: AgentOptionsLike;
+  /**
+   * 角色绑定的 Agent preset id（M9 / D36）：宿主把它写进子会话 header（`agent-preset/selected`）
+   * 并按该 preset 的常驻组合激活（persona/工具/技能）。缺省或空串 = 继承 Lead 组合——空串
+   * 不传键（宿主不得把「选了空 preset」当成一次选择）。
+   */
+  readonly agentPreset?: string;
 }
 
 /** startActivation 的返回（宿主 SubagentActivation；result/dispose 插件不消费） */
@@ -136,6 +146,7 @@ export type DispatchErrorCode =
   | 'member-running'
   | 'model-config'
   | 'model-preflight'
+  | 'agent-preset'
   | 'subagent-limit'
   | 'name-conflict'
   | 'subagent-failed';
@@ -368,6 +379,9 @@ export async function deliverToMember(
         signal,
         delivery: 'parent',
         ...(agentOptions === undefined ? {} : { agentOptions }),
+        // M9 / D36：绑定 preset 的角色按该组合拉起；未绑定（''）不传键，空串会被宿主当成
+        // 「选择了一个叫空串的 preset」。一次性（task）成员每次新子会话走同一分支，装备稳定。
+        ...(member.agentPreset === '' ? {} : { agentPreset: member.agentPreset }),
       });
     } catch (error) {
       if (errorCodeOf(error) === 'DUPLICATE_AGENT_NAME' && attempt < 4) {
@@ -375,7 +389,7 @@ export async function deliverToMember(
         slug = childSlug(member.name, taken);
         continue;
       }
-      throw dispatchSpawnFailure(error, room.sessionId, member);
+      throw dispatchSpawnFailure(error, room, member);
     }
     const ts = deps.gen.now();
     const seq = db.transaction(() => {
@@ -487,13 +501,45 @@ async function preflightRoute(
   }
 }
 
-/** 拉起失败 → 三段式映射（限值含 §7.3 指引；其余带原始错误摘要） */
-function dispatchSpawnFailure(error: unknown, sessionId: string, member: DispatchMember): DispatchError {
+/** 拉起失败 → 三段式映射（preset 先判：其自愈路径与容量/撞名全然不同；限值含 §7.3 指引） */
+function dispatchSpawnFailure(error: unknown, room: DispatchRoom, member: DispatchMember): DispatchError {
   const code = errorCodeOf(error);
+  // M9 / D36：preset 的存在性与可部署性只在派发时校验（保存只校验格式）——主机报
+  // `agent-preset/not-found`（agentPresets.resolve 查不到该 id）、`PRESET_UNAVAILABLE`
+  // （宿主组合没有 agentPresets 服务）或 `agent-preset/invalid`（preset 声明激活失败）。
+  // 房间名册是 enable 时快照：改角色库只影响之后开启的房间，已开启房间靠「让该 preset
+  // 可用后重启 DSH 重派」或「未锁定时 disable 再 enable 重建名册」。
+  if (code === 'agent-preset/not-found') {
+    return new DispatchError(
+      'agent-preset',
+      room.sessionId,
+      `角色「${member.name}」绑定的 Agent preset「${member.agentPreset}」不存在`,
+      '在 TeamAgents 配置页重新选择该角色的 Agent 组合，或清空为「继承 Lead」（GET /teamagents/presets 查可用列表）；preset 在 DSH 启动时装载，新建/修好该 preset 后需重启 DSH 再重派——房间名册是开启时的快照，改角色库只影响之后开启的房间，未锁定的房间也可 disable 后再 enable 重建名册。',
+      presetState(room, member),
+    );
+  }
+  if (code === 'PRESET_UNAVAILABLE') {
+    return new DispatchError(
+      'agent-preset',
+      room.sessionId,
+      `角色「${member.name}」的 Agent preset 不可用`,
+      '当前 DSH 组合没有提供 agentPresets 服务，无法按 preset 拉起子代理：在配置页把该角色改回「继承 Lead」，或确认宿主的 agent-preset 插件已装载后重启 DSH（GET /teamagents/presets 查看服务是否可用）。',
+      presetState(room, member),
+    );
+  }
+  if (code === 'agent-preset/invalid') {
+    return new DispatchError(
+      'agent-preset',
+      room.sessionId,
+      `角色「${member.name}」的 Agent preset 不可用`,
+      '该 preset 的声明不可部署（例如缺服务或技能目录，激活失败）：修好 preset 后重启 DSH 再重派，或在配置页把该角色改回「继承 Lead」（GET /teamagents/presets 的 broken 字段可查原因）。',
+      presetState(room, member),
+    );
+  }
   if (code === 'ACTIVATION_LIMIT_REACHED') {
     return new DispatchError(
       'subagent-limit',
-      sessionId,
+      room.sessionId,
       `并发子代理容量已满，无法拉起成员 ${member.name}`,
       // §19.5 / D33 容量口径（已按宿主源码核实）：容量池 = **并发 activation 数**，成员回合
       // 结束即 releaseSlot——空闲成员不占槽。旧文案「已拉起成员常驻即占槽」既传错误模型、
@@ -505,7 +551,7 @@ function dispatchSpawnFailure(error: unknown, sessionId: string, member: Dispatc
   if (isDepthError(error)) {
     return new DispatchError(
       'subagent-limit',
-      sessionId,
+      room.sessionId,
       `派发深度超限，无法拉起成员 ${member.name}（${errorText(error)}）`,
       '在 DSH 设置调高 maxDepth（默认 1），或换用顶层的普通会话做 Lead 房间。',
       '请求未被处理，成员未拉起。',
@@ -514,7 +560,7 @@ function dispatchSpawnFailure(error: unknown, sessionId: string, member: Dispatc
   if (code === 'DUPLICATE_AGENT_NAME') {
     return new DispatchError(
       'name-conflict',
-      sessionId,
+      room.sessionId,
       `成员 ${member.name} 的子代理名反复撞名（Lead 会话已有多名同名子代理）`,
       '用 teamagents_roster 查看已拉起的成员；或重命名角色（PUT /teamagents/roles/<id> 的 name）后重新派发。',
       '请求未被处理，成员未拉起。',
@@ -522,7 +568,7 @@ function dispatchSpawnFailure(error: unknown, sessionId: string, member: Dispatc
   }
   return new DispatchError(
     'subagent-failed',
-    sessionId,
+    room.sessionId,
     `拉起成员 ${member.name} 失败：${errorText(error)}`,
     '稍后重试；若持续失败，检查角色配置与宿主 subagents 服务状态后重试。',
     '请求未被处理，成员未拉起。',
@@ -566,6 +612,19 @@ function rosterState(room: DispatchRoom): string {
     .map((member) => `${member.name}（${memberStatusText(member.memberStatus, member.lifecycle)}）`)
     .join('、');
   return `当前名册共 ${room.members.length} 名成员：${entries}。`;
+}
+
+/**
+ * preset 失败的三段式 state：名册 + 该成员当前绑定（M9 / D36）。房间名册是 enable 快照，
+ * 所以这里展示的是房间内**生效中**的绑定而不是角色库当前值。绑定为空串时是「继承 Lead」
+ * （正常不会走到 preset 错误，防御性展示）。
+ */
+function presetState(room: DispatchRoom, member: DispatchMember): string {
+  const binding =
+    member.agentPreset === ''
+      ? `角色「${member.name}」未绑定 Agent preset（继承 Lead 组合）。`
+      : `角色「${member.name}」当前绑定的 agentPreset=${member.agentPreset}。`;
+  return rosterState(room) + binding;
 }
 
 /**

@@ -101,6 +101,14 @@ var ZH = {
 	"roles.lifecycle.resident": "常驻成员",
 	"roles.lifecycle.task": "一次性任务成员",
 	"roles.task.badge": "一次性",
+	"roles.preset.inherit": "继承 Lead 的组合",
+	"roles.preset.inheritHint": "不指定 Agent 组合：成员沿用 Lead 的 persona、工具与技能组合。",
+	"roles.preset.broken": "（不可用）",
+	"roles.preset.unknown": "{id}（未找到）",
+	"roles.preset.unknownHint": "该 Agent 组合不在当前列表中（可能已被移除）；保存会保留原绑定，可改选其它组合或改为继承 Lead。",
+	"roles.preset.unavailable": "Agent preset 服务不可用：下拉只保留「继承 Lead 的组合」与当前绑定项，其余字段照常可编辑。",
+	"roles.preset.unavailableReason": "Agent preset 服务不可用：下拉只保留「继承 Lead 的组合」与当前绑定项，其余字段照常可编辑。诊断：{reason}",
+	"roles.preset.badge": "组合：{name}",
 	"roles.model.followLead": "模型：跟随 Lead",
 	"roles.model.line": "模型：{line}",
 	"roles.sort": "排序 {sort}",
@@ -180,6 +188,7 @@ var ZH = {
 	"members.card.title": "{name} 的成员卡片",
 	"members.card.close": "关闭",
 	"members.card.model": "模型",
+	"members.card.preset": "Agent 组合",
 	"members.card.noDescription": "（没有身份描述）",
 	"members.lead.description": "本会话的主 Agent（Lead）：负责拆解与派发，也是群聊里的调度方。",
 	"mention.dock.label": "@ 提及成员",
@@ -205,6 +214,8 @@ var ZH = {
 	"form.color.hint": "用于成员栏色点与消息气泡边的颜色。",
 	"form.prompt": "职责提示词",
 	"form.prompt.hint": "角色章程：这个角色负责什么、按什么方式干活。",
+	"form.agentPreset": "Agent 组合",
+	"form.agentPreset.hint": "角色的技能与工具集由 Agent preset 承载（该 preset 同时决定人格与工具权限）；绑定的 preset 不存在时派发会被拒绝。",
 	"form.provider": "模型提供方",
 	"form.model": "模型",
 	"form.effort": "推理强度",
@@ -275,6 +286,14 @@ var EN = {
 	"roles.lifecycle.resident": "Resident member",
 	"roles.lifecycle.task": "One-shot task member",
 	"roles.task.badge": "One-shot",
+	"roles.preset.inherit": "Inherit Lead's preset",
+	"roles.preset.inheritHint": "No preset: members use the Lead's persona, tools and skills.",
+	"roles.preset.broken": " (unavailable)",
+	"roles.preset.unknown": "{id} (not found)",
+	"roles.preset.unknownHint": "This agent preset is not in the current list (it may have been removed); saving keeps the binding — pick another one or switch to inheriting the Lead.",
+	"roles.preset.unavailable": "The agent preset service is unavailable: the dropdown only keeps “Inherit Lead’s preset” and the current binding; all other fields stay editable.",
+	"roles.preset.unavailableReason": "The agent preset service is unavailable: the dropdown only keeps “Inherit Lead’s preset” and the current binding; all other fields stay editable. Diagnostics: {reason}",
+	"roles.preset.badge": "Preset: {name}",
 	"roles.model.followLead": "Model: follow Lead",
 	"roles.model.line": "Model: {line}",
 	"roles.sort": "Order {sort}",
@@ -354,6 +373,7 @@ var EN = {
 	"members.card.title": "Member card: {name}",
 	"members.card.close": "Close",
 	"members.card.model": "Model",
+	"members.card.preset": "Agent preset",
 	"members.card.noDescription": "(No identity description)",
 	"members.lead.description": "The Lead agent of this conversation: it breaks work down and dispatches it, and acts as the group-chat dispatcher.",
 	"mention.dock.label": "Mention a member",
@@ -379,6 +399,8 @@ var EN = {
 	"form.color.hint": "Used for the member-bar dot and the message bubble border.",
 	"form.prompt": "Duty prompt",
 	"form.prompt.hint": "The role charter: what this role is responsible for and how it works.",
+	"form.agentPreset": "Agent preset",
+	"form.agentPreset.hint": "The role’s skills and tool set live in an agent preset (it also sets persona and tool permissions); dispatching with a missing preset is rejected.",
 	"form.provider": "Model provider",
 	"form.model": "Model",
 	"form.effort": "Reasoning effort",
@@ -625,6 +647,10 @@ var css = `
 .ta-badge[data-kind="disabled"]{color:var(--dsw-alias-label-secondary);border-color:var(--dsw-alias-border-l2)}
 /* M8：一次性任务成员徽标（卡片头，与 enabled 徽标同尺寸；品牌色便于一眼区分于启用态） */
 .ta-badge[data-kind="task"]{color:var(--dsw-alias-brand-primary);border-color:var(--dsw-alias-brand-primary)}
+/* M9：Agent 组合（preset）徽标——品牌色描边 + 次要文字色，与 enabled/task 两种徽标都不撞色；
+   绑定的 preset 当前不可部署（broken）时标红，悬停 title 给诊断原文 */
+.ta-badge[data-kind="preset"]{color:var(--dsw-alias-brand-primary);border-color:var(--dsw-alias-border-l2)}
+.ta-badge[data-kind="preset"][data-broken="true"]{color:var(--dsw-alias-state-error-primary);border-color:var(--dsw-alias-state-error-primary)}
 
 /* ---- 预分组成员行（表单内：上移/下移/移除） ---- */
 .ta-members{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:4px;min-width:0}
@@ -958,6 +984,9 @@ button.ta-md-mention:focus-visible{outline:2px solid var(--dsw-alias-brand-prima
   word-break:break-word}
 .ta-membercard-model{display:flex;align-items:center;gap:7px;min-width:0}
 .ta-membercard-model-label{flex:none;font-size:10.5px;color:var(--dsw-alias-label-secondary)}
+/* M9：成员卡的 Agent 组合值（preset id；与模型徽标同排，溢出省略，title 给全文） */
+.ta-membercard-preset{min-width:0;font-size:10.5px;color:var(--dsw-alias-label-secondary);
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 
 /* ---- M5 P2 可访问性：偏好减少动效时关掉 spinner 与 running 呼吸动画 ---- */
 @media (prefers-reduced-motion: reduce){
@@ -1024,6 +1053,50 @@ function parseErrorTriple(body) {
 		summary,
 		hint,
 		state
+	};
+}
+/**
+* 契约体 → AgentPresetCatalog（纯防御解析，口径与 parseErrorTriple 一致）：
+* - `available` 必须是布尔（缺了/类型不对 → 整包不采信，返回 null）；
+* - `available:false` → presets 恒为空数组，`reason` 只收非空字符串；
+* - `available:true` 时 `presets` 必须是数组，形状不对的行跳过（不拖垮整包）。
+* 调用方（fetchAgentPresets）对 null 按「预设服务不可用」降级。
+*/
+function parseAgentPresetCatalog(body) {
+	if (body === null || typeof body !== "object") return null;
+	const raw = body;
+	if (typeof raw.available !== "boolean") return null;
+	if (!raw.available) {
+		const catalog = {
+			available: false,
+			presets: []
+		};
+		if (typeof raw.reason === "string" && raw.reason !== "") catalog.reason = raw.reason;
+		return catalog;
+	}
+	if (!Array.isArray(raw.presets)) return null;
+	const presets = [];
+	for (const row of raw.presets) {
+		if (row === null || typeof row !== "object") continue;
+		const entry = row;
+		if (typeof entry.id !== "string" || entry.id === "") continue;
+		presets.push({
+			id: entry.id,
+			...typeof entry.name === "string" ? { name: entry.name } : {},
+			...typeof entry.description === "string" ? { description: entry.description } : {},
+			...typeof entry.broken === "string" ? { broken: entry.broken } : {}
+		});
+	}
+	return {
+		available: true,
+		presets
+	};
+}
+/** GET /teamagents/presets：取 Agent 组合目录；返回体形状不认 → 按「不可用」降级（不阻塞角色编辑） */
+async function fetchAgentPresets() {
+	return parseAgentPresetCatalog(await taJson("/presets")) ?? {
+		available: false,
+		presets: []
 	};
 }
 /** 数据端点解析：http(s) 同源相对路径；file:// 壳走 transport 报出的 HTTP 源（照 aiworkflow） */
@@ -1174,6 +1247,72 @@ function effortOptionsFor(models, provider, model, current) {
 	if (current !== "" && !options.includes(current)) options.push(current);
 	return options;
 }
+/** preset 展示名：name 优先，缺省用 id（与 Host `GET /presets` 投影口径一致） */
+function agentPresetLabel(entry) {
+	return entry.name !== void 0 && entry.name !== "" ? entry.name : entry.id;
+}
+/**
+* 角色表单的「Agent 组合」选项（设计 §20.3）：
+* - 首项恒为「继承 Lead 的组合」（value=''，D36 缺省语义）；
+* - catalog=null（尚未取到）：只给继承项 + 当前绑定值（标签用 id 原文，不误报「未找到」）；
+* - `available:false`（预设服务降级）：只给继承项 + 当前绑定值，由调用方渲染一行降级提示；
+* - `broken` 的 preset：标签加注「（不可用）」且 disabled（绑了它也派发不出去）；
+* - 当前值不在列表（preset 已被移除 / 服务降级）：追加一项并标注，避免保存时把绑定静默重置成继承。
+*/
+function agentPresetOptions(catalog, current, t) {
+	const options = [{
+		value: "",
+		label: t("roles.preset.inherit"),
+		disabled: false,
+		title: t("roles.preset.inheritHint")
+	}];
+	if (catalog !== null && catalog !== void 0 && catalog.available) {
+		const seen = /* @__PURE__ */ new Set();
+		for (const entry of catalog.presets) {
+			if (seen.has(entry.id)) continue;
+			seen.add(entry.id);
+			const broken = entry.broken !== void 0 && entry.broken !== "";
+			const label = broken ? `${agentPresetLabel(entry)}${t("roles.preset.broken")}` : agentPresetLabel(entry);
+			const title = broken ? entry.broken : entry.description;
+			options.push({
+				value: entry.id,
+				label,
+				disabled: broken,
+				...title === void 0 || title === "" ? {} : { title }
+			});
+		}
+	}
+	if (current !== "" && !options.some((option) => option.value === current)) {
+		const known = catalog !== null && catalog !== void 0 && catalog.available;
+		const label = known ? t("roles.preset.unknown", { id: current }) : current;
+		const title = known ? t("roles.preset.unknownHint") : void 0;
+		options.push({
+			value: current,
+			label,
+			disabled: false,
+			...title === void 0 ? {} : { title }
+		});
+	}
+	return options;
+}
+/** 角色卡 preset 徽标（M9）：catalog 拿不到时退回 id 原文（不阻塞卡片渲染） */
+function agentPresetBadge(presetId, catalog) {
+	const entry = catalog !== null && catalog !== void 0 && catalog.available ? catalog.presets.find((candidate) => candidate.id === presetId) : void 0;
+	if (entry === void 0) return {
+		name: presetId,
+		title: presetId,
+		broken: false
+	};
+	const brokenText = entry.broken !== void 0 && entry.broken !== "" ? entry.broken : void 0;
+	const parts = [presetId];
+	if (entry.description !== void 0 && entry.description !== "") parts.push(entry.description);
+	if (brokenText !== void 0) parts.push(brokenText);
+	return {
+		name: agentPresetLabel(entry),
+		title: parts.join(" · "),
+		broken: brokenText !== void 0
+	};
+}
 var EMPTY_TRIPLE = {
 	summary: "",
 	hint: "",
@@ -1258,7 +1397,8 @@ function roleDraftOf(values, sort) {
 		color: values.color,
 		sort,
 		enabled: values.enabled,
-		lifecycle: values.lifecycle
+		lifecycle: values.lifecycle,
+		agentPreset: values.agentPreset
 	};
 }
 /** 角色表单初值（新建/编辑统一；与 RoleForm 的 useState 初值逐字段同源） */
@@ -1273,7 +1413,8 @@ function roleFormValues(initial) {
 		color: initial?.color ?? "blue",
 		sortText: String(initial?.sort ?? 0),
 		enabled: initial?.enabled ?? true,
-		lifecycle: initial?.lifecycle ?? "resident"
+		lifecycle: initial?.lifecycle ?? "resident",
+		agentPreset: initial?.agentPreset ?? ""
 	};
 }
 /** 角色表单是否被改动（与初值逐字段比较；颜色/启用开关/排序输入都算改动） */
@@ -1539,6 +1680,8 @@ function RoleForm(props) {
 	const [enabled, setEnabled] = react.useState(initial?.enabled ?? true);
 	/** M8：生命周期（缺省 resident，与 logic.roleFormValues 同源） */
 	const [lifecycle, setLifecycle] = react.useState(initial?.lifecycle ?? "resident");
+	/** M9：Agent 组合（preset id；空串 = 继承 Lead，与 logic.roleFormValues 同源） */
+	const [agentPreset, setAgentPreset] = react.useState(initial?.agentPreset ?? "");
 	/** 首次提交后才显示内联校验错误（输入过程中不打扰） */
 	const [attempted, setAttempted] = react.useState(false);
 	const [busy, setBusy] = react.useState(false);
@@ -1557,7 +1700,8 @@ function RoleForm(props) {
 		color,
 		sortText,
 		enabled,
-		lifecycle
+		lifecycle,
+		agentPreset
 	};
 	const dirty = isRoleFormDirty(initial, values);
 	const reportDirty = props.onDirtyChange;
@@ -1568,6 +1712,8 @@ function RoleForm(props) {
 	const providerChoices = providerOptions(props.models, provider);
 	const modelChoices = modelOptionsFor(props.models, provider, model);
 	const effortChoices = effortOptionsFor(props.models, provider, model, reasoningEffort);
+	const presetOptions = agentPresetOptions(props.presetCatalog, agentPreset, t);
+	const presetUnavailable = props.presetCatalog !== null && props.presetCatalog !== void 0 && !props.presetCatalog.available;
 	const submit = async (event) => {
 		event.preventDefault();
 		setAttempted(true);
@@ -1617,7 +1763,20 @@ function RoleForm(props) {
 		checked: lifecycle === option.value,
 		onChange: () => setLifecycle(option.value),
 		disabled: busy
-	}), /* @__PURE__ */ react.createElement("span", null, option.label)))), /* @__PURE__ */ react.createElement("span", { className: "ta-field-hint" }, t("roles.lifecycle.hint"))), freeText ? /* @__PURE__ */ react.createElement(react.Fragment, null, /* @__PURE__ */ react.createElement("p", { className: "ta-form-note" }, t("form.freeNote")), /* @__PURE__ */ react.createElement("label", { className: "ta-field" }, /* @__PURE__ */ react.createElement("span", { className: "ta-field-label" }, t("form.provider")), /* @__PURE__ */ react.createElement("input", {
+	}), /* @__PURE__ */ react.createElement("span", null, option.label)))), /* @__PURE__ */ react.createElement("span", { className: "ta-field-hint" }, t("roles.lifecycle.hint"))), /* @__PURE__ */ react.createElement("label", { className: "ta-field" }, /* @__PURE__ */ react.createElement("span", { className: "ta-field-label" }, t("form.agentPreset")), /* @__PURE__ */ react.createElement("select", {
+		className: "ta-select",
+		value: agentPreset,
+		onChange: (event) => setAgentPreset(event.target.value),
+		disabled: busy
+	}, presetOptions.map((option) => /* @__PURE__ */ react.createElement("option", {
+		key: option.value,
+		value: option.value,
+		disabled: option.disabled,
+		title: option.title
+	}, option.label))), /* @__PURE__ */ react.createElement("span", { className: "ta-field-hint" }, t("form.agentPreset.hint")), presetUnavailable && /* @__PURE__ */ react.createElement("span", {
+		className: "ta-field-hint",
+		role: "status"
+	}, props.presetCatalog?.reason !== void 0 && props.presetCatalog.reason !== "" ? t("roles.preset.unavailableReason", { reason: props.presetCatalog.reason }) : t("roles.preset.unavailable"))), freeText ? /* @__PURE__ */ react.createElement(react.Fragment, null, /* @__PURE__ */ react.createElement("p", { className: "ta-form-note" }, t("form.freeNote")), /* @__PURE__ */ react.createElement("label", { className: "ta-field" }, /* @__PURE__ */ react.createElement("span", { className: "ta-field-label" }, t("form.provider")), /* @__PURE__ */ react.createElement("input", {
 		className: "ta-input",
 		value: provider,
 		placeholder: t("form.freePlaceholder"),
@@ -1725,6 +1884,26 @@ function RoleForm(props) {
 /** 角色视图（列卡片 + 表单 + 删除确认） */
 function RolesView(props) {
 	const { t, api } = props;
+	/** M9：Agent 组合目录（null = 尚未取到）；与角色列表并行装载，失败/不可用只降级下拉 */
+	const [presetCatalog, setPresetCatalog] = react.useState(null);
+	const loadPresetsRef = react.useRef(props.loadPresets ?? fetchAgentPresets);
+	react.useEffect(() => {
+		let active = true;
+		(async () => {
+			try {
+				const catalog = await loadPresetsRef.current();
+				if (active) setPresetCatalog(catalog);
+			} catch {
+				if (active) setPresetCatalog({
+					available: false,
+					presets: []
+				});
+			}
+		})();
+		return () => {
+			active = false;
+		};
+	}, []);
 	/** null = 列表态；{ role: null } = 新建；{ role: Role } = 编辑 */
 	const [editing, setEditing] = react.useState(null);
 	const [deleting, setDeleting] = react.useState(null);
@@ -1799,6 +1978,7 @@ function RolesView(props) {
 		key: editing.role?.id ?? "new",
 		t,
 		models: props.models,
+		presetCatalog,
 		initial: editing.role,
 		onSubmit: submitRole,
 		onCancel: closeForm,
@@ -1822,30 +2002,38 @@ function RolesView(props) {
 		hint: t("roles.empty.hint"),
 		actionLabel: t("roles.new"),
 		onAction: () => requestEdit({ role: null })
-	}) : /* @__PURE__ */ react.createElement("ul", { className: "ta-cards" }, props.roles.map((role) => /* @__PURE__ */ react.createElement("li", {
-		key: role.id,
-		className: "ta-card",
-		"data-enabled": role.enabled ? "true" : "false"
-	}, /* @__PURE__ */ react.createElement("div", { className: "ta-card-head" }, /* @__PURE__ */ react.createElement(ColorDot, { color: role.color }), /* @__PURE__ */ react.createElement("span", { className: "ta-card-name" }, role.name), /* @__PURE__ */ react.createElement("span", {
-		className: "ta-badge",
-		"data-kind": role.enabled ? "enabled" : "disabled"
-	}, role.enabled ? t("roles.badge.enabled") : t("roles.badge.disabled")), role.lifecycle === "task" && /* @__PURE__ */ react.createElement("span", {
-		className: "ta-badge",
-		"data-kind": "task",
-		title: t("roles.lifecycle.task")
-	}, t("roles.task.badge")), /* @__PURE__ */ react.createElement("span", { className: "ta-card-sort" }, t("roles.sort", { sort: role.sort })), /* @__PURE__ */ react.createElement("span", { className: "ta-card-actions" }, /* @__PURE__ */ react.createElement("button", {
-		type: "button",
-		className: "ta-btn",
-		onClick: () => requestEdit({ role })
-	}, t("roles.edit")), /* @__PURE__ */ react.createElement("button", {
-		type: "button",
-		className: "ta-btn ta-btn-ghost-danger",
-		onClick: () => {
-			setNotice(null);
-			setError(null);
-			setDeleting(role);
-		}
-	}, t("roles.delete")))), role.description !== "" && /* @__PURE__ */ react.createElement("p", { className: "ta-card-desc" }, role.description), /* @__PURE__ */ react.createElement("p", { className: "ta-card-model" }, roleModelBadgeText(role, t))))), deleting !== null && /* @__PURE__ */ react.createElement(ConfirmDialog, {
+	}) : /* @__PURE__ */ react.createElement("ul", { className: "ta-cards" }, props.roles.map((role) => {
+		const presetBadge = typeof role.agentPreset === "string" && role.agentPreset !== "" ? agentPresetBadge(role.agentPreset, presetCatalog) : null;
+		return /* @__PURE__ */ react.createElement("li", {
+			key: role.id,
+			className: "ta-card",
+			"data-enabled": role.enabled ? "true" : "false"
+		}, /* @__PURE__ */ react.createElement("div", { className: "ta-card-head" }, /* @__PURE__ */ react.createElement(ColorDot, { color: role.color }), /* @__PURE__ */ react.createElement("span", { className: "ta-card-name" }, role.name), /* @__PURE__ */ react.createElement("span", {
+			className: "ta-badge",
+			"data-kind": role.enabled ? "enabled" : "disabled"
+		}, role.enabled ? t("roles.badge.enabled") : t("roles.badge.disabled")), role.lifecycle === "task" && /* @__PURE__ */ react.createElement("span", {
+			className: "ta-badge",
+			"data-kind": "task",
+			title: t("roles.lifecycle.task")
+		}, t("roles.task.badge")), presetBadge !== null && /* @__PURE__ */ react.createElement("span", {
+			className: "ta-badge",
+			"data-kind": "preset",
+			"data-broken": presetBadge.broken ? "true" : void 0,
+			title: presetBadge.title
+		}, t("roles.preset.badge", { name: presetBadge.name })), /* @__PURE__ */ react.createElement("span", { className: "ta-card-sort" }, t("roles.sort", { sort: role.sort })), /* @__PURE__ */ react.createElement("span", { className: "ta-card-actions" }, /* @__PURE__ */ react.createElement("button", {
+			type: "button",
+			className: "ta-btn",
+			onClick: () => requestEdit({ role })
+		}, t("roles.edit")), /* @__PURE__ */ react.createElement("button", {
+			type: "button",
+			className: "ta-btn ta-btn-ghost-danger",
+			onClick: () => {
+				setNotice(null);
+				setError(null);
+				setDeleting(role);
+			}
+		}, t("roles.delete")))), role.description !== "" && /* @__PURE__ */ react.createElement("p", { className: "ta-card-desc" }, role.description), /* @__PURE__ */ react.createElement("p", { className: "ta-card-model" }, roleModelBadgeText(role, t)));
+	})), deleting !== null && /* @__PURE__ */ react.createElement(ConfirmDialog, {
 		title: t("roles.delete.title", { name: deleting.name }),
 		body: t("roles.delete.body"),
 		confirmLabel: t("roles.delete.confirm"),
@@ -2447,6 +2635,8 @@ function parseRosterEntry(raw) {
 	if (model === null) return null;
 	const rawLifecycle = readString(raw.lifecycle);
 	const lifecycle = rawLifecycle === "task" || rawLifecycle === "resident" ? rawLifecycle : void 0;
+	const rawAgentPreset = readString(raw.agentPreset);
+	const agentPreset = rawAgentPreset === null || rawAgentPreset === "" ? void 0 : rawAgentPreset;
 	const entry = {
 		roleId,
 		name,
@@ -2456,6 +2646,7 @@ function parseRosterEntry(raw) {
 		model
 	};
 	if (lifecycle !== void 0) entry.lifecycle = lifecycle;
+	if (agentPreset !== void 0) entry.agentPreset = agentPreset;
 	return entry;
 }
 /**
@@ -3677,7 +3868,10 @@ function MemberCardDialog(props) {
 	}, "×")), /* @__PURE__ */ react.createElement("p", { className: "ta-membercard-desc" }, member === null ? t("members.lead.description") : member.description === "" ? t("members.card.noDescription") : member.description), member !== null && /* @__PURE__ */ react.createElement("div", { className: "ta-membercard-model" }, /* @__PURE__ */ react.createElement("span", { className: "ta-membercard-model-label" }, t("members.card.model")), /* @__PURE__ */ react.createElement(ModelBadge, {
 		model: member.model,
 		t
-	})), /* @__PURE__ */ react.createElement("div", { className: "ta-dialog-actions" }, /* @__PURE__ */ react.createElement("button", {
+	})), member !== null && member.agentPreset !== void 0 && member.agentPreset !== "" && /* @__PURE__ */ react.createElement("div", { className: "ta-membercard-model" }, /* @__PURE__ */ react.createElement("span", { className: "ta-membercard-model-label" }, t("members.card.preset")), /* @__PURE__ */ react.createElement("span", {
+		className: "ta-membercard-preset",
+		title: member.agentPreset
+	}, member.agentPreset)), /* @__PURE__ */ react.createElement("div", { className: "ta-dialog-actions" }, /* @__PURE__ */ react.createElement("button", {
 		type: "button",
 		className: "ta-btn",
 		onClick: props.onClose

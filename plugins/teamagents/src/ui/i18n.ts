@@ -51,6 +51,15 @@ const ZH: Record<string, string> = {
   'roles.lifecycle.resident': '常驻成员',
   'roles.lifecycle.task': '一次性任务成员',
   'roles.task.badge': '一次性',
+  // M9（§20.3 / D35）：「Agent 组合」= preset 引用（承载角色专属技能与工具集）；空 = 继承 Lead
+  'roles.preset.inherit': '继承 Lead 的组合',
+  'roles.preset.inheritHint': '不指定 Agent 组合：成员沿用 Lead 的 persona、工具与技能组合。',
+  'roles.preset.broken': '（不可用）',
+  'roles.preset.unknown': '{id}（未找到）',
+  'roles.preset.unknownHint': '该 Agent 组合不在当前列表中（可能已被移除）；保存会保留原绑定，可改选其它组合或改为继承 Lead。',
+  'roles.preset.unavailable': 'Agent preset 服务不可用：下拉只保留「继承 Lead 的组合」与当前绑定项，其余字段照常可编辑。',
+  'roles.preset.unavailableReason': 'Agent preset 服务不可用：下拉只保留「继承 Lead 的组合」与当前绑定项，其余字段照常可编辑。诊断：{reason}',
+  'roles.preset.badge': '组合：{name}',
   'roles.model.followLead': '模型：跟随 Lead',
   'roles.model.line': '模型：{line}',
   'roles.sort': '排序 {sort}',
@@ -148,6 +157,8 @@ const ZH: Record<string, string> = {
   'members.card.title': '{name} 的成员卡片',
   'members.card.close': '关闭',
   'members.card.model': '模型',
+  // M9：成员卡上的 Agent 组合一行（名册行只带 preset id；空 = 继承 Lead，不显示）
+  'members.card.preset': 'Agent 组合',
   'members.card.noDescription': '（没有身份描述）',
   'members.lead.description': '本会话的主 Agent（Lead）：负责拆解与派发，也是群聊里的调度方。',
 
@@ -180,6 +191,9 @@ const ZH: Record<string, string> = {
   'form.color.hint': '用于成员栏色点与消息气泡边的颜色。',
   'form.prompt': '职责提示词',
   'form.prompt.hint': '角色章程：这个角色负责什么、按什么方式干活。',
+  // M9（§20.3）：角色「Agent 组合」——preset 决定该角色子会话的 persona / 工具 / 技能作用域
+  'form.agentPreset': 'Agent 组合',
+  'form.agentPreset.hint': '角色的技能与工具集由 Agent preset 承载（该 preset 同时决定人格与工具权限）；绑定的 preset 不存在时派发会被拒绝。',
   'form.provider': '模型提供方',
   'form.model': '模型',
   'form.effort': '推理强度',
@@ -267,6 +281,19 @@ const EN: Record<string, string> = {
   'roles.lifecycle.resident': 'Resident member',
   'roles.lifecycle.task': 'One-shot task member',
   'roles.task.badge': 'One-shot',
+  // M9 (§20.3 / D35): "Agent preset" is a preset reference (the role's own skills and tool set);
+  // empty = inherit the Lead's combination
+  'roles.preset.inherit': "Inherit Lead's preset",
+  'roles.preset.inheritHint': "No preset: members use the Lead's persona, tools and skills.",
+  'roles.preset.broken': ' (unavailable)',
+  'roles.preset.unknown': '{id} (not found)',
+  'roles.preset.unknownHint':
+    'This agent preset is not in the current list (it may have been removed); saving keeps the binding — pick another one or switch to inheriting the Lead.',
+  'roles.preset.unavailable':
+    'The agent preset service is unavailable: the dropdown only keeps “Inherit Lead’s preset” and the current binding; all other fields stay editable.',
+  'roles.preset.unavailableReason':
+    'The agent preset service is unavailable: the dropdown only keeps “Inherit Lead’s preset” and the current binding; all other fields stay editable. Diagnostics: {reason}',
+  'roles.preset.badge': 'Preset: {name}',
   'roles.model.followLead': 'Model: follow Lead',
   'roles.model.line': 'Model: {line}',
   'roles.sort': 'Order {sort}',
@@ -370,6 +397,8 @@ const EN: Record<string, string> = {
   'members.card.title': 'Member card: {name}',
   'members.card.close': 'Close',
   'members.card.model': 'Model',
+  // M9: the agent-preset row on the member card (the roster only carries the preset id)
+  'members.card.preset': 'Agent preset',
   'members.card.noDescription': '(No identity description)',
   'members.lead.description': 'The Lead agent of this conversation: it breaks work down and dispatches it, and acts as the group-chat dispatcher.',
 
@@ -402,6 +431,10 @@ const EN: Record<string, string> = {
   'form.color.hint': 'Used for the member-bar dot and the message bubble border.',
   'form.prompt': 'Duty prompt',
   'form.prompt.hint': 'The role charter: what this role is responsible for and how it works.',
+  // M9 (§20.3): the role's "Agent preset" — the preset decides persona / tools / skill scope
+  'form.agentPreset': 'Agent preset',
+  'form.agentPreset.hint':
+    'The role’s skills and tool set live in an agent preset (it also sets persona and tool permissions); dispatching with a missing preset is rejected.',
   'form.provider': 'Model provider',
   'form.model': 'Model',
   'form.effort': 'Reasoning effort',

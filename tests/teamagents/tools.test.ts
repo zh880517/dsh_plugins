@@ -235,6 +235,8 @@ describe('teamagents_roster', () => {
     expect(roster.roster.map((entry) => entry.name).sort()).toEqual(['Architect', 'Dev']);
     expect(roster.roster.every((entry) => entry.memberStatus === 'not_started')).toBe(true);
     expect(roster.roster.every((entry) => entry.lifecycle === 'resident')).toBe(true); // 缺省生命周期
+    // M9/D36：空串 = 继承 Lead 的 Agent 组合（schema 契约见下一条用例）
+    expect(roster.roster.every((entry) => (entry as { agentPreset?: string }).agentPreset === '')).toBe(true);
     expect(roster.roster.every((entry) => entry.dispatchCount === 0)).toBe(true);
     expect(roster.roster.every((entry) => entry.lastMessage === null)).toBe(true);
   });
@@ -250,6 +252,13 @@ describe('teamagents_roster', () => {
       description: expect.any(String),
     });
     expect(schema.properties.roster.items.required).toContain('lifecycle');
+
+    // M9/D36：rosterSummary 行已带 agentPreset，模型可见 schema 必须同步声明（additionalProperties:false）
+    expect(schema.properties.roster.items.properties.agentPreset).toMatchObject({
+      type: 'string',
+      description: expect.stringContaining('继承 Lead'),
+    });
+    expect(schema.properties.roster.items.required).toContain('agentPreset');
 
     // 行数据：task 角色开启的房间
     const db = openDatabase();

@@ -172,6 +172,7 @@ interface RoleView {
   sort: number;
   enabled: boolean;
   lifecycle: 'resident' | 'task';
+  agentPreset: string;
   provider: string;
   modelId: string;
   reasoningEffort: string;
@@ -282,6 +283,7 @@ describe('teamagents_role：list 摘要', () => {
       sort: 0,
       enabled: true,
       lifecycle: 'resident',
+      agentPreset: '',
       provider: 'deepseek',
       modelId: 'chat',
       reasoningEffort: 'high',
@@ -352,6 +354,7 @@ describe('teamagents_role：create / update', () => {
     });
     expect(result.role.id.startsWith('role-')).toBe(true);
     expect(Object.keys(result.role).sort()).toEqual([
+      'agentPreset',
       'color',
       'description',
       'enabled',
@@ -452,6 +455,85 @@ describe('teamagents_role：角色生命周期（M8 / D29）', () => {
     );
     expect(errorLines(error)).toHaveLength(3);
     expect(listRoles(db).some((role) => role.name === 'Bad')).toBe(false);
+  });
+});
+
+describe('teamagents_role：Agent preset 绑定（M9 / D36）', () => {
+  it('create 缺省空串（继承 Lead）；显式 preset 落库，list 与写回执都带 agentPreset', async () => {
+    const inherited = (await toolOf('teamagents_role').execute({ action: 'create', name: 'Inherited' }, exec)) as { role: RoleView };
+    expect(inherited.role.agentPreset).toBe('');
+
+    const created = (await toolOf('teamagents_role').execute({ action: 'create', name: 'DocReader', agentPreset: 'cordis' }, exec)) as {
+      role: RoleView;
+    };
+    expect(created.role.agentPreset).toBe('cordis');
+    expect(getRole(db, created.role.id)?.agentPreset).toBe('cordis');
+
+    const list = (await toolOf('teamagents_role').execute({ action: 'list' }, exec)) as { roles: RoleView[] };
+    expect(list.roles.find((role) => role.id === created.role.id)?.agentPreset).toBe('cordis');
+    expect(list.roles.find((role) => role.id === inherited.role.id)?.agentPreset).toBe('');
+  });
+
+  it('update 改 agentPreset → changed 含 agentPreset；同值重复提交 → changed 为空；清空回继承也计入 changed', async () => {
+    const dev = seedRole('Dev');
+    const bound = (await toolOf('teamagents_role').execute({ action: 'update', id: dev.id, agentPreset: 'cordis' }, exec)) as {
+      role: RoleView;
+      changed: string[];
+    };
+    expect(bound.role.agentPreset).toBe('cordis');
+    expect(bound.changed).toEqual(['agentPreset']);
+    expect(getRole(db, dev.id)?.agentPreset).toBe('cordis');
+
+    const same = (await toolOf('teamagents_role').execute({ action: 'update', id: dev.id, agentPreset: 'cordis' }, exec)) as {
+      changed: string[];
+    };
+    expect(same.changed).toEqual([]);
+
+    const cleared = (await toolOf('teamagents_role').execute({ action: 'update', id: dev.id, agentPreset: '' }, exec)) as {
+      role: RoleView;
+      changed: string[];
+    };
+    expect(cleared.role.agentPreset).toBe('');
+    expect(cleared.changed).toEqual(['agentPreset']);
+
+    // update 不提 agentPreset 时保持原值（不回落成空串）
+    const rebound = (await toolOf('teamagents_role').execute({ action: 'update', id: dev.id, agentPreset: 'reviewer' }, exec)) as {
+      role: RoleView;
+    };
+    expect(rebound.role.agentPreset).toBe('reviewer');
+    const renamed = (await toolOf('teamagents_role').execute({ action: 'update', id: dev.id, name: 'Dev2' }, exec)) as {
+      role: RoleView;
+    };
+    expect(renamed.role.agentPreset).toBe('reviewer');
+  });
+
+  it('非法 agentPreset → 三段式（summary/hint/state 三行），被拒的创建不落库', async () => {
+    const error = await expectToolError(
+      toolOf('teamagents_role').execute({ action: 'create', name: 'BadPreset', agentPreset: 'Bad Preset' }, exec),
+      'agentPreset',
+      '格式不合法',
+      '/teamagents/presets',
+    );
+    expect(errorLines(error)).toHaveLength(3);
+    expect(listRoles(db).some((role) => role.name === 'BadPreset')).toBe(false);
+  });
+
+  it('工具 parameters 暴露 agentPreset（string，description 说明空 = 继承 Lead）；输出视图 schema 含该字段', () => {
+    const roleTool = toolOf('teamagents_role');
+    const parameters = roleTool.parameters as {
+      properties: Record<string, { type?: string; description?: string }>;
+    };
+    expect(parameters.properties.agentPreset).toMatchObject({ type: 'string' });
+    expect(parameters.properties.agentPreset?.description).toContain('继承 Lead');
+
+    const schema = roleTool.output.schema as {
+      properties: {
+        role: { oneOf: Array<{ properties?: Record<string, unknown>; required?: string[] }> };
+      };
+    };
+    const roleViewSchema = schema.properties.role.oneOf[0]!;
+    expect(roleViewSchema.properties).toHaveProperty('agentPreset');
+    expect(roleViewSchema.required).toContain('agentPreset');
   });
 });
 

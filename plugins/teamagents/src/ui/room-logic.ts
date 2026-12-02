@@ -34,6 +34,11 @@ export interface MemberBarEntry {
   model: string;
   /** 角色生命周期快照（M8）；undefined = 未提供（按 resident 处理） */
   lifecycle?: RoleLifecycle;
+  /**
+   * 角色绑定的 Agent preset id 快照（M9 / D36，房间内稳定）；undefined / 空串 = 继承 Lead 组合
+   * （客户端只在非空时展示「Agent 组合」一行）。
+   */
+  agentPreset?: string;
 }
 
 /** Lead 置顶行的两态（会话运行态：执行任务中 / 空闲） */
@@ -175,8 +180,13 @@ function parseRosterEntry(raw: unknown): MemberBarEntry | null {
   // 不因此丢整行（与 memberStatus 的容错口径一致，D22 名册容错）。
   const rawLifecycle = readString(raw.lifecycle);
   const lifecycle: RoleLifecycle | undefined = rawLifecycle === 'task' || rawLifecycle === 'resident' ? rawLifecycle : undefined;
+  // M9：agentPreset 同口径只做展示增强——旧房间/旧服务端缺字段或空串 = 继承 Lead（不展示），
+  // 形状不对也不丢整行。
+  const rawAgentPreset = readString(raw.agentPreset);
+  const agentPreset = rawAgentPreset === null || rawAgentPreset === '' ? undefined : rawAgentPreset;
   const entry: MemberBarEntry = { roleId, name, description, color, memberStatus, model };
   if (lifecycle !== undefined) entry.lifecycle = lifecycle;
+  if (agentPreset !== undefined) entry.agentPreset = agentPreset;
   return entry;
 }
 

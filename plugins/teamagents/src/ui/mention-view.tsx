@@ -105,6 +105,15 @@ export function MemberCardDialog(props: {
             <ModelBadge model={member.model} t={t} />
           </div>
         )}
+        {/* M9（§20.3）：名册行带 preset id 时显示「Agent 组合」一行（空/缺省 = 继承 Lead，不占位） */}
+        {member !== null && member.agentPreset !== undefined && member.agentPreset !== '' && (
+          <div className="ta-membercard-model">
+            <span className="ta-membercard-model-label">{t('members.card.preset')}</span>
+            <span className="ta-membercard-preset" title={member.agentPreset}>
+              {member.agentPreset}
+            </span>
+          </div>
+        )}
         <div className="ta-dialog-actions">
           <button type="button" className="ta-btn" onClick={props.onClose}>
             {t('members.card.close')}

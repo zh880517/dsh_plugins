@@ -45,6 +45,7 @@ function role(overrides: Partial<Role> = {}): Role {
     sort: 10,
     enabled: true,
     lifecycle: 'resident',
+    agentPreset: '',
     createdAt: '2026-12-01T00:00:00.000Z',
     updatedAt: '2026-12-01T00:00:00.000Z',
     ...overrides,
@@ -136,10 +137,11 @@ describe('roleDraftOf：提交草稿（含 lifecycle，字段不漏）', () => {
       sort: 7,
       enabled: true,
       lifecycle: 'resident',
+      agentPreset: '',
     });
     // 字段集合显式锁死：表单加字段忘了带进提交 payload 时这里先红
     expect(Object.keys(draft).sort()).toEqual(
-      ['color', 'description', 'enabled', 'lifecycle', 'model', 'name', 'prompt', 'provider', 'reasoningEffort', 'sort'].sort(),
+      ['agentPreset', 'color', 'description', 'enabled', 'lifecycle', 'model', 'name', 'prompt', 'provider', 'reasoningEffort', 'sort'].sort(),
     );
   });
 

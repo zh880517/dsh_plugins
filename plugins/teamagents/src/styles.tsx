@@ -154,6 +154,10 @@ export const css = `
 .ta-badge[data-kind="disabled"]{color:var(--dsw-alias-label-secondary);border-color:var(--dsw-alias-border-l2)}
 /* M8：一次性任务成员徽标（卡片头，与 enabled 徽标同尺寸；品牌色便于一眼区分于启用态） */
 .ta-badge[data-kind="task"]{color:var(--dsw-alias-brand-primary);border-color:var(--dsw-alias-brand-primary)}
+/* M9：Agent 组合（preset）徽标——品牌色描边 + 次要文字色，与 enabled/task 两种徽标都不撞色；
+   绑定的 preset 当前不可部署（broken）时标红，悬停 title 给诊断原文 */
+.ta-badge[data-kind="preset"]{color:var(--dsw-alias-brand-primary);border-color:var(--dsw-alias-border-l2)}
+.ta-badge[data-kind="preset"][data-broken="true"]{color:var(--dsw-alias-state-error-primary);border-color:var(--dsw-alias-state-error-primary)}
 
 /* ---- 预分组成员行（表单内：上移/下移/移除） ---- */
 .ta-members{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:4px;min-width:0}
@@ -487,6 +491,9 @@ button.ta-md-mention:focus-visible{outline:2px solid var(--dsw-alias-brand-prima
   word-break:break-word}
 .ta-membercard-model{display:flex;align-items:center;gap:7px;min-width:0}
 .ta-membercard-model-label{flex:none;font-size:10.5px;color:var(--dsw-alias-label-secondary)}
+/* M9：成员卡的 Agent 组合值（preset id；与模型徽标同排，溢出省略，title 给全文） */
+.ta-membercard-preset{min-width:0;font-size:10.5px;color:var(--dsw-alias-label-secondary);
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 
 /* ---- M5 P2 可访问性：偏好减少动效时关掉 spinner 与 running 呼吸动画 ---- */
 @media (prefers-reduced-motion: reduce){

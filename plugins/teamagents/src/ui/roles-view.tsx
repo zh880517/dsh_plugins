@@ -9,6 +9,8 @@ import type { Role, RoleLifecycle } from '../db.js';
 import { DEFAULT_ROLE_COLOR, ROLE_COLORS } from '../constants.js';
 import type { Translate } from './i18n.js';
 import {
+  agentPresetBadge,
+  agentPresetOptions,
   catalogEmpty,
   classifyTaError,
   editSwitchNeedsConfirm,
@@ -28,6 +30,7 @@ import {
   type ModelCatalogEntry,
   type RoleDraft,
 } from './logic.js';
+import { fetchAgentPresets, type AgentPresetCatalog } from './ta-fetch.js';
 import { ColorDot, ConfirmDialog, EmptyState, ErrorBanner, NoticeLine, useTransientNotice } from './widgets.js';
 
 /** 角色表单（新建/编辑复用）：同步禁空白校验 + 模型三项下拉（目录空时降级自由文本） */
@@ -36,6 +39,12 @@ export function RoleForm(props: {
   models: readonly ModelCatalogEntry[];
   /** 编辑中的角色（null/undefined = 新建） */
   initial?: Role | null;
+  /**
+   * M9（§20.3）：Agent 组合目录（`GET /teamagents/presets` 的响应体）；
+   * null/undefined = 尚未取到（只给继承项 + 当前绑定值），`available:false` = 预设服务降级
+   * （只给继承项 + 一行降级提示，其它字段照常可编辑，D38）。
+   */
+  presetCatalog?: AgentPresetCatalog | null;
   /** 提交：返回 true = 保存成功（父层关闭表单）；false = 失败（父层展示错误横幅） */
   onSubmit: (draft: RoleDraft) => Promise<boolean>;
   onCancel: () => void;
@@ -54,6 +63,8 @@ export function RoleForm(props: {
   const [enabled, setEnabled] = React.useState(initial?.enabled ?? true);
   /** M8：生命周期（缺省 resident，与 logic.roleFormValues 同源） */
   const [lifecycle, setLifecycle] = React.useState<RoleLifecycle>(initial?.lifecycle ?? 'resident');
+  /** M9：Agent 组合（preset id；空串 = 继承 Lead，与 logic.roleFormValues 同源） */
+  const [agentPreset, setAgentPreset] = React.useState(initial?.agentPreset ?? '');
   /** 首次提交后才显示内联校验错误（输入过程中不打扰） */
   const [attempted, setAttempted] = React.useState(false);
   const [busy, setBusy] = React.useState(false);
@@ -78,6 +89,7 @@ export function RoleForm(props: {
     sortText,
     enabled,
     lifecycle,
+    agentPreset,
   };
   const dirty = isRoleFormDirty(initial, values);
   const reportDirty = props.onDirtyChange;
@@ -89,6 +101,9 @@ export function RoleForm(props: {
   const providerChoices = providerOptions(props.models, provider);
   const modelChoices = modelOptionsFor(props.models, provider, model);
   const effortChoices = effortOptionsFor(props.models, provider, model, reasoningEffort);
+  // M9：preset 下拉选项（继承项恒在首位；broken 不可选；当前值不在列表时追加，防保存静默重置）
+  const presetOptions = agentPresetOptions(props.presetCatalog, agentPreset, t);
+  const presetUnavailable = props.presetCatalog !== null && props.presetCatalog !== undefined && !props.presetCatalog.available;
 
   const submit = async (event: React.FormEvent): Promise<void> => {
     event.preventDefault();
@@ -169,6 +184,34 @@ export function RoleForm(props: {
         </div>
         <span className="ta-field-hint">{t('roles.lifecycle.hint')}</span>
       </div>
+
+      {/* M9（§20.3 / D35）：Agent 组合——preset 承载角色的 persona / 工具集 / 技能目录（只在派发
+          时透传给子会话）。放在模型三项之前：组合决定「装备」，模型只决定推理参数。
+          available:false 时只留继承项（+ 当前绑定项）并给一行降级提示，不阻塞表单其它字段（D38）。
+          label 包裹形态与相邻的 provider/model/effort 三个下拉一致：可访问名即标签文字，点标签聚焦下拉。 */}
+      <label className="ta-field">
+        <span className="ta-field-label">{t('form.agentPreset')}</span>
+        <select
+          className="ta-select"
+          value={agentPreset}
+          onChange={(event) => setAgentPreset(event.target.value)}
+          disabled={busy}
+        >
+          {presetOptions.map((option) => (
+            <option key={option.value} value={option.value} disabled={option.disabled} title={option.title}>
+              {option.label}
+            </option>
+          ))}
+        </select>
+        <span className="ta-field-hint">{t('form.agentPreset.hint')}</span>
+        {presetUnavailable && (
+          <span className="ta-field-hint" role="status">
+            {props.presetCatalog?.reason !== undefined && props.presetCatalog.reason !== ''
+              ? t('roles.preset.unavailableReason', { reason: props.presetCatalog.reason })
+              : t('roles.preset.unavailable')}
+          </span>
+        )}
+      </label>
 
       {freeText ? (
         <>
@@ -349,8 +392,33 @@ export function RolesView(props: {
   api: ConfigApi;
   /** 本视图是否有未保存的表单修改（M5-2 M5：config-page 切视图前据此确认，卸载会丢表单） */
   onDirtyChange?: (dirty: boolean) => void;
+  /**
+   * M9：Agent 组合目录的取数（缺省 = ta-fetch.fetchAgentPresets，即 `GET /teamagents/presets`）。
+   * 测试注入假件；真实配置页与角色列表并行取，失败只降级下拉（不阻塞页面，D38）。
+   */
+  loadPresets?: () => Promise<AgentPresetCatalog>;
 }): React.ReactElement {
   const { t, api } = props;
+  /** M9：Agent 组合目录（null = 尚未取到）；与角色列表并行装载，失败/不可用只降级下拉 */
+  const [presetCatalog, setPresetCatalog] = React.useState<AgentPresetCatalog | null>(null);
+  // M-2 审查：取数函数只固定一次。调用方若传内联函数，把它放进 effect 依赖会造成
+  // 「装载 → setState → 重渲染 → 新引用 → 再装载」的死循环；effect 依赖保持 []（首载一次）。
+  const loadPresetsRef = React.useRef(props.loadPresets ?? fetchAgentPresets);
+  React.useEffect(() => {
+    let active = true;
+    void (async () => {
+      try {
+        const catalog = await loadPresetsRef.current();
+        if (active) setPresetCatalog(catalog);
+      } catch {
+        // 网络失败 / 契约形状不认：按不可用降级（下拉只留继承项 + 提示），不影响角色列表与其它字段
+        if (active) setPresetCatalog({ available: false, presets: [] });
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, []);
   /** null = 列表态；{ role: null } = 新建；{ role: Role } = 编辑 */
   const [editing, setEditing] = React.useState<{ role: Role | null } | null>(null);
   const [deleting, setDeleting] = React.useState<Role | null>(null);
@@ -448,6 +516,7 @@ export function RolesView(props: {
           key={editing.role?.id ?? 'new'}
           t={t}
           models={props.models}
+          presetCatalog={presetCatalog}
           initial={editing.role}
           onSubmit={submitRole}
           onCancel={closeForm}
@@ -482,7 +551,14 @@ export function RolesView(props: {
         />
       ) : (
         <ul className="ta-cards">
-          {props.roles.map((role) => (
+          {props.roles.map((role) => {
+            // M9：绑定了 Agent preset 的角色在卡片头给徽标（空串 = 继承 Lead，不占位）；
+            // catalog 未取到/不可用时退回 id 原文，卡片始终如实显示绑定。
+            const presetBadge =
+              typeof role.agentPreset === 'string' && role.agentPreset !== ''
+                ? agentPresetBadge(role.agentPreset, presetCatalog)
+                : null;
+            return (
             <li key={role.id} className="ta-card" data-enabled={role.enabled ? 'true' : 'false'}>
               <div className="ta-card-head">
                 <ColorDot color={role.color} />
@@ -494,6 +570,17 @@ export function RolesView(props: {
                 {role.lifecycle === 'task' && (
                   <span className="ta-badge" data-kind="task" title={t('roles.lifecycle.task')}>
                     {t('roles.task.badge')}
+                  </span>
+                )}
+                {/* M9：Agent 组合徽标（title 给完整 id + 描述；该 preset 当前不可部署时标红） */}
+                {presetBadge !== null && (
+                  <span
+                    className="ta-badge"
+                    data-kind="preset"
+                    data-broken={presetBadge.broken ? 'true' : undefined}
+                    title={presetBadge.title}
+                  >
+                    {t('roles.preset.badge', { name: presetBadge.name })}
                   </span>
                 )}
                 <span className="ta-card-sort">{t('roles.sort', { sort: role.sort })}</span>
@@ -511,7 +598,8 @@ export function RolesView(props: {
                 {roleModelBadgeText(role, t)}
               </p>
             </li>
-          ))}
+            );
+          })}
         </ul>
       )}
 

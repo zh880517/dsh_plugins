@@ -339,6 +339,7 @@ describe('getRoomState 两态', () => {
     const state = getRoomState(db, 's-1');
     expect(Object.keys(state).sort()).toEqual(['counts', 'enabled', 'locked', 'roster', 'scratchDir', 'teamName']);
     expect(state.enabled && Object.keys(state.roster[0]!).sort()).toEqual([
+      'agentPreset',
       'color',
       'description',
       'lifecycle',
@@ -627,6 +628,79 @@ describe('成员快照的角色生命周期（M8 / D29）', () => {
     if (!state.enabled) throw new Error('unreachable');
     expect(state.roster[0]?.lifecycle).toBe('resident');
     expect(rosterSummary(db, 's-legacy').roster[0]?.lifecycle).toBe('resident');
+    db.close();
+  });
+});
+
+// ———————————————— M9：成员快照的 Agent preset 绑定（D36） ————————————————
+
+describe('成员快照的 Agent preset 绑定（M9 / D36）', () => {
+  it('enable 把角色 agentPreset 固化进快照：state/rosterSummary/LeadRoom/DispatchRoom 都带出（空串照原样）', async () => {
+    const db = openMemoryDb();
+    const gen = makeIdGen();
+    const bound = createRole(db, { name: 'Bound', agentPreset: 'cordis' }, gen);
+    const inherit = createRole(db, { name: 'Inherit' }, gen);
+    await enableRoom(db, { sessionId: 's-preset', roleIds: [bound.id, inherit.id] }, ALWAYS);
+
+    // 快照 JSON 本身带 agentPreset（enable 时固化；空串也照原样落库）
+    const rows = db.prepare('SELECT role_id, snapshot FROM room_members WHERE room_id = ? ORDER BY role_id ASC').all('s-preset') as Array<{
+      role_id: string;
+      snapshot: string;
+    }>;
+    const snapshots = new Map(rows.map((row) => [row.role_id, JSON.parse(row.snapshot) as { agentPreset?: string }]));
+    expect(snapshots.get(bound.id)?.agentPreset).toBe('cordis');
+    expect(snapshots.get(inherit.id)?.agentPreset).toBe('');
+
+    const state = getRoomState(db, 's-preset');
+    if (!state.enabled) throw new Error('unreachable');
+    const statePresets = new Map(state.roster.map((entry) => [entry.roleId, entry.agentPreset]));
+    expect(statePresets.get(bound.id)).toBe('cordis');
+    expect(statePresets.get(inherit.id)).toBe('');
+
+    const summary = rosterSummary(db, 's-preset');
+    expect(summary.roster.find((entry) => entry.roleId === bound.id)?.agentPreset).toBe('cordis');
+    expect(summary.roster.find((entry) => entry.roleId === inherit.id)?.agentPreset).toBe('');
+
+    expect(loadLeadRoom(db, 's-preset')?.members.find((member) => member.roleId === bound.id)?.agentPreset).toBe('cordis');
+    expect(loadDispatchRoom(db, 's-preset')?.members.find((member) => member.roleId === inherit.id)?.agentPreset).toBe('');
+    db.close();
+  });
+
+  it('快照固化：enable 后改角色库的 agentPreset，已开启房间的名册不变（同 D3 快照语义）', async () => {
+    const db = openMemoryDb();
+    const gen = makeIdGen();
+    const role = createRole(db, { name: 'Stable' }, gen);
+    expect(role.agentPreset).toBe('');
+    await enableRoom(db, { sessionId: 's-preset-stable', roleIds: [role.id] }, ALWAYS);
+    updateRole(db, role.id, { agentPreset: 'cordis' }, gen);
+
+    expect(getRole(db, role.id)?.agentPreset).toBe('cordis'); // 角色库已是新值（对照）
+    const state = getRoomState(db, 's-preset-stable');
+    if (!state.enabled) throw new Error('unreachable');
+    expect(state.roster[0]?.agentPreset).toBe('');
+    db.close();
+  });
+
+  it('v5 之前写入的旧快照（无 agentPreset）→ parseMemberSnapshot 回填空串，state/rosterSummary 同样回填', async () => {
+    const legacy = parseMemberSnapshot({ snapshot: JSON.stringify({ name: 'Old', color: 'green', lifecycle: 'task' }) });
+    expect(legacy).toMatchObject({ name: 'Old', color: 'green', lifecycle: 'task', agentPreset: '' });
+    expect(parseMemberSnapshot({ snapshot: 'not-json' }).agentPreset).toBe('');
+    expect(parseMemberSnapshot({ snapshot: JSON.stringify({ agentPreset: 42 }) }).agentPreset).toBe('');
+    expect(parseMemberSnapshot({ snapshot: JSON.stringify({ agentPreset: 'cordis' }) }).agentPreset).toBe('cordis');
+
+    const db = openMemoryDb();
+    const role = createRole(db, { name: 'LegacyPreset' }, makeIdGen());
+    await enableRoom(db, { sessionId: 's-legacy-preset', roleIds: [role.id] }, ALWAYS);
+    // 抹掉 agentPreset 字段，模拟 v4 时代写入的快照
+    db.prepare('UPDATE room_members SET snapshot = ? WHERE room_id = ? AND role_id = ?').run(
+      JSON.stringify({ name: 'LegacyPreset', description: '', prompt: '', provider: '', model: '', reasoningEffort: '', color: 'blue', lifecycle: 'resident' }),
+      's-legacy-preset',
+      role.id,
+    );
+    const state = getRoomState(db, 's-legacy-preset');
+    if (!state.enabled) throw new Error('unreachable');
+    expect(state.roster[0]?.agentPreset).toBe('');
+    expect(rosterSummary(db, 's-legacy-preset').roster[0]?.agentPreset).toBe('');
     db.close();
   });
 });

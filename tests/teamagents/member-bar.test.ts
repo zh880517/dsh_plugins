@@ -779,7 +779,7 @@ describe('成员栏生命周期（M8，设计 §19.1 / D29）', () => {
   });
 });
 
-describe('名册 lifecycle 解析（M8：REST roster 行 → MemberBarEntry）', () => {
+describe('名册 lifecycle / agentPreset 解析（M8/M9：REST roster 行 → MemberBarEntry）', () => {
   function stateWith(roster: unknown[]): unknown {
     return { enabled: true, teamName: null, roster, locked: false, counts: { messages: 0 } };
   }
@@ -804,5 +804,21 @@ describe('名册 lifecycle 解析（M8：REST roster 行 → MemberBarEntry）',
     if (parsed === null || !parsed.enabled) throw new Error('state 应可解析');
     expect(parsed.roster).toHaveLength(2);
     expect(parsed.roster.every((entry) => entry.lifecycle === undefined)).toBe(true);
+  });
+
+  // M9（§20.3 / D36）：roster 行带 agentPreset 快照；空串/缺字段/旧服务端 = 继承 Lead（不展示）
+  it('agentPreset 原样带出；空串/缺字段/形状不对都当「继承 Lead」（undefined，不丢整行）', () => {
+    const parsed = parseRoomState(
+      stateWith([
+        { ...base, agentPreset: 'cordis' },
+        { ...base, roleId: 'role-b', agentPreset: '' },
+        { ...base, roleId: 'role-c' },
+        { ...base, roleId: 'role-d', agentPreset: 42 },
+        { ...base, roleId: 'role-e', agentPreset: { id: 'cordis' } },
+      ]),
+    );
+    if (parsed === null || !parsed.enabled) throw new Error('state 应可解析');
+    expect(parsed.roster.map((entry) => entry.agentPreset)).toEqual(['cordis', undefined, undefined, undefined, undefined]);
+    expect(parsed.roster).toHaveLength(5); // 形状不对只丢字段，不丢行
   });
 });

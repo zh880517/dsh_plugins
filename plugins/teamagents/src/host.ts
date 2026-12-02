@@ -590,6 +590,15 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise
       return;
     }
 
+    if (head === 'presets') {
+      // M9（§20.3 / D38）：Agent preset 列表，供配置页「Agent 组合」下拉；服务可选，
+      // 缺失/读取失败一律降级成 available:false（HTTP 仍 200，不阻塞角色编辑）。
+      if (parts.length > 1) return sendNotFound(res, url.pathname);
+      if (method !== 'GET') return methodNotAllowed(res, 'GET');
+      send(res, 200, await listPresetCatalog());
+      return;
+    }
+
     if (head === 'roles') {
       if (parts.length === 1) {
         if (method === 'GET') {
@@ -850,6 +859,80 @@ async function reasoningEffortsOf(llm: any, provider: string, model: string): Pr
   }
 }
 
+/** GET /teamagents/presets 的一条 preset 投影（字段按 agentPresets.list() 实际形状；order 不投影） */
+interface PresetCatalogEntry {
+  id: string;
+  name?: string;
+  description?: string;
+  /** 该 preset 的激活失败诊断（宿主 AgentPreset.broken：string，仅激活失败时存在） */
+  broken?: string;
+}
+
+interface PresetCatalog {
+  available: boolean;
+  presets: PresetCatalogEntry[];
+  /** available:false 时的中文诊断（配置页据此显示降级提示） */
+  reason?: string;
+}
+
+/**
+ * GET /teamagents/presets：Agent preset 列表（M9，设计 §20.3 / D38）。
+ * `agentPresets` 是**可选**服务（`pluginCtx?.get?.('agentPresets')`，不新增 hard inject）：
+ * - 服务缺失 / 服务对象无 `list()` / `list()` 抛错 / 返回非数组 → `{available:false, presets:[], reason}`
+ *   （HTTP 200，reason 区分「未提供 agentPresets」「未提供 list()」与读取失败），
+ *   配置页降级为「继承 Lead 的组合」+ 当前绑定项（不阻塞其它字段编辑）；
+ * - 成功 → `{available:true, presets:[{id, name?, description?, broken?}]}`（`broken` 是 preset
+ *   激活失败的中文/英文诊断原文，供配置页提示「该 preset 当前不可部署」）。
+ */
+async function listPresetCatalog(): Promise<PresetCatalog> {
+  const presets = pluginCtx?.get?.('agentPresets') as { list?: () => Promise<unknown> } | undefined;
+  if (presets === undefined) {
+    return {
+      available: false,
+      presets: [],
+      reason:
+        'Agent preset 服务不可用（当前 DSH 组合未提供 agentPresets）：角色先按「继承 Lead 组合」运行；需要 preset 时请确认宿主的 agent-preset 插件已装载后重试。',
+    };
+  }
+  if (typeof presets.list !== 'function') {
+    return {
+      available: false,
+      presets: [],
+      reason:
+        'Agent preset 服务不可用（未提供 list()）：角色先按「继承 Lead 组合」运行；请确认宿主的 agentPreset 服务版本匹配后重试。',
+    };
+  }
+  let rows: unknown;
+  try {
+    rows = await presets.list();
+  } catch (error) {
+    return {
+      available: false,
+      presets: [],
+      reason: `Agent preset 列表读取失败：${errorText(error)}；角色可先按「继承 Lead 组合」运行，修复 preset 声明后重启 DSH 再试。`,
+    };
+  }
+  if (!Array.isArray(rows)) {
+    return {
+      available: false,
+      presets: [],
+      reason: 'Agent preset 服务返回了非数组结果：按「继承 Lead 组合」降级；稍后重试或重启 DSH。',
+    };
+  }
+  const list: PresetCatalogEntry[] = [];
+  for (const row of rows) {
+    const entry = row as { id?: unknown; name?: unknown; description?: unknown; broken?: unknown } | null | undefined;
+    if (typeof entry?.id !== 'string' || entry.id === '') continue; // 形状不对的行跳过，不拖垮整包
+    list.push({
+      id: entry.id,
+      ...(typeof entry.name === 'string' ? { name: entry.name } : {}),
+      ...(typeof entry.description === 'string' ? { description: entry.description } : {}),
+      ...(typeof entry.broken === 'string' ? { broken: entry.broken } : {}),
+    });
+  }
+  return { available: true, presets: list };
+}
+
 /** 业务错误的 state 段：库通常健康；读不出来退回静态文案（不让 state 段把 400 变成崩溃） */
 function safeLibraryState(): string {
   try {
@@ -1009,7 +1092,7 @@ function sendNotFound(res: ServerResponse, pathname: string): void {
     res,
     404,
     `未知路由 ${pathname}`,
-    '可用路由：/teamagents/state、/teamagents/models、/teamagents/roles[/:id]、/teamagents/teams[/:id]、/teamagents/sessions/:sessionId[/enable|/disable|/messages|/interrupt]。',
+    '可用路由：/teamagents/state、/teamagents/models、/teamagents/presets、/teamagents/roles[/:id]、/teamagents/teams[/:id]、/teamagents/sessions/:sessionId[/enable|/disable|/messages|/interrupt]。',
     '请求未被处理，数据未改动。',
   );
 }

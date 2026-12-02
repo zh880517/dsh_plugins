@@ -34,6 +34,7 @@ function role(overrides: Partial<Role> = {}): Role {
     sort: 10,
     enabled: true,
     lifecycle: 'resident',
+    agentPreset: '',
     createdAt: '2026-12-01T00:00:00.000Z',
     updatedAt: '2026-12-01T00:00:00.000Z',
     ...overrides,
@@ -108,6 +109,21 @@ describe('角色视图', () => {
     expect(html).toContain('No roles yet');
     expect(html).not.toContain('还没有角色');
   });
+
+  it('M9：绑定 Agent preset 的卡片显示「组合：<名字>」徽标；继承（空串）不占位', () => {
+    const html = render(
+      React.createElement(RolesView, {
+        t: tr(),
+        roles: [role({ id: 'role-p', name: 'DocReader', agentPreset: 'cordis' }), role({ id: 'role-i', name: 'Dev' })],
+        models: CATALOG,
+        api: noopApi,
+      }),
+    );
+    expect(html.match(/data-kind="preset"/g)?.length).toBe(1);
+    // 静态渲染不跑 effect（目录尚未取到）→ 徽标退回 id 原文；title 给完整 id
+    expect(html).toContain('组合：cordis');
+    expect(html).toContain('title="cordis"');
+  });
 });
 
 describe('角色表单', () => {
@@ -171,7 +187,9 @@ describe('角色表单', () => {
     );
     expect(html).toContain('模型目录为空：直接填写即可（留空 = 跟随 Lead）。');
     expect(html.match(/placeholder="留空 = 跟随 Lead"/g)?.length).toBe(3);
-    expect(html).not.toContain('<option');
+    // 模型目录为空不再产出 provider/model/effort 三个 <select>；M9 的 Agent 组合下拉恒有继承项
+    expect(html.match(/<select /g)?.length).toBe(1);
+    expect(html.match(/<option /g)?.length).toBe(1);
   });
 
   it('编辑模式：初值带进表单', () => {
@@ -181,6 +199,33 @@ describe('角色表单', () => {
     expect(html).toContain('value="Reviewer"');
     expect(html).toContain('编辑角色');
     expect(html).toContain('职责章程');
+  });
+
+  it('M9：「Agent 组合」下拉——继承项在首位，presets 用 name ?? id，broken 加注「（不可用）」且 disabled', () => {
+    const html = render(
+      React.createElement(RoleForm, {
+        t: tr(),
+        models: CATALOG,
+        initial: role(),
+        presetCatalog: {
+          available: true,
+          presets: [
+            { id: 'cordis', name: 'Cordis 组合', description: '内置组合' },
+            { id: 'docreader', broken: 'preset 激活失败：缺少 skill-filesystem' },
+          ],
+        },
+        onSubmit: async () => true,
+        onCancel: () => undefined,
+      }),
+    );
+    expect(html).toContain('Agent 组合');
+    expect(html).toContain('角色的技能与工具集由 Agent preset 承载');
+    expect(html.indexOf('继承 Lead 的组合')).toBeGreaterThan(-1);
+    expect(html.indexOf('继承 Lead 的组合')).toBeLessThan(html.indexOf('value="cordis"'));
+    expect(html).toContain('Cordis 组合');
+    expect(html).toContain('docreader（不可用）');
+    expect(html).toContain('disabled=""'); // broken preset 不可选
+    expect(html).toContain('title="preset 激活失败：缺少 skill-filesystem"');
   });
 });
 

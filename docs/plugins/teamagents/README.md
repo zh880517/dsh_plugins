@@ -9,9 +9,9 @@
 （零新窗口、零自定义发送通路）。**
 
 这是本仓库的第五个 DSH 插件，包目录 [`plugins/teamagents/`](../../../plugins/teamagents/)。
-**v1.2.0 已完成 M1–M8**（v1.0.1 为总审修复波；v1.1.0 新增 AI 配置管理工具与关闭群聊文案修复；v1.1.1 补强配置工具返回信息；v1.2.0 新增一次性任务成员与会话临时目录）：角色/预分组配置页、新建会话开群、
-群聊页签与成员栏、@按钮与 @定向路由、成员间 @、Lead 派发与停止、让 Agent 直接管理配置、一次性任务角色与
-`.teamagents/<会话 id>/` 会话临时目录全部可用（见下文「当前版本能做什么」）。
+**v1.3.0 已完成 M1–M9**（v1.0.1 为总审修复波；v1.1.0 新增 AI 配置管理工具与关闭群聊文案修复；v1.1.1 补强配置工具返回信息；v1.2.0 新增一次性任务成员与会话临时目录；v1.3.0 新增角色 Agent Preset 绑定——角色专属技能与工具集）：角色/预分组配置页、新建会话开群、
+群聊页签与成员栏、@按钮与 @定向路由、成员间 @、Lead 派发与停止、让 Agent 直接管理配置、一次性任务角色、
+`.teamagents/<会话 id>/` 会话临时目录、**角色绑定 Agent preset（角色专属 Skill 只对该角色可见）**全部可用（见下文「当前版本能做什么」）。
 
 ---
 
@@ -37,13 +37,14 @@ git+https://github.com/zh880517/dsh_plugins.git#main&path:/plugins/teamagents
 
 ---
 
-## 当前版本能做什么（v1.2.0）
+## 当前版本能做什么（v1.3.0）
 
 ### 配置页（左侧导航「TeamAgents」图标 → 整页面板，页内左导航切两个视图）
 
 - **角色**：卡片列表 + 新建/编辑/删除。字段：名称（必填，**禁空白字符**——@ 文本解析按空白切段，含空格的名字无法被 @）、
   身份描述、职责提示词、默认模型与推理强度（下拉来自 `GET /teamagents/models`，留空 = 跟随 Lead 当前路由）、
-  **生命周期（常驻成员 / 一次性任务成员）**、头像色、排序、启用开关（卡片带启用/已停用与「一次性」徽标）。
+  **生命周期（常驻成员 / 一次性任务成员）**、**Agent 组合（绑定 DSH 的 Agent preset，承载角色专属技能与工具集）**、
+  头像色、排序、启用开关（卡片带启用/已停用与「一次性」徽标）。
   删除有确认（提示：仅影响此后开启的会话）。
 - **预分组**：名称 + 描述 + 成员编排（从角色库下拉添加、上移/下移排序），卡片显示成员名。
 - **角色「启用」真生效**：选择器只列启用角色；按分组开启时跳过停用角色（卡片计数同口径并标注）；
@@ -70,6 +71,18 @@ git+https://github.com/zh880517/dsh_plugins.git#main&path:/plugins/teamagents
   不需要时可手动删除（删掉后下次开启会话/恢复时会重建）。
 - **产物 chip**：群里消息正文中指向该临时目录的路径会被识别为「产物」，在气泡下方显示为 chip，点击复制路径。
 
+### 角色专属技能：绑定 Agent Preset（v1.3.0）
+
+- **角色 = Agent 组合**：给角色绑定一个 DSH Agent preset，成员拉起时就以该 preset 的 **persona / 工具集 / 技能集**
+  运行（空 = 继承 Lead 的组合）。不同角色可以完全不同的装备。
+- **专属于角色的 Skill**：角色技能放进 preset 的 `skill-filesystem.customSkillDirs`（只对该 preset 的 Agent 可见），
+  **不要**放 `~/.dsh/skills` 或项目 `.dsh/skills`（那是全局根，所有 Agent 都能看到）。配置页「Agent 组合」下拉
+  来自 `GET /teamagents/presets`；preset 未部署/已移除时派发会三段式提示重新选择。
+- **本地投放**：技能放 `~/.dsh/role-skills/<角色>/<技能名>/SKILL.md`；在 profile 的 `cordis.patch.yml` 里声明
+  preset（`skill-filesystem` + `tool-skill` + 角色所需工具，从 `standard` 精简复制）。**新增/修改 preset 需重启 DSH**；
+  角色绑定本身保存即生效。
+- **最小权限**：preset 决定工具集——「取文档」角色可以只给 fs + web + skill，不给 shell。
+
 ### 会话内（全部长在宿主原生 UI 上）
 
 - **新建会话开房**：新建会话行右侧「角色群组」按钮 → 选预分组（或手选角色）→ 该会话成为 TeamAgents 房间；
@@ -92,8 +105,8 @@ git+https://github.com/zh880517/dsh_plugins.git#main&path:/plugins/teamagents
 - **Agent 工具 ×7**（都按调用者身份条件可见）：Lead 侧 `teamagents_dispatch` / `teamagents_post` /
   `teamagents_roster` / `teamagents_room_context`，成员侧 `teamagents_mention`，任意非房间成员会话侧
   `teamagents_role` / `teamagents_team`（AI 配置管理）。
-- **Host REST**（与宿主同源 `/teamagents` 前缀）：`state`（诊断）、`models`、角色 CRUD（含 `lifecycle`）、预分组 CRUD、
-  `sessions/:id`（房间状态，含成员 `lifecycle` 与会话临时目录 `scratchDir`）、`sessions/:id/enable|disable`、
+- **Host REST**（与宿主同源 `/teamagents` 前缀）：`state`（诊断）、`models`、`presets`（Agent preset 列表）、角色 CRUD（含 `lifecycle` / `agentPreset`）、预分组 CRUD、
+  `sessions/:id`（房间状态，含成员 `lifecycle` / `agentPreset` 与会话临时目录 `scratchDir`）、`sessions/:id/enable|disable`、
   `sessions/:id/messages`（增量轮询）、`sessions/:id/interrupt`（停止成员）。
 - **数据**落 `~/.teamagents/teamagents.db`（`node:sqlite`，单连接 WAL，懒打开）；群聊消息是会话日志的
   派生投影（缓存；Lead 会话可重放对齐补齐，成员会话离线事件不回补，P2）。
@@ -116,7 +129,9 @@ git+https://github.com/zh880517/dsh_plugins.git#main&path:/plugins/teamagents
 UX 打磨（@高亮、文件链接、快捷 @、可访问性）→ AI 配置管理工具（`teamagents_role` / `teamagents_team`）与
 关闭群聊文案修复 → 发版与安装验证。**v1.1.1**：配置工具返回信息补强（`teams` / `changed` / 删除身份回执）。
 **v1.2.0（M8）**：一次性任务成员（每次派发新开会话、完成即退场）+ 会话临时目录 `.teamagents/<会话 id>/`
-+ 产物识别 chip + 容量口径修正（容量池是并发子代理数，空闲成员不占槽）。完整出口标准见 [design.md](./design.md) §15。
++ 产物识别 chip + 容量口径修正（容量池是并发子代理数，空闲成员不占槽）。
+**v1.3.0（M9）**：角色绑定 Agent Preset——角色专属 Skill 与工具集随 preset 作用域走（只有该角色成员可见），
+配置页可选预设、派发透传、预设不存在三段式自愈。完整出口标准见 [design.md](./design.md) §15。
 
 P2 展望（未排期）：
 
@@ -138,7 +153,7 @@ P2 展望（未排期）：
 5. **角色配置确定性注入** — 成员提示词、模型、强度由 Host 从角色快照直接组装，不经 Lead 转述。
 6. **降噪投影** — 工具调用、reasoning、settlement 通知不进群消息流；群里只有用户/Lead/成员发言与少量系统事件。
 
-完整架构、数据流、34 条决策记录（D1–D34）与已知局限见 [design.md](./design.md)。
+完整架构、数据流、38 条决策记录（D1–D38）与已知局限见 [design.md](./design.md)。
 
 ---
 

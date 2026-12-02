@@ -17,6 +17,8 @@ export interface RoleFields {
   sort: number;
   enabled: boolean;
   lifecycle: RoleLifecycle;
+  /** 绑定的 Agent preset id（M9，D36）：空串 = 继承 Lead 组合；只校验格式，存在性在派发时校验 */
+  agentPreset: string;
 }
 
 /** POST /teamagents/teams 收敛后的预分组字段（roleIds 有序） */
@@ -136,6 +138,39 @@ function readLifecycle(object: Record<string, unknown>): RoleLifecycle | undefin
 }
 
 /**
+ * Agent preset id 的格式（M9，D36）：空串合法（继承 Lead 组合）；非空必须是小写字母/数字
+ * 开头、后续可含 `a-z0-9._-`、最长 64 字符（preset id 是 YAML 里的键，禁止空白与路径分隔符）。
+ * 这里**只校验格式**——preset 是否存在/可部署由派发时的宿主服务校验（preset 启动期装载，
+ * 可能晚于角色创建）。
+ */
+const AGENT_PRESET_PATTERN = /^[a-z0-9][a-z0-9._-]{0,63}$/;
+
+/**
+ * 角色绑定的 Agent preset（M9，D36）：null 视为「置空」（继承 Lead），空串合法；
+ * 非空必须是合法 preset id。
+ */
+function readAgentPreset(object: Record<string, unknown>): string | undefined {
+  if (!Object.hasOwn(object, 'agentPreset')) return undefined;
+  const value = object.agentPreset;
+  if (value === null) return '';
+  if (typeof value !== 'string') {
+    fail(
+      'agentPreset',
+      '字段 agentPreset 必须是字符串',
+      'agentPreset 传 Agent preset id（空串 = 继承 Lead 组合）；创建时省略 = 继承 Lead，更新时省略 = 不改。可用 preset 见 GET /teamagents/presets。',
+    );
+  }
+  if (value !== '' && !AGENT_PRESET_PATTERN.test(value)) {
+    fail(
+      'agentPreset',
+      `Agent preset id「${value}」格式不合法（须小写字母/数字开头，只含 a-z 0-9 . _ -，最长 64 字符）`,
+      'agentPreset 传 preset id 原文（例如 "cordis"）；不要带空白、路径分隔符或大写。留空字符串表示继承 Lead 组合；可用值先用 GET /teamagents/presets 查。',
+    );
+  }
+  return value;
+}
+
+/**
  * POST /teamagents/roles 的请求体 → 全量字段（缺省补默认）。
  * name 必填；其余可省略。
  */
@@ -156,6 +191,7 @@ export function readRoleInput(body: unknown): RoleFields {
     sort: readSort(object) ?? 0,
     enabled: readEnabled(object) ?? true,
     lifecycle: readLifecycle(object) ?? 'resident',
+    agentPreset: readAgentPreset(object) ?? '',
   };
 }
 
@@ -185,6 +221,8 @@ export function readRolePatch(body: unknown): Partial<RoleFields> {
   if (enabled !== undefined) patch.enabled = enabled;
   const lifecycle = readLifecycle(object);
   if (lifecycle !== undefined) patch.lifecycle = lifecycle;
+  const agentPreset = readAgentPreset(object);
+  if (agentPreset !== undefined) patch.agentPreset = agentPreset;
   return patch;
 }
 

@@ -50,6 +50,61 @@ export function parseErrorTriple(body: unknown): ErrorTriple | null {
   return { summary, hint, state };
 }
 
+// ———————— GET /teamagents/presets（M9，设计 §20.3 / D38） ————————
+
+/** preset 列表条目（与 Host `PresetCatalogEntry` 同形；`broken` = 该 preset 的激活失败诊断原文） */
+export interface AgentPresetEntry {
+  id: string;
+  name?: string;
+  description?: string;
+  broken?: string;
+}
+
+/** preset 列表响应体：`available:false` 时 presets 为空数组、reason 是中文诊断（HTTP 仍 200） */
+export interface AgentPresetCatalog {
+  available: boolean;
+  presets: AgentPresetEntry[];
+  reason?: string;
+}
+
+/**
+ * 契约体 → AgentPresetCatalog（纯防御解析，口径与 parseErrorTriple 一致）：
+ * - `available` 必须是布尔（缺了/类型不对 → 整包不采信，返回 null）；
+ * - `available:false` → presets 恒为空数组，`reason` 只收非空字符串；
+ * - `available:true` 时 `presets` 必须是数组，形状不对的行跳过（不拖垮整包）。
+ * 调用方（fetchAgentPresets）对 null 按「预设服务不可用」降级。
+ */
+export function parseAgentPresetCatalog(body: unknown): AgentPresetCatalog | null {
+  if (body === null || typeof body !== 'object') return null;
+  const raw = body as { available?: unknown; presets?: unknown; reason?: unknown };
+  if (typeof raw.available !== 'boolean') return null;
+  if (!raw.available) {
+    const catalog: AgentPresetCatalog = { available: false, presets: [] };
+    if (typeof raw.reason === 'string' && raw.reason !== '') catalog.reason = raw.reason;
+    return catalog;
+  }
+  if (!Array.isArray(raw.presets)) return null;
+  const presets: AgentPresetEntry[] = [];
+  for (const row of raw.presets) {
+    if (row === null || typeof row !== 'object') continue;
+    const entry = row as { id?: unknown; name?: unknown; description?: unknown; broken?: unknown };
+    if (typeof entry.id !== 'string' || entry.id === '') continue;
+    presets.push({
+      id: entry.id,
+      ...(typeof entry.name === 'string' ? { name: entry.name } : {}),
+      ...(typeof entry.description === 'string' ? { description: entry.description } : {}),
+      ...(typeof entry.broken === 'string' ? { broken: entry.broken } : {}),
+    });
+  }
+  return { available: true, presets };
+}
+
+/** GET /teamagents/presets：取 Agent 组合目录；返回体形状不认 → 按「不可用」降级（不阻塞角色编辑） */
+export async function fetchAgentPresets(): Promise<AgentPresetCatalog> {
+  const body = await taJson<unknown>('/presets');
+  return parseAgentPresetCatalog(body) ?? { available: false, presets: [] };
+}
+
 /** 数据端点解析：http(s) 同源相对路径；file:// 壳走 transport 报出的 HTTP 源（照 aiworkflow） */
 export function resolveEndpoint(relativePath: string): URL {
   const protocol = globalThis.location?.protocol;

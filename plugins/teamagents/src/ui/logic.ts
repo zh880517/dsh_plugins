@@ -5,7 +5,7 @@
 // 编译期擦除、不进 client bundle）——单一事实源，避免两份字段漂移。
 import type { Role, RoleLifecycle, Team } from '../db.js';
 import { DEFAULT_ROLE_COLOR } from '../constants.js';
-import { TaHttpError } from './ta-fetch.js';
+import { TaHttpError, type AgentPresetCatalog, type AgentPresetEntry } from './ta-fetch.js';
 
 // ———————— REST 契约类型（Client 视角） ————————
 
@@ -29,6 +29,8 @@ export interface RoleDraft {
   enabled: boolean;
   /** M8（设计 §19.1 / D29）：常驻成员 / 一次性任务成员；与 Role.lifecycle 同源 */
   lifecycle: RoleLifecycle;
+  /** M9（设计 §20 / D35）：Agent preset id；空串 = 继承 Lead 组合 */
+  agentPreset: string;
 }
 
 /** 预分组表单的提交草稿（roleIds 有序即 team_members.sort） */
@@ -187,6 +189,89 @@ export function effortOptionsFor(
   return options;
 }
 
+// ———————— Agent 组合（M9，设计 §20.3 / D35 / D38） ————————
+//
+// 「Agent 组合」= 角色绑定的 Agent preset id（`Role.agentPreset`）：preset 承载角色的 persona /
+// 工具集 / 技能目录（DB 只存引用，派发时透传）。空串 = 继承 Lead 组合。配置页下拉的数据源是
+// `GET /teamagents/presets`（ta-fetch.fetchAgentPresets），服务不可用时降级为「继承项 + 当前绑定项」。
+
+/** 表单「Agent 组合」的一个选项：value='' = 继承 Lead；broken preset 不可选（disabled） */
+export interface AgentPresetOption {
+  value: string;
+  label: string;
+  disabled: boolean;
+  /** 悬停说明：preset 描述 / 不可用诊断 / 继承语义 */
+  title?: string;
+}
+
+/** preset 展示名：name 优先，缺省用 id（与 Host `GET /presets` 投影口径一致） */
+export function agentPresetLabel(entry: AgentPresetEntry): string {
+  return entry.name !== undefined && entry.name !== '' ? entry.name : entry.id;
+}
+
+/**
+ * 角色表单的「Agent 组合」选项（设计 §20.3）：
+ * - 首项恒为「继承 Lead 的组合」（value=''，D36 缺省语义）；
+ * - catalog=null（尚未取到）：只给继承项 + 当前绑定值（标签用 id 原文，不误报「未找到」）；
+ * - `available:false`（预设服务降级）：只给继承项 + 当前绑定值，由调用方渲染一行降级提示；
+ * - `broken` 的 preset：标签加注「（不可用）」且 disabled（绑了它也派发不出去）；
+ * - 当前值不在列表（preset 已被移除 / 服务降级）：追加一项并标注，避免保存时把绑定静默重置成继承。
+ */
+export function agentPresetOptions(
+  catalog: AgentPresetCatalog | null | undefined,
+  current: string,
+  t: (key: string, params?: Record<string, string | number>) => string,
+): AgentPresetOption[] {
+  const options: AgentPresetOption[] = [
+    { value: '', label: t('roles.preset.inherit'), disabled: false, title: t('roles.preset.inheritHint') },
+  ];
+  const catalogUsable = catalog !== null && catalog !== undefined && catalog.available;
+  if (catalogUsable) {
+    // 同一 id 只产出一个选项（服务端异常返回重复行时，select 不应出现重复项）
+    const seen = new Set<string>();
+    for (const entry of catalog.presets) {
+      if (seen.has(entry.id)) continue;
+      seen.add(entry.id);
+      // broken 只认「有诊断原文」：空串 = 没有不可部署信息（Host 只在激活失败时给 string）
+      const broken = entry.broken !== undefined && entry.broken !== '';
+      const label = broken ? `${agentPresetLabel(entry)}${t('roles.preset.broken')}` : agentPresetLabel(entry);
+      const title = broken ? entry.broken : entry.description;
+      options.push({ value: entry.id, label, disabled: broken, ...(title === undefined || title === '' ? {} : { title }) });
+    }
+  }
+  if (current !== '' && !options.some((option) => option.value === current)) {
+    // 目录不可用/加载中 -> id 原文（我们并不知道它是否真的不存在）；可用但不在列表 -> 明确标「未找到」
+    const known = catalog !== null && catalog !== undefined && catalog.available;
+    const label = known ? t('roles.preset.unknown', { id: current }) : current;
+    const title = known ? t('roles.preset.unknownHint') : undefined;
+    options.push({ value: current, label, disabled: false, ...(title === undefined ? {} : { title }) });
+  }
+  return options;
+}
+
+/** 角色卡 preset 徽标的展示模型：name 优先；title 给完整 id + 描述（broken 时再附诊断原文） */
+export interface AgentPresetBadge {
+  name: string;
+  title: string;
+  /** 当前 catalog（available:true）明确标记该 preset 不可部署 */
+  broken: boolean;
+}
+
+/** 角色卡 preset 徽标（M9）：catalog 拿不到时退回 id 原文（不阻塞卡片渲染） */
+export function agentPresetBadge(presetId: string, catalog: AgentPresetCatalog | null | undefined): AgentPresetBadge {
+  const entry =
+    catalog !== null && catalog !== undefined && catalog.available
+      ? catalog.presets.find((candidate) => candidate.id === presetId)
+      : undefined;
+  if (entry === undefined) return { name: presetId, title: presetId, broken: false };
+  // broken 只认「有诊断原文」：空串 = 没有不可部署信息（与 agentPresetOptions 同口径）
+  const brokenText = entry.broken !== undefined && entry.broken !== '' ? entry.broken : undefined;
+  const parts = [presetId];
+  if (entry.description !== undefined && entry.description !== '') parts.push(entry.description);
+  if (brokenText !== undefined) parts.push(brokenText);
+  return { name: agentPresetLabel(entry), title: parts.join(' · '), broken: brokenText !== undefined };
+}
+
 // ———————— 三段式错误 → 展示模型（数据流：taJson 抛 TaHttpError → 这里分类 → ErrorBanner 渲染） ————————
 
 export type ErrorViewKind = 'triple' | 'network' | 'unrecognized' | 'unknown';
@@ -288,6 +373,7 @@ export function roleDraftOf(values: RoleFormValues, sort: number): RoleDraft {
     sort,
     enabled: values.enabled,
     lifecycle: values.lifecycle,
+    agentPreset: values.agentPreset,
   };
 }
 
@@ -311,6 +397,8 @@ export interface RoleFormValues {
   enabled: boolean;
   /** M8：生命周期（缺省 resident，与 RoleForm 的 useState 初值同源） */
   lifecycle: RoleLifecycle;
+  /** M9：Agent preset id（空串 = 继承 Lead 组合，与 RoleForm 的 useState 初值同源） */
+  agentPreset: string;
 }
 
 /** 角色表单初值（新建/编辑统一；与 RoleForm 的 useState 初值逐字段同源） */
@@ -326,6 +414,8 @@ export function roleFormValues(initial?: Role | null): RoleFormValues {
     sortText: String(initial?.sort ?? 0),
     enabled: initial?.enabled ?? true,
     lifecycle: initial?.lifecycle ?? 'resident',
+    // M9：老数据/旧服务端没有 agentPreset 字段 → 按继承 Lead（空串）处理
+    agentPreset: initial?.agentPreset ?? '',
   };
 }
 

@@ -51,6 +51,7 @@ function role(overrides: Partial<Role> = {}): Role {
     sort: 0,
     enabled: true,
     lifecycle: 'resident',
+    agentPreset: '',
     createdAt: '2026-12-01T00:00:00.000Z',
     updatedAt: '2026-12-01T00:00:00.000Z',
     ...overrides,
@@ -431,6 +432,7 @@ describe('角色表单脏检查（P1-7）', () => {
       sortText: '0',
       enabled: true,
       lifecycle: 'resident',
+      agentPreset: '',
     });
     expect(roleFormValues(role())).toEqual({
       name: 'Reviewer',
@@ -443,14 +445,19 @@ describe('角色表单脏检查（P1-7）', () => {
       sortText: '0',
       enabled: true,
       lifecycle: 'resident',
+      agentPreset: '',
     });
     // M8：编辑一次性任务成员时初值带出 task（脏检查不会把它当「改动」）
     const oneShot = role({ lifecycle: 'task' });
     expect(roleFormValues(oneShot).lifecycle).toBe('task');
     expect(isRoleFormDirty(oneShot, roleFormValues(oneShot))).toBe(false);
+    // M9：绑定了 Agent preset 的角色初值带出 preset id（空串/缺省 = 继承 Lead）
+    const presetBound = role({ agentPreset: 'cordis' });
+    expect(roleFormValues(presetBound).agentPreset).toBe('cordis');
+    expect(roleFormValues(role({ agentPreset: undefined })).agentPreset).toBe('');
   });
 
-  it('逐字段判定：名称/描述/提示词/模型三项/颜色/排序文本/启用开关/生命周期任一改动即脏', () => {
+  it('逐字段判定：名称/描述/提示词/模型三项/颜色/排序文本/启用开关/生命周期/Agent 组合任一改动即脏', () => {
     const initial = role();
     const base = roleFormValues(initial);
     expect(isRoleFormDirty(initial, base)).toBe(false);
@@ -465,6 +472,7 @@ describe('角色表单脏检查（P1-7）', () => {
       { sortText: '10' },
       { enabled: false },
       { lifecycle: 'task' },
+      { agentPreset: 'cordis' },
     ];
     for (const change of changes) {
       expect(isRoleFormDirty(initial, { ...base, ...change }), JSON.stringify(change)).toBe(true);

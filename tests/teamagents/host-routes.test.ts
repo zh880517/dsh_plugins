@@ -23,6 +23,8 @@ interface Mounted {
   listeners: Map<string, Array<(...args: unknown[]) => void>>;
   /** fake sessionQuery（enable 校验与重放对齐的宿主只读面：listEvents/readSession） */
   sessionQuery: { value: unknown };
+  /** fake agentPresets（M9 /presets 路由的可选服务；value=undefined 模拟服务缺失） */
+  presets: { value: unknown };
   /** mount 时的 fake ctx（二次 mount 覆盖模块级 pluginCtx 后用它复原） */
   ctx: any;
   /** fake subagents 的 startActivation 调用记录（dispatch 集成断言用） */
@@ -85,7 +87,7 @@ function fakeAgent(id: string, options: { cwd?: unknown } = {}): FakeAgent {
   return agent;
 }
 
-function mountHost(llmRef: { value: unknown }, initialAgents: FakeAgent[] = []): Mounted {
+function mountHost(llmRef: { value: unknown }, initialAgents: FakeAgent[] = [], presets: { value: unknown } = { value: undefined }): Mounted {
   const disposers: Array<() => void> = [];
   let handler: Mounted['handler'] | null = null;
   const tools: Mounted['tools'] = [];
@@ -154,6 +156,7 @@ function mountHost(llmRef: { value: unknown }, initialAgents: FakeAgent[] = []):
     get(name: string) {
       if (name === 'llm') return llmRef.value;
       if (name === 'sessionQuery') return sessionQuery.value;
+      if (name === 'agentPresets') return presets.value;
       return undefined;
     },
   };
@@ -168,6 +171,7 @@ function mountHost(llmRef: { value: unknown }, initialAgents: FakeAgent[] = []):
     agents,
     listeners,
     sessionQuery,
+    presets,
     ctx,
     /** fake subagents 的 startActivation 调用记录 */
     subagentStarts,
@@ -247,6 +251,7 @@ beforeAll(() => {
 
 afterEach(() => {
   llmRef.value = undefined;
+  mounted.presets.value = undefined;
 });
 
 afterAll(() => {
@@ -266,7 +271,7 @@ describe('state 与 OPTIONS', () => {
   it('GET /teamagents/state 空库：available + 计数 + schema 版本', async () => {
     const { status, json } = await call(mounted, 'GET', '/teamagents/state');
     expect(status).toBe(200);
-    expect(json).toEqual({ available: true, counts: { roles: 0, teams: 0 }, db: { version: 4 }, reason: null });
+    expect(json).toEqual({ available: true, counts: { roles: 0, teams: 0 }, db: { version: 5 }, reason: null });
   });
 
   it('GET /teamagents（裸前缀）也命中 state', async () => {
@@ -381,6 +386,7 @@ describe('roles 路由', () => {
     expect(role.sort).toBe(0);
     expect(role.enabled).toBe(true);
     expect(role.lifecycle).toBe('resident'); // M8：缺省常驻成员（D29，REST JSON 直接来自 db.ts 的 Role）
+    expect(role.agentPreset).toBe(''); // M9：缺省空串 = 继承 Lead 组合（D36，REST JSON 直接来自 db.ts 的 Role）
     expect(role.id).toMatch(/^role-[0-9a-f-]{36}$/);
     expect(role.createdAt).toMatch(/^\d{4}-\d{2}-\d{2}T/);
   });
@@ -417,6 +423,23 @@ describe('roles 路由', () => {
 
     const error = expectSelfHealing(await call(mounted, 'POST', '/teamagents/roles', { name: 'BadLifecycle', lifecycle: 'TASK' }), 400);
     expect(error.summary).toContain('resident 或 task');
+  });
+
+  it('POST 带 agentPreset → REST 原样读回；空串 = 继承 Lead；非法格式 → 400 三段式；PUT 可清空回继承', async () => {
+    const bound = await createRole('PresetBound', { agentPreset: 'cordis' });
+    expect(bound.agentPreset).toBe('cordis');
+    const list = (await call(mounted, 'GET', '/teamagents/roles')).json.roles as Array<{ id: string; agentPreset: string }>;
+    expect(list.find((entry) => entry.id === bound.id)?.agentPreset).toBe('cordis');
+
+    const inherit = await createRole('PresetInherit');
+    expect(inherit.agentPreset).toBe('');
+
+    const error = expectSelfHealing(await call(mounted, 'POST', '/teamagents/roles', { name: 'BadPreset', agentPreset: 'Bad Preset' }), 400);
+    expect(error.summary).toContain('格式不合法');
+    expect(error.hint).toContain('/teamagents/presets');
+
+    const cleared = (await call(mounted, 'PUT', `/teamagents/roles/${bound.id}`, { agentPreset: '' })).json.role;
+    expect(cleared.agentPreset).toBe('');
   });
 
   it('GET /roles 按 sort 升序', async () => {
@@ -1277,6 +1300,101 @@ describe('GET /teamagents/models（llm best-effort）', () => {
     expect((await call(mounted, 'GET', '/teamagents/models')).json).toEqual({
       models: [{ provider: 'p', model: 'm', reasoningEfforts: [] }],
     });
+  });
+});
+
+describe('GET /teamagents/presets（M9：可选 agentPresets 服务，D38）', () => {
+  it('服务在位 → available:true + 投影 {id,name?,description?,broken?}（order 丢弃、缺字段不补）', async () => {
+    mounted.presets.value = {
+      list: async () => [
+        { id: 'cordis', name: 'Cordis', description: '内置组合', order: 0 },
+        { id: 'role-doc', description: '文档角色', order: 1 },
+        { id: 'broken-one', name: 'Broken', broken: 'missing service: tool-skill' },
+      ],
+    };
+    const { status, json } = await call(mounted, 'GET', '/teamagents/presets');
+    expect(status).toBe(200);
+    expect(json).toEqual({
+      available: true,
+      presets: [
+        { id: 'cordis', name: 'Cordis', description: '内置组合' },
+        { id: 'role-doc', description: '文档角色' },
+        { id: 'broken-one', name: 'Broken', broken: 'missing service: tool-skill' },
+      ],
+    });
+  });
+
+  it('agentPresets 服务缺失 → available:false + 中文 reason（HTTP 仍 200，不阻塞配置页）', async () => {
+    const { status, json } = await call(mounted, 'GET', '/teamagents/presets');
+    expect(status).toBe(200);
+    expect(json.available).toBe(false);
+    expect(json.presets).toEqual([]);
+    expect(typeof json.reason).toBe('string');
+    expect(json.reason).toContain('Agent preset 服务不可用');
+    expect(json.reason).toContain('未提供 agentPresets');
+    expect(json.reason).toContain('继承 Lead');
+  });
+
+  it('list() 抛错 → available:false + reason 带原因（不 500）', async () => {
+    mounted.presets.value = {
+      list: async () => {
+        throw new Error('preset mount failed: duplicate agent preset');
+      },
+    };
+    const { status, json } = await call(mounted, 'GET', '/teamagents/presets');
+    expect(status).toBe(200);
+    expect(json.available).toBe(false);
+    expect(json.presets).toEqual([]);
+    expect(json.reason).toContain('Agent preset 列表读取失败');
+    expect(json.reason).toContain('duplicate agent preset');
+  });
+
+  it('服务对象存在但没有 list() → 与「未提供 agentPresets」区分（HTTP 仍 200）', async () => {
+    mounted.presets.value = {};
+    const { status, json } = await call(mounted, 'GET', '/teamagents/presets');
+    expect(status).toBe(200);
+    expect(json.available).toBe(false);
+    expect(json.presets).toEqual([]);
+    expect(json.reason).toContain('未提供 list()');
+    expect(json.reason).toContain('继承 Lead');
+  });
+
+  it('fake ctx 连 get 方法都没有（pluginCtx?.get?. 的 ?. 分支）→ 降级而不是 500', async () => {
+    const get = mounted.ctx.get;
+    delete mounted.ctx.get;
+    try {
+      const { status, json } = await call(mounted, 'GET', '/teamagents/presets');
+      expect(status).toBe(200);
+      expect(json.available).toBe(false);
+      expect(json.presets).toEqual([]);
+      expect(json.reason).toContain('未提供 agentPresets');
+    } finally {
+      mounted.ctx.get = get;
+    }
+  });
+
+  it('返回非数组 → 降级；数组里坏行/缺 id 跳过，不拖垮整包', async () => {
+    mounted.presets.value = {
+      list: async () => ({ presets: [{ id: 'not-array' }] }),
+    };
+    const degraded = await call(mounted, 'GET', '/teamagents/presets');
+    expect(degraded.status).toBe(200);
+    expect(degraded.json.available).toBe(false);
+    expect(degraded.json.presets).toEqual([]);
+    expect(degraded.json.reason).toContain('非数组');
+
+    mounted.presets.value = {
+      list: async () => [{ id: 'ok' }, null, {}, { id: '' }, { id: 42 }, { id: 'fine', name: 'Fine' }],
+    };
+    expect((await call(mounted, 'GET', '/teamagents/presets')).json).toEqual({
+      available: true,
+      presets: [{ id: 'ok' }, { id: 'fine', name: 'Fine' }],
+    });
+  });
+
+  it('非 GET / 多余路径段 → 405 / 404 三段式', async () => {
+    expectSelfHealing(await call(mounted, 'POST', '/teamagents/presets'), 405);
+    expectSelfHealing(await call(mounted, 'GET', '/teamagents/presets/extra'), 404);
   });
 });
 

@@ -245,6 +245,8 @@ function rosterTool(deps: LeadToolsDeps): LeadToolDefinition {
                 memberStatus: { type: 'string' },
                 // M8/D29：角色生命周期（resident 常驻 / task 一次性任务成员），房间内按 enable 快照固化
                 lifecycle: { type: 'string', enum: ['resident', 'task'], description: '角色生命周期：resident 常驻成员，task 一次性任务成员（完成即退场，可再派）' },
+                // M9/D36：绑定的 Agent preset id（enable 快照固化）；空串 = 继承 Lead 的 Agent 组合
+                agentPreset: { type: 'string', description: '绑定的 Agent preset id；空串 = 继承 Lead 的 Agent 组合' },
                 dispatchCount: { type: 'integer' },
                 lastMessage: {
                   oneOf: [
@@ -263,7 +265,7 @@ function rosterTool(deps: LeadToolsDeps): LeadToolDefinition {
                   ],
                 },
               },
-              required: ['roleId', 'name', 'description', 'color', 'memberStatus', 'lifecycle', 'dispatchCount', 'lastMessage'],
+              required: ['roleId', 'name', 'description', 'color', 'memberStatus', 'lifecycle', 'agentPreset', 'dispatchCount', 'lastMessage'],
               additionalProperties: false,
             },
           },

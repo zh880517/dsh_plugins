@@ -28,6 +28,11 @@ export interface RoomMemberSnapshot {
   color: string;
   /** 角色生命周期（M8，D29）：enable 时固化；旧快照缺字段由 parseMemberSnapshot 回填 resident */
   lifecycle: RoleLifecycle;
+  /**
+   * 绑定的 Agent preset id（M9，D36）：enable 时固化进快照（房间内稳定）；
+   * 旧快照缺字段由 parseMemberSnapshot 回填空串（= 继承 Lead 组合）。
+   */
+  agentPreset: string;
 }
 
 /** REST/工具输出的名册行（GET /teamagents/sessions/:id 的 roster 契约形状） */
@@ -38,6 +43,8 @@ export interface RoomRosterEntry {
   color: string;
   memberStatus: string;
   lifecycle: RoomMemberSnapshot['lifecycle'];
+  /** 绑定的 Agent preset id（M9）：空串照原样输出，客户端显示「继承」 */
+  agentPreset: RoomMemberSnapshot['agentPreset'];
 }
 
 /** enable 成功后回给路由的房间摘要 */
@@ -141,13 +148,15 @@ function snapshotOfRole(role: Role): string {
     reasoningEffort: role.reasoningEffort,
     color: role.color,
     lifecycle: role.lifecycle,
+    agentPreset: role.agentPreset,
   });
 }
 
 /**
  * 快照 json → 成员视图（坏 json 不抛：缺字段退回空值，名册不崩）；导出给 member-status.ts 复用。
  * `lifecycle` 对 v4 之前写入的旧快照（没有该字段）回填 `resident`——旧房间语义就是常驻成员，
- * 升级后不需要迁移历史快照（M8 / D29）。
+ * 升级后不需要迁移历史快照（M8 / D29）；`agentPreset` 对 v5 之前的旧快照回填空串（M9 / D36，
+ * 空 = 继承 Lead 组合，与旧房间语义一致）。
  */
 export function parseMemberSnapshot(row: { snapshot: string }): RoomMemberSnapshot {
   let parsed: Partial<RoomMemberSnapshot> = {};
@@ -165,6 +174,7 @@ export function parseMemberSnapshot(row: { snapshot: string }): RoomMemberSnapsh
     reasoningEffort: typeof parsed.reasoningEffort === 'string' ? parsed.reasoningEffort : '',
     color: typeof parsed.color === 'string' ? parsed.color : '',
     lifecycle: parsed.lifecycle === 'task' ? 'task' : 'resident',
+    agentPreset: typeof parsed.agentPreset === 'string' ? parsed.agentPreset : '',
   };
 }
 
@@ -239,6 +249,7 @@ function raiseAlreadyEnabled(sessionId: string): never {
  * （全停用 → 400）。已开启房间仍按快照运行（不受角色库后续改动影响）。
  * M8：成员快照同时固化角色的 `lifecycle`（D29，房间内稳定）；`scratchDir` 由 Host 解析并传入
  * （D32，本层只落库；未传/创建失败 = NULL，开启照常成功）。
+ * M9：快照同时固化角色的 `agentPreset`（D36，房间内稳定）；空串照原样落库 = 继承 Lead 组合。
  * 动作（单事务）：插 rooms 行 + room_members 快照（全员 not_started，**不拉起任何子代理**，
  * D13 惰性）+ 落一条 system 消息「群聊已开启，共 N 名成员」。
  */
@@ -707,6 +718,7 @@ export function getRoomState(db: SqlDatabase, sessionId: string): RoomState {
         color: snapshot.color,
         memberStatus: member.member_status,
         lifecycle: snapshot.lifecycle,
+        agentPreset: snapshot.agentPreset,
         model: modelBadgeOf(snapshot),
       };
     }),
@@ -843,6 +855,7 @@ export function rosterSummary(db: SqlDatabase, sessionId: string): {
         color: snapshot.color,
         memberStatus: member.member_status,
         lifecycle: snapshot.lifecycle,
+        agentPreset: snapshot.agentPreset,
         dispatchCount: member.dispatch_count,
         lastMessage:
           last === undefined

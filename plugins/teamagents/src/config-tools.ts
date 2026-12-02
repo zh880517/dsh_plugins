@@ -81,6 +81,7 @@ const ROLE_INPUT_FIELDS = [
   'sort',
   'enabled',
   'lifecycle',
+  'agentPreset',
 ] as const;
 
 /** 预分组输入字段（roleIds 有序即成员顺序） */
@@ -104,6 +105,10 @@ const ROLE_VIEW_SCHEMA = {
       enum: ['resident', 'task'],
       description: '角色生命周期：resident 常驻成员（跨任务保留上下文）/ task 一次性任务成员（每次投递新开子会话，完成即退场）',
     },
+    agentPreset: {
+      type: 'string',
+      description: '绑定的 Agent preset id（该 preset 的 persona/工具/技能集）；空串 = 继承 Lead 组合',
+    },
     provider: { type: 'string', description: 'provider 原始值；空串 = 跟随 Lead' },
     modelId: { type: 'string', description: '模型 id 原始值（不含 provider）；空串 = 跟随 Lead' },
     reasoningEffort: { type: 'string', description: '推理强度原始值；空串 = 跟随 Lead' },
@@ -126,6 +131,7 @@ const ROLE_VIEW_SCHEMA = {
     'sort',
     'enabled',
     'lifecycle',
+    'agentPreset',
     'provider',
     'modelId',
     'reasoningEffort',
@@ -412,6 +418,7 @@ function roleView(role: Role, withPrompt: boolean, teams: readonly string[]): Re
     sort: role.sort,
     enabled: role.enabled,
     lifecycle: role.lifecycle,
+    agentPreset: role.agentPreset,
     provider: role.provider,
     modelId: role.model,
     reasoningEffort: role.reasoningEffort,
@@ -496,6 +503,7 @@ function roleFields(role: Role): Record<string, unknown> {
     sort: role.sort,
     enabled: role.enabled,
     lifecycle: role.lifecycle,
+    agentPreset: role.agentPreset,
   };
 }
 
@@ -512,7 +520,7 @@ function roleTool(deps: ConfigToolsDeps): ConfigToolDefinition {
   return {
     name: 'teamagents_role',
     description:
-      '管理角色库（新建/修改/删除/查看角色）。角色=成员的职责提示词与默认模型；删除会从所有预分组移除。用法：action 选 list/create/update/delete；update/delete 传 id，delete 还要 confirm: true。',
+      '管理角色库（新建/修改/删除/查看角色）。角色=成员的职责提示词与默认模型；可绑定 Agent preset（该 preset 的 persona/工具/技能集，空=继承 Lead 组合）；删除会从所有预分组移除。用法：action 选 list/create/update/delete；update/delete 传 id，delete 还要 confirm: true。',
     parameters: {
       type: 'object',
       properties: {
@@ -538,6 +546,11 @@ function roleTool(deps: ConfigToolsDeps): ConfigToolDefinition {
           enum: ['resident', 'task'],
           description:
             '角色生命周期：resident（常驻成员，缺省；跨任务复用同一子会话、保留上下文）/ task（一次性任务成员；每次投递新开子会话，任务完成即退场）',
+        },
+        agentPreset: {
+          type: 'string',
+          description:
+            'Agent preset id（该 preset 的 persona/工具/技能集；角色专属技能与工具走 preset 作用域）；空串或省略 = 继承 Lead 组合。可用值见 GET /teamagents/presets',
         },
         includePrompt: { type: 'boolean', description: 'list 时是否返回每个角色的 prompt 全文（缺省 false：prompt 通常很长）' },
         confirm: { type: 'boolean', description: '删除确认：delete 必须为 true，否则拒绝且不删除' },
