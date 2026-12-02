@@ -11,7 +11,6 @@ import {
   moveMember,
   selectableRoles,
   splitEnabledMembers,
-  teamFormValues,
   teamMemberIds,
   teamNameIssueText,
   validateTeamName,
@@ -51,7 +50,6 @@ export function TeamForm(props: {
 
   // P1-7：把「表单是否改过」报给父层（切换编辑对象前据此弹「放弃未保存的修改？」）
   const dirty = isTeamFormDirty(initial, {
-    ...teamFormValues(initial),
     name,
     description,
     memberIds,
@@ -212,6 +210,8 @@ export function TeamsView(props: {
   roles: readonly Role[];
   teams: readonly Team[];
   api: ConfigApi;
+  /** 本视图是否有未保存的表单修改（M5-2 M5：config-page 切视图前据此确认，卸载会丢表单） */
+  onDirtyChange?: (dirty: boolean) => void;
 }): React.ReactElement {
   const { t, api } = props;
   const [editing, setEditing] = React.useState<{ team: Team | null } | null>(null);
@@ -222,10 +222,18 @@ export function TeamsView(props: {
   const [notice, setNotice] = useTransientNotice();
   // P1-7：与角色视图同口径的脏检查（有未保存修改时切换编辑对象先确认）
   const dirtyRef = React.useRef(false);
+  const [formDirty, setFormDirty] = React.useState(false);
   const [pendingEdit, setPendingEdit] = React.useState<{ team: Team | null } | null>(null);
   const onDirtyChange = React.useCallback((dirty: boolean) => {
     dirtyRef.current = dirty;
+    setFormDirty(dirty);
   }, []);
+  /** 视图级脏 = 正在编辑且表单有改动；config-page 切视图前用它拦一手 */
+  const editingDirty = editing !== null && formDirty;
+  const reportViewDirty = props.onDirtyChange;
+  React.useEffect(() => {
+    reportViewDirty?.(editingDirty);
+  }, [editingDirty, reportViewDirty]);
 
   const closeForm = (): void => {
     setEditing(null);

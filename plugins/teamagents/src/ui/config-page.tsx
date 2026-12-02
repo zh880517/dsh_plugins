@@ -19,7 +19,7 @@ import {
 import { taJson } from './ta-fetch.js';
 import { RolesView } from './roles-view.js';
 import { TeamsView } from './teams-view.js';
-import { ErrorBanner, LoadingState } from './widgets.js';
+import { ConfirmDialog, ErrorBanner, LoadingState } from './widgets.js';
 
 /** GET /teamagents/state 的响应体（REST 契约） */
 interface StatePayload {
@@ -70,6 +70,16 @@ export function TeamAgentsConfigPage(props: { t: Translate }): React.ReactElemen
   const refreshInFlight = React.useRef(false);
   /** 装载轮次序号：只有最新一轮的响应允许落地（过期批次丢弃，防混批） */
   const loadSeq = React.useRef(0);
+  /** 两个视图各自的「有未保存表单」状态（M5-2 M5：切视图会卸载视图 → 表单静默消失） */
+  const [viewDirty, setViewDirty] = React.useState<{ roles: boolean; teams: boolean }>({ roles: false, teams: false });
+  /** 等确认的视图切换目标（null = 没有待确认） */
+  const [pendingView, setPendingView] = React.useState<'roles' | 'teams' | null>(null);
+  const onRolesDirty = React.useCallback((dirty: boolean) => {
+    setViewDirty((current) => (current.roles === dirty ? current : { ...current, roles: dirty }));
+  }, []);
+  const onTeamsDirty = React.useCallback((dirty: boolean) => {
+    setViewDirty((current) => (current.teams === dirty ? current : { ...current, teams: dirty }));
+  }, []);
 
   /**
    * 装载：四路并发（allSettled，一路失败不拖垮其余的诊断）。
@@ -133,6 +143,22 @@ export function TeamAgentsConfigPage(props: { t: Translate }): React.ReactElemen
       setRefreshing(false);
     }
   }, [load]);
+
+  /** 真正切视图：重置两侧脏标记（旧视图即将卸载，表单随组件销毁） */
+  const switchView = (next: 'roles' | 'teams'): void => {
+    setViewDirty({ roles: false, teams: false });
+    setView(next);
+  };
+
+  /** 导航点击：当前视图有未保存表单时先确认（M5-2 M5，与 P1-7 同主题） */
+  const requestView = (next: 'roles' | 'teams'): void => {
+    if (next === view) return;
+    if (viewDirty[view]) {
+      setPendingView(next);
+      return;
+    }
+    switchView(next);
+  };
 
   /** 变更入口：成功后静默刷新列表；失败原样带回错误（视图层分类成三段式/兜底文案） */
   const api = React.useMemo<ConfigApi>(() => {
@@ -214,7 +240,7 @@ export function TeamAgentsConfigPage(props: { t: Translate }): React.ReactElemen
               type="button"
               className="ta-nav-item"
               data-active={view === 'roles'}
-              onClick={() => setView('roles')}
+              onClick={() => requestView('roles')}
             >
               <span className="ta-nav-label">{t('nav.roles')}</span>
               <span className="ta-nav-count">{roles.length}</span>
@@ -223,7 +249,7 @@ export function TeamAgentsConfigPage(props: { t: Translate }): React.ReactElemen
               type="button"
               className="ta-nav-item"
               data-active={view === 'teams'}
-              onClick={() => setView('teams')}
+              onClick={() => requestView('teams')}
             >
               <span className="ta-nav-label">{t('nav.teams')}</span>
               <span className="ta-nav-count">{teams.length}</span>
@@ -231,12 +257,28 @@ export function TeamAgentsConfigPage(props: { t: Translate }): React.ReactElemen
           </nav>
           <section className="ta-content">
             {view === 'roles' ? (
-              <RolesView t={t} roles={roles} models={models} api={api} />
+              <RolesView t={t} roles={roles} models={models} api={api} onDirtyChange={onRolesDirty} />
             ) : (
-              <TeamsView t={t} roles={roles} teams={teams} api={api} />
+              <TeamsView t={t} roles={roles} teams={teams} api={api} onDirtyChange={onTeamsDirty} />
             )}
           </section>
         </div>
+      )}
+
+      {/* M5-2 M5：切视图会卸载当前视图 → 有未保存表单时先确认（与 P1-7 同一主题） */}
+      {pendingView !== null && (
+        <ConfirmDialog
+          title={t('form.discard.title')}
+          body={t('form.discard.body')}
+          confirmLabel={t('form.discard.confirm')}
+          cancelLabel={t('form.discard.cancel')}
+          onConfirm={() => {
+            const next = pendingView;
+            setPendingView(null);
+            switchView(next);
+          }}
+          onCancel={() => setPendingView(null)}
+        />
       )}
     </div>
   );

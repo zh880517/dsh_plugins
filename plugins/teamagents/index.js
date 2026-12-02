@@ -236,6 +236,13 @@ var SchemaTooNewError = class extends Error {
 		this.codeVersion = codeVersion;
 	}
 };
+/**
+* 列语义速查（M5-2 #32；**不写进 MIGRATIONS 的历史迁移字符串**——迁移文本只追加不改）：
+* room_members.dispatch_count（v2 建表）= 投递到该成员的**总次数**——Lead 派发
+* （teamagents_dispatch）、用户输入里的 @成员（pre-step 路由）、成员之间的 teamagents_mention
+* 三条通道共用 deliverToMember 累加（rooms.recordDispatchSpawn/Reuse）；不是「Lead 派发次数」。
+* 展示/读取方（teamagents_roster 的 dispatchCount）按「总投递次数」理解。
+*/
 /** v1：M1 全量建表（roles/teams/team_members + 迁移记录表）。只追加，不改历史。 */
 var MIGRATIONS = [
 	`
@@ -294,9 +301,6 @@ var MIGRATIONS = [
     member_status TEXT NOT NULL DEFAULT 'not_started',
     joined_at TEXT,
     last_active_at TEXT,
-    -- dispatch_count（M5-2 #32）：投递到该成员的**总次数**——Lead 派发（teamagents_dispatch）、
-    -- 用户输入里的 @成员（pre-step 路由）、成员之间的 teamagents_mention 三条通道共用
-    -- deliverToMember 累加（recordDispatchSpawn/Reuse）；不是「Lead 派发次数」。
     dispatch_count INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (room_id, role_id)
   );
@@ -2154,7 +2158,9 @@ async function mentionLead(db, room, callerMember, content, input, deps, state) 
 }
 /**
 * 同向 pair 的连续计数（M5-2 #31 改法）：「自最近一条 user/lead 消息（按 seq）起全量扫描」——
-* 查询只取**用户/Lead 最后一次介入之后**的消息，因此不受房间总消息数影响。
+* 查询只取**用户/Lead 最后一次介入之后**的消息，扫描范围的**上限 = 最近一次 user/lead 之后
+* 的消息数**（不是旧实现的固定 200 条窗口）；若全房只有开场那条 user 消息，范围就等于全房
+* （语义上正确：那之后的所有消息都属于当前连续链）。
 * 旧实现回看固定窗口（PINGPONG_WINDOW=200）：若最近 200 条里有大量 system/旁人气泡把
 * 同向 pair 挤出窗口，计数会从 0 重来——阈值形同虚设（窗口耗尽风险）。
 * system 消息与第三人气泡不打断计数（设计「无用户/Lead 介入」口径）。

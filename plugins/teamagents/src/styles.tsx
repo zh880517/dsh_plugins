@@ -316,7 +316,9 @@ export const css = `
 .ta-memberbar{flex:none;width:230px;min-height:0;display:flex;flex-direction:column;gap:8px;
   box-sizing:border-box;padding:8px 10px 10px;overflow-y:auto;overflow-x:hidden;
   border-left:1px solid var(--dsw-alias-border-l1)}
-.ta-memberbar[data-collapsed="true"]{width:30px;padding:8px 4px;align-items:center;overflow:visible}
+/* 折叠态窄条：M5-2 M6 从 30px 放宽到 36px——「运行中」计数点两位数时也要放得下
+   （30px 时圆点+两位数字 + padding 会溢出窄条）。 */
+.ta-memberbar[data-collapsed="true"]{width:36px;padding:8px 4px;align-items:center;overflow:visible}
 .ta-memberbar-head{flex:none;display:flex;align-items:center;gap:6px;min-width:0;
   padding-bottom:6px;border-bottom:1px solid var(--dsw-alias-border-l1)}
 .ta-memberbar-title{flex:none;font-size:11px;font-weight:600;letter-spacing:.02em;
@@ -344,6 +346,7 @@ export const css = `
 .ta-memberbar-lead{cursor:default}
 /* M5-2 P2：折叠态「N 运行中」计数点（30px 窄条只放得下圆点 + 数字，全文在 title/aria-label） */
 .ta-memberbar-collapsed-running{display:inline-flex;align-items:center;gap:2px;flex:none;
+  min-width:0;max-width:100%;overflow:hidden;
   padding:1px 3px;border-radius:999px;font-size:9.5px;line-height:1.3;
   color:var(--dsw-alias-brand-primary);font-variant-numeric:tabular-nums;
   border:1px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-layer-1)}

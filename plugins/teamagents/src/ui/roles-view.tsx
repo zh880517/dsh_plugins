@@ -15,7 +15,6 @@ import {
   modelOptionsFor,
   parseSortInput,
   providerOptions,
-  roleFormValues,
   roleModelLine,
   roleNameIssueText,
   sortIssueText,
@@ -61,7 +60,6 @@ export function RoleForm(props: {
   // P1-7：把「表单是否改过」报给父层（切换编辑对象前据此弹「放弃未保存的修改？」）。
   // 只依赖布尔量，不因每次键入新建函数引用而反复触发 effect。
   const dirty = isRoleFormDirty(initial, {
-    ...roleFormValues(initial),
     name,
     description,
     prompt,
@@ -327,6 +325,8 @@ export function RolesView(props: {
   roles: readonly Role[];
   models: readonly ModelCatalogEntry[];
   api: ConfigApi;
+  /** 本视图是否有未保存的表单修改（M5-2 M5：config-page 切视图前据此确认，卸载会丢表单） */
+  onDirtyChange?: (dirty: boolean) => void;
 }): React.ReactElement {
   const { t, api } = props;
   /** null = 列表态；{ role: null } = 新建；{ role: Role } = 编辑 */
@@ -339,10 +339,19 @@ export function RolesView(props: {
   // P1-7：切换编辑对象前的脏检查——表单把「改过没有」报到 dirtyRef，
   // 有未保存修改时先弹确认（取消则维持原编辑对象，不静默丢弃）。
   const dirtyRef = React.useRef(false);
+  /** 表单脏状态的渲染态副本（ref 不触发重渲染；M5：切视图前要据此上报 config-page） */
+  const [formDirty, setFormDirty] = React.useState(false);
   const [pendingEdit, setPendingEdit] = React.useState<{ role: Role | null } | null>(null);
   const onDirtyChange = React.useCallback((dirty: boolean) => {
     dirtyRef.current = dirty;
+    setFormDirty(dirty);
   }, []);
+  /** 视图级脏 = 正在编辑且表单有改动；config-page 切视图前用它拦一手 */
+  const editingDirty = editing !== null && formDirty;
+  const reportViewDirty = props.onDirtyChange;
+  React.useEffect(() => {
+    reportViewDirty?.(editingDirty);
+  }, [editingDirty, reportViewDirty]);
 
   const closeForm = (): void => {
     setEditing(null);

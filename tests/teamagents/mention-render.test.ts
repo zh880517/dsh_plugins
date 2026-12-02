@@ -141,14 +141,14 @@ describe('消息正文 @高亮（MessageContent）', () => {
     expect(html).toContain('ta-meta-mention');
   });
 
-  it('M5-2 #33：粗体里的 @名也高亮（与 Host 路由口径一致）；链接文本内不扫（低价值）', () => {
+  it('粗体/强调符内的 @ 不高亮（与 Host 路由同边界）；链接文本同样不扫', () => {
+    // Host parseMentions 对**原始文本**切段并要求 token 以 ASCII `@` 开头：`**@Dev**` 的 token
+    // 是 `**@Dev**` → 不路由、不投递。展示必须与路由同边界，否则给出「可点即会被投递」的假暗示。
     const bold = markup(
       React.createElement(MessageContent, { content: '**@Dev** 请看一下', mentionLookup: lookup, onMentionOpen: () => undefined }),
     );
-    expect(bold).toContain('<strong>');
-    expect(bold).toContain('data-kind="member"');
-    expect(bold).toContain('data-role-id="role-dev"');
-    expect(bold).toContain('>@Dev<');
+    expect(bold).toContain('<strong>@Dev</strong>');
+    expect(bold).not.toContain('ta-md-mention');
 
     const linked = markup(
       React.createElement(MessageContent, { content: '[@Dev](https://example.com) 看这里', mentionLookup: lookup }),

@@ -421,4 +421,23 @@ describe('诊断空态与页面壳', () => {
     const refreshAt = html.indexOf('刷新');
     expect(html.slice(refreshAt - 200, refreshAt)).toContain('disabled');
   });
+
+  it('M5-2 M5：切视图会卸载视图 → config-page 在脏表单时先确认（源码护栏）', () => {
+    const src = (name: string): string =>
+      fs.readFileSync(path.resolve(import.meta.dirname, '..', '..', 'plugins', 'teamagents', 'src', 'ui', name), 'utf8');
+    const page = src('config-page.tsx');
+    expect(page).toContain('const [pendingView, setPendingView]');
+    expect(page).toContain('const requestView = (next:');
+    expect(page).toContain("onClick={() => requestView('roles')}");
+    expect(page).toContain("onClick={() => requestView('teams')}");
+    expect(page).toContain('onDirtyChange={onRolesDirty}');
+    expect(page).toContain('onDirtyChange={onTeamsDirty}');
+    expect(page).toContain("title={t('form.discard.title')}");
+    // 两个视图把「正在编辑且表单有改动」上报给 config-page
+    for (const name of ['roles-view.tsx', 'teams-view.tsx']) {
+      const view = src(name);
+      expect(view, name).toContain('onDirtyChange?: (dirty: boolean) => void');
+      expect(view, name).toContain('reportViewDirty?.(editingDirty)');
+    }
+  });
 });

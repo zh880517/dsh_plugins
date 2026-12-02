@@ -624,6 +624,21 @@ describe('成员栏 M5-2 样式护栏', () => {
     expect(styles).toContain('.ta-memberbar-collapsed-running{');
     expect(styles).toContain('.ta-memberbar-collapsed-dot{');
   });
+
+  it('M5-2 M6：折叠条放宽到 36px（两位数「N」放得下），计数点带 max-width 兜底', () => {
+    const styles = fs.readFileSync(
+      path.resolve(import.meta.dirname, '..', '..', 'plugins', 'teamagents', 'src', 'styles.tsx'),
+      'utf8',
+    );
+    const start = styles.indexOf('.ta-memberbar[data-collapsed="true"]{');
+    expect(start).toBeGreaterThan(-1);
+    const barRule = styles.slice(start, styles.indexOf('}', start) + 1);
+    expect(barRule).toContain('width:36px');
+    const badgeStart = styles.indexOf('.ta-memberbar-collapsed-running{');
+    const badgeRule = styles.slice(badgeStart, styles.indexOf('}', badgeStart) + 1);
+    expect(badgeRule).toContain('max-width:100%');
+    expect(badgeRule).toContain('overflow:hidden');
+  });
 });
 
 // ———————————————— M5 P1-2：行点击插入失败不再静默 ————————————————

@@ -206,7 +206,7 @@ var ZH = {
 	"form.cancel": "取消",
 	"form.saving": "保存中…",
 	"form.discard.title": "放弃未保存的修改？",
-	"form.discard.body": "当前表单里有尚未保存的内容；切换到另一个编辑对象会丢弃这些修改。",
+	"form.discard.body": "当前表单里有尚未保存的内容；切换编辑对象或视图会丢弃这些修改。",
 	"form.discard.confirm": "放弃修改",
 	"form.discard.cancel": "继续编辑",
 	"form.nameError.required.summary": "角色名不能为空",
@@ -367,7 +367,7 @@ var EN = {
 	"form.cancel": "Cancel",
 	"form.saving": "Saving…",
 	"form.discard.title": "Discard unsaved changes?",
-	"form.discard.body": "The form has unsaved changes; switching to another item will discard them.",
+	"form.discard.body": "The form has unsaved changes; switching to another item or view will discard them.",
 	"form.discard.confirm": "Discard",
 	"form.discard.cancel": "Keep editing",
 	"form.nameError.required.summary": "Role name cannot be empty",
@@ -761,7 +761,9 @@ var css = `
 .ta-memberbar{flex:none;width:230px;min-height:0;display:flex;flex-direction:column;gap:8px;
   box-sizing:border-box;padding:8px 10px 10px;overflow-y:auto;overflow-x:hidden;
   border-left:1px solid var(--dsw-alias-border-l1)}
-.ta-memberbar[data-collapsed="true"]{width:30px;padding:8px 4px;align-items:center;overflow:visible}
+/* 折叠态窄条：M5-2 M6 从 30px 放宽到 36px——「运行中」计数点两位数时也要放得下
+   （30px 时圆点+两位数字 + padding 会溢出窄条）。 */
+.ta-memberbar[data-collapsed="true"]{width:36px;padding:8px 4px;align-items:center;overflow:visible}
 .ta-memberbar-head{flex:none;display:flex;align-items:center;gap:6px;min-width:0;
   padding-bottom:6px;border-bottom:1px solid var(--dsw-alias-border-l1)}
 .ta-memberbar-title{flex:none;font-size:11px;font-weight:600;letter-spacing:.02em;
@@ -789,6 +791,7 @@ var css = `
 .ta-memberbar-lead{cursor:default}
 /* M5-2 P2：折叠态「N 运行中」计数点（30px 窄条只放得下圆点 + 数字，全文在 title/aria-label） */
 .ta-memberbar-collapsed-running{display:inline-flex;align-items:center;gap:2px;flex:none;
+  min-width:0;max-width:100%;overflow:hidden;
   padding:1px 3px;border-radius:999px;font-size:9.5px;line-height:1.3;
   color:var(--dsw-alias-brand-primary);font-variant-numeric:tabular-nums;
   border:1px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-layer-1)}
@@ -1450,7 +1453,6 @@ function RoleForm(props) {
 	const sortValue = parseSortInput(sortText);
 	const sortError = attempted && sortValue === null ? sortIssueText(t) : null;
 	const dirty = isRoleFormDirty(initial, {
-		...roleFormValues(initial),
 		name,
 		description,
 		prompt,
@@ -1629,10 +1631,19 @@ function RolesView(props) {
 	const [error, setError] = react.useState(null);
 	const [notice, setNotice] = useTransientNotice();
 	const dirtyRef = react.useRef(false);
+	/** 表单脏状态的渲染态副本（ref 不触发重渲染；M5：切视图前要据此上报 config-page） */
+	const [formDirty, setFormDirty] = react.useState(false);
 	const [pendingEdit, setPendingEdit] = react.useState(null);
 	const onDirtyChange = react.useCallback((dirty) => {
 		dirtyRef.current = dirty;
+		setFormDirty(dirty);
 	}, []);
+	/** 视图级脏 = 正在编辑且表单有改动；config-page 切视图前用它拦一手 */
+	const editingDirty = editing !== null && formDirty;
+	const reportViewDirty = props.onDirtyChange;
+	react.useEffect(() => {
+		reportViewDirty?.(editingDirty);
+	}, [editingDirty, reportViewDirty]);
 	const closeForm = () => {
 		setEditing(null);
 		setError(null);
@@ -1765,7 +1776,6 @@ function TeamForm(props) {
 	const roleById = react.useMemo(() => new Map(props.roles.map((role) => [role.id, role])), [props.roles]);
 	const hasEnabledRoles = props.roles.some((role) => role.enabled);
 	const dirty = isTeamFormDirty(initial, {
-		...teamFormValues(initial),
 		name,
 		description,
 		memberIds
@@ -1876,10 +1886,18 @@ function TeamsView(props) {
 	const [error, setError] = react.useState(null);
 	const [notice, setNotice] = useTransientNotice();
 	const dirtyRef = react.useRef(false);
+	const [formDirty, setFormDirty] = react.useState(false);
 	const [pendingEdit, setPendingEdit] = react.useState(null);
 	const onDirtyChange = react.useCallback((dirty) => {
 		dirtyRef.current = dirty;
+		setFormDirty(dirty);
 	}, []);
+	/** 视图级脏 = 正在编辑且表单有改动；config-page 切视图前用它拦一手 */
+	const editingDirty = editing !== null && formDirty;
+	const reportViewDirty = props.onDirtyChange;
+	react.useEffect(() => {
+		reportViewDirty?.(editingDirty);
+	}, [editingDirty, reportViewDirty]);
 	const closeForm = () => {
 		setEditing(null);
 		setError(null);
@@ -2030,6 +2048,25 @@ function TeamAgentsConfigPage(props) {
 	const refreshInFlight = react.useRef(false);
 	/** 装载轮次序号：只有最新一轮的响应允许落地（过期批次丢弃，防混批） */
 	const loadSeq = react.useRef(0);
+	/** 两个视图各自的「有未保存表单」状态（M5-2 M5：切视图会卸载视图 → 表单静默消失） */
+	const [viewDirty, setViewDirty] = react.useState({
+		roles: false,
+		teams: false
+	});
+	/** 等确认的视图切换目标（null = 没有待确认） */
+	const [pendingView, setPendingView] = react.useState(null);
+	const onRolesDirty = react.useCallback((dirty) => {
+		setViewDirty((current) => current.roles === dirty ? current : {
+			...current,
+			roles: dirty
+		});
+	}, []);
+	const onTeamsDirty = react.useCallback((dirty) => {
+		setViewDirty((current) => current.teams === dirty ? current : {
+			...current,
+			teams: dirty
+		});
+	}, []);
 	/**
 	* 装载：四路并发（allSettled，一路失败不拖垮其余的诊断）。
 	* state 不可用 → unavailable；state 或 roles/teams 失败 → failed；models 失败按空目录降级。
@@ -2087,6 +2124,23 @@ function TeamAgentsConfigPage(props) {
 			setRefreshing(false);
 		}
 	}, [load]);
+	/** 真正切视图：重置两侧脏标记（旧视图即将卸载，表单随组件销毁） */
+	const switchView = (next) => {
+		setViewDirty({
+			roles: false,
+			teams: false
+		});
+		setView(next);
+	};
+	/** 导航点击：当前视图有未保存表单时先确认（M5-2 M5，与 P1-7 同主题） */
+	const requestView = (next) => {
+		if (next === view) return;
+		if (viewDirty[view]) {
+			setPendingView(next);
+			return;
+		}
+		switchView(next);
+	};
 	/** 变更入口：成功后静默刷新列表；失败原样带回错误（视图层分类成三段式/兜底文案） */
 	const api = react.useMemo(() => {
 		const mutate = async (suffix, method, body) => {
@@ -2155,23 +2209,36 @@ function TeamAgentsConfigPage(props) {
 		type: "button",
 		className: "ta-nav-item",
 		"data-active": view === "roles",
-		onClick: () => setView("roles")
+		onClick: () => requestView("roles")
 	}, /* @__PURE__ */ react.createElement("span", { className: "ta-nav-label" }, t("nav.roles")), /* @__PURE__ */ react.createElement("span", { className: "ta-nav-count" }, roles.length)), /* @__PURE__ */ react.createElement("button", {
 		type: "button",
 		className: "ta-nav-item",
 		"data-active": view === "teams",
-		onClick: () => setView("teams")
+		onClick: () => requestView("teams")
 	}, /* @__PURE__ */ react.createElement("span", { className: "ta-nav-label" }, t("nav.teams")), /* @__PURE__ */ react.createElement("span", { className: "ta-nav-count" }, teams.length))), /* @__PURE__ */ react.createElement("section", { className: "ta-content" }, view === "roles" ? /* @__PURE__ */ react.createElement(RolesView, {
 		t,
 		roles,
 		models,
-		api
+		api,
+		onDirtyChange: onRolesDirty
 	}) : /* @__PURE__ */ react.createElement(TeamsView, {
 		t,
 		roles,
 		teams,
-		api
-	}))));
+		api,
+		onDirtyChange: onTeamsDirty
+	}))), pendingView !== null && /* @__PURE__ */ react.createElement(ConfirmDialog, {
+		title: t("form.discard.title"),
+		body: t("form.discard.body"),
+		confirmLabel: t("form.discard.confirm"),
+		cancelLabel: t("form.discard.cancel"),
+		onConfirm: () => {
+			const next = pendingView;
+			setPendingView(null);
+			switchView(next);
+		},
+		onCancel: () => setPendingView(null)
+	}));
 }
 //#endregion
 //#region
@@ -3718,15 +3785,6 @@ function PathToken(props) {
 		}
 	}, props.path);
 }
-/** 行内文本节点 → @token 高亮片段（代码块/行内代码/链接文本不解析，保持原样文本） */
-function mentionPieces(text, mentionLookup, onMentionOpen, keyPrefix) {
-	return scanMentionTokens(text, mentionLookup).map((piece, pieceIndex) => piece.kind === "mention" ? /* @__PURE__ */ react.createElement(MentionChip, {
-		key: `${keyPrefix}-${pieceIndex}`,
-		text: piece.text,
-		target: piece.target,
-		onOpen: onMentionOpen
-	}) : /* @__PURE__ */ react.createElement(react.Fragment, { key: `${keyPrefix}-${pieceIndex}` }, piece.text));
-}
 /** 行内段渲染（结构化解析即安全：React 文本节点转义，无 dangerouslySetInnerHTML） */
 function InlineSegments(props) {
 	const { mentionLookup, onMentionOpen, t, onCopyPath } = props;
@@ -3735,7 +3793,7 @@ function InlineSegments(props) {
 			key: index,
 			className: "ta-md-code"
 		}, segment.text)];
-		if (segment.kind === "bold") return [/* @__PURE__ */ react.createElement("strong", { key: index }, mentionLookup === void 0 ? segment.text : mentionPieces(segment.text, mentionLookup, onMentionOpen, `b${index}`))];
+		if (segment.kind === "bold") return [/* @__PURE__ */ react.createElement("strong", { key: index }, segment.text)];
 		if (segment.kind === "link") return [/* @__PURE__ */ react.createElement("a", {
 			key: index,
 			className: "ta-md-link",
@@ -3750,7 +3808,12 @@ function InlineSegments(props) {
 			onCopy: onCopyPath
 		})];
 		if (mentionLookup === void 0) return [/* @__PURE__ */ react.createElement(react.Fragment, { key: index }, segment.text)];
-		return mentionPieces(segment.text, mentionLookup, onMentionOpen, `${index}`);
+		return scanMentionTokens(segment.text, mentionLookup).map((piece, pieceIndex) => piece.kind === "mention" ? /* @__PURE__ */ react.createElement(MentionChip, {
+			key: `${index}-${pieceIndex}`,
+			text: piece.text,
+			target: piece.target,
+			onOpen: onMentionOpen
+		}) : /* @__PURE__ */ react.createElement(react.Fragment, { key: `${index}-${pieceIndex}` }, piece.text));
 	}));
 }
 /** 正文渲染：围栏代码块（等宽 + 语言标签）+ 段落（pre-wrap 保留换行）+ 段落内 @高亮 / 路径链接 */

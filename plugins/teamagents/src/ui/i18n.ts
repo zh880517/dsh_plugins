@@ -175,7 +175,7 @@ const ZH: Record<string, string> = {
   'form.saving': '保存中…',
   // M5-2 P1-7：切换编辑对象时丢弃未保存内容的确认
   'form.discard.title': '放弃未保存的修改？',
-  'form.discard.body': '当前表单里有尚未保存的内容；切换到另一个编辑对象会丢弃这些修改。',
+  'form.discard.body': '当前表单里有尚未保存的内容；切换编辑对象或视图会丢弃这些修改。',
   'form.discard.confirm': '放弃修改',
   'form.discard.cancel': '继续编辑',
   'form.nameError.required.summary': '角色名不能为空',
@@ -374,7 +374,7 @@ const EN: Record<string, string> = {
   'form.saving': 'Saving…',
   // M5-2 P1-7: confirm discarding unsaved edits when switching the edit target
   'form.discard.title': 'Discard unsaved changes?',
-  'form.discard.body': 'The form has unsaved changes; switching to another item will discard them.',
+  'form.discard.body': 'The form has unsaved changes; switching to another item or view will discard them.',
   'form.discard.confirm': 'Discard',
   'form.discard.cancel': 'Keep editing',
   'form.nameError.required.summary': 'Role name cannot be empty',

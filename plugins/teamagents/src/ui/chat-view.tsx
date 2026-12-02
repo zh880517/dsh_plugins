@@ -7,8 +7,9 @@
 // - M4-2：conversation.view 同属 session 作用域，standardProps 还含 `inputActions` / `useInput`
 //   （slots.ts:395-402）——原样透传给成员栏做行点击快捷 @ 与停止按钮，不需要跨槽位桥接
 //   （核实结论见任务报告 §一）。成员操作 IO（interrupt）由 client.tsx 注入；
-// - M4-2 @高亮：正文文本节点里的 @token 按名册解析为 ta-md-mention chip（代码块/行内代码不解析，
-//   与 markdown 自渲染协同）；点击成员/Lead chip 弹成员卡片浮层（成员卡片数据来自 roster）；
+// - M4-2 @高亮：正文**纯文本节点**里的 @token 按名册解析为 ta-md-mention chip（代码块/行内代码/
+//   粗体/链接文本不解析——Host 路由对原始文本切段，`**@Dev**` 的 token 不以 @ 开头因而不会被
+//   投递，展示必须与路由同边界）；点击成员/Lead chip 弹成员卡片浮层（成员卡片数据来自 roster）；
 // - 气泡：user 右侧主色；lead 左侧带 Lead 标识；member 左侧带角色色边；system 居中灰字；
 //   meta.to_role → 「→ @名」小标；meta.mentions → @小 chip（M2-3 口径保留，不受 @高亮影响）；
 // - 正文走 markdown.ts 的最小渲染（代码块等宽；行内代码/粗体/链接/路径）；
@@ -60,22 +61,6 @@ export function PathToken(props: { path: string; t?: Translate; onCopy?: (path: 
   );
 }
 
-/** 行内文本节点 → @token 高亮片段（代码块/行内代码/链接文本不解析，保持原样文本） */
-function mentionPieces(
-  text: string,
-  mentionLookup: MentionLookup,
-  onMentionOpen: ((target: MentionTarget, text: string) => void) | undefined,
-  keyPrefix: string,
-): React.ReactElement[] {
-  return scanMentionTokens(text, mentionLookup).map((piece, pieceIndex) =>
-    piece.kind === 'mention' ? (
-      <MentionChip key={`${keyPrefix}-${pieceIndex}`} text={piece.text} target={piece.target} onOpen={onMentionOpen} />
-    ) : (
-      <React.Fragment key={`${keyPrefix}-${pieceIndex}`}>{piece.text}</React.Fragment>
-    ),
-  );
-}
-
 /** 行内段渲染（结构化解析即安全：React 文本节点转义，无 dangerouslySetInnerHTML） */
 function InlineSegments(props: {
   segments: readonly MarkdownInline[];
@@ -89,16 +74,12 @@ function InlineSegments(props: {
     <>
       {props.segments.flatMap((segment, index) => {
         if (segment.kind === 'code') return [<code key={index} className="ta-md-code">{segment.text}</code>];
-        if (segment.kind === 'bold') {
-          // M5-2 #33：粗体内也扫 @（`**@Dev**` 与 Host 路由口径一致：路由看的是纯文本，粗体
-          // 标记只是展示形态，被加粗的 @名同样是有效提及）；链接文本内刻意不扫（低价值，
-          // 链接本身已可点，避免一个文本里两套交互）。
-          return [
-            <strong key={index}>
-              {mentionLookup === undefined ? segment.text : mentionPieces(segment.text, mentionLookup, onMentionOpen, `b${index}`)}
-            </strong>,
-          ];
-        }
+        // 粗体/强调符内部的 @ 不展示为 chip：Host 对**原始文本**按空白切段并要求 token 以 ASCII
+        // `@` 开头（mentions.ts），`**@Dev**` 的 token 是 `**@Dev**` → 不路由、不投递。展示必须与
+        // 路由同边界（mention-logic 的切段口径），否则会给出「可点即会被投递」的不存在暗示——
+        // 与本次修掉的「@所有人 看着可点其实不可点」同类。已知边界：`**@Dev**` 不投递，
+        // 用户应直接写 `@Dev`（不加粗体标记）。
+        if (segment.kind === 'bold') return [<strong key={index}>{segment.text}</strong>];
         if (segment.kind === 'link') {
           return [
             <a key={index} className="ta-md-link" href={segment.href} target="_blank" rel="noreferrer noopener">
@@ -109,9 +90,15 @@ function InlineSegments(props: {
         if (segment.kind === 'path') {
           return [<PathToken key={index} path={segment.text} t={t} onCopy={onCopyPath} />];
         }
-        // 纯文本节点 → @token 高亮
+        // 纯文本节点 → @token 高亮（代码块/行内代码/粗体/链接文本内部不解析，保持原样文本）
         if (mentionLookup === undefined) return [<React.Fragment key={index}>{segment.text}</React.Fragment>];
-        return mentionPieces(segment.text, mentionLookup, onMentionOpen, `${index}`);
+        return scanMentionTokens(segment.text, mentionLookup).map((piece, pieceIndex) =>
+          piece.kind === 'mention' ? (
+            <MentionChip key={`${index}-${pieceIndex}`} text={piece.text} target={piece.target} onOpen={onMentionOpen} />
+          ) : (
+            <React.Fragment key={`${index}-${pieceIndex}`}>{piece.text}</React.Fragment>
+          ),
+        );
       })}
     </>
   );
