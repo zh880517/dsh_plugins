@@ -839,7 +839,8 @@ describe('GET /teamagents/sessions/:id/messages（M2-2 轮询路由）', () => {
     expect(Object.keys(first.messages[1]!).sort()).toEqual(['authorColor', 'authorName', 'content', 'kind', 'meta', 'seq', 'ts']);
     expect(first.messages[1].meta).toEqual({ mentions: ['PollRole'] });
     expect(first.messages[3]).toMatchObject({ kind: 'lead', authorColor: null });
-    expect(first.messages[3].meta).toEqual({ to_role: expect.any(String) });
+    // to_role = 成员名（Lead 拍板：与 M3-1 dispatch 定向气泡同口径，客户端「→ @名」小标直接渲染）
+    expect(first.messages[3].meta).toEqual({ to_role: 'PollRole' });
 
     // after=2：只回 seq>2 的两条
     const second = (await call(mounted, 'GET', '/teamagents/sessions/sess-poll-1/messages?after=2')).json;

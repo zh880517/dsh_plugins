@@ -1222,7 +1222,7 @@ function foldEvent(db, input) {
 			ts: eventTime(event),
 			sourceSession: sessionId,
 			sourceSeq: event.seq,
-			meta: JSON.stringify({ to_role: member.roleId })
+			meta: JSON.stringify({ to_role: member.name })
 		});
 		return { action: "skipped" };
 	}

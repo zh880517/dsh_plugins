@@ -228,7 +228,8 @@ describe('§8.3 矩阵：成员子会话行（child_session_id 伪造，M3 落�
     expect(outcome).toMatchObject({ action: 'projected', kind: 'lead', sourceSession: room0.childDev, sourceSeq: 20 });
     const row = rows(db, room0.roomId).find((r) => r.source_seq === 20 && r.source_session === room0.childDev)!;
     expect(row).toMatchObject({ kind: 'lead', author_role_id: null, author_name: 'Lead', content: '请继续写' });
-    expect(JSON.parse(row.meta!)).toEqual({ to_role: room0.devRoleId });
+    // to_role 用成员名（与 M3-1 dispatch 定向气泡同口径，Lead 拍板）
+    expect(JSON.parse(row.meta!)).toEqual({ to_role: 'Dev' });
     db.close();
   });
 

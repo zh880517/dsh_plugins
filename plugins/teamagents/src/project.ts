@@ -174,7 +174,9 @@ export function foldEvent(db: SqlWriter, input: FoldInput): FoldOutcome {
         ts: eventTime(event),
         sourceSession: sessionId,
         sourceSeq: event.seq,
-        meta: JSON.stringify({ to_role: member!.roleId }),
+        // to_role 用成员名（与 M3-1 dispatch 定向气泡同口径，Lead 拍板）：群聊视图的
+        // 「→ @名」小标直接渲染 meta.to_role，roleId 会显示成 uuid 字样。
+        meta: JSON.stringify({ to_role: member!.name }),
       });
     }
     return { action: 'skipped' }; // 初始 prompt / @注入 / 派发注入：dispatch 落 lead 气泡，已覆盖
