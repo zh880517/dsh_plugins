@@ -224,6 +224,37 @@ export const MIGRATIONS: readonly string[] = [
   -- 稳定散列取头像），旧库升级后既有角色由 DEFAULT 回填空串——老角色自动获得头像，免回填。
   ALTER TABLE roles ADD COLUMN avatar TEXT NOT NULL DEFAULT '';
   `,
+  `
+  -- v7（M12）：开发流水线任务队列（设计 §22.2 / D44）。只追加，不改历史迁移。
+  -- room_tasks：房间级任务台账（一房一流水线；seq 是房内执行顺序，PRIMARY KEY 防重复建）；
+  -- idx_room_tasks_one_active 部分唯一索引在 DB 层强制「一房最多一个 active 任务」的队列不变式。
+  -- rooms.pipeline：流水线定义 JSON（camelCase 键，NULL = 未声明——非流水线房间零变化）；
+  -- rooms.pipeline_status：running|paused（仅 pipeline 非 NULL 有意义，读路径以前者为准）。
+  CREATE TABLE IF NOT EXISTS room_tasks (
+    room_id TEXT NOT NULL,
+    task_id TEXT NOT NULL,
+    seq INTEGER NOT NULL,
+    title TEXT NOT NULL,
+    detail TEXT NOT NULL DEFAULT '',
+    stage TEXT NOT NULL DEFAULT '',
+    stage_status TEXT NOT NULL DEFAULT 'pending',
+    stage_child TEXT,
+    attempts INTEGER NOT NULL DEFAULT 0,
+    dispatch_no INTEGER NOT NULL DEFAULT 0,
+    status TEXT NOT NULL DEFAULT 'queued',
+    artifacts TEXT NOT NULL DEFAULT '[]',
+    handoff TEXT NOT NULL DEFAULT '',
+    handoff_path TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    PRIMARY KEY (room_id, task_id),
+    UNIQUE (room_id, seq)
+  );
+  CREATE UNIQUE INDEX IF NOT EXISTS idx_room_tasks_one_active ON room_tasks(room_id) WHERE status = 'active';
+  CREATE INDEX IF NOT EXISTS idx_room_tasks_queue ON room_tasks(room_id, status, seq);
+  ALTER TABLE rooms ADD COLUMN pipeline TEXT;
+  ALTER TABLE rooms ADD COLUMN pipeline_status TEXT NOT NULL DEFAULT 'running';
+  `,
 ];
 
 /**

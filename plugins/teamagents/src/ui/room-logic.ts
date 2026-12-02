@@ -9,6 +9,7 @@
 import type { RoleLifecycle } from '../db.js';
 import type { RoomMessageKind } from '../rooms.js';
 import { classifyTaError, type ErrorView } from './logic.js';
+import { parsePipelineMeta, type PipelineMeta } from './pipeline-logic.js';
 
 /**
  * 成员状态五态（REST 契约 memberStatus 词表 = 设计 §4.3 状态机的五个落点；
@@ -68,6 +69,12 @@ export interface RoomMessageMeta {
    * Host 只在非空时下发；客户端按数组顺序展示为气泡下方的产物 chip。
    */
   artifacts?: string[];
+  /**
+   * M12（设计 §22.9）：阶段流转 system 播报的流水线定位 `{taskId, seq, stage, round}`。
+   * 只做**展示增强**（system 气泡旁的小徽标 chip）：形状不对时忽略该键、不拒绝整条消息
+   * （与 lifecycle/avatar 的容错口径一致）。
+   */
+  pipeline?: PipelineMeta;
 }
 
 /** 房间状态两态（hero chip 与页签条件注册的数据源） */
@@ -157,10 +164,18 @@ function readMeta(raw: unknown): RoomMessageMeta | null | undefined {
     }
     artifacts = paths;
   }
+  // M12：meta.pipeline 是展示增强（system 播报徽标）——形状不对时忽略该键、不拒绝整条消息；
+  // 它不参与 @ 路由/产物识别等语义，丢一条群消息的代价远大于少一个徽标。
+  let pipeline: PipelineMeta | undefined;
+  if (raw.pipeline !== undefined) {
+    const parsed = parsePipelineMeta(raw.pipeline);
+    if (parsed !== null) pipeline = parsed;
+  }
   const meta: RoomMessageMeta = {};
   if (mentions !== undefined) meta.mentions = mentions;
   if (toRole !== undefined) meta.to_role = toRole;
   if (artifacts !== undefined) meta.artifacts = artifacts;
+  if (pipeline !== undefined) meta.pipeline = pipeline;
   return meta;
 }
 
@@ -264,6 +279,11 @@ export function parseDisableResult(body: unknown): boolean {
 /** 中断 IO 面（默认实现 room-api.createTaMemberApi；组件测试注入假件） */
 export interface MemberInterruptApi {
   interrupt(sessionId: string, roleId: string): Promise<unknown>;
+  /**
+   * M12（D58 流水线外通用面）：POST /sessions/:id/rebuild {roleId}——常驻成员「重建」。
+   * 可选：老实现/假件不提供时成员栏不渲染重建按钮（向后兼容）。
+   */
+  rebuild?(sessionId: string, roleId: string): Promise<unknown>;
 }
 
 /** 中断回执（Host interrupt.ts:122 → {ok:true, member:{name, status:'ended'}}） */
@@ -425,6 +445,52 @@ export function applyInterruptOutcome(state: MemberInteractions, roleId: string,
   if (outcome.kind === 'stopped') ended.add(roleId);
   else errors.set(roleId, outcome.message);
   return { busy, ended, errors };
+}
+
+// ———————— M12 / D58 通用「重建」（POST /sessions/:id/rebuild {roleId}） ————————
+
+/** 重建回执（Host rebuild → {ok:true, roleId, childSessionId:null, memberStatus:'ended'}） */
+export interface RebuildReceipt {
+  roleId: string;
+  memberStatus: string;
+}
+
+/**
+ * 重建响应 → 回执；非契约形状（ok 非 true / roleId 缺失 / memberStatus 非字符串）→ null
+ * （调用方按「拿不到契约体」当失败提示，与 interrupt 同口径）。
+ * `childSessionId` 客户端不用（行置 ended 后下次派发自然新会话）。
+ */
+export function parseRebuildResult(body: unknown): RebuildReceipt | null {
+  if (!isObject(body) || body.ok !== true) return null;
+  const roleId = readString(body.roleId);
+  if (roleId === null || roleId === '') return null;
+  const memberStatus = readString(body.memberStatus);
+  if (memberStatus === null) return null;
+  return { roleId, memberStatus };
+}
+
+/** 重建请求结果（rebuilt=服务端已置 ended；failed 带行内一句话） */
+export type RebuildOutcome = { kind: 'rebuilt'; roleId: string } | { kind: 'failed'; message: string };
+
+/**
+ * 调重建 REST 并把结果折叠成 RebuildOutcome——**绝不抛错**（行内错误提示，与停止按钮同口径）。
+ * 失败文案优先服务端三段式（summary + hint 两行；如对 task 成员返回的 400）；网络/非契约体走 locale。
+ */
+export async function requestMemberRebuild(
+  api: MemberInterruptApi,
+  sessionId: string,
+  roleId: string,
+  t: (key: string, params?: Record<string, string | number>) => string,
+): Promise<RebuildOutcome> {
+  const rebuild = api.rebuild;
+  if (rebuild === undefined) return { kind: 'failed', message: t('members.rebuildFailed') };
+  try {
+    const receipt = parseRebuildResult(await rebuild(sessionId, roleId));
+    if (receipt === null) return { kind: 'failed', message: t('members.rebuildFailed') };
+    return { kind: 'rebuilt', roleId: receipt.roleId };
+  } catch (error) {
+    return { kind: 'failed', message: interruptFailureText(classifyTaError(error), t) };
+  }
 }
 
 // ———————— 轮询节奏（§8.4 + aiworkflow store.ts 同款：打开 2s / 关闭 6s / 隐藏暂停） ————————

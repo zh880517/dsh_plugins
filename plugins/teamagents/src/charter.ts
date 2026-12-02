@@ -6,7 +6,7 @@
 // 可选补充上下文，一次模型调用完成入群+开工（§7.1 惰性创建语义，D13）。
 // M8（§19.2 / §19.4）：房间有会话临时目录时注入**绝对路径**与产物交接指引（双方都写），
 // 一次性（task）成员在名册行与本人章程里显式标注「退场」语义（D29/D30/D31）。
-import type { LeadRoom, RoomMemberSnapshot } from './rooms.js';
+import type { LeadRoom, LeadRoomPipeline, RoomMemberSnapshot } from './rooms.js';
 
 /** 章程头（房间与角色身份声明） */
 export function roomTitle(teamName: string | null): string {
@@ -50,7 +50,7 @@ function scratchDirOf(room: { scratchDir?: string | null }): string | null {
  * room_context 恢复现场、你仍有全部原生能力。
  */
 export function renderLeadCharter(
-  room: { sessionId: string; teamName: string | null; scratchDir?: string | null },
+  room: { sessionId: string; teamName: string | null; scratchDir?: string | null; pipeline?: LeadRoomPipeline | null },
   members: Array<RoomMemberSnapshot & { roleId: string }>,
 ): string {
   const scratchDir = scratchDirOf(room);
@@ -87,6 +87,14 @@ export function renderLeadCharter(
     '',
     '你仍有全部原生能力：subagent、send_message、工具调用、文件读写照旧可用；TeamAgents 的派发协议是引导不是约束。',
   );
+  // M12（设计 §22.8 末条 / D54）：只有声明了流水线的房间才追加本段；未声明房间章程一字不变。
+  const pipeline = room.pipeline;
+  if (pipeline !== undefined && pipeline !== null) {
+    lines.push(
+      '',
+      `本房间已声明开发流水线（${pipeline.stages} 阶段 / ${pipeline.tasks} 任务，自动推进 ${pipeline.autoAdvance ? '开' : '关'}）：自动推进中的成员结算通知是播报，无需你转发或派发；用户问进度用 teamagents_pipeline_status；暂停/跳过/重试/重建用 teamagents_pipeline_control（sticky 阶段上下文劣化时用 rebuild 换新会话）。`,
+    );
+  }
   return lines.join('\n');
 }
 

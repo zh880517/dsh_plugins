@@ -199,6 +199,9 @@ var ZH = {
 	"members.stopping": "停止中…",
 	"members.stop.title": "停止 {name}",
 	"members.stopFailed": "停止失败：返回体无法识别，请重试。",
+	"members.rebuild": "重建",
+	"members.rebuild.title": "重建 {name}：中断（如在跑），下次派发使用全新子会话",
+	"members.rebuildFailed": "重建失败：返回体无法识别，请重试。",
 	"members.card.title": "{name} 的成员卡片",
 	"members.card.close": "关闭",
 	"members.card.model": "模型",
@@ -215,6 +218,35 @@ var ZH = {
 	"mention.picker.submit": "插入",
 	"mention.picker.preview": "将插入：{text}",
 	"mention.insert.failed": "插入失败：输入框当前不可编辑（发送中或已冻结），请稍后重试。",
+	"pipeline.bar.label": "开发流水线",
+	"pipeline.bar.task": "任务 {seq}/{total}",
+	"pipeline.bar.round": "第 {round}/{max} 轮",
+	"pipeline.bar.paused": "已暂停",
+	"pipeline.bar.stale": "上次刷新失败，显示的是稍早的数据",
+	"pipeline.stage.stickyTitle": "粘滞：常驻角色，全程同一会话",
+	"pipeline.control.pause": "暂停",
+	"pipeline.control.resume": "继续",
+	"pipeline.control.skip": "跳过",
+	"pipeline.control.retry": "重试",
+	"pipeline.control.rebuild": "重建",
+	"pipeline.resetTeam": "重置团队",
+	"pipeline.confirm.skip.title": "跳过任务「{title}」？",
+	"pipeline.confirm.skip.body": "该任务会被取消（在跑阶段先中止），队列继续下一条。",
+	"pipeline.confirm.skip.confirm": "跳过",
+	"pipeline.confirm.reset.title": "重置团队？",
+	"pipeline.confirm.reset.body": "只清理一次性（task）成员的调度簿记：子会话记录清空、状态回到「未入群」、派发计数归零；在跑的会被中断。常驻成员、名册、群聊历史与产物目录都不动。",
+	"pipeline.confirm.reset.confirm": "重置",
+	"pipeline.confirm.cancel": "取消",
+	"pipeline.notice.paused": "流水线已暂停",
+	"pipeline.notice.resumed": "流水线已继续",
+	"pipeline.notice.skipped": "已跳过任务 {seq}",
+	"pipeline.notice.retried": "已重试任务 {seq}",
+	"pipeline.notice.rebuilt": "已重建任务 {seq} 的当前阶段会话",
+	"pipeline.notice.advanced": "已推进任务 {seq}",
+	"pipeline.notice.teardown": "流水线已拆除",
+	"pipeline.notice.reset": "团队已重置：清理 {cleared} 个一次性成员，中断 {interrupted} 个",
+	"pipeline.controlFailed": "流水线操作失败：返回体无法识别，请重试。",
+	"chat.pipeline.badge": "任务 {seq} · {stage}",
 	"form.name": "名称",
 	"form.name.hint": "群里 @ 提及用的名字：不能含空格、全角空格、Tab、换行等空白字符。",
 	"form.description": "身份描述",
@@ -398,6 +430,9 @@ var EN = {
 	"members.stopping": "Stopping…",
 	"members.stop.title": "Stop {name}",
 	"members.stopFailed": "Stop failed: unrecognized response. Try again.",
+	"members.rebuild": "Rebuild",
+	"members.rebuild.title": "Rebuild {name}: interrupt it if running; its next dispatch starts a fresh child session",
+	"members.rebuildFailed": "Rebuild failed: unrecognized response. Try again.",
 	"members.card.title": "Member card: {name}",
 	"members.card.close": "Close",
 	"members.card.model": "Model",
@@ -414,6 +449,35 @@ var EN = {
 	"mention.picker.submit": "Insert",
 	"mention.picker.preview": "Will insert: {text}",
 	"mention.insert.failed": "Insert failed: the composer is not editable right now (sending or frozen). Try again in a moment.",
+	"pipeline.bar.label": "Dev pipeline",
+	"pipeline.bar.task": "Task {seq}/{total}",
+	"pipeline.bar.round": "Round {round}/{max}",
+	"pipeline.bar.paused": "Paused",
+	"pipeline.bar.stale": "Last refresh failed; showing slightly stale data",
+	"pipeline.stage.stickyTitle": "Sticky: resident role, one session for the whole pipeline",
+	"pipeline.control.pause": "Pause",
+	"pipeline.control.resume": "Resume",
+	"pipeline.control.skip": "Skip",
+	"pipeline.control.retry": "Retry",
+	"pipeline.control.rebuild": "Rebuild",
+	"pipeline.resetTeam": "Reset team",
+	"pipeline.confirm.skip.title": "Skip task \"{title}\"?",
+	"pipeline.confirm.skip.body": "The task will be cancelled (a running stage is stopped first) and the queue moves on to the next one.",
+	"pipeline.confirm.skip.confirm": "Skip",
+	"pipeline.confirm.reset.title": "Reset the team?",
+	"pipeline.confirm.reset.body": "Only the scheduling records of one-shot (task) members are cleared: child-session records wiped, status back to \"not joined\", dispatch count reset; running ones are interrupted. Resident members, the roster, chat history and artifact directories are untouched.",
+	"pipeline.confirm.reset.confirm": "Reset",
+	"pipeline.confirm.cancel": "Cancel",
+	"pipeline.notice.paused": "Pipeline paused",
+	"pipeline.notice.resumed": "Pipeline resumed",
+	"pipeline.notice.skipped": "Task {seq} skipped",
+	"pipeline.notice.retried": "Task {seq} retried",
+	"pipeline.notice.rebuilt": "Rebuilt the current-stage session of task {seq}",
+	"pipeline.notice.advanced": "Task {seq} advanced",
+	"pipeline.notice.teardown": "Pipeline torn down",
+	"pipeline.notice.reset": "Team reset: {cleared} one-shot members cleared, {interrupted} interrupted",
+	"pipeline.controlFailed": "Pipeline action failed: unrecognized response. Try again.",
+	"chat.pipeline.badge": "Task {seq} · {stage}",
 	"form.name": "Name",
 	"form.name.hint": "The name used to @-mention in group chat: no spaces, full-width spaces, tabs or line breaks.",
 	"form.description": "Identity description",
@@ -936,6 +1000,8 @@ var css = `
   background:var(--dsw-alias-brand-primary)}
 /* 停止按钮：running/error 行右端；busy 时 disabled（防双击） */
 .ta-memberbar-stop{flex:none;min-height:18px;padding:0 5px;font-size:10px}
+/* M12 / D58 常驻成员「重建」按钮：与停止按钮同尺寸，紧随其后（不在跑也显示——显式换会话入口） */
+.ta-memberbar-rebuild{flex:none;min-height:18px;padding:0 5px;font-size:10px}
 /* 行内错误小字：可折行的小字（M5-2：停止失败给 summary+hint 两行，不再只截一句） */
 .ta-memberbar-row-error{margin:0;padding:0 6px 2px;font-size:10px;line-height:1.4;
   color:var(--dsw-alias-state-error-primary);white-space:pre-wrap;overflow-wrap:anywhere}
@@ -1062,6 +1128,53 @@ button.ta-md-mention:focus-visible{outline:2px solid var(--dsw-alias-brand-prima
 /* M9：成员卡的 Agent 组合值（preset id；与模型徽标同排，溢出省略，title 给全文） */
 .ta-membercard-preset{min-width:0;font-size:10.5px;color:var(--dsw-alias-label-secondary);
   overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+
+/* ---- M12 开发流水线（§22.9）：群聊页签消息流上方的进度条 + 控制按钮 + 播报徽标 ---- */
+.ta-pipeline{flex:none;display:flex;flex-direction:column;gap:4px;min-width:0;
+  margin:0 16px 8px;padding:6px 10px;border:1px solid var(--dsw-alias-border-l1);
+  border-radius:10px;background:var(--dsw-alias-bg-layer-1)}
+.ta-pipeline[data-paused="true"]{border-color:var(--dsw-alias-border-l2);
+  background:var(--dsw-alias-bg-layer-2)}
+/* M12-N1: transient fetch failure keeps the old snapshot → dim it (no hide / layout jump) */
+.ta-pipeline[data-stale="true"]{opacity:.6;transition:opacity .18s ease}
+.ta-pipeline-row{display:flex;align-items:center;gap:8px;min-width:0}
+.ta-pipeline-main{flex:1;min-width:0;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.ta-pipeline-count{flex:none;font-size:11px;font-weight:600;line-height:1.35;
+  color:var(--dsw-alias-label-primary);font-variant-numeric:tabular-nums}
+.ta-pipeline-title{flex:0 1 auto;min-width:0;max-width:220px;font-size:11.5px;line-height:1.35;
+  color:var(--dsw-alias-label-secondary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ta-pipeline-stages{display:flex;align-items:center;gap:7px;flex-wrap:wrap;min-width:0}
+/* 阶段点：fresh ○/●/✓、sticky ◇/◆/✓；失败族统一 ✗（颜色由 data-state 表达，深浅主题共用 token） */
+.ta-pipeline-stage{display:inline-flex;align-items:center;gap:2px;font-size:10.5px;line-height:1.3;
+  color:var(--dsw-alias-label-secondary);white-space:nowrap}
+.ta-pipeline-stage[data-state="passed"]{color:var(--dsw-alias-state-success-primary)}
+.ta-pipeline-stage[data-state="running"]{color:var(--dsw-alias-brand-primary);font-weight:600}
+.ta-pipeline-stage[data-state="failed"],
+.ta-pipeline-stage[data-state="error"],
+.ta-pipeline-stage[data-state="aborted"]{color:var(--dsw-alias-state-error-primary);font-weight:600}
+.ta-pipeline-stage[data-current="true"]{text-decoration:underline;text-underline-offset:2px}
+.ta-pipeline-stage-id{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:10px}
+.ta-pipeline-dot{font-size:11px;line-height:1}
+.ta-pipeline-round{flex:none;font-size:10.5px;line-height:1.3;color:var(--dsw-alias-label-secondary);
+  font-variant-numeric:tabular-nums}
+.ta-pipeline-paused{flex:none;padding:0 7px;border-radius:999px;font-size:9.5px;line-height:1.6;
+  border:1px solid var(--dsw-alias-border-l2);color:var(--dsw-alias-label-secondary);
+  background:var(--dsw-alias-bg-base);white-space:nowrap}
+.ta-pipeline-controls{flex:none;display:flex;align-items:center;gap:4px;flex-wrap:wrap;justify-content:flex-end}
+/* 条下红色摘要（handoff 首行，服务端已截 80 字符）+ 行内三段式错误 / 成功提示 */
+.ta-pipeline-failure{margin:0;font-size:11px;line-height:1.45;word-break:break-word;
+  color:var(--dsw-alias-state-error-primary)}
+.ta-pipeline-error{margin:0;font-size:10.5px;line-height:1.45;white-space:pre-wrap;overflow-wrap:anywhere;
+  color:var(--dsw-alias-state-error-primary)}
+.ta-pipeline-notice{margin:0;font-size:10.5px;line-height:1.45;color:var(--dsw-alias-state-success-primary)}
+/* 重置团队按钮（M12 D59）：成员栏头部，按钮 +（失败时）行内三段式小字 */
+.ta-memberbar-reset{flex:none;display:flex;flex-direction:column;gap:2px;min-width:0;margin-left:auto}
+.ta-memberbar-reset .ta-memberbar-row-error{padding:0;text-align:right}
+/* system 播报气泡旁的「任务 3 · review」徽标 */
+.ta-pipeline-badge{display:inline-flex;align-items:center;margin-left:6px;padding:0 7px;
+  border-radius:999px;border:1px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-base);
+  font-size:9.5px;line-height:1.6;color:var(--dsw-alias-label-secondary);white-space:nowrap;
+  vertical-align:middle}
 
 /* ---- M5 P2 可访问性：偏好减少动效时关掉 spinner 与 running 呼吸动画 ---- */
 @media (prefers-reduced-motion: reduce){
@@ -2924,6 +3037,392 @@ function TeamAgentsConfigPage(props) {
 }
 //#endregion
 //#region
+/** 契约 action 词表（M2：回执只认这 7 个，畸形 action 按「拿不到契约体」降级失败） */
+var CONTROL_ACTIONS = [
+	"pause",
+	"resume",
+	"skip",
+	"retry",
+	"rebuild",
+	"advance",
+	"teardown"
+];
+var STAGE_STATUSES = [
+	"pending",
+	"running",
+	"passed",
+	"failed",
+	"error",
+	"aborted"
+];
+var TASK_STATUSES = [
+	"queued",
+	"active",
+	"passed",
+	"failed",
+	"cancelled"
+];
+function isObject$1(value) {
+	return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+function readString$1(value) {
+	return typeof value === "string" ? value : null;
+}
+/** 安全非负整数（可选下限）：不是有限安全整数 / 越界 → null */
+function readInt(value, min) {
+	if (typeof value !== "number" || !Number.isSafeInteger(value) || value < min) return null;
+	return value;
+}
+function toStageStatus(raw) {
+	return typeof raw === "string" && STAGE_STATUSES.includes(raw) ? raw : "pending";
+}
+function toTaskStatus(raw) {
+	return typeof raw === "string" && TASK_STATUSES.includes(raw) ? raw : "queued";
+}
+/** 阶段行解析：坏行返回 null（跳过） */
+function parseStage(raw) {
+	if (!isObject$1(raw)) return null;
+	const id = readString$1(raw.id);
+	if (id === null || id === "") return null;
+	const role = readString$1(raw.role);
+	if (role === null) return null;
+	return {
+		id,
+		role,
+		kind: raw.kind === "gate" ? "gate" : "work",
+		fresh: typeof raw.fresh === "boolean" ? raw.fresh : true,
+		failTo: typeof raw.failTo === "string" && raw.failTo !== "" ? raw.failTo : null
+	};
+}
+/** 任务行解析：坏行返回 null（跳过；不拖垮整包） */
+function parseTask(raw) {
+	if (!isObject$1(raw)) return null;
+	const taskId = readString$1(raw.taskId);
+	if (taskId === null || taskId === "") return null;
+	const seq = readInt(raw.seq, 1);
+	if (seq === null) return null;
+	return {
+		taskId,
+		seq,
+		title: readString$1(raw.title) ?? "",
+		stage: readString$1(raw.stage) ?? "",
+		stageStatus: toStageStatus(raw.stageStatus),
+		attempts: readInt(raw.attempts, 0) ?? 0,
+		status: toTaskStatus(raw.status),
+		artifactCount: readInt(raw.artifactCount, 0) ?? 0,
+		handoffFirstLine: readString$1(raw.handoffFirstLine) ?? ""
+	};
+}
+/**
+* progress 解析（M7：与任务表交叉校验）。
+* 服务端 progress 与 tasks 一致时采信服务端值（契约示例里 tasks 可能只是截断展示）；
+* 任一不一致（total 小于返回行数 / done 小于实际 passed 数 / done > total）→ 以 tasks 派生值为准，
+* 避免脏包渲染出「12/3」这类异常计数。缺 progress 整段时同样按 tasks 推导。
+*/
+function parseProgress(raw, tasks) {
+	const derivedDone = tasks.filter((task) => task.status === "passed").length;
+	const derivedTotal = tasks.length;
+	const activeByStatus = tasks.find((task) => task.status === "active");
+	const derivedActiveSeq = activeByStatus === void 0 ? null : activeByStatus.seq;
+	if (!isObject$1(raw)) return {
+		total: derivedTotal,
+		done: derivedDone,
+		activeSeq: derivedActiveSeq
+	};
+	const rawTotal = readInt(raw.total, 0) ?? derivedTotal;
+	const rawDone = readInt(raw.done, 0) ?? derivedDone;
+	const inconsistent = rawTotal < derivedTotal || rawDone < derivedDone || rawDone > rawTotal;
+	const total = inconsistent ? derivedTotal : rawTotal;
+	const done = inconsistent ? derivedDone : rawDone;
+	let activeSeq = raw.activeSeq === null || raw.activeSeq === void 0 ? null : readInt(raw.activeSeq, 1);
+	if (activeSeq !== null && !tasks.some((task) => task.seq === activeSeq)) activeSeq = derivedActiveSeq;
+	return {
+		total,
+		done,
+		activeSeq
+	};
+}
+/**
+* GET /pipeline 响应体 → PipelineSnapshot；整包不认 → null（调用方隐藏流水线 UI）。
+* 单条任务/阶段坏行跳过；`enabled:false` 必须是显式 false，其余非 true 一律拒收。
+*/
+function parsePipelineSnapshot(body) {
+	if (!isObject$1(body)) return null;
+	if (body.enabled === false) return { enabled: false };
+	if (body.enabled !== true) return null;
+	if (!isObject$1(body.pipeline)) return null;
+	if (!Array.isArray(body.pipeline.stages)) return null;
+	const stages = [];
+	for (const raw of body.pipeline.stages) {
+		const parsed = parseStage(raw);
+		if (parsed !== null) stages.push(parsed);
+	}
+	const autoAdvance = typeof body.pipeline.autoAdvance === "boolean" ? body.pipeline.autoAdvance : true;
+	const rawMaxAttempts = readInt(body.pipeline.maxAttempts, 1);
+	const maxAttempts = rawMaxAttempts === null || rawMaxAttempts > 5 ? 3 : rawMaxAttempts;
+	const pipelineStatus = body.pipelineStatus === "paused" ? "paused" : "running";
+	const tasks = [];
+	if (Array.isArray(body.tasks)) for (const raw of body.tasks) {
+		const parsed = parseTask(raw);
+		if (parsed !== null) tasks.push(parsed);
+	}
+	return {
+		enabled: true,
+		pipeline: {
+			stages,
+			autoAdvance,
+			maxAttempts
+		},
+		pipelineStatus,
+		progress: parseProgress(body.progress, tasks),
+		tasks
+	};
+}
+/**
+* meta.pipeline → PipelineMeta（只做展示增强）：seq 必须是非负安全整数、stage 必须非空字符串，
+* 否则返回 null——调用方**忽略该键而不是拒整条消息**（播报徽标不值得丢一条群消息）。
+*/
+function parsePipelineMeta(raw) {
+	if (!isObject$1(raw)) return null;
+	const seq = readInt(raw.seq, 1);
+	if (seq === null) return null;
+	const stage = readString$1(raw.stage);
+	if (stage === null || stage === "") return null;
+	return {
+		taskId: readString$1(raw.taskId) ?? "",
+		seq,
+		stage,
+		round: readInt(raw.round, 1) ?? 1
+	};
+}
+/** control 成功响应 → 回执；`ok` 非 true / `action` 不在契约词表 / pipelineStatus 越界 → null */
+function parseControlReceipt(body) {
+	if (!isObject$1(body) || body.ok !== true) return null;
+	const action = readString$1(body.action);
+	if (action === null || !CONTROL_ACTIONS.includes(action)) return null;
+	const pipelineStatus = body.pipelineStatus === "running" || body.pipelineStatus === "paused" ? body.pipelineStatus : null;
+	if (pipelineStatus === null) return null;
+	let task = null;
+	if (isObject$1(body.task)) {
+		const taskId = readString$1(body.task.taskId);
+		const seq = readInt(body.task.seq, 1);
+		const stage = readString$1(body.task.stage);
+		if (taskId !== null && taskId !== "" && seq !== null && stage !== null) task = {
+			taskId,
+			seq,
+			stage,
+			stageStatus: toStageStatus(body.task.stageStatus),
+			status: toTaskStatus(body.task.status)
+		};
+	}
+	return {
+		action,
+		pipelineStatus,
+		task
+	};
+}
+/** reset-team 成功响应 → 回执；计数缺失/为负 → null */
+function parseResetTeamReceipt(body) {
+	if (!isObject$1(body) || body.ok !== true) return null;
+	const cleared = readInt(body.cleared, 0);
+	const interrupted = readInt(body.interrupted, 0);
+	if (cleared === null || interrupted === null) return null;
+	return {
+		cleared,
+		interrupted
+	};
+}
+/**
+* 控制动作失败的行内文案（与成员栏停止按钮同交互口径）：
+* - triple：summary + hint 两行（`.ta-pipeline-error{white-space:pre-wrap}`）；
+* - network / unrecognized / unknown：locale 兜底（无服务端 hint 可给）。
+* hint 为空串时只给 summary（不产生尾随空行）。
+*/
+function controlFailureText(view, t) {
+	if (view.kind === "triple") return view.hint === "" ? view.summary : `${view.summary}\n${view.hint}`;
+	if (view.kind === "network") return t("error.network");
+	if (view.kind === "unrecognized") return t("error.unrecognized", { status: view.status });
+	return t("error.unknown");
+}
+/** 调 control REST 并把结果折叠成 outcome——**绝不抛错**（行内错误提示，不阻塞其余按钮）。 */
+async function requestPipelineControl(api, sessionId, action, taskId, t) {
+	try {
+		const body = taskId === void 0 ? { action } : {
+			action,
+			taskId
+		};
+		const receipt = parseControlReceipt(await api.control(sessionId, body));
+		if (receipt === null) return {
+			kind: "failed",
+			message: t("pipeline.controlFailed")
+		};
+		return {
+			kind: "ok",
+			action,
+			receipt
+		};
+	} catch (error) {
+		return {
+			kind: "failed",
+			message: controlFailureText(classifyTaError(error), t)
+		};
+	}
+}
+/** 调 reset-team REST 并把结果折叠成 outcome——同样绝不抛错。 */
+async function requestResetTeam(api, sessionId, t) {
+	try {
+		const receipt = parseResetTeamReceipt(await api.resetTeam(sessionId));
+		if (receipt === null) return {
+			kind: "failed",
+			message: t("pipeline.controlFailed")
+		};
+		return {
+			kind: "ok",
+			receipt
+		};
+	} catch (error) {
+		return {
+			kind: "failed",
+			message: controlFailureText(classifyTaError(error), t)
+		};
+	}
+}
+/**
+* 执行一次 control 动作并决定结果是否该落地（M8）：发起请求 → **await 之后**再核对
+* `isCurrentSession()`（切会话/切房间后迟到的 resolve 一律丢弃，不把旧房间的提示写进新房间）。
+* 容器在请求前自行置 busy（busyRef 同步闸），这里只负责「请求 + 折叠 + 落地判定 + 文案」。
+*/
+async function runPipelineAction(options) {
+	const outcome = await requestPipelineControl(options.api, options.sessionId, options.action, options.taskId, options.t);
+	if (!options.isCurrentSession()) return { kind: "stale" };
+	if (outcome.kind === "failed") return {
+		kind: "failed",
+		message: outcome.message
+	};
+	return {
+		kind: "ok",
+		notice: pipelineNoticeText(options.action, options.seq, options.t)
+	};
+}
+/** 执行一次 reset-team 动作（同 runPipelineAction 的落地判定；成功提示带 cleared/interrupted 计数）。 */
+async function runResetTeamAction(options) {
+	const outcome = await requestResetTeam(options.api, options.sessionId, options.t);
+	if (!options.isCurrentSession()) return { kind: "stale" };
+	if (outcome.kind === "failed") return {
+		kind: "failed",
+		message: outcome.message
+	};
+	return {
+		kind: "ok",
+		notice: pipelineResetNoticeText(outcome.receipt, options.t)
+	};
+}
+/** 失败类阶段状态（条下红摘要 + retry 按钮的触发条件） */
+var FAILURE_STAGE_STATUSES = /* @__PURE__ */ new Set([
+	"failed",
+	"error",
+	"aborted"
+]);
+/** 阶段点形状：fresh ○/●/✓，sticky ◇/◆/✓；失败/error/aborted 统一 ✗（颜色由 data-state 表达） */
+function stageGlyph(state, fresh) {
+	if (state === "passed") return "✓";
+	if (state === "running") return fresh ? "●" : "◆";
+	if (FAILURE_STAGE_STATUSES.has(state)) return "✗";
+	return fresh ? "○" : "◇";
+}
+/**
+* snapshot → 进度条模型；`enabled:false` / null / 空 stages → null（渲染层整个不渲染）。
+* M6：`stages` 为空（全坏行/空定义）时宁可整个隐藏，也不渲染「只有任务计数、没有阶段点」的半截条。
+*
+* 阶段点状态推导：聚焦任务的 stage 之前的阶段 = passed（已完成），当前阶段 = 任务行的
+* stageStatus，之后的阶段 = pending。门禁 fail 回退后任务行 stage 指向回退目标，因此「之后的
+* 阶段」会如实回到 pending（不会骗成已完成）。
+* M1：全部任务 passed（无 active、无 failed 的完成态）时所有阶段点按 ✓ 展示——否则「任务 12/12」
+* 却一个 ✓ 都没有，容易误读成没跑过。
+*/
+function buildPipelineBar(snapshot) {
+	if (snapshot === null || snapshot === void 0 || snapshot.enabled !== true) return null;
+	const { pipeline, pipelineStatus, progress, tasks } = snapshot;
+	if (pipeline.stages.length === 0) return null;
+	const allPassed = tasks.length > 0 && tasks.every((task) => task.status === "passed");
+	const active = (progress.activeSeq === null ? void 0 : tasks.find((task) => task.seq === progress.activeSeq)) ?? tasks.find((task) => task.status === "active") ?? null;
+	const failedTask = [...tasks].reverse().find((task) => task.status === "failed") ?? null;
+	const focus = active ?? failedTask;
+	const currentIndex = focus === null ? -1 : pipeline.stages.findIndex((stage) => stage.id === focus.stage);
+	const stages = pipeline.stages.map((stage, index) => {
+		let state = allPassed ? "passed" : "pending";
+		if (focus !== null && currentIndex >= 0) {
+			if (index < currentIndex) state = "passed";
+			else if (index === currentIndex) state = focus.stageStatus;
+		}
+		return {
+			id: stage.id,
+			role: stage.role,
+			kind: stage.kind,
+			fresh: stage.fresh,
+			state,
+			glyph: stageGlyph(state, stage.fresh),
+			current: index === currentIndex && currentIndex >= 0
+		};
+	});
+	const failureState = focus !== null && (FAILURE_STAGE_STATUSES.has(focus.stageStatus) || focus.status === "failed");
+	const failure = failureState && focus.handoffFirstLine !== "" ? focus.handoffFirstLine : null;
+	const currentStage = currentIndex >= 0 ? pipeline.stages[currentIndex] : null;
+	return {
+		total: progress.total,
+		done: progress.done,
+		task: focus,
+		seq: focus === null ? null : focus.seq,
+		title: focus === null ? "" : focus.title,
+		round: focus !== null && focus.attempts > 0 ? focus.attempts : null,
+		maxAttempts: pipeline.maxAttempts,
+		paused: pipelineStatus === "paused",
+		stages,
+		failure,
+		canPause: pipelineStatus === "running",
+		canResume: pipelineStatus === "paused",
+		canSkip: focus !== null && focus.status !== "passed" && focus.status !== "cancelled",
+		canRetry: failureState === true,
+		canRebuild: active !== null && currentStage !== null && currentStage.fresh === false
+	};
+}
+/** 确认弹层文案（skip：取消任务；reset：清一次性成员簿记） */
+function pipelineConfirmCopy(kind, taskTitle, t) {
+	if (kind === "skip") return {
+		title: t("pipeline.confirm.skip.title", { title: taskTitle }),
+		body: t("pipeline.confirm.skip.body"),
+		confirmLabel: t("pipeline.confirm.skip.confirm"),
+		cancelLabel: t("pipeline.confirm.cancel")
+	};
+	return {
+		title: t("pipeline.confirm.reset.title"),
+		body: t("pipeline.confirm.reset.body"),
+		confirmLabel: t("pipeline.confirm.reset.confirm"),
+		cancelLabel: t("pipeline.confirm.cancel")
+	};
+}
+/** 控制动作成功后的行内提示（3s 自动清；reset 走 pipelineResetNoticeText） */
+function pipelineNoticeText(action, seq, t) {
+	const params = { seq: seq ?? 0 };
+	switch (action) {
+		case "pause": return t("pipeline.notice.paused");
+		case "resume": return t("pipeline.notice.resumed");
+		case "skip": return t("pipeline.notice.skipped", params);
+		case "retry": return t("pipeline.notice.retried", params);
+		case "rebuild": return t("pipeline.notice.rebuilt", params);
+		case "advance": return t("pipeline.notice.advanced", params);
+		case "teardown": return t("pipeline.notice.teardown");
+	}
+}
+/** 重置团队成功提示（带服务端计数） */
+function pipelineResetNoticeText(receipt, t) {
+	return t("pipeline.notice.reset", {
+		cleared: receipt.cleared,
+		interrupted: receipt.interrupted
+	});
+}
+//#endregion
+//#region
 var MEMBER_STATUSES = /* @__PURE__ */ new Set([
 	"not_started",
 	"running",
@@ -2998,10 +3497,16 @@ function readMeta(raw) {
 		}
 		artifacts = paths;
 	}
+	let pipeline;
+	if (raw.pipeline !== void 0) {
+		const parsed = parsePipelineMeta(raw.pipeline);
+		if (parsed !== null) pipeline = parsed;
+	}
 	const meta = {};
 	if (mentions !== void 0) meta.mentions = mentions;
 	if (toRole !== void 0) meta.to_role = toRole;
 	if (artifacts !== void 0) meta.artifacts = artifacts;
+	if (pipeline !== void 0) meta.pipeline = pipeline;
 	return meta;
 }
 function parseRosterEntry(raw) {
@@ -3256,6 +3761,49 @@ function applyInterruptOutcome(state, roleId, outcome) {
 		ended,
 		errors
 	};
+}
+/**
+* 重建响应 → 回执；非契约形状（ok 非 true / roleId 缺失 / memberStatus 非字符串）→ null
+* （调用方按「拿不到契约体」当失败提示，与 interrupt 同口径）。
+* `childSessionId` 客户端不用（行置 ended 后下次派发自然新会话）。
+*/
+function parseRebuildResult(body) {
+	if (!isObject(body) || body.ok !== true) return null;
+	const roleId = readString(body.roleId);
+	if (roleId === null || roleId === "") return null;
+	const memberStatus = readString(body.memberStatus);
+	if (memberStatus === null) return null;
+	return {
+		roleId,
+		memberStatus
+	};
+}
+/**
+* 调重建 REST 并把结果折叠成 RebuildOutcome——**绝不抛错**（行内错误提示，与停止按钮同口径）。
+* 失败文案优先服务端三段式（summary + hint 两行；如对 task 成员返回的 400）；网络/非契约体走 locale。
+*/
+async function requestMemberRebuild(api, sessionId, roleId, t) {
+	const rebuild = api.rebuild;
+	if (rebuild === void 0) return {
+		kind: "failed",
+		message: t("members.rebuildFailed")
+	};
+	try {
+		const receipt = parseRebuildResult(await rebuild(sessionId, roleId));
+		if (receipt === null) return {
+			kind: "failed",
+			message: t("members.rebuildFailed")
+		};
+		return {
+			kind: "rebuilt",
+			roleId: receipt.roleId
+		};
+	} catch (error) {
+		return {
+			kind: "failed",
+			message: interruptFailureText(classifyTaError(error), t)
+		};
+	}
 }
 /** 页签打开且会话可见 */
 var POLL_OPEN_MS = 2e3;
@@ -3717,6 +4265,301 @@ function HeroPickerDialog(props) {
 		onClick: props.onCancel
 	}, t("form.cancel")))));
 }
+//#endregion
+//#region
+/** 把浮层子树挂到 document.body（无 document 时内联） */
+function OverlayLayer({ children }) {
+	if (typeof document === "undefined" || document.body === void 0 || document.body === null) return /* @__PURE__ */ react.createElement(react.Fragment, null, children);
+	return (0, react_dom.createPortal)(/* @__PURE__ */ react.createElement(react.Fragment, null, children), document.body);
+}
+//#endregion
+//#region
+/** 成功提示的自动清除时长（与 NoticeLine / 成员栏行内提示同档） */
+var PIPELINE_NOTICE_CLEAR_MS = 3e3;
+/**
+* 纯视图（静态渲染直测）：只按 PipelineBarModel 的按钮出现条件渲染，不做请求。
+* `interactive=false` 时隐藏全部控制按钮（无 IO 通道的休眠形态，例如静态渲染/降级宿主）。
+*/
+function PipelineBarView(props) {
+	const { t, model } = props;
+	const busy = props.busy === true;
+	const interactive = props.interactive !== false;
+	const stale = props.stale === true;
+	const error = props.error ?? null;
+	const notice = props.notice ?? null;
+	return /* @__PURE__ */ react.createElement("section", {
+		className: "ta-pipeline",
+		"data-paused": model.paused ? "true" : "false",
+		"data-stale": stale ? "true" : "false",
+		"aria-label": t("pipeline.bar.label"),
+		"aria-busy": busy ? "true" : void 0,
+		title: stale ? t("pipeline.bar.stale") : void 0
+	}, /* @__PURE__ */ react.createElement("div", { className: "ta-pipeline-row" }, /* @__PURE__ */ react.createElement("div", { className: "ta-pipeline-main" }, /* @__PURE__ */ react.createElement("span", { className: "ta-pipeline-count" }, t("pipeline.bar.task", {
+		seq: model.seq ?? model.done,
+		total: model.total
+	})), model.task !== null && model.title !== "" && /* @__PURE__ */ react.createElement("span", {
+		className: "ta-pipeline-title",
+		title: model.title
+	}, model.title), /* @__PURE__ */ react.createElement("span", { className: "ta-pipeline-stages" }, model.stages.map((stage) => /* @__PURE__ */ react.createElement("span", {
+		key: stage.id,
+		className: "ta-pipeline-stage",
+		"data-state": stage.state,
+		"data-fresh": stage.fresh ? "true" : "false",
+		"data-current": stage.current ? "true" : void 0,
+		title: stage.fresh ? void 0 : t("pipeline.stage.stickyTitle")
+	}, /* @__PURE__ */ react.createElement("span", { className: "ta-pipeline-stage-id" }, stage.id), /* @__PURE__ */ react.createElement("span", {
+		className: "ta-pipeline-dot",
+		"aria-hidden": "true"
+	}, stage.glyph)))), model.round !== null && /* @__PURE__ */ react.createElement("span", { className: "ta-pipeline-round" }, t("pipeline.bar.round", {
+		round: model.round,
+		max: model.maxAttempts
+	})), model.paused && /* @__PURE__ */ react.createElement("span", { className: "ta-pipeline-paused" }, t("pipeline.bar.paused"))), interactive && /* @__PURE__ */ react.createElement("div", { className: "ta-pipeline-controls" }, model.canPause && /* @__PURE__ */ react.createElement("button", {
+		type: "button",
+		className: "ta-btn ta-btn-mini",
+		disabled: busy,
+		onClick: props.onPause
+	}, t("pipeline.control.pause")), model.canResume && /* @__PURE__ */ react.createElement("button", {
+		type: "button",
+		className: "ta-btn ta-btn-mini",
+		disabled: busy,
+		onClick: props.onResume
+	}, t("pipeline.control.resume")), model.canSkip && /* @__PURE__ */ react.createElement("button", {
+		type: "button",
+		className: "ta-btn ta-btn-mini",
+		disabled: busy,
+		onClick: props.onSkip
+	}, t("pipeline.control.skip")), model.canRetry && /* @__PURE__ */ react.createElement("button", {
+		type: "button",
+		className: "ta-btn ta-btn-mini",
+		disabled: busy,
+		onClick: props.onRetry
+	}, t("pipeline.control.retry")), model.canRebuild && /* @__PURE__ */ react.createElement("button", {
+		type: "button",
+		className: "ta-btn ta-btn-mini",
+		disabled: busy,
+		onClick: props.onRebuild
+	}, t("pipeline.control.rebuild")))), model.failure !== null && /* @__PURE__ */ react.createElement("p", {
+		className: "ta-pipeline-failure",
+		role: "alert",
+		title: model.failure
+	}, model.failure), error !== null && /* @__PURE__ */ react.createElement("p", {
+		className: "ta-pipeline-error",
+		role: "alert",
+		title: error
+	}, error), notice !== null && /* @__PURE__ */ react.createElement("p", {
+		className: "ta-pipeline-notice",
+		role: "status"
+	}, notice));
+}
+/** 需要 taskId 定位的动作（skip/retry/rebuild 作用于具体任务；pause/resume 是闸门动作） */
+function needsTaskId(action) {
+	return action === "skip" || action === "retry" || action === "rebuild";
+}
+/**
+* 进度条容器：轮询快照 → 模型（纯函数）→ 视图；持有控制请求的在飞/错误/成功提示与确认弹层。
+* `{enabled:false}` / 未拉取 → null（整个流水线 UI 不渲染）。
+*/
+function PipelineBar(props) {
+	const { t } = props;
+	const model = react.useMemo(() => buildPipelineBar(props.pipeline), [props.pipeline]);
+	/** null = 空闲；其余 = 对应 control 动作在飞 */
+	const [busy, setBusy] = react.useState(null);
+	const [error, setError] = react.useState(null);
+	const [notice, setNotice] = react.useState(null);
+	const [confirmSkip, setConfirmSkip] = react.useState(false);
+	/** 同步在飞闸：同一帧内连点也挡住（state 要等重渲染才可见） */
+	const busyRef = react.useRef(false);
+	/** 异步续体落地前核对会话是否已切走（taskId 是房间级数据，不能写进新房间） */
+	const sessionRef = react.useRef(props.sessionId);
+	sessionRef.current = props.sessionId;
+	react.useEffect(() => {
+		if (notice === null) return;
+		const timer = setTimeout(() => {
+			setNotice(null);
+		}, PIPELINE_NOTICE_CLEAR_MS);
+		return () => {
+			clearTimeout(timer);
+		};
+	}, [notice]);
+	react.useEffect(() => {
+		busyRef.current = false;
+		setBusy(null);
+		setError(null);
+		setNotice(null);
+		setConfirmSkip(false);
+	}, [props.sessionId]);
+	const run = react.useCallback((action) => {
+		const api = props.api;
+		const sessionId = props.sessionId;
+		if (api === void 0 || sessionId === void 0 || busyRef.current) return;
+		const taskId = needsTaskId(action) ? model?.task?.taskId : void 0;
+		busyRef.current = true;
+		setBusy(action);
+		setError(null);
+		setNotice(null);
+		(async () => {
+			const result = await runPipelineAction({
+				api,
+				sessionId,
+				action,
+				taskId,
+				seq: model?.seq ?? null,
+				t,
+				isCurrentSession: () => sessionRef.current === sessionId
+			});
+			busyRef.current = false;
+			if (result.kind === "stale") return;
+			setBusy(null);
+			if (result.kind === "failed") {
+				setError(result.message);
+				return;
+			}
+			setNotice(result.notice);
+			props.onChanged?.();
+		})();
+	}, [
+		props.api,
+		props.sessionId,
+		props.onChanged,
+		model,
+		t
+	]);
+	if (model === null) return null;
+	const interactive = props.api !== void 0 && props.sessionId !== void 0;
+	const skipCopy = pipelineConfirmCopy("skip", model.task?.title ?? "", t);
+	return /* @__PURE__ */ react.createElement(react.Fragment, null, /* @__PURE__ */ react.createElement(PipelineBarView, {
+		t,
+		model,
+		busy: busy !== null,
+		stale: props.stale === true,
+		error,
+		notice,
+		interactive,
+		onPause: () => {
+			run("pause");
+		},
+		onResume: () => {
+			run("resume");
+		},
+		onSkip: () => {
+			setConfirmSkip(true);
+		},
+		onRetry: () => {
+			run("retry");
+		},
+		onRebuild: () => {
+			run("rebuild");
+		}
+	}), confirmSkip && /* @__PURE__ */ react.createElement(OverlayLayer, null, /* @__PURE__ */ react.createElement(ConfirmDialog, {
+		title: skipCopy.title,
+		body: skipCopy.body,
+		confirmLabel: skipCopy.confirmLabel,
+		cancelLabel: skipCopy.cancelLabel,
+		busy: busy !== null,
+		onCancel: () => {
+			setConfirmSkip(false);
+		},
+		onConfirm: () => {
+			setConfirmSkip(false);
+			run("skip");
+		}
+	})));
+}
+/**
+* 「重置团队」按钮（D59，房间级、对全部房间可用；设计 §22.9 允许放成员栏头部）：
+* 确认弹层说明「只清一次性成员簿记、常驻成员与历史不动」→ POST /reset-team；
+* pipeline running 时服务端三段式拒绝，这里按成员栏停止按钮同口径行内展示 summary + hint。
+* 成功后 onChanged() 驱动 RoomTracker.refresh（名册状态回 not_started、计数归零），本地行内提示
+* 「团队已重置：N 个…」（服务端 system 收尾播报仍会随下一拍轮询进群，两者信息一致）。
+*/
+function ResetTeamButton(props) {
+	const { t } = props;
+	const [busy, setBusy] = react.useState(false);
+	const [error, setError] = react.useState(null);
+	const [notice, setNotice] = react.useState(null);
+	const [confirming, setConfirming] = react.useState(false);
+	const busyRef = react.useRef(false);
+	const sessionRef = react.useRef(props.sessionId);
+	sessionRef.current = props.sessionId;
+	react.useEffect(() => {
+		if (notice === null) return;
+		const timer = setTimeout(() => {
+			setNotice(null);
+		}, PIPELINE_NOTICE_CLEAR_MS);
+		return () => {
+			clearTimeout(timer);
+		};
+	}, [notice]);
+	react.useEffect(() => {
+		busyRef.current = false;
+		setBusy(false);
+		setError(null);
+		setNotice(null);
+		setConfirming(false);
+	}, [props.sessionId]);
+	const start = react.useCallback(() => {
+		const api = props.api;
+		const sessionId = props.sessionId;
+		if (api === void 0 || sessionId === void 0 || busyRef.current) return;
+		busyRef.current = true;
+		setBusy(true);
+		setError(null);
+		setNotice(null);
+		(async () => {
+			const result = await runResetTeamAction({
+				api,
+				sessionId,
+				t,
+				isCurrentSession: () => sessionRef.current === sessionId
+			});
+			busyRef.current = false;
+			if (result.kind === "stale") return;
+			setBusy(false);
+			if (result.kind === "failed") {
+				setError(result.message);
+				return;
+			}
+			setNotice(result.notice);
+			props.onChanged?.();
+		})();
+	}, [
+		props.api,
+		props.sessionId,
+		props.onChanged,
+		t
+	]);
+	if (props.api === void 0 || props.sessionId === void 0) return null;
+	const copy = pipelineConfirmCopy("reset", "", t);
+	return /* @__PURE__ */ react.createElement("div", { className: "ta-memberbar-reset" }, /* @__PURE__ */ react.createElement("button", {
+		type: "button",
+		className: "ta-btn ta-btn-mini ta-btn-ghost-danger",
+		disabled: busy,
+		title: t("pipeline.resetTeam"),
+		onClick: () => {
+			setConfirming(true);
+		}
+	}, t("pipeline.resetTeam")), error !== null && /* @__PURE__ */ react.createElement("p", {
+		className: "ta-memberbar-row-error",
+		role: "alert",
+		title: error
+	}, error), notice !== null && /* @__PURE__ */ react.createElement("p", {
+		className: "ta-pipeline-notice",
+		role: "status"
+	}, notice), confirming && /* @__PURE__ */ react.createElement(OverlayLayer, null, /* @__PURE__ */ react.createElement(ConfirmDialog, {
+		title: copy.title,
+		body: copy.body,
+		confirmLabel: copy.confirmLabel,
+		cancelLabel: copy.cancelLabel,
+		busy,
+		onCancel: () => {
+			setConfirming(false);
+		},
+		onConfirm: () => {
+			setConfirming(false);
+			start();
+		}
+	})));
+}
 /**
 * 选中项 → 插入文本：`@A @B `（保序；多选以空格分隔、末尾留一个空格——与手打 `@名 ` 后继续
 * 输入的自然形态一致）。空选中/空名 → ''。
@@ -3852,7 +4695,7 @@ function ModelBadge({ model, t }) {
 * entry/t/布尔量不变时一次轮询 publish 不重渲染全部成员行。导出给展示层测试断言 memo 包裹。
 */
 var MemberRow = react.memo(function MemberRow(props) {
-	const { entry, t, status, onInsert, onStop } = props;
+	const { entry, t, status, onInsert, onStop, onRebuild } = props;
 	const insert = onInsert === void 0 ? void 0 : () => {
 		onInsert(entry.name, entry.roleId);
 	};
@@ -3906,7 +4749,20 @@ var MemberRow = react.memo(function MemberRow(props) {
 		onKeyDown: (event) => {
 			event.stopPropagation();
 		}
-	}, props.busy ? t("members.stopping") : t("members.stop")))), props.error !== null && /* @__PURE__ */ react.createElement("p", {
+	}, props.busy ? t("members.stopping") : t("members.stop")), props.canRebuild === true && onRebuild !== void 0 && /* @__PURE__ */ react.createElement("button", {
+		type: "button",
+		className: "ta-btn ta-btn-mini ta-memberbar-rebuild",
+		disabled: props.busy,
+		title: t("members.rebuild.title", { name: entry.name }),
+		"aria-label": t("members.rebuild.title", { name: entry.name }),
+		onClick: (event) => {
+			event.stopPropagation();
+			onRebuild(entry.roleId);
+		},
+		onKeyDown: (event) => {
+			event.stopPropagation();
+		}
+	}, t("members.rebuild")))), props.error !== null && /* @__PURE__ */ react.createElement("p", {
 		className: "ta-memberbar-row-error",
 		role: "alert",
 		title: props.error
@@ -4037,6 +4893,38 @@ function TeamMemberBar(props) {
 		props.t,
 		props.onChanged
 	]);
+	/**
+	* M12 / D58 常驻成员「重建」：与停止共用同一套交互态（busy 防双击 / 乐观 ended / 行内错误）。
+	* 服务端语义 = interrupt（如在跑）+ markMemberEnded → 行置 ended，下次派发自然新开会话；
+	* 成功按「已停止」落交互态并 refresh（下次轮询如实显示 ended），失败走行内三段式。
+	*/
+	const rebuildMember = react.useCallback((roleId) => {
+		const api = props.api;
+		const sessionId = props.sessionId;
+		if (api === void 0 || api.rebuild === void 0 || sessionId === void 0) return;
+		if (inFlight.current.has(roleId) || interruptBlocked(interactions, roleId)) return;
+		inFlight.current.add(roleId);
+		setInteractions((current) => beginInterrupt(current, roleId));
+		(async () => {
+			const outcome = await requestMemberRebuild(api, sessionId, roleId, props.t);
+			inFlight.current.delete(roleId);
+			if (!interruptOutcomeApplies(sessionRef.current, sessionId)) return;
+			setInteractions((current) => applyInterruptOutcome(current, roleId, outcome.kind === "rebuilt" ? {
+				kind: "stopped",
+				name: outcome.roleId
+			} : {
+				kind: "failed",
+				message: outcome.message
+			}));
+			if (outcome.kind === "rebuilt") props.onChanged?.();
+		})();
+	}, [
+		interactions,
+		props.api,
+		props.sessionId,
+		props.t,
+		props.onChanged
+	]);
 	return /* @__PURE__ */ react.createElement(MemberBarView, {
 		t: props.t,
 		roster: props.roster,
@@ -4048,8 +4936,12 @@ function TeamMemberBar(props) {
 		},
 		onInsertMention: canInsert ? insertMention : void 0,
 		onStopMember: props.api === void 0 || props.sessionId === void 0 ? void 0 : stopMember,
+		onRebuildMember: props.api?.rebuild === void 0 || props.sessionId === void 0 ? void 0 : rebuildMember,
 		interactions,
-		insertError
+		insertError,
+		sessionId: props.sessionId,
+		pipelineApi: props.pipelineApi,
+		onChanged: props.onChanged
 	});
 }
 /** 成员栏纯视图：展开（头 + Lead 行 + 名册行）/ 折叠（窄条只剩展开按钮）两形态 */
@@ -4086,7 +4978,12 @@ function MemberBarView(props) {
 	}, /* @__PURE__ */ react.createElement("div", { className: "ta-memberbar-head" }, /* @__PURE__ */ react.createElement("span", { className: "ta-memberbar-title" }, props.t("members.title")), /* @__PURE__ */ react.createElement("span", {
 		className: "ta-memberbar-count",
 		title: props.t("members.count.title", { count: props.roster.length })
-	}, props.roster.length), /* @__PURE__ */ react.createElement("button", {
+	}, props.roster.length), /* @__PURE__ */ react.createElement(ResetTeamButton, {
+		t: props.t,
+		sessionId: props.sessionId,
+		api: props.pipelineApi,
+		onChanged: props.onChanged
+	}), /* @__PURE__ */ react.createElement("button", {
 		type: "button",
 		className: "ta-btn ta-btn-mini ta-memberbar-toggle",
 		onClick: props.onToggleCollapsed,
@@ -4111,10 +5008,12 @@ function MemberBarView(props) {
 			t: props.t,
 			status,
 			busy: interactions.busy.has(entry.roleId),
+			canRebuild: entry.lifecycle !== "task" && props.onRebuildMember !== void 0,
 			error: rowError,
 			canStop: stoppableStatus(status) && props.onStopMember !== void 0,
 			onInsert: props.onInsertMention,
-			onStop: props.onStopMember
+			onStop: props.onStopMember,
+			onRebuild: props.onRebuildMember
 		});
 	})));
 }
@@ -4280,13 +5179,6 @@ function MemberCardDialog(props) {
 		className: "ta-btn",
 		onClick: props.onClose
 	}, t("members.card.close")))));
-}
-//#endregion
-//#region
-/** 把浮层子树挂到 document.body（无 document 时内联） */
-function OverlayLayer({ children }) {
-	if (typeof document === "undefined" || document.body === void 0 || document.body === null) return /* @__PURE__ */ react.createElement(react.Fragment, null, children);
-	return (0, react_dom.createPortal)(/* @__PURE__ */ react.createElement(react.Fragment, null, children), document.body);
 }
 //#endregion
 //#region
@@ -4648,17 +5540,34 @@ function ArtifactChips(props) {
 	}));
 }
 /**
+* 流水线播报徽标（M12，设计 §22.9）：system 消息 `meta.pipeline` → 气泡旁小 chip「任务 3 · review」。
+* 纯展示；meta 缺该键（普通 system 消息）不渲染。
+*/
+function PipelineBadge(props) {
+	return /* @__PURE__ */ react.createElement("span", { className: "ta-pipeline-badge" }, props.t("chat.pipeline.badge", {
+		seq: props.meta.seq,
+		stage: props.meta.stage
+	}));
+}
+/**
 * 一条群消息的气泡。四 kind 布局（设计 §11.3）：user 右侧主色（不署名——就是本用户）；
 * lead 左侧带 Lead 徽标；member 左侧带角色色边（角色色走 CSS 变量映射）；system 居中灰字。
 * M4-2：正文接 @解析器（文本节点高亮，代码块不解析）。
 * M8：非 system 气泡在 meta 小标之后渲染产物 chip（`meta.artifacts`）。
+* M12：system 播报带 `meta.pipeline` 时在气泡旁渲染「任务 N · stage」徽标。
 */
 function MessageBubble(props) {
 	const { message, t } = props;
-	if (message.kind === "system") return /* @__PURE__ */ react.createElement("div", {
-		className: "ta-bubble ta-bubble-system",
-		"data-seq": message.seq
-	}, message.content);
+	if (message.kind === "system") {
+		const pipeline = message.meta?.pipeline;
+		return /* @__PURE__ */ react.createElement("div", {
+			className: "ta-bubble ta-bubble-system",
+			"data-seq": message.seq
+		}, message.content, pipeline !== void 0 && /* @__PURE__ */ react.createElement(PipelineBadge, {
+			meta: pipeline,
+			t
+		}));
+	}
 	const isUser = message.kind === "user";
 	const authorTarget = message.kind === "member" && props.mentionLookup !== void 0 ? props.mentionLookup(message.authorName) : null;
 	const authorAvatar = authorTarget !== null && authorTarget.kind === "member" ? authorTarget.entry.avatar ?? "" : "";
@@ -4704,6 +5613,7 @@ function MessageBubble(props) {
 *   与 composer.dock 是同一份 per-session 对象，不需要跨槽位桥接）
 * @param props.useInput - 槽位 standardProps 的输入快照 selector 桥（读草稿供退化追加）
 * @param props.memberApi - 成员操作 IO（停止按钮；client.tsx 注入，缺省时按钮不显示）
+* @param props.pipelineApi - 流水线控制 IO（M12 进度条控制按钮 + 重置团队；缺省时只读展示）
 */
 function TeamChatView(props) {
 	const { t, tracker } = props;
@@ -4783,7 +5693,14 @@ function TeamChatView(props) {
 		}
 		setScrollState(applyNewMessages);
 	}, [snapshot.messages]);
-	return /* @__PURE__ */ react.createElement("div", { className: "ta-chat" }, /* @__PURE__ */ react.createElement(Styles, null), /* @__PURE__ */ react.createElement("div", { className: "ta-chat-main" }, toast !== null && /* @__PURE__ */ react.createElement("div", { className: "ta-chat-notice" }, /* @__PURE__ */ react.createElement(NoticeLine, { text: toast })), pollErrorVisible(snapshot.failureCount) && /* @__PURE__ */ react.createElement("div", { className: "ta-chat-error" }, /* @__PURE__ */ react.createElement(ErrorBanner, {
+	return /* @__PURE__ */ react.createElement("div", { className: "ta-chat" }, /* @__PURE__ */ react.createElement(Styles, null), /* @__PURE__ */ react.createElement("div", { className: "ta-chat-main" }, /* @__PURE__ */ react.createElement(PipelineBar, {
+		t,
+		sessionId: props.sessionId,
+		pipeline: snapshot.pipeline,
+		stale: snapshot.pipelineStale === true,
+		api: props.pipelineApi,
+		onChanged: onMemberChanged
+	}), toast !== null && /* @__PURE__ */ react.createElement("div", { className: "ta-chat-notice" }, /* @__PURE__ */ react.createElement(NoticeLine, { text: toast })), pollErrorVisible(snapshot.failureCount) && /* @__PURE__ */ react.createElement("div", { className: "ta-chat-error" }, /* @__PURE__ */ react.createElement(ErrorBanner, {
 		view: classifyTaError(snapshot.lastError),
 		t
 	})), /* @__PURE__ */ react.createElement("section", { className: "ta-chat-stream" }, /* @__PURE__ */ react.createElement("div", {
@@ -4810,6 +5727,7 @@ function TeamChatView(props) {
 		inputActions: props.inputActions,
 		useInput: props.useInput,
 		api: props.memberApi,
+		pipelineApi: props.pipelineApi,
 		onChanged: onMemberChanged
 	}), card !== null && cardTarget !== null && /* @__PURE__ */ react.createElement(OverlayLayer, null, /* @__PURE__ */ react.createElement(MemberCardDialog, {
 		t,
@@ -5018,7 +5936,8 @@ function sessionPath(sessionId, suffix) {
 function createTaRoomApi() {
 	return {
 		fetchState: (sessionId) => taJson(sessionPath(sessionId, "")),
-		fetchMessages: (sessionId, after) => taJson(`${sessionPath(sessionId, "/messages")}?after=${after}`)
+		fetchMessages: (sessionId, after) => taJson(`${sessionPath(sessionId, "/messages")}?after=${after}`),
+		fetchPipeline: (sessionId) => taJson(sessionPath(sessionId, "/pipeline"))
 	};
 }
 function createTaHeroApi() {
@@ -5034,14 +5953,38 @@ function createTaHeroApi() {
 	};
 }
 /**
-* 成员操作 IO（M4-2 成员栏停止按钮）：POST /sessions/:id/interrupt {roleId}。
-* 返回原始体，由 room-logic.parseInterruptResult 防御解析。
+* 成员操作 IO：M4-2 成员栏停止按钮 POST /sessions/:id/interrupt {roleId}；
+* M12/D58 通用「重建」按钮 POST /sessions/:id/rebuild {roleId}（常驻成员换新会话）。
+* 返回原始体，由 room-logic.parseInterruptResult / parseRebuildResult 防御解析。
 */
 function createTaMemberApi() {
-	return { interrupt: (sessionId, roleId) => taJson(sessionPath(sessionId, "/interrupt"), {
-		method: "POST",
-		body: { roleId }
-	}) };
+	return {
+		interrupt: (sessionId, roleId) => taJson(sessionPath(sessionId, "/interrupt"), {
+			method: "POST",
+			body: { roleId }
+		}),
+		rebuild: (sessionId, roleId) => taJson(sessionPath(sessionId, "/rebuild"), {
+			method: "POST",
+			body: { roleId }
+		})
+	};
+}
+/**
+* M12 流水线控制 IO（群聊页签进度条控制按钮 + 重置团队按钮）：
+* POST /sessions/:id/pipeline/control {action, taskId?} 与 POST /sessions/:id/reset-team {}。
+* 返回原始体，由 pipeline-logic.parseControlReceipt / parseResetTeamReceipt 防御解析。
+*/
+function createTaPipelineApi() {
+	return {
+		control: (sessionId, body) => taJson(sessionPath(sessionId, "/pipeline/control"), {
+			method: "POST",
+			body
+		}),
+		resetTeam: (sessionId) => taJson(sessionPath(sessionId, "/reset-team"), {
+			method: "POST",
+			body: {}
+		})
+	};
 }
 //#endregion
 //#region
@@ -5070,6 +6013,8 @@ function createRoomTracker(options) {
 		roster: [],
 		locked: false,
 		messages: [],
+		pipeline: null,
+		pipelineStale: false,
 		lastSeq: 0,
 		initialLoaded: false,
 		failureCount: 0,
@@ -5141,6 +6086,8 @@ function createRoomTracker(options) {
 					roster: parsed.roster,
 					locked: parsed.locked,
 					messages: [],
+					pipeline: null,
+					pipelineStale: false,
 					lastSeq: 0,
 					initialLoaded: false,
 					failureCount: 0,
@@ -5156,6 +6103,8 @@ function createRoomTracker(options) {
 						roster,
 						locked: parsed.locked,
 						messages: [],
+						pipeline: null,
+						pipelineStale: false,
 						lastSeq: 0,
 						initialLoaded: false
 					});
@@ -5175,8 +6124,52 @@ function createRoomTracker(options) {
 			roster: [],
 			locked: false,
 			messages: [],
+			pipeline: null,
+			pipelineStale: false,
 			lastSeq: 0,
 			initialLoaded: false
+		});
+	};
+	/**
+	* GET /pipeline（与 state 同拍，仅页签打开态）。失败**静默**：不占用房间失败计数/ErrorBanner
+	* （流水线是展示增强，路由缺失/瞬时网络错误不该把整个群聊页签标成故障）。
+	*
+	* M12-N1 失败分级（避免 2s 轮询下进度条闪断）：
+	* - **瞬时网络错误 / 5xx**：保留旧快照并置 `pipelineStale=true`（渲染层淡化 + 「上次刷新失败」
+	*   提示）；下一拍成功即复位。无旧快照时什么也不做（等成功）。
+	* - **404**（路由缺失/房间不存在）与**契约体畸形**：立即清空（`pipeline=null`）——前者是
+	*   「该宿主没有流水线」，后者宁可不显示也不渲染半截/陈旧结构。
+	*/
+	const fetchPipeline = async (sessionId) => {
+		const fetcher = api.fetchPipeline;
+		if (fetcher === void 0) return;
+		let body;
+		try {
+			body = await fetcher(sessionId);
+		} catch (error) {
+			if (state.sessionId !== sessionId) return;
+			if (error instanceof TaHttpError && error.status === 404) {
+				if (state.pipeline != null || state.pipelineStale === true) publish({
+					pipeline: null,
+					pipelineStale: false
+				});
+				return;
+			}
+			if (state.pipeline != null && state.pipelineStale !== true) publish({ pipelineStale: true });
+			return;
+		}
+		if (state.sessionId !== sessionId) return;
+		const parsed = parsePipelineSnapshot(body);
+		if (parsed === null) {
+			if (state.pipeline != null || state.pipelineStale === true) publish({
+				pipeline: null,
+				pipelineStale: false
+			});
+			return;
+		}
+		publish({
+			pipeline: parsed,
+			pipelineStale: false
 		});
 	};
 	const probeState = async (sessionId) => {
@@ -5216,6 +6209,7 @@ function createRoomTracker(options) {
 			} catch (error) {
 				errors.push(error);
 			}
+			if (state.sessionId === sessionId && state.enabled && viewOpen) await fetchPipeline(sessionId);
 		}
 		if (state.enabled) try {
 			await fetchMessages(sessionId, state.lastSeq);
@@ -5240,6 +6234,8 @@ function createRoomTracker(options) {
 				roster: [],
 				locked: false,
 				messages: [],
+				pipeline: null,
+				pipelineStale: false,
 				lastSeq: 0,
 				initialLoaded: false
 			});
@@ -5306,6 +6302,8 @@ function createRoomTracker(options) {
 				roster: [],
 				locked: false,
 				messages: [],
+				pipeline: null,
+				pipelineStale: false,
 				lastSeq: 0,
 				initialLoaded: false,
 				failureCount: 0,
@@ -5388,6 +6386,7 @@ function apply(ctx, deps) {
 	const tracker = deps?.tracker ?? createRoomTracker({ api: createTaRoomApi() });
 	const heroApi = deps?.heroApi ?? createTaHeroApi();
 	const memberApi = deps?.memberApi ?? createTaMemberApi();
+	const pipelineApi = deps?.pipelineApi ?? createTaPipelineApi();
 	ctx.effect(() => () => {
 		tracker.dispose();
 		disposeTexts();
@@ -5411,7 +6410,8 @@ function apply(ctx, deps) {
 					useSession: typeof props.useSession === "function" ? props.useSession : void 0,
 					inputActions: props.inputActions,
 					useInput: typeof props.useInput === "function" ? props.useInput : void 0,
-					memberApi
+					memberApi,
+					pipelineApi
 				})));
 				if (mentionDockDispose === null) mentionDockDispose = registerMentionDock();
 				return;

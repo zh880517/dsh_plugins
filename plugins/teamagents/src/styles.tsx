@@ -415,6 +415,8 @@ export const css = `
   background:var(--dsw-alias-brand-primary)}
 /* 停止按钮：running/error 行右端；busy 时 disabled（防双击） */
 .ta-memberbar-stop{flex:none;min-height:18px;padding:0 5px;font-size:10px}
+/* M12 / D58 常驻成员「重建」按钮：与停止按钮同尺寸，紧随其后（不在跑也显示——显式换会话入口） */
+.ta-memberbar-rebuild{flex:none;min-height:18px;padding:0 5px;font-size:10px}
 /* 行内错误小字：可折行的小字（M5-2：停止失败给 summary+hint 两行，不再只截一句） */
 .ta-memberbar-row-error{margin:0;padding:0 6px 2px;font-size:10px;line-height:1.4;
   color:var(--dsw-alias-state-error-primary);white-space:pre-wrap;overflow-wrap:anywhere}
@@ -541,6 +543,53 @@ button.ta-md-mention:focus-visible{outline:2px solid var(--dsw-alias-brand-prima
 /* M9：成员卡的 Agent 组合值（preset id；与模型徽标同排，溢出省略，title 给全文） */
 .ta-membercard-preset{min-width:0;font-size:10.5px;color:var(--dsw-alias-label-secondary);
   overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+
+/* ---- M12 开发流水线（§22.9）：群聊页签消息流上方的进度条 + 控制按钮 + 播报徽标 ---- */
+.ta-pipeline{flex:none;display:flex;flex-direction:column;gap:4px;min-width:0;
+  margin:0 16px 8px;padding:6px 10px;border:1px solid var(--dsw-alias-border-l1);
+  border-radius:10px;background:var(--dsw-alias-bg-layer-1)}
+.ta-pipeline[data-paused="true"]{border-color:var(--dsw-alias-border-l2);
+  background:var(--dsw-alias-bg-layer-2)}
+/* M12-N1: transient fetch failure keeps the old snapshot → dim it (no hide / layout jump) */
+.ta-pipeline[data-stale="true"]{opacity:.6;transition:opacity .18s ease}
+.ta-pipeline-row{display:flex;align-items:center;gap:8px;min-width:0}
+.ta-pipeline-main{flex:1;min-width:0;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.ta-pipeline-count{flex:none;font-size:11px;font-weight:600;line-height:1.35;
+  color:var(--dsw-alias-label-primary);font-variant-numeric:tabular-nums}
+.ta-pipeline-title{flex:0 1 auto;min-width:0;max-width:220px;font-size:11.5px;line-height:1.35;
+  color:var(--dsw-alias-label-secondary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ta-pipeline-stages{display:flex;align-items:center;gap:7px;flex-wrap:wrap;min-width:0}
+/* 阶段点：fresh ○/●/✓、sticky ◇/◆/✓；失败族统一 ✗（颜色由 data-state 表达，深浅主题共用 token） */
+.ta-pipeline-stage{display:inline-flex;align-items:center;gap:2px;font-size:10.5px;line-height:1.3;
+  color:var(--dsw-alias-label-secondary);white-space:nowrap}
+.ta-pipeline-stage[data-state="passed"]{color:var(--dsw-alias-state-success-primary)}
+.ta-pipeline-stage[data-state="running"]{color:var(--dsw-alias-brand-primary);font-weight:600}
+.ta-pipeline-stage[data-state="failed"],
+.ta-pipeline-stage[data-state="error"],
+.ta-pipeline-stage[data-state="aborted"]{color:var(--dsw-alias-state-error-primary);font-weight:600}
+.ta-pipeline-stage[data-current="true"]{text-decoration:underline;text-underline-offset:2px}
+.ta-pipeline-stage-id{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:10px}
+.ta-pipeline-dot{font-size:11px;line-height:1}
+.ta-pipeline-round{flex:none;font-size:10.5px;line-height:1.3;color:var(--dsw-alias-label-secondary);
+  font-variant-numeric:tabular-nums}
+.ta-pipeline-paused{flex:none;padding:0 7px;border-radius:999px;font-size:9.5px;line-height:1.6;
+  border:1px solid var(--dsw-alias-border-l2);color:var(--dsw-alias-label-secondary);
+  background:var(--dsw-alias-bg-base);white-space:nowrap}
+.ta-pipeline-controls{flex:none;display:flex;align-items:center;gap:4px;flex-wrap:wrap;justify-content:flex-end}
+/* 条下红色摘要（handoff 首行，服务端已截 80 字符）+ 行内三段式错误 / 成功提示 */
+.ta-pipeline-failure{margin:0;font-size:11px;line-height:1.45;word-break:break-word;
+  color:var(--dsw-alias-state-error-primary)}
+.ta-pipeline-error{margin:0;font-size:10.5px;line-height:1.45;white-space:pre-wrap;overflow-wrap:anywhere;
+  color:var(--dsw-alias-state-error-primary)}
+.ta-pipeline-notice{margin:0;font-size:10.5px;line-height:1.45;color:var(--dsw-alias-state-success-primary)}
+/* 重置团队按钮（M12 D59）：成员栏头部，按钮 +（失败时）行内三段式小字 */
+.ta-memberbar-reset{flex:none;display:flex;flex-direction:column;gap:2px;min-width:0;margin-left:auto}
+.ta-memberbar-reset .ta-memberbar-row-error{padding:0;text-align:right}
+/* system 播报气泡旁的「任务 3 · review」徽标 */
+.ta-pipeline-badge{display:inline-flex;align-items:center;margin-left:6px;padding:0 7px;
+  border-radius:999px;border:1px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-base);
+  font-size:9.5px;line-height:1.6;color:var(--dsw-alias-label-secondary);white-space:nowrap;
+  vertical-align:middle}
 
 /* ---- M5 P2 可访问性：偏好减少动效时关掉 spinner 与 running 呼吸动画 ---- */
 @media (prefers-reduced-motion: reduce){

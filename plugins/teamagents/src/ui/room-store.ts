@@ -27,6 +27,7 @@ import {
   type RoomMessage,
   type RoomState,
 } from './room-logic.js';
+import { parsePipelineSnapshot, type PipelineSnapshot } from './pipeline-logic.js';
 import { TaHttpError } from './ta-fetch.js';
 
 /**
@@ -45,6 +46,11 @@ const STATE_POLL_MIN_GAP_MS = POLL_OPEN_MS - 250;
 export interface RoomApi {
   fetchState(sessionId: string): Promise<unknown>;
   fetchMessages(sessionId: string, after: number): Promise<unknown>;
+  /**
+   * M12：GET /pipeline（可选——旧假件/旧宿主没有该请求面时流水线 UI 不出现）。
+   * 只在「房间开启 + 群聊页签打开」时与 state 同拍调用（设计 §22.9：页签未选中不拉）。
+   */
+  fetchPipeline?(sessionId: string): Promise<unknown>;
 }
 
 /** 视图消费的快照（不可变；publish 时换新引用）。 */
@@ -62,6 +68,18 @@ export interface RoomTrackerSnapshot {
   locked: boolean;
   /** 累积群消息（客户端缓冲上限见 room-logic.MESSAGE_BUFFER_LIMIT） */
   messages: readonly RoomMessage[];
+  /**
+   * M12 流水线快照（开发流水线进度条数据源）：房间开启 + 群聊页签打开时与 state 同拍拉取；
+   * null/缺省 = 未拉取（或房间未开启/已复位）；`{enabled:false}` = 已拉取但该房间未声明流水线。
+   * 可选字段：旧 tracker 假件/旧快照没有它时按「无流水线」处理（普通房间零变化）。
+   */
+  pipeline?: PipelineSnapshot | null;
+  /**
+   * M12-N1：`pipeline` 是否为「上次刷新失败保留的旧快照」（瞬时网络错误/5xx）。
+   * true 时进度条淡化展示并要求「上次刷新失败」提示；下一次成功拉取即复位。
+   * 404（路由缺失/房间不存在）与契约体畸形不走此标记——直接清空（见 fetchPipeline）。
+   */
+  pipelineStale?: boolean;
   /** 轮询游标 */
   lastSeq: number;
   /** 本会话房间首轮消息拉取已完成（空态 vs 加载态的依据） */
@@ -106,6 +124,8 @@ export function createRoomTracker(options: RoomTrackerOptions): RoomTracker {
     roster: [],
     locked: false,
     messages: [],
+    pipeline: null,
+    pipelineStale: false,
     lastSeq: 0,
     initialLoaded: false,
     failureCount: 0,
@@ -196,6 +216,8 @@ export function createRoomTracker(options: RoomTrackerOptions): RoomTracker {
           roster: parsed.roster,
           locked: parsed.locked,
           messages: [],
+          pipeline: null,
+          pipelineStale: false,
           lastSeq: 0,
           initialLoaded: false,
           failureCount: 0,
@@ -217,6 +239,8 @@ export function createRoomTracker(options: RoomTrackerOptions): RoomTracker {
             roster,
             locked: parsed.locked,
             messages: [],
+            pipeline: null,
+            pipelineStale: false,
             lastSeq: 0,
             initialLoaded: false,
           });
@@ -233,10 +257,50 @@ export function createRoomTracker(options: RoomTrackerOptions): RoomTracker {
         roster: [],
         locked: false,
         messages: [],
+        pipeline: null,
+        pipelineStale: false,
         lastSeq: 0,
         initialLoaded: false,
       });
     }
+  };
+
+  // ———— M12 流水线轮询 ————
+
+  /**
+   * GET /pipeline（与 state 同拍，仅页签打开态）。失败**静默**：不占用房间失败计数/ErrorBanner
+   * （流水线是展示增强，路由缺失/瞬时网络错误不该把整个群聊页签标成故障）。
+   *
+   * M12-N1 失败分级（避免 2s 轮询下进度条闪断）：
+   * - **瞬时网络错误 / 5xx**：保留旧快照并置 `pipelineStale=true`（渲染层淡化 + 「上次刷新失败」
+   *   提示）；下一拍成功即复位。无旧快照时什么也不做（等成功）。
+   * - **404**（路由缺失/房间不存在）与**契约体畸形**：立即清空（`pipeline=null`）——前者是
+   *   「该宿主没有流水线」，后者宁可不显示也不渲染半截/陈旧结构。
+   */
+  const fetchPipeline = async (sessionId: string): Promise<void> => {
+    const fetcher = api.fetchPipeline;
+    if (fetcher === undefined) return;
+    let body: unknown;
+    try {
+      body = await fetcher(sessionId);
+    } catch (error) {
+      if (state.sessionId !== sessionId) return; // 迟到失败：会话已切走
+      if (error instanceof TaHttpError && error.status === 404) {
+        if (state.pipeline != null || state.pipelineStale === true) publish({ pipeline: null, pipelineStale: false });
+        return;
+      }
+      // 瞬时失败：保留旧快照、标记 stale（无旧快照就保持 null，等下一拍成功）
+      if (state.pipeline != null && state.pipelineStale !== true) publish({ pipelineStale: true });
+      return;
+    }
+    if (state.sessionId !== sessionId) return; // 迟到响应：会话已切走，丢弃
+    const parsed = parsePipelineSnapshot(body);
+    if (parsed === null) {
+      // 契约体畸形：立即清空（与 404 同口径）
+      if (state.pipeline != null || state.pipelineStale === true) publish({ pipeline: null, pipelineStale: false });
+      return;
+    }
+    publish({ pipeline: parsed, pipelineStale: false });
   };
 
   const probeState = async (sessionId: string): Promise<void> => {
@@ -288,6 +352,10 @@ export function createRoomTracker(options: RoomTrackerOptions): RoomTracker {
       } catch (error) {
         errors.push(error);
       }
+      // M12：与 state 同拍拉流水线（仅页签打开态；页签未选中不拉）。失败静默、不占失败计数。
+      if (state.sessionId === sessionId && state.enabled && viewOpen) {
+        await fetchPipeline(sessionId);
+      }
     }
     if (state.enabled) {
       try {
@@ -315,6 +383,8 @@ export function createRoomTracker(options: RoomTrackerOptions): RoomTracker {
         roster: [],
         locked: false,
         messages: [],
+        pipeline: null,
+        pipelineStale: false,
         lastSeq: 0,
         initialLoaded: false,
       });
@@ -385,6 +455,8 @@ export function createRoomTracker(options: RoomTrackerOptions): RoomTracker {
         roster: [],
         locked: false,
         messages: [],
+        pipeline: null,
+        pipelineStale: false,
         lastSeq: 0,
         initialLoaded: false,
         failureCount: 0,

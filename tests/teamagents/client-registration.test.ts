@@ -10,7 +10,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { apply } from '../../plugins/teamagents/src/client.js';
 import { TEXTS, interpolate } from '../../plugins/teamagents/src/ui/i18n.js';
 import type { MemberInterruptApi } from '../../plugins/teamagents/src/ui/room-logic.js';
-import { createTaRoomApi } from '../../plugins/teamagents/src/ui/room-api.js';
+import { createTaMemberApi, createTaRoomApi } from '../../plugins/teamagents/src/ui/room-api.js';
 import { createRoomTracker, type RoomTracker } from '../../plugins/teamagents/src/ui/room-store.js';
 
 interface RegisteredEntry {
@@ -225,5 +225,13 @@ describe('client 注册面（apply）', () => {
     expect(registrations.get('conversation.view:teamagents-chat')).toBeUndefined();
     expect(registrations.get('conversation.composer.dock:teamagents-mention')).toBeUndefined();
     dispose();
+  });
+
+  // M12-C1 回归：生产 tracker 的 IO 是 createTaRoomApi()——`fetchPipeline` 是可选的，
+  // 生产实现必须自带它，否则流水线进度条在真实部署里永不出现（审查 C1 的真实根因）。
+  // 同一处顺带守 D58 的成员重建通道（createTaMemberApi().rebuild）。
+  it('生产 IO 接线具备流水线轮询与成员重建方法（C1 / D58 回归）', () => {
+    expect(typeof createTaRoomApi().fetchPipeline).toBe('function');
+    expect(typeof createTaMemberApi().rebuild).toBe('function');
   });
 });

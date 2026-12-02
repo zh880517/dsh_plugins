@@ -136,11 +136,15 @@ async function expectToolError(promise: Promise<unknown>, ...phrases: string[]):
 }
 
 describe('工具注册形状', () => {
-  it('注册四件 Lead 工具 + 一件成员 mention（post/roster/room_context/dispatch/mention），描述短句化', () => {
+  it('注册既有 Lead 工具四件 + 流水线四件 + 一件成员 mention（post/roster/room_context/dispatch/pipeline_*/reset_team/mention），描述短句化', () => {
     expect(tools.map((tool) => tool.name).sort()).toEqual([
       'teamagents_dispatch',
       'teamagents_mention',
+      'teamagents_pipeline_control',
+      'teamagents_pipeline_create',
+      'teamagents_pipeline_status',
       'teamagents_post',
+      'teamagents_reset_team',
       'teamagents_room_context',
       'teamagents_roster',
     ]);
@@ -160,7 +164,7 @@ describe('when 条件可见（Lead/成员集合由房间表派生）', () => {
     expect(toolOf('teamagents_room_context').when({})).toBe(false);
   });
 
-  it('Lead 四件 when 同源（任一件对同一 agent 结论一致）；mention 只对成员子会话可见', () => {
+  it('Lead 工具 when 同源（任一件对同一 agent 结论一致）；mention 只对成员子会话可见', () => {
     for (const tool of tools) {
       const visible = tool.name !== 'teamagents_mention';
       expect(tool.when({ agent: { id: 'session-lead' } })).toBe(visible);

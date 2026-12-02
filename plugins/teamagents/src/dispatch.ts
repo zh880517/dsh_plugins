@@ -123,14 +123,27 @@ export interface MemberDelivery {
   /** startActivation 的 parent（宿主校验精确 live Agent；成员 @ 由 Host 中转传 Lead） */
   readonly parent: unknown;
   readonly signal: AbortSignal;
-  /** 投递成功后在同一事务里追加的房内消息（dispatch 的 lead 气泡 / mention 的 member 气泡） */
-  readonly appendBubble?: (db: SqlWriter) => number | null;
+  /**
+   * 投递成功后在同一事务里追加的房内消息（dispatch 的 lead 气泡 / mention 的 member 气泡）。
+   * 第二个参数是本次实际走的通道与目标子会话 id（M12 / T2：流水线把阶段落库
+   * `stage_child` 放进同一事务需要它；既有调用方只写第一个参数，签名向后兼容）。
+   */
+  readonly appendBubble?: (db: SqlWriter, posted: MemberDeliveryContext) => number | null;
+  /**
+   * 静默拉起（M12 / D55）：pipeline 派发不落「已入群」system 消息——长队列下会刷屏，
+   * 「阶段开始」播报已含成员名。缺省/undefined = 现有行为（落「已入群」）。
+   */
+  readonly quiet?: boolean;
+}
+
+/** 本次投递实际走的通道（appendBubble 的第二参数） */
+export interface MemberDeliveryContext {
+  readonly mode: 'spawn' | 'prompt';
+  readonly childSessionId: string;
 }
 
 /** 成员投递回执：走了哪条通道、目标子会话、追加消息的房内 seq（无则 null） */
-export interface MemberDeliveryReceipt {
-  readonly mode: 'spawn' | 'prompt';
-  readonly childSessionId: string;
+export interface MemberDeliveryReceipt extends MemberDeliveryContext {
   readonly seq: number | null;
 }
 
@@ -348,7 +361,7 @@ export async function deliverToMember(
     }
     const seq = db.transaction(() => {
       recordDispatchReuse(db, { roomId: room.sessionId, roleId: member.roleId });
-      return delivery.appendBubble?.(db) ?? null;
+      return delivery.appendBubble?.(db, { mode: 'prompt', childSessionId }) ?? null;
     })();
     return { mode: 'prompt', childSessionId, seq };
   }
@@ -400,18 +413,22 @@ export async function deliverToMember(
         childName: activation.name,
         ts,
       });
-      insertRoomMessage(db, {
-        roomId: room.sessionId,
-        kind: 'system',
-        authorRoleId: null,
-        authorName: 'TeamAgents',
-        content: `${member.name} 已入群`,
-        ts,
-        sourceSession: null,
-        sourceSeq: null,
-        meta: null,
-      });
-      return delivery.appendBubble?.(db) ?? null;
+      // M12 / D55：pipeline 派发静默入群（「阶段开始」播报已含成员名，避免长队列刷屏）；
+      // 普通 dispatch / @ 路由不传 quiet，行为一字不变。
+      if (delivery.quiet !== true) {
+        insertRoomMessage(db, {
+          roomId: room.sessionId,
+          kind: 'system',
+          authorRoleId: null,
+          authorName: 'TeamAgents',
+          content: `${member.name} 已入群`,
+          ts,
+          sourceSession: null,
+          sourceSeq: null,
+          meta: null,
+        });
+      }
+      return delivery.appendBubble?.(db, { mode: 'spawn', childSessionId: activation.childId }) ?? null;
     })();
     return { mode: 'spawn', childSessionId: activation.childId, seq };
   }

@@ -66,6 +66,15 @@ const USER_SOURCE_KINDS: ReadonlySet<string> = new Set(USER_MESSAGE_SOURCE_KINDS
 const COMPACTION_NOTICE_SUFFIX = '上下文已压缩（群聊记录不受影响）';
 
 /**
+ * 常驻成员的压缩播报建议句（M12 / D58）：resident 会话全程复用同一子会话，压缩会损失
+ * 细节且 preset/技能面在拉起时装配（后续更新不感知）——提示 Lead/用户用 rebuild 换新会话。
+ * task 成员每阶段/每轮本就是新会话，不追加（Lead 也不追加，保持既有文案）。
+ * 用「；」并入同一行而不是 `\n` 另起一行：system 气泡是居中 pill（.ta-bubble-system 无
+ * pre-wrap），`\n` 会塌成空格，且完整后缀里已有「上下文已压缩」不宜重复。
+ */
+const COMPACTION_REBUILD_HINT = '建议 rebuild 换新会话以重装章程与技能面';
+
+/**
  * 折叠一条会话事件（§8.3 矩阵全表）。不抛错：库约束冲突按 duplicate 归一，事件形态
  * 异常按 skipped 归一——监听方（live/重放）只管喂事件。
  */
@@ -85,12 +94,18 @@ export function foldEvent(db: SqlWriter, input: FoldInput): FoldOutcome {
   // compaction/*：一律不进群消息；end 且无 error（压缩真正完成）→ 一条 system 提示
   if (event.type.startsWith('compaction/')) {
     if (event.type === 'compaction/end' && (event.data as { error?: unknown } | undefined)?.error === undefined) {
+      // D58：只有常驻（resident）成员追加「建议 rebuild」；Lead 与 task 成员保持既有文案
+      // （旧 fixture 省略 lifecycle 时按 resident 语义处理，与快照默认值同口径）。
+      const residentMember = !isLead && member!.lifecycle !== 'task';
+      const content = residentMember
+        ? `${subject} ${COMPACTION_NOTICE_SUFFIX}；${COMPACTION_REBUILD_HINT}`
+        : `${subject} ${COMPACTION_NOTICE_SUFFIX}`;
       return insertProjection(db, room, {
         roomId: room.sessionId,
         kind: 'system',
         authorRoleId: null,
         authorName: 'TeamAgents',
-        content: `${subject} ${COMPACTION_NOTICE_SUFFIX}`,
+        content,
         ts: eventTime(event),
         sourceSession: sessionId,
         sourceSeq: event.seq,

@@ -29,7 +29,8 @@ import { TeamAgentsConfigPage } from './ui/config-page.js';
 import { HeroOption } from './ui/hero-option.js';
 import { TeamChatView } from './ui/chat-view.js';
 import { MentionDock } from './ui/mention-dock.js';
-import { createTaHeroApi, createTaMemberApi, createTaRoomApi, type HeroRoomApi } from './ui/room-api.js';
+import { createTaHeroApi, createTaMemberApi, createTaPipelineApi, createTaRoomApi, type HeroRoomApi } from './ui/room-api.js';
+import type { PipelineControlApi } from './ui/pipeline-logic.js';
 import type { MemberInterruptApi } from './ui/room-logic.js';
 import { createRoomTracker, type RoomTracker } from './ui/room-store.js';
 
@@ -99,7 +100,12 @@ function SessionCapture(props: { sessionId: string | null; tracker: RoomTracker 
  */
 export function apply(
   ctx: any,
-  deps?: { tracker?: RoomTracker; heroApi?: HeroRoomApi; memberApi?: MemberInterruptApi },
+  deps?: {
+    tracker?: RoomTracker;
+    heroApi?: HeroRoomApi;
+    memberApi?: MemberInterruptApi;
+    pipelineApi?: PipelineControlApi;
+  },
 ): void {
   // 先注册字典再 bind：切语言时槽位重渲染，thunk 会重新读。
   const disposeTexts = registerTexts(ctx);
@@ -109,6 +115,8 @@ export function apply(
   const tracker = deps?.tracker ?? createRoomTracker({ api: createTaRoomApi() });
   const heroApi = deps?.heroApi ?? createTaHeroApi();
   const memberApi = deps?.memberApi ?? createTaMemberApi();
+  // M12：流水线控制 IO（进度条控制按钮 + 重置团队按钮）——只由群聊页签消费
+  const pipelineApi = deps?.pipelineApi ?? createTaPipelineApi();
 
   ctx.effect(() => () => {
     tracker.dispose();
@@ -143,6 +151,7 @@ export function apply(
                   inputActions={props.inputActions}
                   useInput={typeof props.useInput === 'function' ? props.useInput : undefined}
                   memberApi={memberApi}
+                  pipelineApi={pipelineApi}
                 />
               ),
             ),

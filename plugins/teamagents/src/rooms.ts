@@ -16,6 +16,7 @@ import {
   type SqlWriter,
   type Team,
 } from './db.js';
+import { parsePipelineDefinition } from './validation.js';
 
 /** 房间成员快照（enable 时从角色库复制；此后角色库编辑不影响房间，设计 §4.3） */
 export interface RoomMemberSnapshot {
@@ -63,12 +64,24 @@ export interface EnabledRoom {
   scratchDir: string | null;
 }
 
+/** 章程渲染所需的流水线摘要（M12 / T3：`rooms.pipeline` 非 NULL 时才注入 Lead 章程段） */
+export interface LeadRoomPipeline {
+  /** 阶段数（stages 声明数） */
+  stages: number;
+  /** 当前任务行数（进度条/章程里的「M 任务」） */
+  tasks: number;
+  /** 自动推进开关（autoAdvance=false 时 Lead 用 advance 驱动） */
+  autoAdvance: boolean;
+}
+
 /** 章程渲染所需的房间输入（lead-scope.ts / charter.ts 消费） */
 export interface LeadRoom {
   sessionId: string;
   teamName: string | null;
   scratchDir: string | null;
   members: Array<RoomMemberSnapshot & { roleId: string }>;
+  /** M12：已声明流水线时的摘要；未声明 = null/省略（charter 不渲染流水线段） */
+  pipeline?: LeadRoomPipeline | null;
 }
 
 /** 房间操作的可预期失败：400 三段式；code 供路由与工具选 state 文案 */
@@ -117,6 +130,8 @@ interface RoomRow {
   enabled_at: string;
   last_activity: string;
   scratch_dir: string | null;
+  /** M12：流水线定义 JSON（NULL = 未声明；只有 loadLeadRoom 的章程摘要会读它） */
+  pipeline: string | null;
 }
 
 interface RoomMemberRow {
@@ -190,7 +205,7 @@ export function parseMemberSnapshot(row: { snapshot: string }): RoomMemberSnapsh
 
 function getRoomRow(db: SqlDatabase, sessionId: string): RoomRow | undefined {
   return db
-    .prepare('SELECT id, team_id, team_name, status, enabled_at, last_activity, scratch_dir FROM rooms WHERE id = ?')
+    .prepare('SELECT id, team_id, team_name, status, enabled_at, last_activity, scratch_dir, pipeline FROM rooms WHERE id = ?')
     .get(sessionId) as RoomRow | undefined;
 }
 
@@ -205,7 +220,7 @@ export function roomExists(db: SqlDatabase, sessionId: string): boolean {
   return getRoomRow(db, sessionId) !== undefined;
 }
 
-/** 读章程所需的房间（rooms + 成员快照投影）；未开启返回 undefined */
+/** 读章程所需的房间（rooms + 成员快照投影 + 流水线摘要）；未开启返回 undefined */
 export function loadLeadRoom(db: SqlDatabase, sessionId: string): LeadRoom | undefined {
   const row = getRoomRow(db, sessionId);
   if (row === undefined) return undefined;
@@ -217,7 +232,19 @@ export function loadLeadRoom(db: SqlDatabase, sessionId: string): LeadRoom | und
       roleId: member.role_id,
       ...parseMemberSnapshot(member),
     })),
+    pipeline: leadRoomPipelineOf(db, row.id, row.pipeline),
   };
+}
+
+/**
+ * rooms.pipeline 列 → 章程用的摘要（M12 / T3）：未声明（NULL/坏 JSON）→ null；
+ * 任务数直接数 room_tasks 行（章程只需「M 任务」的展示值，不解析任务内容）。
+ */
+function leadRoomPipelineOf(db: SqlDatabase, roomId: string, raw: string | null): LeadRoomPipeline | null {
+  const definition = parsePipelineDefinition(raw);
+  if (definition === null) return null;
+  const count = db.prepare('SELECT COUNT(*) AS n FROM room_tasks WHERE room_id = ?').get(roomId) as { n: number };
+  return { stages: definition.stages.length, tasks: count.n, autoAdvance: definition.autoAdvance };
 }
 
 /**
@@ -518,6 +545,12 @@ export interface ProjectionMember {
   name: string;
   color: string;
   childSessionId: string | null;
+  /**
+   * 角色生命周期快照（M12 / D58 压缩播报用：resident 成员被压缩时追加「建议 rebuild」，
+   * task 成员每派本就是新会话、不提示）。旧 fixture/旧调用可省略——省略按 resident 语义处理
+   * （与 parseMemberSnapshot 对旧快照回填 resident 同口径）。
+   */
+  lifecycle?: RoleLifecycle;
 }
 
 /** 投影用的房间：Lead 会话 id + 成员名册（foldEvent 的 room 入参，设计 §8.3） */
@@ -537,7 +570,7 @@ export function loadProjectionRoom(db: SqlDatabase, sessionId: string): Projecti
     scratchDir: row.scratch_dir,
     members: listRoomMemberRows(db, row.id).map((member) => {
       const snapshot = parseMemberSnapshot(member);
-      return { roleId: member.role_id, name: snapshot.name, color: snapshot.color, childSessionId: member.child_session_id };
+      return { roleId: member.role_id, name: snapshot.name, color: snapshot.color, childSessionId: member.child_session_id, lifecycle: snapshot.lifecycle };
     }),
   };
 }

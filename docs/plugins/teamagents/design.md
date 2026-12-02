@@ -226,7 +226,7 @@ Lead 章程引导它判断「自己答 / 派成员」；`teamagents_dispatch({ro
 - **投影规则**：`compaction/*` 事件与带 replace `surfaceOp` 的表面事件**不作为群消息**（跳过），另落一条 `system` 消息「Lead 上下文已压缩（群聊记录不受影响）」；成员子会话压缩同理（已进群的消息不动，成员自身上下文摘要是宿主原生行为）。
 - **Lead 记忆补偿**：压缩后 Lead 对历史派发/成员结果的记忆被摘要——`teamagents_room_context`（群聊投影 = 比 Lead 上下文更持久的外部记忆）与 `teamagents_roster` 是恢复通道；章程明写「上下文被压缩后，先调 room_context 恢复现场再继续编排」。
 - **已知行为（接受，不修）**：压缩摘要由宿主对整个表面生成，可能把 @成员 消息的转述卷进 Lead 摘要——@ 是注意力管理不是保密（同 aiworkflow「Agent 看得到全图是次要问题」哲学）；接受弱泄漏，换取宿主原生压缩零改动。
-- **实现口径（已核并落地）**：压缩 system 消息的**触发点 = `compaction/end` 且 `data.error === undefined`**（压缩失败则上下文未变，不落提示）；**幂等键 = 该 `compaction/end` 事件自身的 `(session, seq)`**。`compaction/start|summary|prune` 纯跳过；真正的表面替换是紧随其后的**带 replace `surfaceOp`** 的事件（在 `user/message` 分派**之前**检查 `surfaceOp`，避免压缩摘要被误投影成用户消息）；成员子会话同口径（文案主体换成员名）。
+- **实现口径（已核并落地）**：压缩 system 消息的**触发点 = `compaction/end` 且 `data.error === undefined`**（压缩失败则上下文未变，不落提示）；**幂等键 = 该 `compaction/end` 事件自身的 `(session, seq)`**。`compaction/start|summary|prune` 纯跳过；真正的表面替换是紧随其后的**带 replace `surfaceOp`** 的事件（在 `user/message` 分派**之前**检查 `surfaceOp`，避免压缩摘要被误投影成用户消息）；成员子会话同口径（文案主体换成员名）。常驻（resident）成员额外在同一行追加「；建议 rebuild 换新会话以重装章程与技能面」（§22.7 / D58；system 气泡不换行，故不用另起一行）。
 
 ## 6. 主 Agent（Lead）组装
 
@@ -385,6 +385,10 @@ Lead 章程要点（同 v1：名册 + 派发协议 + room_context/roster 补偿�
 | `teamagents_post` | `{ content }` | Lead 群内发言（进度/澄清/汇总/收尾） |
 | `teamagents_roster` | `{}` | 名册 + 状态 + 每人最近消息摘要 |
 | `teamagents_room_context` | `{ limit? }` | 最近 N 条群消息（Lead 被 @路由排除时的补偿通道） |
+| `teamagents_pipeline_create` | `{ stages: [{id, role, kind, failTo?}], tasks: [{title, detail?}], autoAdvance?, maxAttempts? }` | 声明开发流水线 + 批量建任务；首任务即时激活，auto 模式在工具调用内派发首段（manual 模式由 advance 驱动；§22.8） |
+| `teamagents_pipeline_status` | `{}` | 流水线台账：定义摘要 + `pipelineStatus` + 任务表 + active 任务 handoff 摘要（≤10 行） |
+| `teamagents_pipeline_control` | `{ action: pause\|resume\|skip\|retry\|rebuild\|advance\|teardown, taskId?, confirm? }` | 队列控制（§22.7 动作表；rebuild＝sticky 阶段换新会话） |
+| `teamagents_reset_team` | `{}` | 团队重置：清理全部一次性（task）成员的调度簿记，`pipeline_status=running` 时三段式拒绝（D59） |
 
 **成员可见**（`when: isRoomMember`）：
 
@@ -481,7 +485,7 @@ React 单实例/禁 jsx-runtime；不 require `@deepseek-ai/dsh-client-*`；`--d
 
 ### 13.1 包与激活（同 v1）
 
-`@teamagents/dsh-plugin` 1.3.0；`dsh.bundle.patch` + `dsh.client{platform:'web', immediately:true, inject:['@deepseek-ai/dsh-client-ui-conversation']}`；Host `inject = ['webServer','tools','agents','subagents']`（`llm` / `sessionQuery` / `agentPresets` 经 `ctx.get` 可选，缺席时预检/模型目录/重放对齐/预设列表降级、enable 无法核验会话时 503 三段式）；命名前缀 `teamagents`/`ta-` 贯穿。
+`@teamagents/dsh-plugin` 1.6.0；`dsh.bundle.patch` + `dsh.client{platform:'web', immediately:true, inject:['@deepseek-ai/dsh-client-ui-conversation']}`；Host `inject = ['webServer','tools','agents','subagents']`（`llm` / `sessionQuery` / `agentPresets` 经 `ctx.get` 可选，缺席时预检/模型目录/重放对齐/预设列表降级、enable 无法核验会话时 503 三段式）；命名前缀 `teamagents`/`ta-` 贯穿。
 
 ### 13.2 REST 路由一览（v2：按会话寻址，去掉消息 POST 与房间 CRUD）
 
@@ -493,6 +497,10 @@ React 单实例/禁 jsx-runtime；不 require `@deepseek-ai/dsh-client-*`；`--d
 | POST | `/teamagents/sessions/:sessionId/disable` | 关闭群聊（仅首条用户消息前；删房间与群聊记录） |
 | GET | `/teamagents/sessions/:sessionId/messages?after=` | 增量消息（群聊页签轮询） |
 | POST | `/teamagents/sessions/:sessionId/interrupt` | `{ roleId }` 停止成员 |
+| GET | `/teamagents/sessions/:sessionId/pipeline` | 开发流水线两态：未声明 `{enabled:false}`；已声明 → 定义 + `pipelineStatus` + 任务表（群聊页签 2s 轮询数据源，§22.8） |
+| POST | `/teamagents/sessions/:sessionId/pipeline/control` | `{ action, taskId?, confirm? }` 队列控制（UI 暂停/继续/跳过/重试/重建入口，§22.7 动作表） |
+| POST | `/teamagents/sessions/:sessionId/rebuild` | `{ roleId }` 常驻成员重建换新会话（D58；流水线外通用面，与 interrupt 同构动作路由） |
+| POST | `/teamagents/sessions/:sessionId/reset-team` | 团队重置：清理全部 task 成员调度簿记（D59；`pipeline_status=running` 三段式拒绝） |
 | GET | `/teamagents/roles` | 角色列表 |
 | POST | `/teamagents/roles` | 新建角色 |
 | PUT | `/teamagents/roles/:id` | 修改角色 |
@@ -518,7 +526,7 @@ sequenceDiagram
 
   DSH->>H: 激活（inject: webServer, tools, agents, subagents）
   H->>DSH: webServer.register({kind:'prefix', path:'/teamagents'})
-  H->>DSH: tools.register × 7（Lead 4 件 + mention 1 件 + 配置管理 2 件，when 条件）
+  H->>DSH: tools.register × 11（Lead 4 件 + 流水线 4 件 + mention 1 件 + 配置管理 2 件，when 条件）
   H->>DSH: ctx.on('agent/created' | 'session/event' |<br/>'subagent/start' | 'subagent/end')
   DSH->>C: 装载 client bundle（inject: slots, locale）
   C->>DSH: sidebar.panellist+main（配置页）、hero.options（分组选择）、<br/>conversation.view（群聊页签，条件注册）、composer.dock（@按钮）
@@ -546,7 +554,7 @@ sequenceDiagram
 | M9 ✅ 已完成（v1.3.0） | 角色 Agent Preset 绑定：`roles.agent_preset`（迁移 v5）+ preset 列表路由 + 派发透传 + 配置页下拉（§20） | 单测 45 文件 / 916 例全绿；真机验证：真实库迁移 v5、`GET /presets`（含本地自定义 preset `role-doc-reader` 健康）、角色 `agentPreset` create/list/update(非法拒绝)/删除与清理；`npm run check` 绿。**群聊内 preset 派发与「角色技能仅角色可见」待用户实机点验**（§20.6） |
 | M10 ✅ 已完成（v1.4.0） | 插件数据迁入 DSH 数据根：<DSH_HOME>/teamagents/（默认 ~/.dsh/teamagents/）+ 旧 ~/.teamagents 自动复制迁移 + state 暴露 db.home/path/migratedFrom（§12 / D39） | 单测绿（路径优先级/迁移/回退/展示）；真机迁移后新路径落库、旧库保留；`npm run check` 绿 |
 | M11 ✅ 已完成（v1.5.0） | 角色头像 + 颜色染色：内置 8 个卡通 SVG、迁移 v6（`roles.avatar`）、自动头像散列、七处展示面（§21） | 单测 48 文件 / 995 例全绿；真机：真实库迁移 v6、REST 角色 `avatar/color` 往返、房间 roster 带 `avatar`；8 头像接触表截图确认造型与染色；client bundle 含头像组件。**GUI 内实际像素观感待用户刷新后点验** |
-| M12 📝 设计稿（未实施，规划 v1.6.0） | 开发流水线：任务队列 + 按序自动推进 + 阶段判定协议 + 失败策略 + 混合会话策略（fresh/sticky，D57）+ rebuild（D58）+ reset_team（D59）+ 群聊上下文隔离方案（§22，D43–D59） | §22 设计稿完成并通过只读评审；**设计与评审通过、Lead 已拍板进入实施（2026-12-03，§22.15）**（本阶段不改代码、不 bump 版本、不 build；实施时另立实现与验收任务，最终验收由用户确认） |
+| M12 ✅ 已完成（v1.6.0） | 开发流水线：任务队列 + 按序自动推进 + 阶段判定协议 + 失败策略 + 混合会话策略（fresh/sticky，D57）+ rebuild（D58）+ reset_team（D59）+ 群聊上下文隔离方案（§22，D43–D59） | 单测 **56 文件 / 1266 例全绿**（含 v6→v7 真库迁移、生产挂点 e2e、并发结算守卫、sticky/fresh 混合链）；`npm run check` 四门绿（typecheck / vitest / check:plugin / check:docs）；1.6.0 已发版并刷新市场索引。**真机点验待用户**：本机真实库迁移 v7、混合流水线全程跑通、压缩 → 同行建议句 → rebuild、teardown → reset_team 阶段边界、Lead 关闭重开后 pending 阶段自动续跑（§22.14 真机清单 / §22.16） |
 
 ## 16. v1 范围外（v2 更新）
 
@@ -583,6 +591,14 @@ sequenceDiagram
 20. **一次性成员的上下文不跨任务**：`task` 成员每次派发新开子会话（§19.1 / D30），不记得上一轮任务；跨轮信息只能经群聊投影或产物文件传递。
 21. **新增/修改 Agent preset 的生效时机**：preset 声明在 DSH 启动时装载；实测修改 profile patch 后仅重载 TeamAgents 插件（plugin_manager 关/开）列表即更新，若未出现则重启 DSH。角色绑定 preset 本身可热更（§20.4 / D37）。
 22. **头像只支持内置 8 个**：不支持自定义图片上传（设计取舍：零静态资源/零上传通道，头像随 client bundle 内联；颜色染色由角色 color token 驱动，§21）。
+23. **`room_tasks` 无外键、`disableRoom` 不清理任务行**（M12 / O1）：DDL 未写 FK，`disableRoom` 只删 `room_messages/room_members/rooms`。当前不可达（disable 要求房间未锁定，而流水线只能由 Lead 在首条用户消息后创建 → 房间已锁定）；若将来放开「REST 建流水线」或「解锁 disable」，须在 disable 补 `deleteRoomTasks`，否则同 session 重建房间会被残留 active 行卡成 `active-task-exists`（§22.12）。
+24. **多 failTo 环在 scratch 降级时的简报轮次退化**（M12 / O4）：正常路径按档案文件名反解轮次（精确）；scratch 不可用或归档文件名不可解析时退化为 `attempts` 且不附重做原因——只影响简报文案，不参与阶段判定（§22.2 / §22.12）。
+25. **`stage_child` 无索引**（M12 / O6）：`locateTaskByStageChild` 每个 `subagent/end` 一次 `room_tasks` 全表扫；台账 ≤50 行/房，暂不加索引（§22.12）。
+26. **插件重启丢 `subagent/end` 需人工 retry/rebuild**（M12，与局限 10 同源）：任务行与成员行可能卡 running；M12 只给人工逃生口（control retry/rebuild），自动对账仍 P2（§22.6 / §22.13.5）。
+27. **压缩建议 rebuild 仅播报、不自动执行**（M12 / D58 / A5）：常驻成员压缩后只在 system 播报同一行追加建议句，换会话需人点 rebuild（或 Lead 调 control）；自动 rebuild 是 P2（§22.12）。
+28. **`ctx.agents.get` 作为 parent 的「Lead 空闲但在册」行为待真机确认**（M12 / O7）：与既有 enable/attach/mention（局限 11）同口径，宿主 asar 未展开、无法静态证实；真机点验「关闭 Lead 会话重开 → pending 阶段是否被 `agent/created` kick 自动续跑」（§22.13.10 / §22.14）。
+29. **`SubagentDepthError` 与容量满共用 `subagent-limit` 处理**（M12 / O5）：深度超限是持久性错误（不会因事件自愈），阶段会停在 pending 等下一个 kick 且每事件重复播报「容量已满」；需人工 retry 或调高容量，dispatch 层细分 code 记 P2（§22.12）。
+30. **档案同步写与 settle 定位查询的开销**（M12 / O11 + O8）：`writeFileSync` 在 `subagent/end` 监听器链内（单文件 KB 级可接受，超大回复多阻塞几 ms）；每个宿主子代理 end 都会做一次 `room_tasks` 反查（零匹配即返回），规模上来后可按成员表短路（§22.12）。
 
 ## 19. 一次性（任务型）成员与会话临时目录（v1.2.0 / M8）
 
@@ -629,7 +645,7 @@ sequenceDiagram
 
 - Host **不做**自动转投。一次性成员完成 → 原生 settlement 通知 Lead（含最终输出）→ Lead 决定下游并用 `teamagents_dispatch` 派发（产物路径写进 `context`）。
 - 成员章程要求「收尾列出产物路径」；Lead 章程要求「不要重复派发已退场的任务」。
-- **M12 回指（设计稿，未实施）**：M12 开发流水线设计稿提议对**声明了流水线的房间**部分翻转本裁决——Host 判定结算并自动派发下一阶段（§22.10 / D43）；未声明流水线的房间维持本裁决原语义，翻转不改变结算通知与派发矩阵。D43–D59 已由 Lead 拍板（2026-12-03，§22.15）进入实施，最终验收由用户确认。
+- **M12 回指**：**M12 已实施（v1.6.0）**——声明流水线的房间部分翻转本裁决（§22.10 / D43）：Host 判定结算并自动派发下一阶段；未声明流水线的房间维持本裁决原语义，翻转不改变结算通知与派发矩阵。最终验收由用户确认（§22.15）。
 
 ### 19.5 容量口径修正（实现期源码核实）
 
@@ -708,9 +724,9 @@ sequenceDiagram
 - 真机（已完成 2026-12-02）：真实库迁移 v6；REST 角色 `avatar=fox / color=violet` 往返；房间 state roster 带 `avatar`（经快照注入验证）；8 头像接触表（40px×6 色 + 24/18/16 + 自动散列）目检造型与染色正常；client bundle 含 `ta-avatar`/头像数据。
 - **待用户实机**：刷新页面后在配置页给两个角色配不同头像/颜色，确认角色卡、成员栏、群聊气泡、成员卡片、@浮层、hero 手选六处一致染色与像素观感。
 
-## 22. 开发流水线：任务队列与按序自动推进（M12 / v1.6.0，设计稿未实施）
+## 22. 开发流水线：任务队列与按序自动推进（M12 / v1.6.0，已实施）
 
-> 本章是**设计稿**：未实施（保留到实施提交前，A7）、不改代码、不 bump 版本、不 build；所有断言区分「已核实（源码）」与「设计约定」，裁决 D43–D59（§18）已由 Lead 拍板（2026-12-03，§22.15）进入实施、最终验收由用户确认。用户场景（原话）：「我有一个开发任务列表希望一次按顺序开发完成，如果开发、review、测试这些角色复用一个 agent 会导致上下文过长」「主Agent根据任务轮次决定重新派发新的子Agent，但是涉及到群聊上下文，这个怎么处理？」；修订轮 2 追加（原话）：「推送、部署这类角色从头到尾不重开，开发、review、测试这类角色每一轮都重开」——阶段角色的**会话策略按角色生命周期混合**（§22.2 / D57）；修订轮 3 追加（原话）：「连续开发任务，需要给插件一个重置团队的功能……」——**reset_team 团队重置**（§22.7 / D59）。
+> 本章**已实施（v1.6.0）**：迁移 v7、服务层、四个 Lead 工具、四条 REST 路由、Client 进度条与控制按钮均已落地，并通过四轮独立审查 + 整分支总审（总裁决 SHIP_WITH_MINOR，0 Critical / 0 必修 Important）。实施后与设计稿的**偏差、已接受债务与测试/UI 残留**见 §22.16。所有断言区分「已核实（源码）」与「设计约定」；裁决 D43–D59（§18）由 Lead 拍板（2026-12-03，§22.15），最终验收由用户确认。用户场景（原话）：「我有一个开发任务列表希望一次按顺序开发完成，如果开发、review、测试这些角色复用一个 agent 会导致上下文过长」「主Agent根据任务轮次决定重新派发新的子Agent，但是涉及到群聊上下文，这个怎么处理？」；修订轮 2 追加（原话）：「推送、部署这类角色从头到尾不重开，开发、review、测试这类角色每一轮都重开」——阶段角色的**会话策略按角色生命周期混合**（§22.2 / D57）；修订轮 3 追加（原话）：「连续开发任务，需要给插件一个重置团队的功能……」——**reset_team 团队重置**（§22.7 / D59）。
 
 ### 22.1 目标与形态
 
@@ -742,7 +758,7 @@ CREATE TABLE IF NOT EXISTS room_tasks (
   stage TEXT NOT NULL DEFAULT '',           -- 当前阶段 id（queued/终态保留最后阶段）
   stage_status TEXT NOT NULL DEFAULT 'pending',  -- 见 §22.3 词汇表
   stage_child TEXT,                         -- 当前阶段派发的子会话 id（结算匹配 + 迟到事件守卫）
-  attempts INTEGER NOT NULL DEFAULT 0,      -- 已派发的重做轮数（0=未开始；1=首轮）
+  attempts INTEGER NOT NULL DEFAULT 0,      -- 当前尝试轮次（1 起：首派 1，每回退一轮 +1；0=尚未派发）
   dispatch_no INTEGER NOT NULL DEFAULT 0,   -- 阶段派发单调计数（档案文件命名）
   status TEXT NOT NULL DEFAULT 'queued',    -- queued|active|passed|failed|cancelled
   artifacts TEXT NOT NULL DEFAULT '[]',     -- JSON 数组：任务累计产物路径（≤20）
@@ -779,7 +795,7 @@ ALTER TABLE rooms ADD COLUMN pipeline_status TEXT NOT NULL DEFAULT 'running';   
 
 - **阶段模型 = 通用 stages 数组，不固定三段**（D45）：`kind: work`（执行段，`stopReason=completed` 即过）与 `kind: gate`（门禁段，按 §22.5 判定协议收口）；首阶段必须是 work；`failTo` 可选（缺省 = 第一个 work 段），必须指向已声明的 work 段（防 gate→gate 环）；阶段数 1–6，任务 1–50 条（create 校验）。
 - **阶段可引用名册中任意角色，会话策略由角色快照的 lifecycle 决定**（D57，修订轮 2 放开原 D46 的 task-only 约束）：create 校验 `role` ∈ 名册快照（大小写不敏感）——**不再校验生命周期**；`task` 角色＝fresh（每派新会话，走 `deliverToMember`（dispatch.ts:324，已核实）的 task 分支）、`resident` 角色＝sticky（首拉起后走 resident 复用分支，`subagents.prompt` 追加进同一子会话，§19.1 投递矩阵两条分支都是既有行为、零新矩阵）。推送/部署类角色配置为 resident 即得「从头到尾不重开」；开发/review/测试类配置为 task 即得「每轮重开」。**取舍（用户自担）**：resident gate 会累积评审偏见与上下文（长跑后严格度漂移），建议门禁角色用 task；名册与分组里生命周期标记可见（`teamagents_roster` 的 `lifecycle` 字段），配置时即可自查。per-group 生命周期覆盖（同角色在不同分组不同策略）记 P2（§22.12）。
-- **attempts 语义 = 重做轮数**：任一 gate 判 fail → 回 `failTo` 阶段重做、attempts+1。单回退环流水线（全部 gate 回同一个 work 段）下「每任务每阶段尝试次数 ≈ 轮数」——每轮每个阶段恰派发一次，`maxAttempts` 同时封顶了 work 段与 gate 段的尝试数；这是刻意取舍（多条 `failTo` 的多环形态不再严格等价，每阶段独立计数留 P2）。
+- **attempts 语义 = 当前尝试轮次（1 起，与实现同口径）**：任一 gate 判 fail → 回 `failTo` 阶段重做、attempts+1。单回退环流水线（全部 gate 回同一个 work 段）下「每任务每阶段尝试次数 ≈ 轮数」——每轮每个阶段恰派发一次，`maxAttempts` 同时封顶了 work 段与 gate 段的尝试数；这是刻意取舍（多条 `failTo` 的多环形态不再严格等价，每阶段独立计数留 P2）。
 - 词汇表全小写蛇形（与 `member_status`/`not_started`/`scratch_dir` 同风格）：`status: queued|active|passed|failed|cancelled`；`stage_status: pending|running|passed|failed|error|aborted`；`pipeline_status: running|paused`；`kind: work|gate`；阶段会话策略 `fresh|sticky`（派生自角色快照 lifecycle，非存储字段）；判定值 `pass|fail`。DB 列 snake_case；工具/REST 的 JSON 字段 camelCase（与现有代码 `memberStatus`/`scratchDir`/`dispatchCount` 同口径）。
 - `idx_room_tasks_one_active` 部分唯一索引在 DB 层强制「一房最多一个 active 任务」的队列不变式。
 
@@ -813,7 +829,7 @@ pipeline_status: running ⇄ paused（pause/resume 控制；③耗尽/④/⑤/�
 ```
 
 - 队列激活：create 时首任务置 active（stage=首 work 段、pending）；此后每条任务 passed 的同一结算事务里激活下一条。
-- **sticky 阶段的结算与派发语义（D57）**：stopReason=completed 时 resident 成员行回 idle（member-status 既有行为，§8.2），任务/阶段的推进判定照常收口——sticky 与 fresh 在状态机里**无差别**，差别只在派发通道；`stage_child` 对 sticky 阶段恒为同一 childId（首拉起时写入、复用派发不覆盖），迟到事件守卫逻辑不变；sticky 阶段的 **error 族**（error/max-tokens/refusal → 成员行 error，仍可复用，§19.1 resident 矩阵）retry 走复用分支——在**原会话**追加重试指令，不是新会话；**aborted**（用户中断）→ 成员行按 member-status 既有行为置 ended（§8.2，两种生命周期同口径）→ retry 重派**自然开新会话**（粘滞会话随中断失效，与 rebuild 效果重合）——想保住粘滞会话用 `pause`（不打断在跑阶段）而不是停止按钮。sticky 会话换新的常规入口是 `rebuild`（§22.7 / D58）。
+- **sticky 阶段的结算与派发语义（D57）**：stopReason=completed 时 resident 成员行回 idle（member-status 既有行为，§8.2），任务/阶段的推进判定照常收口——sticky 与 fresh 在状态机里**无差别**，差别只在派发通道；`stage_child` 对 sticky 阶段复用派发不覆盖（回执返回同一 childId），结算事务把它置 NULL、NULL 期间迟到 end 按「不匹配」忽略（下次复用写回同一 childId）——守卫结果与「恒为同一 childId」等价；sticky 阶段的 **error 族**（error/max-tokens/refusal → 成员行 error，仍可复用，§19.1 resident 矩阵）retry 走复用分支——在**原会话**追加重试指令，不是新会话；**aborted**（用户中断）→ 成员行按 member-status 既有行为置 ended（§8.2，两种生命周期同口径）→ retry 重派**自然开新会话**（粘滞会话随中断失效，与 rebuild 效果重合）——想保住粘滞会话用 `pause`（不打断在跑阶段）而不是停止按钮。sticky 会话换新的常规入口是 `rebuild`（§22.7 / D58）。
 - **收口先写阶段级再写任务级**：①/②/③ 的通过/判定值先落 `stage_status`（→passed / →failed），任务级转移随后才发生——若转移是换段（前进/回退），新段以 pending 起步、旧段值随段切换被覆盖；只有任务到终态（末段通过 / 耗尽 fail）时该值才作为冻结值保留；④/⑤/⑥由 stopReason/解析结果直接置值（不经判定）。
 - 终态冻结：任务到 passed/failed/cancelled 后 `stage`/`stage_status` 保留最后值（passed 任务=末段判定值；failed 任务=失败判定所在段的 `failed`——UI「败在哪个阶段」即读它；cancelled 冻结收尾时的值），不再被任何事件改写（stage_child 守卫 + status 前置校验）。
 - teardown 收尾口径（与 §22.7 动作表同口径）：在途（非终态）任务先收尾为 `cancelled`，随后 `room_tasks` 整表删除（`room_messages` 播报历史保留）——图一 cancelled 落点即此语义，不存在第二种落点。
@@ -943,24 +959,25 @@ sequenceDiagram
 |---|---|---|---|
 | pause | pipeline_status=paused（在跑阶段不打断、结算照记账） | 任意时刻 | → paused |
 | resume | 置 running + kick（派 pending 阶段） | paused | → running（只恢复闸门，不改任何任务行） |
-| skip | 任务 → cancelled（active 时先按 D53 止住在跑阶段）；队列继续下一条 | taskId；任务非 passed | → running + kick 下一条首阶段（auto 模式；跳过即恢复：失败暂停的来源正是被跳过的任务） |
-| retry | error 族 → 重派当前阶段（attempts 不变；fresh＝新会话、**sticky＝原会话追加重试指令**，D57）；aborted → 成员行已置 ended（member-status 既有，§8.2）→ 重派自然新会话（粘滞随中断失效）；failed → 重开任务（回首 work 段，attempts=1）；running 卡死 → interrupt+markMemberEnded 后重派（D53，解卡场景与 rebuild 效果重合） | taskId | → running + kick 重派目标（auto 模式；与 resume 分工：retry＝修复任务行并连带恢复闸门，resume＝只恢复闸门） |
+| skip | 任务 → cancelled（active 时先按 D53 止住在跑阶段）；队列继续下一条 | taskId；任务非 passed 且非 cancelled（已终态 → 三段式拒绝） | → running + kick 下一条首阶段（auto 模式；跳过即恢复：失败暂停的来源正是被跳过的任务） |
+| retry | error 族 → 重派当前阶段（attempts 不变；fresh＝新会话、**sticky＝原会话追加重试指令**，D57）；aborted → 成员行已置 ended（member-status 既有，§8.2）→ 重派自然新会话（粘滞随中断失效）；failed → 重开任务（回首 work 段，attempts=1）；running 卡死 → interrupt+markMemberEnded 后重派（D53，解卡场景与 rebuild 效果重合） | taskId；任务非 queued（尚未开始 → 三段式拒绝，等激活或用 skip） | → running + kick 重派目标（auto 模式；与 resume 分工：retry＝修复任务行并连带恢复闸门，resume＝只恢复闸门） |
 | rebuild | 目标任务的当前 **sticky 阶段换新会话**：interrupt（如在跑）+ markMemberEnded + 原阶段重派**全新子会话**（attempts 不变、简报复拼、重装成员章程 + 当前 preset 技能面，D58）；当前阶段为 fresh → 三段式（一次性角色每派本就是新会话，用 retry） | taskId | → running + kick 重派目标（同 retry 口径） |
 | advance | manual 模式驱动键：派发当前 pending 阶段（auto_advance=false 时用） | running 且有 pending 阶段 | 不变（paused 下调用 → 三段式提示先 resume） |
-| teardown | 在途任务先收尾为 cancelled，随后删 `rooms.pipeline` 与全部任务行（播报历史保留在 room_messages） | confirm:true；有 running 阶段 → 三段式（先暂停等结算或 skip） | 定义随行删除，闸门不复存在 |
+| teardown | 在途任务先收尾为 cancelled，随后删 `rooms.pipeline` 与全部任务行（播报历史保留在 room_messages） | confirm:true；有 running 阶段 → 三段式（先暂停等结算或 skip） | 定义随行删除，闸门不复存在；回执 `pipelineStatus` 保留 `running` 哨兵值（无业务意义，仅为客户端字段形状稳定） |
 
 - **skip/retry 隐含置回 running 的理由**：若 retry 只重派不置 running，重派阶段的结算会被派发闸门（§22.6 mermaid 的「pipeline_status=running」条件）挡住——retry 退化成「每步手动」的隐式 manual 模式，与 D49「人工修复后 retry 恢复自动收敛」相悖；顺序流水线里失败暂停的唯一来源就是被 skip/retry 的目标任务，连带恢复是唯一自洽解读（此处显式声明而非隐含）。
+- **实现前置比初稿更严（口径对齐）**：skip 拒绝已 `cancelled` 的任务、retry 拒绝仍 `queued` 的任务（无意义动作给三段式而不是静默成功）；`advance` 在 paused 下三段式提示先 resume。create 与 control 的回执可带可选诊断键 `dispatched:false` + `dispatchReason`（取值集合见 §22.8）。
 - **manual 模式（autoAdvance=false）下的二次触发**：skip/retry/rebuild 置 running 后**不自动派发**——重派目标与 skip 激活的下一条都停在 pending，由 Lead 的下一次 `advance` 派出（上表「kick」仅在 auto 模式发生）。口径一句话：**置 running 恢复的是派发闸门，auto_advance 决定派发是否自动发生**。
 - **rebuild 与 retry 的分工（D58）**：retry＝恢复推进（sticky 走复用分支、沿用原会话），rebuild＝换新会话（fresh charter 重装；preset/技能面在拉起时装配、对后续 preset 更新不感知，**只有新会话才拿到当前约束**——这是 rebuild 独立存在的理由，也是长任务里 sticky 会话上下文劣化/压缩后的正解）。解卡（running 卡死）场景两者效果重合（都经 interrupt + markMemberEnded，行置 ended 后重派必然新会话）。
 - **流水线外通用面（D58，同批做）**：任意房间的常驻成员「重建」＝interrupt（如在跑）+ markMemberEnded，**零新状态机**——行置 ended 后，下一次派发/@ 自然走 §19.1 resident 分支的 ended → startActivation 新会话（复用既有投递矩阵）。入口：REST `POST /teamagents/sessions/:sessionId/rebuild`（body `{ roleId }`）+ 成员栏「重建」按钮（停止按钮旁，§22.9）。**路由选择理由**：与 interrupt（`POST …/interrupt { roleId }`）同构的动作路由——同寻址风格、同 body 形状、同错误族三段式，不引入 `members/:role` 子资源层级；**不并入 interrupt 路由**——interrupt 的契约是「停止在跑成员」（对 idle/error 成员是幂等 no-op），rebuild 的契约是「无论当前状态都强制置 ended 使下次派发新开」，两者合并会让前置校验与三段式文案互相纠缠。
-- **上下文压缩播报（自动建议，D58）**：插件已能看到成员子会话的压缩事件（§5.5 投影管线——成员压缩本就落 system 消息）：压缩播报文案追加一行「上下文已压缩，建议 rebuild」；**自动 rebuild（压缩即换会话）放 P2**（§22.12）——压缩后成员仍可正常工作，自动换会话会打断进行中的多轮上下文，交给人拍板。
+- **上下文压缩播报（自动建议，D58）**：插件已能看到成员子会话的压缩事件（§5.5 投影管线——成员压缩本就落 system 消息）：**常驻（resident）成员**的压缩播报在**同一行**追加建议句「；建议 rebuild 换新会话以重装章程与技能面」（system 气泡是居中 pill、无 `white-space:pre-wrap`，不另起一行、也不重复「上下文已压缩」；Lead 与 task 成员保持既有文案）；**自动 rebuild（压缩即换会话）放 P2**（§22.12）——压缩后成员仍可正常工作，自动换会话会打断进行中的多轮上下文，交给人拍板。
 
 **房间级动作 `reset_team`（D59，修订轮 3，独立于 pipeline_control）**：Lead 主动的「阶段边界」操作——用户口径「连续开发任务……由主Agent根据任务流程进行重建，重建就是将那些单轮角色Agent从调度管理中清理掉，之后@的是新的角色Agent」。
 
 - **语义**：对全部 **task 生命周期成员**清理调度簿记（单事务）：running 成员先 `interrupt` + `markMemberEnded`（同 D53 机制，落 system 播报「已中断」）；随后 `child_session_id` / `child_name` 置 NULL、`member_status → not_started`、`dispatch_count → 0`。**resident 成员一律不动**（与 D57 粘滞语义对齐：常驻从头到尾保留）。角色名册快照、`room_messages` 历史、scratch 产物目录都不动。**迟到 end 事件无竞态**：清理后 `room_members.child_session_id` 为 NULL，member-status 按 child 反查未命中、既有幂等直接忽略（member-status.ts:49-59 反查路径，已核实）；若流水线尚存任务行（paused 未 teardown 的非典型路径），被中断的当前阶段成员其 end 事件仍会命中任务行 `stage_child`、按 §22.3 ⑤ 收口为 aborted——台账如实，retry 重派即新会话。
 - **`dispatch_count` 归零的口径**（D59）：用户口径「从调度管理中清理掉」＝计数也归零（重置后的「任务次数」从下一批重新起算）；备选口径「保留累计计数」**已否决**（A3，§22.15；实现是同一 UPDATE 去掉一列，无结构差异）。
 - **与 pipeline 互斥**：`pipeline_status=running` 时三段式拒绝（流水线拥有阶段角色的派发状态；先 pause/teardown）。**典型用法**：一条流水线跑完 → `teardown` → `reset_team` → 贴下一批任务清单建新流水线——「由主Agent根据任务流程进行」的阶段边界节奏。
-- **收尾播报**（system）：「团队已重置：N 个一次性成员已清理（M 个在跑已中断），@成员 将拉起全新子代理」。
+- **收尾播报**（system）：「团队已重置：N 个一次性成员已清理（M 个在跑已中断），@成员 将拉起全新子代理」。回执计数口径：`cleared` = 房间内**全部** task 成员数（含本就 `not_started` 的；幂等重复 reset 仍计全部，不因「本次未改动」而降为 0），`interrupted` = 本次实际中断的在跑成员数。
 - **事实澄清（帮读者理解 delta）**：task 成员 ended 后再派发**本来就开新子会话**（§19.1 已核实投递矩阵）；reset_team 的增量＝阶段边界的**显式簿记清理**——名册回「未入群」（not_started）、`dispatch_count` 归零、清扫残留 idle/error/running 态、`child_name` 置 NULL 使 slug 撞名重试域收敛（不再累积 `-2/-3` 后缀）；清理后 @成员 拉起的是全新子代理（新 childId、重装章程与当前 preset）。
 - **触发面**：Lead 工具 `teamagents_reset_team`（when: isRoomLead，主入口——「由主Agent根据任务流程进行」）+ REST `POST /teamagents/sessions/:sessionId/reset-team`（UI 按钮后端）+ 群聊页签/成员栏「重置团队」按钮（带确认弹层，沿用 useOverlayFocus 纪律，§22.9）。无 confirm 参数（破坏面有界：仅调度簿记，会话日志/名册/产物全保留；UI 按钮的确认弹层是人侧护栏）。
 - **不进 pipeline_control 动作表的分工理由**：pipeline_control 的动作都以 taskId 定位、语义是「流水线任务的推进控制」；reset_team 是房间级动作、无任务定位、作用于成员簿记——粒度与语义不同，并入会让「taskId 可选」的契约含糊。独立工具/REST 与 interrupt / rebuild 同构（动作路由风格）。
@@ -979,10 +996,12 @@ sequenceDiagram
 
 | 工具 | 签名 | 说明 |
 |---|---|---|
-| `teamagents_pipeline_create` | `{ stages: [{id, role, kind, failTo?}], tasks: [{title, detail?}], autoAdvance?, maxAttempts? }` | 声明流水线 + 批量建任务；校验见下；首任务即时激活，首个阶段在工具调用内派发（parent=exec.agent） |
+| `teamagents_pipeline_create` | `{ stages: [{id, role, kind, failTo?}], tasks: [{title, detail?}], autoAdvance?, maxAttempts? }` | 声明流水线 + 批量建任务；校验见下；首任务即时激活，auto 模式首个阶段在工具调用内派发（parent=exec.agent）；**manual 模式（autoAdvance=false）不派发首段**，由 Lead 的 `advance` 逐段驱动 |
 | `teamagents_pipeline_status` | `{}` | 台账：定义摘要 + pipeline_status + 任务表（seq/title/stage/stageStatus/attempts/status/产物计数）+ active 任务 handoff 摘要（≤10 行） |
 | `teamagents_pipeline_control` | `{ action: pause\|resume\|skip\|retry\|rebuild\|advance\|teardown, taskId?, confirm? }` | 队列控制（§22.7 表；rebuild＝sticky 阶段换新会话，D58） |
 | `teamagents_reset_team` | `{}` | 团队重置：清理全部一次性（task）成员的调度簿记，@成员 即全新子代理（D59，房间级、不进 control 动作表）；pipeline running 时三段式拒绝 |
+
+- **`dispatched` / `dispatchReason`（create 与 control 回执的可选诊断键）**：`dispatched:false` 时 `dispatchReason` 取值集合 = `manual-mode`（manual 模式不派发）/ `lead-offline`（Lead 不在册：台账已推进、派发挂起等 kick）/ `subagent-limit`（容量满：阶段回 pending 等事件 kick）/ `inflight`（已有在飞派发）/ `paused`（闸门暂停）/ `task-not-pending`（目标阶段不在 pending）/ `task-changed`（派发窗口内任务被取消或推进：子会话已拉起但不计入台账，属正常并发回收）/ `db-unavailable`（库不可用）。
 
 - **create 校验矩阵**（全三段式）：stages 1–6 段；`id` 匹配 `^[a-z][a-z0-9_]{0,15}$` 且段内唯一；`role` ∈ 名册快照（大小写不敏感）——**不校验生命周期**（task/resident 均合法，会话策略由快照 lifecycle 决定，D57）；首段 kind=work；`failTo`（若有）指向已声明 work 段；tasks 1–50 条；title 非空 ≤80 字符；detail ≤4000 字符且 ≤30 行；autoAdvance 布尔缺省 true；maxAttempts 整数 1–5 缺省 3。
 - 校验失败文案示例（三段式）：
@@ -1000,7 +1019,7 @@ sequenceDiagram
 ```
 
 - **与既有工具的关系**：`teamagents_dispatch` 在流水线房间照常可用（ad-hoc 派发，互不拦截，竞争后果见 §22.6 表）；`roster`/`room_context`/`post`/`mention` 不变；派发气泡 meta 扩展 `{task_id, stage, round, dispatch_no}`。**Lead 章程追加段**（`pipeline` 非 NULL 才渲染，renderLeadCharter（charter.ts:52）扩展）：「本房间已声明开发流水线（N 阶段 / M 任务，自动推进 开/关）：自动推进中的成员结算通知是播报，无需你转发或派发；用户问进度用 teamagents_pipeline_status；暂停/跳过/重试/重建用 teamagents_pipeline_control（sticky 阶段上下文劣化时用 rebuild 换新会话）。」
-- **REST**（§13.2 追加三路由，错误口径与 enable/interrupt 同三段式）：
+- **REST**（§13.2 追加**四**路由，错误口径与 enable/interrupt 同三段式）：
 
 | 方法 | 路径 | 用途 |
 |---|---|---|
@@ -1042,6 +1061,12 @@ sequenceDiagram
 - REST 创建流水线、跨房间共享队列、任务板同步官方 Agent Teams（§16 既有范围外）、流水线外成员重建的 Agent 工具面
 - 成员间自由协商/群聊历史注入成员（那是 §2 原则 8 与 §22.4 的刻意边界，永不开放）
 - 名册自动对账（listDescendants 接线，§17 局限 10 的根治）
+- **`room_tasks` 外键与 disable 清理**：DDL 无 FK，`disableRoom` 不删 `room_tasks`（当前不可达：disable 仅未锁定房间、流水线只能在锁定后创建；若将来放开 REST 建流水线/解锁 disable，须在 disable 补 `deleteRoomTasks`，否则残留 active 行会把同 session 重建卡成 `active-task-exists`；§17 局限 23）
+- **`stage_child` 索引**：`locateTaskByStageChild` 每次 `subagent/end` 全表扫；台账 ≤50 行/房，暂不加 `(room_id, stage_child)` 索引（§17 局限 25）
+- **`SubagentDepthError` 与容量满解耦**：当前共用 `subagent-limit` 处理，持久性深度错误会保持 pending、无限等事件 kick 且每事件重复播报「容量已满」；后续在 dispatch 层细分 code（§17 局限 29）
+- **派发纪元（dispatch epoch）校验**：某次 `startActivation` 仍处于 await 时，rebuild/retry 提交后该在飞派发仍会把任务行写回 running + 旧 child（in-flight 胜出；同步段无窗口、await 段有）；根治要给派发加纪元号并在写回前校验
+- **档案同步写与 settle 定位查询的规模优化**：`writeFileSync` 在 `subagent/end` 监听器链内（KB 级可接受）；每个宿主子代理 end 都做一次 `room_tasks` 反查（零匹配即返回），规模上来后可先用成员表短路（§17 局限 30）
+- **多 failTo 环在 scratch 降级时的精确轮次**：有档案时按文件名反解精确；降级时退化为 attempts 且不附重做原因（并入上方「每阶段独立尝试计数」条，§17 局限 24）
 
 ### 22.13 已知风险与开放问题（修订轮 3 起含拍板口径标注）
 
@@ -1052,10 +1077,13 @@ sequenceDiagram
 5. **局限 10 未根治**：插件重启丢 end → 任务行与成员行都可能卡 running；D53 retry 是人工逃生口，自动对账仍 P2。
 6. **档案文件与台账一致性**：档案写失败降级只留摘要（D32 风格）——评审确认可接受。
 7. **播报量**：长队列下数百条 system 投影 + 每阶段 4–5 条消息（退场/判定/成员回复/lead 气泡/阶段开始）——可接受但记录在案；「已入群」已按 D55 静默。
-8. **sticky 成员长跑的上下文膨胀**（D57 修订轮 2 新增）：常驻角色全程同一会话，多轮任务后上下文增长、宿主压缩摘要损失细节、preset/技能面更新不感知。缓解：§5.5 压缩播报 + 建议行（§22.7）、rebuild 显式换新会话（D58）；要不要按轮数自动提示 rebuild 留开放。
+8. **sticky 成员长跑的上下文膨胀**（D57 修订轮 2 新增）：常驻角色全程同一会话，多轮任务后上下文增长、宿主压缩摘要损失细节、preset/技能面更新不感知。缓解：§5.5 压缩播报 + 同行建议句（§22.7）、rebuild 显式换新会话（D58）；要不要按轮数自动提示 rebuild 留开放。
 9. **sticky gate 的偏见累积**（D57 修订轮 2 新增）：常驻评审/测试角色跨任务累积立场与上下文（对同一开发者产出先入为主、严格度漂移）。用户自担（配置时名册/分组的 lifecycle 标记可见，门禁角色建议 task）；per-group 覆盖 P2。
+10. **`ctx.agents.get` 作为 parent 的「Lead 空闲但在册」行为未经真机验证**（O7）：与既有 enable/attach/mention（§17 局限 11）同口径，宿主源码本机为 asar 未展开、无法静态证实；真机点验「关闭 Lead 会话再重开 → pending 阶段是否被 `agent/created` kick 自动续跑」（§22.14）。
+11. **`lead-offline` / `inflight` 时工具回 `{ok:true}` 而实际未派发**（O9）：瞬态自愈（下次事件 kick），但用户侧无信号；用 `teamagents_pipeline_status` 自证，真机确认可接受。
+12. **在飞派发与 rebuild/retry 的竞争**（原 T2 O6 残留）：`startActivation` await 期间提交的控制动作会被该在飞派发写回覆盖（in-flight 胜出）；同步段无窗口、await 段有，兜底靠再次 retry/rebuild；派发纪元校验记 P2（§22.12）。
 
-### 22.14 验收标准（设计稿口径；实施时另立任务，风格对齐 §19.6/§20.6/§21.3）
+### 22.14 验收标准（M12 实施验收口径；实测数字与残留见 §22.16，风格对齐 §19.6/§20.6/§21.3）
 
 - **单测矩阵**（vitest 内存库、不真拉 Agent，§14 纪律）：
   - 状态机全分支：队首激活、末段 pass → 任务 passed → 激活下一条、fail 回退（failTo 缺省与显式）、耗尽 → failed+暂停、error/max-tokens/refusal → 暂停、aborted → 暂停、判定缺失 → 暂停、pause/resume/skip/retry/rebuild/advance/teardown 全动作、迟到 end（stage_child 不匹配）忽略、重复 end 幂等、终态冻结、**sticky 阶段结算**（completed → 成员行回 idle、任务推进照常，D57）。
@@ -1070,13 +1098,13 @@ sequenceDiagram
   - 迁移：v6→v7 升级、新库全量、非 pipeline 房间零流水线行为变化断言、partial unique index（一房一 active）冲突拒绝。
   - 工具契约：create 校验矩阵（角色不在名册/无 work 段/failTo 指向 gate/任务超限/超长 detail；**生命周期不校验**——resident 角色合法断言）、status 输出形状、control 动作矩阵（含 rebuild）、quiet 派发（无「已入群」）。
   - 简报组装：行数预算（detail 30 行/4000 字符、handoff 40 行、产物 20 行）、档案路径拼接、scratch 缺失降级、续派 prompt 与首 prompt 的段差集断言。
-  - UI 渲染：进度条 fresh/sticky 阶段点（○/◇ 未到、●/◆ 进行、✓ 完成）与 sticky title 提示、重建按钮（仅常驻成员行/仅 sticky 当前阶段出现）、压缩播报建议行文案。
-- **真机清单**：真实库迁移 v7；三任务 × 三阶段队列含一次 fail 回退与一次 error 暂停全程跑通；mixed 流水线（task+resident 混编）对照 §22.1 走查跑一遍；暂停/恢复/跳过/重试/重建按钮；常驻成员触发压缩 → 播报建议行 → rebuild → 新会话（preset/技能面重装）；**teardown → reset_team → 新一批任务清单重建流水线的完整阶段边界节奏**（reset_team REST 旁证：running 拒绝 / 收尾播报 / 清理后 @ 拉起新 childId）；Lead 离线（关闭会话重开）恢复推进；容量竞争（@ 多个常驻成员跑满时流水线排队不抢）；REST 旁证（pipeline GET/POST + rebuild + reset-team）；`npm run check` 绿。
+  - UI 渲染：进度条 fresh/sticky 阶段点（○/◇ 未到、●/◆ 进行、✓ 完成）与 sticky title 提示、重建按钮（仅常驻成员行/仅 sticky 当前阶段出现）、压缩播报同行建议句文案（单行、不重复「上下文已压缩」）。
+- **真机清单**：**用本机真实 `~/.dsh/teamagents/teamagents.db` 跑一次 v6→v7 迁移并核对 `state.db.version=7`、旧房间 `pipeline` 全 NULL 且群聊记录不丢**；三任务 × 三阶段队列含一次 fail 回退与一次 error 暂停全程跑通；mixed 流水线（task+resident 混编）对照 §22.1 走查跑一遍；暂停/恢复/跳过/重试/重建按钮；常驻成员触发压缩 → 播报同行建议句 → rebuild → 新会话（preset/技能面重装）；**teardown → reset_team → 新一批任务清单重建流水线的完整阶段边界节奏**（reset_team REST 旁证：running 拒绝 / 收尾播报 / 清理后 @ 拉起新 childId）；**Lead 离线（关闭会话重开）→ pending 阶段被 `agent/created` kick 自动续跑**（O7）；**长队列（≥10 任务）观察「已入群」静默是否生效、播报量是否可接受**；容量竞争（@ 多个常驻成员跑满时流水线排队不抢）；REST 旁证（pipeline GET/POST + rebuild + reset-team）；`npm run check` 绿。
 - **用户实机点验清单**：新建会话选混合分组（task 开发/review/测试 + resident 推送/部署）→ 群里贴任务列表让 Lead 建 pipeline → 观察进度条阶段点形状（fresh ○●✓ / sticky ◇◆✓）/播报/成员回复里的判定标记 → push/deploy 只拉起一次、后续轮次复用（对照走查示例）→ 中途暂停再继续 → 跳过一条 → 全队列完成后逐任务读 scratch 档案 → 点一次成员栏「重建」确认常驻成员换新会话 → 让 Lead 跑完 teardown + reset_team 再贴下一批任务（确认一次性成员全部回「未入群」、@ 后是全新子代理、常驻成员仍在）→ 期间 @ 在跑成员观察判定容错（预期：最终回复含判定标记则照常推进，否则暂停提示 retry）。
 
 ### 22.15 实施裁决记录（Lead 拍板 2026-12-03；实施与最终验收归用户）
 
-用户授权（原话）：「待拍板的你先决定吧，记录下，按照你想法设计，然后进入开发环节，全部开发测试完成后你给我列一下，全部完成之后我看一下再决定吧」。下表逐条记录拍板项与备选（备选不删，标注处置）。**总口径 A7**：D43–D59 全部条目视为「Lead 已拍板、进入实施」，最终验收由用户确认——§18 各行与相关小节的「待用户批准」措辞已按此口径替换。
+用户授权（原话）：「待拍板的你先决定吧，记录下，按照你想法设计，然后进入开发环节，全部开发测试完成后你给我列一下，全部完成之后我看一下再决定吧」。下表逐条记录拍板项与备选（备选不删，标注处置）。**总口径 A7**：D43–D59 全部条目视为「Lead 已拍板、进入实施」，最终验收由用户确认——§18 各行与相关小节的批复状态措辞已按此口径替换。
 
 | # | 拍板项 | 裁决（生效口径） | 理由 | 备选处置 |
 |---|---|---|---|---|
@@ -1086,10 +1114,56 @@ sequenceDiagram
 | A4 | reset_team 遇 pipeline running | **三段式拒绝**（先 pause/teardown），不自动暂停（§22.7/D59） | 流水线拥有阶段角色的派发状态；自动暂停会让「重置」隐式改变推进语义，违反 I1 显式闸门口径 | 备选「自动暂停后执行」：**已否决** |
 | A5 | rebuild 触发方式 | **只手动触发**（control rebuild / REST+UI 按钮）；压缩自动建议播报保留（§22.7/D58） | 压缩后成员仍可正常工作，自动换会话会打断进行中的多轮上下文；人拍板成本可控 | 自动 rebuild（压缩即换会话）：明确 **P2**（§22.12） |
 | A6 | sticky 阶段允许 gate | **允许**（用户自担偏见/上下文累积）；文档建议 gate 优先用 task 角色，不强制（§22.2/D57） | 用户场景明确要混合；名册 lifecycle 标记可见可自查；强制会挡住「常驻测试员」类合法用法 | 备选「create 校验拒绝 resident gate」：**已否决**（违背 D57 混合持久化的用户意图） |
-| A7 | 全部裁决的状态 | **D43–D59 视为「Lead 已拍板（2026-12-03）、进入实施」**，行文从「待用户批准」改为「Lead 已拍板（2026-12-03），最终验收由用户确认」 | 用户授权「按照你想法设计，然后进入开发环节，全部完成之后我看一下再决定」——拍板前置、验收后置 | §22 章首 blockquote 的「未实施」**保留到实施提交前**（实施合入时随状态行与 §15 行一起更新） |
+| A7 | 全部裁决的状态 | **D43–D59 视为「Lead 已拍板（2026-12-03）、进入实施」**，行文统一为「Lead 已拍板（2026-12-03），最终验收由用户确认」 | 用户授权「按照你想法设计，然后进入开发环节，全部完成之后我看一下再决定」——拍板前置、验收后置 | §22 章首状态行与 §15 行已在实施合入时一并更新为「已实施（v1.6.0）」（§22.16） |
 | A8 | 修订轮 2 遗留 N1/N2 | **纳入本轮顺手改掉，不留到实施**：N1＝§22.3 图二补 work 段 completed 落点（新分支①「无判定视同通过」＋全分支重编号①–⑧）；N2＝§22.14 补 I1 闸门副作用回归断言组（置 running / manual 不自动派发 / retry 后结算自动推进 / paused 下 advance 三段式） | 文档语义缺口在实施前闭环，避免实现者按旧图/旧断言编码 | — |
 
-## 18. 评审决策点（结论记录；D1–D13 = 2026-12-01 v2 评审，D14–D24 = 实现期决策 / v1.0.0 定稿，D25–D28 = M7 配置管理 / v1.1.x，D29–D34 = M8 一次性成员 / v1.2.0，D35–D38 = M9 角色 Preset / v1.3.0，D39–D42 = M10 数据根 / M11 头像 / v1.4–v1.5，D43–D59 = M12 开发流水线设计稿 / 未实施，其中 D57/D58 为修订轮 2、D59 为修订轮 3 按用户反馈新增）
+### 22.16 实施偏差与已知债务（v1.6.0 收口）
+
+**状态**：M12 已实施并发布 v1.6.0（2026-12-03）。代码经 T1–T4 四轮独立只读审查 + 整分支总审（总裁决 SHIP_WITH_MINOR：0 Critical / 0 必修 Important），收尾修复轮后门禁自测 **56 文件 / 1266 例全绿**，`npm run check` 四门绿（typecheck / vitest / check:plugin / check:docs）。本节记录「实现与设计稿有差异」的口径、测试/UI 残留与已知债务——**文档不写得比代码乐观**。
+
+**一、实现与设计稿的差异（代码已定，文档按此对齐）**
+
+1. **manual 模式 create 不派发首段**：`autoAdvance=false` 时首任务只激活为 active/pending，由 Lead 的 `advance` 逐段驱动；设计稿「首个阶段在工具调用内派发」仅对 auto 成立（§22.8）。
+2. **`reset_team.cleared` 计全部 task 成员**：回执 `cleared` = 房间内全部 task 成员数（含本就 `not_started` 的；幂等重复 reset 仍计全部），`interrupted` = 本次实际中断在跑成员数（§22.7）。
+3. **`rebuild` 对 `not_started` 成员返回 `memberStatus:'not_started'`**：其余（idle/error/ended）返回 `'ended'`——如实反映清理前状态，比设计示例的固定 `"ended"` 更精确（§22.7）。
+4. **teardown 回执 `pipelineStatus` 是 `running` 哨兵**：定义已随行删除、该值无业务意义，只为客户端字段形状稳定（§22.7 动作表）。
+5. **skip/retry 前置比动作表初稿更严**：skip 拒绝已 `cancelled` 的任务、retry 拒绝仍 `queued` 的任务（无意义动作给三段式，不静默成功）（§22.7）。
+6. **`dispatchReason` 实际取值集合**：`manual-mode` / `lead-offline` / `subagent-limit` / `inflight` / `paused` / `task-not-pending` / `task-changed` / `db-unavailable`；其中 `task-changed` 表示派发窗口内任务被取消/推进（子会话已拉起但不计入台账），已补进工具 schema 描述（§22.8）。
+7. **压缩播报建议句是「同行追加」而非「追加一行」**（R1-N1）：system 气泡是居中 pill、`.ta-bubble-system` 无 `white-space:pre-wrap`，`\n` 会塌成空格且会让「上下文已压缩」在同句重复——实现为在同一行以「；」追加「建议 rebuild 换新会话以重装章程与技能面」，不重复完整后缀（§5.5 / §22.7 / D58；`tests/teamagents/project.test.ts` 三态断言锁死「无换行、不重复」）。
+8. **交接简报抬头按「是否真为上一轮」三重判定**：实现区分「重做原因 / 同段重跑 / 紧邻上一段」，非紧邻时如实标注来源阶段并降级文案，而非固定写「上一轮（第 N 轮）」（§22.5 的简报示例为示意，非逐字契约）。
+9. **sticky 阶段 `stage_child` 结算后置 NULL**：复用派发不覆盖、回执返回同一 childId，NULL 期间迟到事件按「不匹配」忽略——与设计「恒为同一 childId」行为等价（§22.3）。
+10. **`attempts` 统一为「当前尝试轮次（1 起）」**：首派 1、每回退一轮 +1；`maxAttempts` 同时封顶 work 段与 gate 段的尝试数（§22.2）。
+
+**二、测试与 UI 残留（非阻塞，不影响发版）**
+
+- **启动扫描 kick 分支无直测**（M9）：`host.ts` 启动时对已 live 房间 Lead 的 `pipelineKick` 无断言（§22.14 真机清单覆盖该路径）。
+- **Client 容器级异步交互无组件级直测**（M12）：`confirm → POST → onChanged → 3s 提示清理`、busy 连点等容器串联未直测；`runPipelineAction` / `runResetTeamAction` 服务层本身有测。
+- **进度条 stale 只有 `title` + 透明度**（M7）：2s 轮询闪断时用户可能只看到「变淡」，没有可见文案。
+
+**三、已知债务落点索引（逐项都有落点，无悬空项）**
+
+| 债务 | 落点 |
+|---|---|
+| 无 FK / `disableRoom` 不清理任务行 | §17 局限 23、§22.12 |
+| 多 failTo 环在 scratch 降级时的轮次口径退化 | §17 局限 24、§22.12 |
+| `stage_child` 无索引（≤50 行/房） | §17 局限 25、§22.12 |
+| 插件重启丢 end 需人工 retry/rebuild | §17 局限 26、§22.13.5 |
+| 压缩建议 rebuild 仅播报、不自动执行 | §17 局限 27、§22.12 |
+| `ctx.agents.get` live 假设待真机确认（O7） | §17 局限 28、§22.13.10、§22.14 |
+| `SubagentDepthError` 与容量满共用 `subagent-limit`（O5） | §17 局限 29、§22.12 |
+| 档案同步写 / settle 定位查询的规模开销（O11/O8） | §17 局限 30、§22.12 |
+| 在飞派发胜出（原 T2 O6） | §22.13.12、§22.12 |
+
+**四、真机点验项（用户侧，属最终验收）**
+
+按 §22.14 真机清单执行，重点四条：
+
+1. 用**本机真实 `~/.dsh/teamagents/teamagents.db`** 跑一次 v6→v7 迁移，核对 `state.db.version=7`、旧房间 `rooms.pipeline` 全 NULL、群聊记录零丢失。
+2. **Lead 关闭会话再重开**：有 pending 阶段时观察是否被 `agent/created` kick 自动续跑（O7；静态无法证实的宿主行为）。
+3. **常驻成员触发压缩** → 群聊 system 播报含「建议 rebuild」同行句 → 点 rebuild → 确认换新子会话、章程与当前 preset/技能面重装。
+4. **长队列（≥10 任务）**：观察「已入群」静默是否生效、播报量是否可接受（不刷屏）、进度条在 2s 轮询下不闪断。
+
+## 18. 评审决策点（结论记录；D1–D13 = 2026-12-01 v2 评审，D14–D24 = 实现期决策 / v1.0.0 定稿，D25–D28 = M7 配置管理 / v1.1.x，D29–D34 = M8 一次性成员 / v1.2.0，D35–D38 = M9 角色 Preset / v1.3.0，D39–D42 = M10 数据根 / M11 头像 / v1.4–v1.5，D43–D59 = M12 开发流水线 / v1.6.0 已实施，其中 D57/D58 为修订轮 2、D59 为修订轮 3 按用户反馈新增）
 
 | # | 决策 | 结论 |
 |---|---|---|
@@ -1123,7 +1197,7 @@ sequenceDiagram
 | D28 | 配置工具返回信息补强（1.1.1） | 新会话端到端测试暴露三处「要再查一次才能确认」的低效：①角色视图带 `teams`（所在预分组名，`team_members JOIN teams` 单次查询，`list` 不做 N+1）；②`update` 带 `changed`（只比较补丁里出现的字段、值相同不计，空数组＝无实际改动；`roleIds` 有序比较）；③`delete` 回执带被删对象 `{ id, name }`（保留 `ok` / `deleted` 兼容，`removedFromTeams` 仍只给名字）。理由：删除回执只有 `removedFromTeams` 时无法确认删的是哪个角色，Agent 只能二次 list；对称信息减少往返 |
 | D29 | 角色生命周期字段 | `roles.lifecycle: 'resident' \| 'task'`（缺省 `resident`，迁移 v4 回填）；enable 时进成员快照；REST 与 `teamagents_role` 工具同步读写。`task` = 一次性任务成员（§19.1） |
 | D30 | 一次性成员的投递语义 | 每次投递新开子会话（上下文不跨任务）；`running` 时 dispatch 拒绝、用户 @ 排入当前 run；完成 → `ended`（退场）且可再次投递；error 也按新子会话重派。**不复用同一 child 跨任务** |
-| D31 | 交接由 Lead 编排 | 用户拍板：Host **不做**自动转投（不实现 `handoff` 配置/链式派发）。一次性成员完成经原生 settlement 通知 Lead，由 Lead 决定下游并 `teamagents_dispatch`，产物路径写进 `context`。**M12 设计稿提议对声明流水线的房间部分翻转本裁决（§22.10 / D43，未实施）** |
+| D31 | 交接由 Lead 编排 | 用户拍板：Host **不做**自动转投（不实现 `handoff` 配置/链式派发）。一次性成员完成经原生 settlement 通知 Lead，由 Lead 决定下游并 `teamagents_dispatch`，产物路径写进 `context`。**M12 对声明流水线的房间部分翻转本裁决（§22.10 / D43；v1.6.0 已实施），未声明流水线的房间维持原语义** |
 | D32 | 会话临时目录 | `<会话 cwd>/.teamagents/<roomSessionId>/`，enable 时创建并幂等补齐；写 `.gitignore`（内容 `*`）防污染用户仓库；创建失败降级（`scratch_dir=NULL` + system 警告，不阻塞开启）；**不自动清理**（用户文件） |
 | D33 | 容量口径修正 | 宿主容量池 = **并发 activation**，空闲成员不占槽（§19.5 源码依据）；修正 §7.3 / 局限 3 / 局限 13 与 dispatch 报错文案；M8 用「顺序派发 ≥9 个角色」实测验收 |
 | D34 | 产物识别口径 | 只认本会话临时目录下的路径（绝对前缀 / `.teamagents/<roomId>/` 相对前缀），代码块内不识别，去重保序进 `meta.artifacts`；不做「任意路径都算产物」的猜测 |
@@ -1135,23 +1209,23 @@ sequenceDiagram
 | D40 | 角色头像形态 | 内置**单色卡通人头 SVG 线稿**（`constants.ROLE_AVATARS` 8 个 id：`short/long/bun/curly/cap/glasses/beard/headset`）+ 角色 `color` token 染色（`data-color` → 主题色族变量 + `color-mix` 背景）；不引入图片文件/静态资源路由，随 client bundle 内联发布（§21.1） |
 | D41 | 头像存储与自动值 | 迁移 v6 `roles.avatar TEXT NOT NULL DEFAULT ''`；空串 = 按角色名稳定散列自动选头像（老角色免回填）；非空必须是 allowlist id；enable 进快照、旧快照回填 ''（§21.2） |
 | D42 | 头像展示面 | 角色卡 / 表单（选择 + 染色预览）/ 成员栏 / 群聊成员气泡作者行 / 成员卡片 / @选择浮层 / hero 手选列表七处统一用 `RoleAvatar`；颜色仍只有现有 6 个 token（§21.1） |
-| D43 | M12 范围与 D31 翻转边界 | **设计稿裁决，Lead 已拍板（2026-12-03），最终验收由用户确认**：开发流水线做成房间级 opt-in（`rooms.pipeline` 声明才启用）；仅流水线房间翻转 D31（Host 判定结算并自动派发下一阶段），未声明房间（含全部既有房间）维持「Lead 决定下游、Host 不转投」一字不变（§22.10） |
-| D44 | 流水线数据模型 | **设计稿裁决，Lead 已拍板（2026-12-03），最终验收由用户确认**：迁移 v7 新表 `room_tasks`（seq/title/detail/stage/stage_status/stage_child/attempts/dispatch_no/status/artifacts/handoff/handoff_path + partial unique 一房一 active）+ `rooms.pipeline`（定义 JSON）与 `rooms.pipeline_status`（running\|paused）两列；流水线定义存 rooms JSON 列而非独立表（单房单流水线 1:1；多流水线/版本化范围外）（§22.2） |
-| D45 | 阶段模型 | **设计稿裁决，Lead 已拍板（2026-12-03），最终验收由用户确认**：通用 stages 数组（`{id, role, kind: work\|gate, failTo?}`），不固定三段；首段必须 work；failTo 缺省 = 第一个 work 段且必须指向 work 段（防 gate 环）；1–6 段、任务 1–50 条（§22.2） |
-| D46 | 阶段角色引用范围（修订轮 2 放开） | **设计稿裁决，Lead 已拍板（2026-12-03），最终验收由用户确认（初版曾约束 task-only，修订轮 2 按用户反馈放开）**：stages[].role 可以是名册快照中**任意角色**——create 只校验「在名册（大小写不敏感）」，**不再校验生命周期**；会话策略由快照 lifecycle 派生（见 D57）：task＝fresh 每派新会话、resident＝sticky 粘滞复用。推送/部署类角色配置 resident、开发/评审/测试类配置 task 即得用户要的混合形态（§22.2） |
-| D47 | 通过/失败判定协议 | **设计稿裁决，Lead 已拍板（2026-12-03），最终验收由用户确认**：gate 成员最终回复**末行**精确写 `PIPELINE_VERDICT: pass\|fail`（大小写/空白容差）；Host 只认标记不做语义判定；**解析不出来 = stage=error + 队列暂停**（不默认通过、不默认失败、不猜），retry 重跑该阶段（§22.5） |
-| D48 | 驱动模式 | **设计稿裁决，Lead 已拍板（2026-12-03），最终验收由用户确认**：autoAdvance 双模式缺省 true（用户场景「一次按顺序开发完成」= auto）；false = settlement 只记账不派发，Lead 用 control advance 触发**同一个** dispatchStage（简报组装单一路径，无第二套派发）（§22.1/§22.7） |
-| D49 | 失败策略 | **设计稿裁决，Lead 已拍板（2026-12-03），最终验收由用户确认**：gate fail → 回 failTo 重做（失败结论进重派简报、attempts+1）；maxAttempts 缺省 3（1–5 可声明）；耗尽 → 任务 failed + **队列暂停**（不自动跳过，显式 skip 才继续）；error/max-tokens/refusal → 暂停等人（不自动重试）；aborted → 暂停；error 族 retry 不耗 attempts、**sticky 阶段 retry 走原会话复用**（D57）；skip/retry/rebuild 隐含置回 running（manual 模式下不自动派发、仍由 advance 逐次触发——§22.7 副作用列） |
-| D50 | 群聊上下文的处理 | **设计稿裁决，Lead 已拍板（2026-12-03），最终验收由用户确认**：群聊历史**不注入成员、也不注入任务简报**（现状即如此，M12 显式固化）；每阶段注入 = 成员章程 + 任务简报（detail ≤30 行 4000 字符）+ 上游交接包（结论摘要 ≤40 行 + 产物 ≤20 行）；结论全文 Host 归档 scratch 档案（handoff_path），摘要进 room_tasks.handoff；群聊投影降级为播报层（system 流转消息），不回灌任何成员（§22.4） |
-| D51 | 自动推进挂点 | **设计稿裁决，Lead 已拍板（2026-12-03），最终验收由用户确认**：subagent/end 根监听（host.ts:409）在 applySubagentEnd 之后追加 pipelineOnSettlement（stage_child 匹配 + 判定 + 台账事务）；派发复用 deliverToMember（dispatch.ts:324）收口；Lead 不在线 → 只推进台账、派发挂起，agent/created → attachAgentIfRoom（lead-scope.ts:111）后 pipelineKick 恢复；首阶段派发在 create 工具内（parent=exec.agent）（§22.6） |
-| D52 | 并发与容量 | **设计稿裁决，Lead 已拍板（2026-12-03），最终验收由用户确认**：顺序流水线同时最多 1 个在跑阶段（≤1 容量槽，§19.5 口径）；容量满（subagent-limit）→ stage 回 pending + 事件驱动 kick（无定时器——容量释放必伴随 end 事件，插件重启也由 agent/created kick 覆盖）；用户 @ 在跑成员保持 IM 语义（同 run 追加），判定容错靠章程引导 + 解析失败暂停兜底（§22.6/§22.11） |
-| D53 | 卡死逃生口（修订轮 2 由 rebuild 泛化） | **设计稿裁决，Lead 已拍板（2026-12-03），最终验收由用户确认**：插件重启丢 end 事件（§17 局限 10）时任务/成员卡 running——retry 与 rebuild 都容忍 running 态、解卡机制同源（interrupt + markMemberEnded（rooms.ts:606 同口径）止住旧行后重派：task 角色即全新子会话，sticky 角色行已置 ended → 重派同样新会话，解卡场景两动作效果重合，D58）；旧 run 的迟到 end 事件被新 stage_child 守卫忽略（§22.6/§22.7） |
-| D54 | 工具与 REST 契约 | **设计稿裁决，Lead 已拍板（2026-12-03），最终验收由用户确认**：四工具 `teamagents_pipeline_create` / `_status` / `_control`（when: isRoomLead；三段式 + jsonSafe 同 §10 纪律；control 动作 pause/resume/skip/retry/**rebuild**/advance/teardown）+ `teamagents_reset_team`（房间级团队重置，D59）；派发气泡 meta 扩展 task_id/stage/round/dispatch_no；REST = `GET /teamagents/sessions/:id/pipeline` + `POST …/pipeline/control` + `POST /teamagents/sessions/:id/rebuild`（通用重建，D58）+ `POST /teamagents/sessions/:id/reset-team`（团队重置，D59）；创建/teardown 仅走 Lead 工具（REST 创建 P2）（§22.8） |
-| D55 | 播报与 UI | **设计稿裁决，Lead 已拍板（2026-12-03），最终验收由用户确认**：M12 必须 = 群聊页签进度条（任务序/阶段点/轮次/失败摘要；**阶段点区分 fresh/sticky：○/●/✓ 与 ◇/◆/✓，D57**）+ 控制按钮（暂停/继续/跳过/重试/重建）+ 阶段流转 system 播报（meta.pipeline 徽标）+ pipeline 派发不落「已入群」（deliverToMember 加 quiet 标志防长队列刷屏）；member-bar 除新增「重建」按钮（停止按钮旁，D58）外不动；任务全览/时间线/进度条常驻对话页签 P2（§22.9） |
-| D56 | 旧房间兼容 | **设计稿裁决，Lead 已拍板（2026-12-03），最终验收由用户确认**：v7 只追加（新表 + rooms 两列）、无回填、旧库零损失；非 pipeline 房间**零流水线行为变化**（无 room_tasks 行、章程无流水线段、D31 原语义路径回归）进单测断言；rebuild 与 reset_team 是全房间通用新增功能面（路由 + 按钮），不计入变化断言（§22.10） |
-| D57 | 混合持久化：阶段会话策略按角色生命周期 | **设计稿裁决，Lead 已拍板（2026-12-03），最终验收由用户确认（修订轮 2，用户反馈「推送、部署这类角色从头到尾不重开，开发、review、测试这类角色每一轮都重开」）**：task 角色＝fresh（每派 `startActivation` 新会话）；resident 角色＝sticky（首拉起后全程 `subagents.prompt` 复用同一子会话，结算回 idle、推进判定照常）；fresh 首 prompt＝成员章程 + 简报（现状），sticky 续派＝紧凑 prompt（正文头 + 简报 + 交接包 + 阶段要求；**gate 判定协议段必须重复声明**——不走章程）；`stage_child` 对 sticky 恒同一 childId（守卫不变）；sticky 的 error 族 retry 走原会话复用，aborted 后成员行已置 ended（member-status 既有）→ retry 自然换新会话（粘滞随中断失效），常规换新入口是 rebuild（D58）；resident gate 偏见/上下文累积用户自担（名册 lifecycle 可见），per-group 覆盖 P2（§22.2/§22.3/§22.5/§22.1 走查示例） |
-| D58 | rebuild：sticky 会话重建（含流水线外通用面） | **设计稿裁决，Lead 已拍板（2026-12-03），最终验收由用户确认（修订轮 2）**：动机＝粘滞成员长跑上下文劣化/宿主压缩损失细节 + preset/技能面在拉起时装配、只有新会话才拿到当前约束。control 动作 `rebuild`＝目标任务当前 sticky 阶段换新会话（interrupt（如在跑）+ markMemberEnded + 原阶段重派**全新子会话**：attempts 不变、简报复拼、重装章程 + 当前 preset 技能面）；pipeline_status 副作用同 retry（置 running + kick）；与 retry 分工＝retry 恢复推进（sticky 走复用）、rebuild 换新会话；fresh 阶段调用三段式拒绝。流水线外通用面＝REST `POST /teamagents/sessions/:id/rebuild`（`{roleId}`，与 interrupt 同构动作路由——契约不同不并入）+ 成员栏重建按钮，零新状态机（行置 ended → 下次派发自然新会话，复用 §19.1 矩阵）；成员压缩播报追加「建议 rebuild」，自动 rebuild P2（§22.7） |
-| D59 | reset_team：团队重置（阶段边界簿记清理） | **设计稿裁决，Lead 已拍板（2026-12-03），最终验收由用户确认（修订轮 3，用户反馈「连续开发任务，需要给插件一个重置团队的功能，由主Agent根据任务流程进行重建，重建就是将那些单轮角色Agent从调度管理中清理掉，之后@的是新的角色Agent」）**：房间级阶段边界操作——对**全部 task 生命周期成员**清理调度簿记（单事务：running 先 interrupt + markMemberEnded（同 D53，播报「已中断」）；随后 `child_session_id`/`child_name` 置 NULL、`member_status → not_started`、**`dispatch_count` 归零**——用户口径「从调度管理中清理掉」＝计数归零，备选口径「保留累计计数」已否决（A3，§22.15））；**resident 成员一律不动**（D57 粘滞对齐）；名册快照/room_messages/scratch 不动；迟到 end 事件因 child 反查未命中被 member-status 幂等忽略（无竞态）。触发面＝`teamagents_reset_team` 工具（when: isRoomLead，主入口）+ REST `POST …/reset-team` + UI 按钮（确认弹层）；`pipeline_status=running` 三段式拒绝（先 pause/teardown；典型节奏＝流水线跑完 → teardown → reset_team → 下一批任务清单）；**不进 pipeline_control**（房间级、无任务定位，粒度/语义不同，§22.7 分工对照表）；task 成员 ended 后再派本就开新会话（§19.1），reset_team 的增量＝显式簿记清理（名册回「未入群」、计数归零、清扫残留态、slug 重试域收敛）（§22.7） |
+| D43 | M12 范围与 D31 翻转边界 | **Lead 已拍板（2026-12-03）、已实施 v1.6.0，最终验收由用户确认**：开发流水线做成房间级 opt-in（`rooms.pipeline` 声明才启用）；仅流水线房间翻转 D31（Host 判定结算并自动派发下一阶段），未声明房间（含全部既有房间）维持「Lead 决定下游、Host 不转投」一字不变（§22.10） |
+| D44 | 流水线数据模型 | **Lead 已拍板（2026-12-03）、已实施 v1.6.0，最终验收由用户确认**：迁移 v7 新表 `room_tasks`（seq/title/detail/stage/stage_status/stage_child/attempts/dispatch_no/status/artifacts/handoff/handoff_path + partial unique 一房一 active）+ `rooms.pipeline`（定义 JSON）与 `rooms.pipeline_status`（running\|paused）两列；流水线定义存 rooms JSON 列而非独立表（单房单流水线 1:1；多流水线/版本化范围外）（§22.2） |
+| D45 | 阶段模型 | **Lead 已拍板（2026-12-03）、已实施 v1.6.0，最终验收由用户确认**：通用 stages 数组（`{id, role, kind: work\|gate, failTo?}`），不固定三段；首段必须 work；failTo 缺省 = 第一个 work 段且必须指向 work 段（防 gate 环）；1–6 段、任务 1–50 条（§22.2） |
+| D46 | 阶段角色引用范围（修订轮 2 放开） | **Lead 已拍板（2026-12-03）、已实施 v1.6.0，最终验收由用户确认（初版曾约束 task-only，修订轮 2 按用户反馈放开）**：stages[].role 可以是名册快照中**任意角色**——create 只校验「在名册（大小写不敏感）」，**不再校验生命周期**；会话策略由快照 lifecycle 派生（见 D57）：task＝fresh 每派新会话、resident＝sticky 粘滞复用。推送/部署类角色配置 resident、开发/评审/测试类配置 task 即得用户要的混合形态（§22.2） |
+| D47 | 通过/失败判定协议 | **Lead 已拍板（2026-12-03）、已实施 v1.6.0，最终验收由用户确认**：gate 成员最终回复**末行**精确写 `PIPELINE_VERDICT: pass\|fail`（大小写/空白容差）；Host 只认标记不做语义判定；**解析不出来 = stage=error + 队列暂停**（不默认通过、不默认失败、不猜），retry 重跑该阶段（§22.5） |
+| D48 | 驱动模式 | **Lead 已拍板（2026-12-03）、已实施 v1.6.0，最终验收由用户确认**：autoAdvance 双模式缺省 true（用户场景「一次按顺序开发完成」= auto）；false = settlement 只记账不派发，Lead 用 control advance 触发**同一个** dispatchStage（简报组装单一路径，无第二套派发）（§22.1/§22.7） |
+| D49 | 失败策略 | **Lead 已拍板（2026-12-03）、已实施 v1.6.0，最终验收由用户确认**：gate fail → 回 failTo 重做（失败结论进重派简报、attempts+1）；maxAttempts 缺省 3（1–5 可声明）；耗尽 → 任务 failed + **队列暂停**（不自动跳过，显式 skip 才继续）；error/max-tokens/refusal → 暂停等人（不自动重试）；aborted → 暂停；error 族 retry 不耗 attempts、**sticky 阶段 retry 走原会话复用**（D57）；skip/retry/rebuild 隐含置回 running（manual 模式下不自动派发、仍由 advance 逐次触发——§22.7 副作用列） |
+| D50 | 群聊上下文的处理 | **Lead 已拍板（2026-12-03）、已实施 v1.6.0，最终验收由用户确认**：群聊历史**不注入成员、也不注入任务简报**（现状即如此，M12 显式固化）；每阶段注入 = 成员章程 + 任务简报（detail ≤30 行 4000 字符）+ 上游交接包（结论摘要 ≤40 行 + 产物 ≤20 行）；结论全文 Host 归档 scratch 档案（handoff_path），摘要进 room_tasks.handoff；群聊投影降级为播报层（system 流转消息），不回灌任何成员（§22.4） |
+| D51 | 自动推进挂点 | **Lead 已拍板（2026-12-03）、已实施 v1.6.0，最终验收由用户确认**：subagent/end 根监听（host.ts:409）在 applySubagentEnd 之后追加 pipelineOnSettlement（stage_child 匹配 + 判定 + 台账事务）；派发复用 deliverToMember（dispatch.ts:324）收口；Lead 不在线 → 只推进台账、派发挂起，agent/created → attachAgentIfRoom（lead-scope.ts:111）后 pipelineKick 恢复；首阶段派发在 create 工具内（parent=exec.agent）（§22.6） |
+| D52 | 并发与容量 | **Lead 已拍板（2026-12-03）、已实施 v1.6.0，最终验收由用户确认**：顺序流水线同时最多 1 个在跑阶段（≤1 容量槽，§19.5 口径）；容量满（subagent-limit）→ stage 回 pending + 事件驱动 kick（无定时器——容量释放必伴随 end 事件，插件重启也由 agent/created kick 覆盖）；用户 @ 在跑成员保持 IM 语义（同 run 追加），判定容错靠章程引导 + 解析失败暂停兜底（§22.6/§22.11） |
+| D53 | 卡死逃生口（修订轮 2 由 rebuild 泛化） | **Lead 已拍板（2026-12-03）、已实施 v1.6.0，最终验收由用户确认**：插件重启丢 end 事件（§17 局限 10）时任务/成员卡 running——retry 与 rebuild 都容忍 running 态、解卡机制同源（interrupt + markMemberEnded（rooms.ts:606 同口径）止住旧行后重派：task 角色即全新子会话，sticky 角色行已置 ended → 重派同样新会话，解卡场景两动作效果重合，D58）；旧 run 的迟到 end 事件被新 stage_child 守卫忽略（§22.6/§22.7） |
+| D54 | 工具与 REST 契约 | **Lead 已拍板（2026-12-03）、已实施 v1.6.0，最终验收由用户确认**：四工具 `teamagents_pipeline_create` / `_status` / `_control`（when: isRoomLead；三段式 + jsonSafe 同 §10 纪律；control 动作 pause/resume/skip/retry/**rebuild**/advance/teardown）+ `teamagents_reset_team`（房间级团队重置，D59）；派发气泡 meta 扩展 task_id/stage/round/dispatch_no；REST = `GET /teamagents/sessions/:id/pipeline` + `POST …/pipeline/control` + `POST /teamagents/sessions/:id/rebuild`（通用重建，D58）+ `POST /teamagents/sessions/:id/reset-team`（团队重置，D59）；创建/teardown 仅走 Lead 工具（REST 创建 P2）（§22.8） |
+| D55 | 播报与 UI | **Lead 已拍板（2026-12-03）、已实施 v1.6.0，最终验收由用户确认**：M12 必须 = 群聊页签进度条（任务序/阶段点/轮次/失败摘要；**阶段点区分 fresh/sticky：○/●/✓ 与 ◇/◆/✓，D57**）+ 控制按钮（暂停/继续/跳过/重试/重建）+ 阶段流转 system 播报（meta.pipeline 徽标）+ pipeline 派发不落「已入群」（deliverToMember 加 quiet 标志防长队列刷屏）；member-bar 除新增「重建」按钮（停止按钮旁，D58）外不动；任务全览/时间线/进度条常驻对话页签 P2（§22.9） |
+| D56 | 旧房间兼容 | **Lead 已拍板（2026-12-03）、已实施 v1.6.0，最终验收由用户确认**：v7 只追加（新表 + rooms 两列）、无回填、旧库零损失；非 pipeline 房间**零流水线行为变化**（无 room_tasks 行、章程无流水线段、D31 原语义路径回归）进单测断言；rebuild 与 reset_team 是全房间通用新增功能面（路由 + 按钮），不计入变化断言（§22.10） |
+| D57 | 混合持久化：阶段会话策略按角色生命周期 | **Lead 已拍板（2026-12-03）、已实施 v1.6.0，最终验收由用户确认（修订轮 2，用户反馈「推送、部署这类角色从头到尾不重开，开发、review、测试这类角色每一轮都重开」）**：task 角色＝fresh（每派 `startActivation` 新会话）；resident 角色＝sticky（首拉起后全程 `subagents.prompt` 复用同一子会话，结算回 idle、推进判定照常）；fresh 首 prompt＝成员章程 + 简报（现状），sticky 续派＝紧凑 prompt（正文头 + 简报 + 交接包 + 阶段要求；**gate 判定协议段必须重复声明**——不走章程）；`stage_child` 对 sticky 阶段复用派发不覆盖（回执返回同一 childId），结算后置 NULL（见 §22.3）；sticky 的 error 族 retry 走原会话复用，aborted 后成员行已置 ended（member-status 既有）→ retry 自然换新会话（粘滞随中断失效），常规换新入口是 rebuild（D58）；resident gate 偏见/上下文累积用户自担（名册 lifecycle 可见），per-group 覆盖 P2（§22.2/§22.3/§22.5/§22.1 走查示例） |
+| D58 | rebuild：sticky 会话重建（含流水线外通用面） | **Lead 已拍板（2026-12-03）、已实施 v1.6.0，最终验收由用户确认（修订轮 2）**：动机＝粘滞成员长跑上下文劣化/宿主压缩损失细节 + preset/技能面在拉起时装配、只有新会话才拿到当前约束。control 动作 `rebuild`＝目标任务当前 sticky 阶段换新会话（interrupt（如在跑）+ markMemberEnded + 原阶段重派**全新子会话**：attempts 不变、简报复拼、重装章程 + 当前 preset 技能面）；pipeline_status 副作用同 retry（置 running + kick）；与 retry 分工＝retry 恢复推进（sticky 走复用）、rebuild 换新会话；fresh 阶段调用三段式拒绝。流水线外通用面＝REST `POST /teamagents/sessions/:id/rebuild`（`{roleId}`，与 interrupt 同构动作路由——契约不同不并入）+ 成员栏重建按钮，零新状态机（行置 ended → 下次派发自然新会话，复用 §19.1 矩阵）；回执 `memberStatus` 对 `not_started` 成员如实返回 `'not_started'`，其余（idle/error/ended）返回 `'ended'`；成员压缩播报在同一行追加「建议 rebuild 换新会话以重装章程与技能面」，自动 rebuild P2（§22.7） |
+| D59 | reset_team：团队重置（阶段边界簿记清理） | **Lead 已拍板（2026-12-03）、已实施 v1.6.0，最终验收由用户确认（修订轮 3，用户反馈「连续开发任务，需要给插件一个重置团队的功能，由主Agent根据任务流程进行重建，重建就是将那些单轮角色Agent从调度管理中清理掉，之后@的是新的角色Agent」）**：房间级阶段边界操作——对**全部 task 生命周期成员**清理调度簿记（单事务：running 先 interrupt + markMemberEnded（同 D53，播报「已中断」）；随后 `child_session_id`/`child_name` 置 NULL、`member_status → not_started`、**`dispatch_count` 归零**——用户口径「从调度管理中清理掉」＝计数归零，备选口径「保留累计计数」已否决（A3，§22.15））；**resident 成员一律不动**（D57 粘滞对齐）；名册快照/room_messages/scratch 不动；迟到 end 事件因 child 反查未命中被 member-status 幂等忽略（无竞态）。触发面＝`teamagents_reset_team` 工具（when: isRoomLead，主入口）+ REST `POST …/reset-team` + UI 按钮（确认弹层）；`pipeline_status=running` 三段式拒绝（先 pause/teardown；典型节奏＝流水线跑完 → teardown → reset_team → 下一批任务清单）；**不进 pipeline_control**（房间级、无任务定位，粒度/语义不同，§22.7 分工对照表）；task 成员 ended 后再派本就开新会话（§19.1），reset_team 的增量＝显式簿记清理（名册回「未入群」、计数归零、清扫残留态、slug 重试域收敛）（§22.7） |
 
 
 

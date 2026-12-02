@@ -364,3 +364,276 @@ export function readRoomEnableInput(body: unknown): RoomEnableInput {
   }
   return { roleIds };
 }
+
+// ---- 开发流水线（M12 / 设计 §22.2；数据层与工具层共用的校验与 JSON 边界） ------------------
+// 流水线定义 = 通用 stages 数组 + autoAdvance/maxAttempts；任务清单在 create 时一次性声明。
+// 三段式自愈的前两段在这里产出（issue.summary / issue.hint），state 段由工具层补。
+
+/** 阶段形态：work = 执行段（completed 即过），gate = 门禁段（按判定协议收口） */
+export type PipelineStageKind = 'work' | 'gate';
+
+/** 流水线阶段定义（rooms.pipeline JSON 的 stages[] 元素，camelCase 键同成员快照惯例） */
+export interface PipelineStage {
+  id: string;
+  role: string;
+  kind: PipelineStageKind;
+  /** 门禁失败后的回退目标（缺省 = 首个 work 段）；必须指向已声明的 work 段，防 gate→gate 环 */
+  failTo?: string;
+}
+
+/** 流水线定义（rooms.pipeline 解析后的形态） */
+export interface PipelineDefinition {
+  stages: PipelineStage[];
+  autoAdvance: boolean;
+  maxAttempts: number;
+}
+
+/** create 时的任务输入（detail 归一成 ''） */
+export interface PipelineTaskInput {
+  title: string;
+  detail: string;
+}
+
+/** create 校验收敛后的全量输入（stages/tasks 已归一、role 已按名册大小写规范化） */
+export interface PipelineCreateInput extends PipelineDefinition {
+  tasks: PipelineTaskInput[];
+}
+
+/** 阶段数上限（设计 §22.11：50 任务 × 6 阶段） */
+export const PIPELINE_STAGE_LIMIT = 6;
+/** 单次 create 的任务数上限 */
+export const PIPELINE_TASK_LIMIT = 50;
+/** 任务标题字符上限（进阶段简报，标题 1 行） */
+export const PIPELINE_TITLE_MAX = 80;
+/** 任务详情字符上限（简报预算：detail ≤ 30 行且 ≤ 4000 字符） */
+export const PIPELINE_DETAIL_MAX = 4000;
+/** 任务详情行数上限 */
+export const PIPELINE_DETAIL_MAX_LINES = 30;
+/** 重做轮数缺省（首做 + 2 次重做，设计 §22.7 / D49） */
+export const PIPELINE_DEFAULT_MAX_ATTEMPTS = 3;
+/** 重做轮数上限 */
+export const PIPELINE_MAX_ATTEMPTS = 5;
+/** 阶段 id 格式：小写字母开头，后续小写字母/数字/下划线，最长 16 字符 */
+export const PIPELINE_STAGE_ID_PATTERN = /^[a-z][a-z0-9_]{0,15}$/;
+
+/** 文本行数（空串 = 0 行；末行换行符不算新行） */
+function lineCount(text: string): number {
+  if (text === '') return 0;
+  const lines = text.split(/\r\n|\r|\n/);
+  if (lines.length > 1 && lines[lines.length - 1] === '') lines.pop();
+  return lines.length;
+}
+
+/** 单个阶段输入 → 归一化阶段（id 正则/唯一在 readPipelineStages 里统一检查） */
+function readPipelineStage(object: Record<string, unknown>, field: string): PipelineStage {
+  const id = object.id;
+  if (typeof id !== 'string' || !PIPELINE_STAGE_ID_PATTERN.test(id)) {
+    fail(
+      `${field}.id`,
+      `阶段 id 不合法（收到 ${JSON.stringify(id)}）`,
+      '阶段 id 必须匹配 ^[a-z][a-z0-9_]{0,15}$：小写字母开头，只能含小写字母/数字/下划线，最长 16 字符（例如 dev、review_2）。',
+    );
+  }
+  const kind = object.kind;
+  if (kind !== 'work' && kind !== 'gate') {
+    fail(`${field}.kind`, `阶段「${id}」的 kind 必须是 work 或 gate（收到 ${JSON.stringify(kind)}）`, 'kind 传 "work"（执行段，Agent 完成即过）或 "gate"（门禁段，按末行 PIPELINE_VERDICT 判定）。');
+  }
+  const role = object.role;
+  if (typeof role !== 'string' || role.trim() === '') {
+    fail(`${field}.role`, `阶段「${id}」缺少角色名（role）`, 'stage.role 传名册里的角色名（不区分大小写）；teamagents_roster 可查看名册。角色的会话策略由其生命周期决定：task＝每阶段新会话、resident＝粘滞复用。');
+  }
+  let failTo: string | undefined;
+  if (Object.hasOwn(object, 'failTo') && object.failTo !== null) {
+    const value = object.failTo;
+    if (typeof value !== 'string') {
+      fail(`${field}.failTo`, `阶段「${id}」的 failTo 必须是字符串`, 'failTo 传已声明的 work 段 id（省略 = 回退到首个 work 段）；不要传 null 以外的非字符串值。');
+    }
+    failTo = value;
+  }
+  return failTo === undefined ? { id, role: role.trim(), kind } : { id, role: role.trim(), kind, failTo };
+}
+
+/** stages[]：1–6 段、id 正则且唯一、role 必须在名册（大小写不敏感）、首段 work、failTo 指向 work 段 */
+function readPipelineStages(object: Record<string, unknown>, rosterNames: readonly string[]): PipelineStage[] {
+  if (!Object.hasOwn(object, 'stages')) {
+    fail('stages', '缺少 stages（流水线阶段定义）', 'stages 传 1–6 段的有序数组，例如 [{id:"dev",role:"开发者",kind:"work"},{id:"review",role:"评审者",kind:"gate",failTo:"dev"}]；首段必须是 work。');
+  }
+  const value = object.stages;
+  if (!Array.isArray(value)) {
+    fail('stages', 'stages 必须是数组', 'stages 传阶段定义数组（有序即执行顺序），首段必须是 work，共 1–6 段。');
+  }
+  if (value.length === 0 || value.length > PIPELINE_STAGE_LIMIT) {
+    fail('stages', `stages 必须包含 1–${PIPELINE_STAGE_LIMIT} 段（收到 ${value.length} 段）`, `把阶段数控制在 1–${PIPELINE_STAGE_LIMIT} 之间；典型流水线 dev → review → test → push → deploy 共 5 段。`);
+  }
+  const rosterByLower = new Map<string, string>();
+  for (const name of rosterNames) rosterByLower.set(name.trim().toLowerCase(), name.trim());
+  const stages: PipelineStage[] = [];
+  const seen = new Set<string>();
+  value.forEach((item: unknown, index: number) => {
+    const field = `stages[${index}]`;
+    if (item === null || typeof item !== 'object' || Array.isArray(item)) {
+      fail(field, `阶段 ${index + 1} 不是 JSON 对象`, 'stages 的每一项都必须是 { id, role, kind, failTo? } 形状的对象。');
+    }
+    const stage = readPipelineStage(item as Record<string, unknown>, field);
+    if (seen.has(stage.id)) {
+      fail(`${field}.id`, `阶段 id「${stage.id}」重复`, '同一流水线内阶段 id 必须唯一；给重复的段换一个 id（例如 dev_2）。');
+    }
+    seen.add(stage.id);
+    const canonical = rosterByLower.get(stage.role.toLowerCase());
+    if (canonical === undefined) {
+      fail(
+        `${field}.role`,
+        `名册里没有阶段角色「${stage.role}」`,
+        '把 stages[].role 改成名册里的角色名（不区分大小写）；teamagents_roster 可查看名册。任意生命周期的角色都可以引用：task＝每阶段新会话、resident＝粘滞复用。',
+      );
+    }
+    stages.push({ ...stage, role: canonical });
+  });
+  if (stages[0]!.kind !== 'work') {
+    fail('stages[0].kind', `首段必须是 work（收到 ${stages[0]!.kind}）`, '把第一个阶段改成 work（执行段）；gate 门禁段只能出现在 work 之后，且 failTo 必须指向已声明的 work 段。');
+  }
+  stages.forEach((stage, index) => {
+    if (stage.failTo === undefined) return;
+    const target = stages.find((candidate) => candidate.id === stage.failTo);
+    if (target === undefined) {
+      fail(`stages[${index}].failTo`, `阶段「${stage.id}」的 failTo「${stage.failTo}」未在 stages 中声明`, 'failTo 必须指向本流水线已声明的阶段 id；省略 failTo = 回退到首个 work 段。');
+    }
+    if (target.kind !== 'work') {
+      fail(`stages[${index}].failTo`, `阶段「${stage.id}」的 failTo「${stage.failTo}」不是 work 段（是 ${target.kind}）`, 'failTo 只能指向 work 执行段（防 gate→gate 死循环）；把回退目标改成 work 段 id，或省略 failTo 用首个 work 段。');
+    }
+  });
+  return stages;
+}
+
+/** tasks[]：1–50 条；title 非空 ≤80 字符；detail ≤4000 字符且 ≤30 行 */
+function readPipelineTasks(object: Record<string, unknown>): PipelineTaskInput[] {
+  if (!Object.hasOwn(object, 'tasks')) {
+    fail('tasks', '缺少 tasks（任务清单）', 'tasks 传 1–50 条任务，例如 [{title:"实现登录接口",detail:"验收口径……"}]；首条会立即激活。');
+  }
+  const value = object.tasks;
+  if (!Array.isArray(value)) {
+    fail('tasks', 'tasks 必须是数组', 'tasks 传任务对象数组，按数组顺序执行（seq 1 起）。');
+  }
+  if (value.length === 0 || value.length > PIPELINE_TASK_LIMIT) {
+    fail('tasks', `tasks 必须包含 1–${PIPELINE_TASK_LIMIT} 条任务（收到 ${value.length} 条）`, `一次最多声明 ${PIPELINE_TASK_LIMIT} 条任务；任务更多时拆成多批（teardown 后重建）。`);
+  }
+  return value.map((item: unknown, index: number) => {
+    const field = `tasks[${index}]`;
+    if (item === null || typeof item !== 'object' || Array.isArray(item)) {
+      fail(field, `任务 ${index + 1} 不是 JSON 对象`, 'tasks 的每一项都必须是 { title, detail? } 形状的对象。');
+    }
+    const task = item as Record<string, unknown>;
+    const title = task.title;
+    if (typeof title !== 'string' || title.trim() === '') {
+      fail(`${field}.title`, `任务 ${index + 1} 的标题（title）不能为空`, 'title 传非空字符串（≤80 字符），它是进度条与简报里显示的任务名。');
+    }
+    if (title.length > PIPELINE_TITLE_MAX) {
+      fail(`${field}.title`, `任务 ${index + 1} 的标题超长（${title.length} 字符 > ${PIPELINE_TITLE_MAX}）`, `title 控制在 ${PIPELINE_TITLE_MAX} 字符以内（它进进度条与阶段简报，只占 1 行）；细节写进 detail。`);
+    }
+    let detail = '';
+    if (Object.hasOwn(task, 'detail') && task.detail !== null) {
+      if (typeof task.detail !== 'string') {
+        fail(`${field}.detail`, `任务 ${index + 1} 的 detail 必须是字符串`, 'detail 传任务详情/验收口径文本；省略或 null = 无详情。');
+      }
+      detail = task.detail;
+    }
+    if (detail.length > PIPELINE_DETAIL_MAX) {
+      fail(`${field}.detail`, `任务 ${index + 1} 的 detail 超长（${detail.length} 字符 > ${PIPELINE_DETAIL_MAX}）`, `detail 控制在 ${PIPELINE_DETAIL_MAX} 字符以内；更长的材料放产物文件，在 detail 里写路径。`);
+    }
+    const lines = lineCount(detail);
+    if (lines > PIPELINE_DETAIL_MAX_LINES) {
+      fail(`${field}.detail`, `任务 ${index + 1} 的 detail 超行（${lines} 行 > ${PIPELINE_DETAIL_MAX_LINES} 行）`, `detail 控制在 ${PIPELINE_DETAIL_MAX_LINES} 行以内（每阶段简报的注入预算）；更长的材料放产物文件，在 detail 里写路径。`);
+    }
+    return { title, detail };
+  });
+}
+
+/** autoAdvance：布尔，缺省 true（自动推进；false = manual 模式，Lead 用 advance 驱动） */
+function readAutoAdvance(object: Record<string, unknown>): boolean {
+  if (!Object.hasOwn(object, 'autoAdvance') || object.autoAdvance === null) return true;
+  const value = object.autoAdvance;
+  if (typeof value !== 'boolean') {
+    fail('autoAdvance', 'autoAdvance 必须是布尔值', 'autoAdvance 传 true（自动推进，缺省）或 false（manual 模式，阶段由 Lead 用 pipeline_control advance 驱动）。');
+  }
+  return value;
+}
+
+/** maxAttempts：整数 1–5，缺省 3（重做轮数上限，设计 §22.7 / D49） */
+function readMaxAttempts(object: Record<string, unknown>): number {
+  if (!Object.hasOwn(object, 'maxAttempts') || object.maxAttempts === null) return PIPELINE_DEFAULT_MAX_ATTEMPTS;
+  const value = object.maxAttempts;
+  if (typeof value !== 'number' || !Number.isInteger(value) || value < 1 || value > PIPELINE_MAX_ATTEMPTS) {
+    fail('maxAttempts', `maxAttempts 必须是 1–${PIPELINE_MAX_ATTEMPTS} 的整数（收到 ${JSON.stringify(value)}）`, `maxAttempts 传 1–${PIPELINE_MAX_ATTEMPTS} 的整数（缺省 ${PIPELINE_DEFAULT_MAX_ATTEMPTS}）：门禁判 fail 后回退重做的轮数上限。`);
+  }
+  return value;
+}
+
+/**
+ * `teamagents_pipeline_create` 的请求体 → 收敛后的全量输入（缺省补真值）。
+ * `rosterNames` = 房间成员快照的角色名清单（大小写不敏感匹配；stages[].role 归一成快照里的
+ * 规范写法）。D57：**不校验生命周期**——task / resident 角色都可以被阶段引用。
+ */
+export function readPipelineCreateInput(body: unknown, rosterNames: readonly string[]): PipelineCreateInput {
+  const object = asObject(body);
+  if (!Array.isArray(rosterNames) || rosterNames.length === 0) {
+    fail('roster', '房间名册为空，无法校验阶段角色', '流水线只能在已开启且名册非空的 TeamAgents 房间里声明；先 enable 房间并配置角色。');
+  }
+  return {
+    stages: readPipelineStages(object, rosterNames),
+    tasks: readPipelineTasks(object),
+    autoAdvance: readAutoAdvance(object),
+    maxAttempts: readMaxAttempts(object),
+  };
+}
+
+/**
+ * rooms.pipeline 列 JSON → 流水线定义（M12 读路径的降级边界）：
+ * - NULL / 空串 / 坏 JSON / 形态不对 → `null`（按「未声明流水线」处理，读路径不崩）；
+ * - 缺失字段回填缺省：`autoAdvance=true`、`maxAttempts=3`、`kind` 缺省 `work`；
+ * - stages 里的畸形项（非对象 / id 或 role 非空串）按条跳过；过滤后为空 → `null`。
+ * 写路径（create 工具）已由 readPipelineCreateInput 校验，这里的容错只服务历史脏数据。
+ */
+export function parsePipelineDefinition(raw: string | null | undefined): PipelineDefinition | null {
+  if (raw === null || raw === undefined || raw === '') return null;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw) as unknown;
+  } catch {
+    return null;
+  }
+  if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
+  const object = parsed as Record<string, unknown>;
+  if (!Array.isArray(object.stages)) return null;
+  const stages: PipelineStage[] = [];
+  for (const item of object.stages) {
+    if (item === null || typeof item !== 'object' || Array.isArray(item)) continue;
+    const stage = item as Record<string, unknown>;
+    const id = typeof stage.id === 'string' ? stage.id : '';
+    const role = typeof stage.role === 'string' ? stage.role : '';
+    if (id === '' || role === '') continue;
+    const kind: PipelineStageKind = stage.kind === 'gate' ? 'gate' : 'work';
+    const failTo = typeof stage.failTo === 'string' && stage.failTo !== '' ? stage.failTo : undefined;
+    stages.push(failTo === undefined ? { id, role, kind } : { id, role, kind, failTo });
+  }
+  if (stages.length === 0) return null;
+  const autoAdvance = typeof object.autoAdvance === 'boolean' ? object.autoAdvance : true;
+  const rawMax = object.maxAttempts;
+  const maxAttempts =
+    typeof rawMax === 'number' && Number.isInteger(rawMax) && rawMax >= 1 && rawMax <= PIPELINE_MAX_ATTEMPTS
+      ? rawMax
+      : PIPELINE_DEFAULT_MAX_ATTEMPTS;
+  return { stages, autoAdvance, maxAttempts };
+}
+
+/** 流水线定义 → rooms.pipeline 列 JSON（camelCase 键；failTo 缺省时省略） */
+export function serializePipelineDefinition(definition: PipelineDefinition): string {
+  return JSON.stringify({
+    stages: definition.stages.map((stage) =>
+      stage.failTo === undefined
+        ? { id: stage.id, role: stage.role, kind: stage.kind }
+        : { id: stage.id, role: stage.role, kind: stage.kind, failTo: stage.failTo },
+    ),
+    autoAdvance: definition.autoAdvance,
+    maxAttempts: definition.maxAttempts,
+  });
+}

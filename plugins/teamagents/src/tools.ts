@@ -17,6 +17,17 @@ import {
 } from './dispatch.js';
 import { describeMentionError, MentionError, mentionInRoom } from './mention.js';
 import {
+  PipelineApiError,
+  buildPipelineStatusPayload,
+  controlPipeline,
+  createPipelineForRoom,
+  describePipelineApiError,
+  describePipelineDataError,
+  resetTeam,
+} from './pipeline-api.js';
+import type { PipelineDeps } from './pipeline.js';
+import { PipelineDataError } from './pipeline-tasks.js';
+import {
   isRoomMemberSession,
   RoomError,
   describeRoomError,
@@ -26,6 +37,7 @@ import {
   roomExists,
 } from './rooms.js';
 import { describeOpenError } from './sqlite.js';
+import { FieldValidationError } from './validation.js';
 
 /**
  * 注册时需要的宿主能力（host.ts 装配传入 openDb/idGen/subagents（inject 声明的服务）
@@ -44,6 +56,13 @@ export interface LeadToolsDeps {
   parentRoute?: (parent: unknown) => { provider?: string; model?: string } | undefined;
   /** M4：房间 Lead 的 live Agent 读取（成员 @ 另一成员时拉起子代理的 parent；best-effort） */
   leadAgentOf?: (sessionId: string) => unknown | undefined;
+  /** M12：流水线诊断日志（宿主 ctx.logger；缺省静默） */
+  logger?: { warn?: (message: string) => void };
+  /**
+   * M12：流水线定义变化（create/teardown）后重挂 Lead 章程——章程里的「N 阶段 / M 任务」
+   * 摘要在挂载时渲染，不刷新会一直缺失（Host 传 attachToLiveAgent；测试给 spy）。
+   */
+  refreshCharter?: (sessionId: string) => void;
 }
 
 /** 工具执行上下文的最小形状（宿主 ToolRunContext：exec.agent 即调用者 live Agent——dispatch 需要整个 agent 作 startActivation 的 parent） */
@@ -74,6 +93,10 @@ export function registerLeadTools(ctx: { tools: { register(definition: LeadToolD
     roomContextTool(deps),
     dispatchTool(deps),
     mentionTool(deps),
+    pipelineCreateTool(deps),
+    pipelineStatusTool(deps),
+    pipelineControlTool(deps),
+    resetTeamTool(deps),
   ].map((definition) =>
     ctx.tools.register(definition, { when: definition.name === 'teamagents_mention' ? whenMember : when }),
   );
@@ -528,6 +551,356 @@ function mentionTool(deps: LeadToolsDeps): LeadToolDefinition {
         return jsonSafe(result);
       } catch (error) {
         adaptError(error);
+      }
+    },
+  };
+}
+
+/**
+ * 流水线工具共用的宿主能力组装（T2 状态机 deps；工具层补 Lead 回退、logger 与库不可用诊断）。
+ * `openDb` 包一层：Host 的 `DatabaseUnavailableError` 在服务层是普通异常，直接落泛化「插件
+ * 内部错误」会误导模型；这里按既有 `openOrExplain` 口径转成可自愈的数据库三段式（M6）。
+ */
+function pipelineDepsOf(deps: LeadToolsDeps): PipelineDeps {
+  return {
+    openDb: () => {
+      try {
+        return deps.openDb();
+      } catch (error) {
+        throw new PipelineApiError(
+          'db-unavailable',
+          'TeamAgents 数据库暂不可用。',
+          '稍后重试；若持续失败，检查数据目录权限或升级 TeamAgents 插件后重启 DSH。',
+          describeOpenError((error as { cause?: unknown } | null)?.cause ?? error),
+        );
+      }
+    },
+    gen: deps.gen,
+    subagents: deps.subagents,
+    requestId: deps.requestId,
+    ...(deps.resolveLlm === undefined ? {} : { llm: deps.resolveLlm() }),
+    ...(deps.parentRoute === undefined ? {} : { parentRoute: deps.parentRoute }),
+    leadAgentOf: deps.leadAgentOf ?? (() => undefined),
+    ...(deps.logger === undefined ? {} : { logger: deps.logger }),
+  };
+}
+
+/**
+ * 流水线工具的错误出口：**永不抛未受控异常**（设计 §10 纪律）——可预期失败拼三段式后抛，
+ * 未知异常也兜底成三段式（提示先查 status 确认台账），不把原始栈丢给模型。
+ */
+function adaptPipelineError(error: unknown): never {
+  if (error instanceof PipelineApiError) {
+    const parts = describePipelineApiError(error);
+    toolError(parts.summary, parts.hint, parts.state);
+  }
+  if (error instanceof PipelineDataError) {
+    const parts = describePipelineDataError(error);
+    toolError(parts.summary, parts.hint, parts.state);
+  }
+  if (error instanceof FieldValidationError) {
+    toolError(error.issue.summary, error.issue.hint, '请求未被处理，流水线未创建。');
+  }
+  if (error instanceof RoomError || error instanceof DispatchError) {
+    adaptError(error);
+  }
+  toolError(
+    '流水线操作失败：插件内部错误。',
+    '这是插件缺陷或宿主服务异常，不是你的调用姿势问题；稍后重试，若持续失败请反馈插件维护者。',
+    '请求未完成；台账可能已部分更新，先用 teamagents_pipeline_status 确认当前状态再操作。',
+  );
+}
+
+/** 阶段定义的模型可见参数（create 的 stages[] 项） */
+const PIPELINE_STAGE_PARAMETERS = {
+  type: 'object',
+  properties: {
+    id: { type: 'string', description: '阶段 id：小写字母开头，只能含小写字母/数字/下划线，≤16 字符，例如 dev / review_2' },
+    role: { type: 'string', description: '名册里的角色名（不区分大小写）；task 角色每阶段新会话，resident 角色粘滞复用' },
+    kind: { type: 'string', enum: ['work', 'gate'], description: 'work=执行段（完成即过）；gate=门禁段（末行写 PIPELINE_VERDICT: pass/fail）' },
+    failTo: { type: 'string', description: 'gate 失败回退的 work 段 id（可选；省略=首个 work 段）' },
+  },
+  required: ['id', 'role', 'kind'],
+  additionalProperties: false,
+} as const;
+
+/** 阶段行的输出 schema（GET/status 共用） */
+const PIPELINE_STAGE_VIEW_SCHEMA = {
+  type: 'object',
+  properties: {
+    id: { type: 'string' },
+    role: { type: 'string' },
+    kind: { type: 'string', enum: ['work', 'gate'] },
+    fresh: { type: 'boolean', description: 'true=task 角色（每阶段新会话）；false=resident 粘滞' },
+    failTo: { oneOf: [{ type: 'string' }, { type: 'null' }] },
+  },
+  required: ['id', 'role', 'kind', 'fresh', 'failTo'],
+  additionalProperties: false,
+} as const;
+
+/** 任务行的输出 schema（GET/status 共用） */
+const PIPELINE_TASK_VIEW_SCHEMA = {
+  type: 'object',
+  properties: {
+    taskId: { type: 'string' },
+    seq: { type: 'integer' },
+    title: { type: 'string' },
+    stage: { type: 'string' },
+    stageStatus: { type: 'string', enum: ['pending', 'running', 'passed', 'failed', 'error', 'aborted'] },
+    attempts: { type: 'integer' },
+    status: { type: 'string', enum: ['queued', 'active', 'passed', 'failed', 'cancelled'] },
+    artifactCount: { type: 'integer' },
+    handoffFirstLine: { type: 'string', description: '最近阶段结论首个非空行（≤80 字符；空= ""）' },
+  },
+  required: ['taskId', 'seq', 'title', 'stage', 'stageStatus', 'attempts', 'status', 'artifactCount', 'handoffFirstLine'],
+  additionalProperties: false,
+} as const;
+
+function pipelineCreateTool(deps: LeadToolsDeps): LeadToolDefinition {
+  return {
+    name: 'teamagents_pipeline_create',
+    description:
+      '声明开发流水线并一次建好任务队列（首任务立即开始，autoAdvance=true 时首个阶段在本次调用内派发给对应成员；autoAdvance=false 时首阶段保持 pending 等 pipeline_control advance）。用法：stages 传 1–6 个阶段（首段必须 work），tasks 传 1–50 条任务。',
+    parameters: {
+      type: 'object',
+      properties: {
+        stages: {
+          type: 'array',
+          items: PIPELINE_STAGE_PARAMETERS,
+          description: '阶段定义（有序即执行顺序，1–6 段，首段必须 work）',
+        },
+        tasks: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              title: { type: 'string', description: '任务标题（非空，≤80 字符；进度条与简报里显示）' },
+              detail: { type: 'string', description: '任务详情/验收口径（可选，≤4000 字符且 ≤30 行）' },
+            },
+            required: ['title'],
+            additionalProperties: false,
+          },
+          description: '任务清单（按数组顺序执行，1–50 条；首条立即激活）',
+        },
+        autoAdvance: { type: 'boolean', description: '是否自动推进（缺省 true；false=manual，由 pipeline_control advance 逐段驱动）' },
+        maxAttempts: { type: 'integer', description: '门禁失败回退重做的轮数上限（1–5，缺省 3）' },
+      },
+      required: ['stages', 'tasks'],
+      additionalProperties: false,
+    },
+    output: {
+      schema: {
+        type: 'object',
+        properties: {
+          ok: { type: 'boolean' },
+          stages: { type: 'integer' },
+          tasks: { type: 'integer' },
+          pipelineStatus: { type: 'string', enum: ['running', 'paused'] },
+          activeTask: {
+            type: 'object',
+            properties: {
+              taskId: { type: 'string' },
+              seq: { type: 'integer' },
+              title: { type: 'string' },
+              stage: { type: 'string' },
+              stageStatus: { type: 'string', enum: ['pending', 'running', 'passed', 'failed', 'error', 'aborted'] },
+              status: { type: 'string', enum: ['queued', 'active', 'passed', 'failed', 'cancelled'] },
+            },
+            required: ['taskId', 'seq', 'title', 'stage', 'stageStatus', 'status'],
+            additionalProperties: false,
+          },
+          dispatched: {
+            type: 'boolean',
+            description: '首阶段是否已在本次调用内派发（autoAdvance=false 的 manual 模式为 false，等 pipeline_control advance；容量满时也为 false）',
+          },
+          dispatchReason: {
+            type: 'string',
+            description:
+              '未派发时的原因（manual-mode = 等 Lead advance；subagent-limit = 容量满，稍后事件自动重派；task-changed = 派发窗口内任务被取消/推进，子会话已拉起但不计入台账）',
+          },
+        },
+        required: ['ok', 'stages', 'tasks', 'pipelineStatus', 'activeTask'],
+        additionalProperties: false,
+      },
+      render: (_args, value) => textResult(value),
+    },
+    async execute(args, exec) {
+      const sessionId = leadSessionIdOf(exec);
+      try {
+        const result = await createPipelineForRoom(pipelineDepsOf(deps), {
+          roomId: sessionId,
+          body: args,
+          ...(exec.agent === undefined ? {} : { parent: exec.agent }),
+          ...(exec.signal === undefined ? {} : { signal: exec.signal }),
+        });
+        deps.refreshCharter?.(sessionId);
+        return jsonSafe(result);
+      } catch (error) {
+        adaptPipelineError(error);
+      }
+    },
+  };
+}
+
+function pipelineStatusTool(deps: LeadToolsDeps): LeadToolDefinition {
+  return {
+    name: 'teamagents_pipeline_status',
+    description:
+      '查看开发流水线台账：阶段定义 + 闸门状态 + 任务表（阶段/状态/轮次/产物数）+ active 任务交接摘要。用法：无参数。',
+    parameters: { type: 'object', properties: {}, additionalProperties: false },
+    output: {
+      schema: {
+        type: 'object',
+        properties: {
+          enabled: { type: 'boolean', description: '本房间是否已声明流水线（false 时只有这一个键）' },
+          pipeline: {
+            type: 'object',
+            properties: {
+              stages: { type: 'array', items: PIPELINE_STAGE_VIEW_SCHEMA },
+              autoAdvance: { type: 'boolean' },
+              maxAttempts: { type: 'integer' },
+            },
+            required: ['stages', 'autoAdvance', 'maxAttempts'],
+            additionalProperties: false,
+          },
+          pipelineStatus: { type: 'string', enum: ['running', 'paused'] },
+          progress: {
+            type: 'object',
+            properties: {
+              total: { type: 'integer' },
+              done: { type: 'integer' },
+              activeSeq: { oneOf: [{ type: 'integer' }, { type: 'null' }] },
+            },
+            required: ['total', 'done', 'activeSeq'],
+            additionalProperties: false,
+          },
+          tasks: { type: 'array', items: PIPELINE_TASK_VIEW_SCHEMA },
+          activeHandoff: { type: 'string', description: 'active 任务的交接摘要（handoff 前 ≤10 行；无 active = ""）' },
+        },
+        required: ['enabled'],
+        additionalProperties: false,
+      },
+      render: (_args, value) => textResult(value),
+    },
+    async execute(_args, exec) {
+      const sessionId = leadSessionIdOf(exec);
+      // 库不可用由 openOrExplain 直接给出可自愈三段式（落在 try 外，避免被兜底映射覆盖）
+      const db = openOrExplain(deps);
+      try {
+        // execute 二次校验调用者（§10 纪律）：status 读投影对未开启会话返回 {enabled:false}，
+        // 「不是房间 Lead」必须走三段式而不是伪装成「未声明流水线」。
+        if (!roomExists(db, sessionId)) {
+          throw new RoomError(
+            'room-not-enabled',
+            sessionId,
+            `会话 ${sessionId} 未开启 TeamAgents 群聊`,
+            `只有已开启 TeamAgents 群聊的房间才有开发流水线；GET /teamagents/sessions/${sessionId} 确认状态，或先 enable 房间。`,
+          );
+        }
+        return jsonSafe(buildPipelineStatusPayload(db, sessionId));
+      } catch (error) {
+        adaptPipelineError(error);
+      }
+    },
+  };
+}
+
+function pipelineControlTool(deps: LeadToolsDeps): LeadToolDefinition {
+  return {
+    name: 'teamagents_pipeline_control',
+    description:
+      '控制开发流水线队列：暂停/继续、跳过/重试任务、给 sticky 阶段换新会话、manual 模式推进、拆除流水线。用法：action 传动作，skip/retry/rebuild 还要 taskId。',
+    parameters: {
+      type: 'object',
+      properties: {
+        action: {
+          type: 'string',
+          enum: ['pause', 'resume', 'skip', 'retry', 'rebuild', 'advance', 'teardown'],
+          description:
+            'pause=暂停（不打断在跑阶段）；resume=继续；skip=取消任务继续下一条；retry=重跑/重开当前阶段；rebuild=sticky 阶段换新会话；advance=manual 模式推进；teardown=拆除流水线（需 confirm）',
+        },
+        taskId: { type: 'string', description: 'skip/retry/rebuild 必填：pipeline_status 的 tasks[].taskId' },
+        confirm: { type: 'boolean', description: 'teardown 必填 true（确认拆除）' },
+      },
+      required: ['action'],
+      additionalProperties: false,
+    },
+    output: {
+      schema: {
+        type: 'object',
+        properties: {
+          ok: { type: 'boolean' },
+          action: { type: 'string', enum: ['pause', 'resume', 'skip', 'retry', 'rebuild', 'advance', 'teardown'] },
+          pipelineStatus: { type: 'string', enum: ['running', 'paused'] },
+          task: {
+            type: 'object',
+            properties: {
+              taskId: { type: 'string' },
+              seq: { type: 'integer' },
+              stage: { type: 'string' },
+              stageStatus: { type: 'string', enum: ['pending', 'running', 'passed', 'failed', 'error', 'aborted'] },
+              status: { type: 'string', enum: ['queued', 'active', 'passed', 'failed', 'cancelled'] },
+            },
+            required: ['taskId', 'seq', 'stage', 'stageStatus', 'status'],
+            additionalProperties: false,
+          },
+          removedTasks: { type: 'integer', description: 'teardown 删除的任务行数' },
+          dispatched: { type: 'boolean', description: 'advance 专用：本次是否真的派发（Lead 离线/容量满/在飞时为 false）' },
+          dispatchReason: {
+            type: 'string',
+            description:
+              'advance 未派发时的原因（lead-offline/subagent-limit/inflight/task-not-pending/task-changed = 派发窗口内任务被取消或推进，子会话已拉起但不计入台账）',
+          },
+        },
+        required: ['ok', 'action', 'pipelineStatus'],
+        additionalProperties: false,
+      },
+      render: (_args, value) => textResult(value),
+    },
+    async execute(args, exec) {
+      const sessionId = leadSessionIdOf(exec);
+      try {
+        const result = await controlPipeline(pipelineDepsOf(deps), {
+          roomId: sessionId,
+          body: args,
+          ...(exec.agent === undefined ? {} : { parent: exec.agent }),
+        });
+        // 定义/任务行被拆除后 Lead 章程的流水线段要跟着消失（幂等重挂）
+        if (result.action === 'teardown') deps.refreshCharter?.(sessionId);
+        return jsonSafe(result);
+      } catch (error) {
+        adaptPipelineError(error);
+      }
+    },
+  };
+}
+
+function resetTeamTool(deps: LeadToolsDeps): LeadToolDefinition {
+  return {
+    name: 'teamagents_reset_team',
+    description:
+      '重置团队（阶段边界）：清理全部一次性（task）成员的调度簿记——子会话记录清空、状态回「未入群」、派发计数归零；在跑的会被中断。常驻成员、名册、群聊历史与产物目录不动。用法：无参数。',
+    parameters: { type: 'object', properties: {}, additionalProperties: false },
+    output: {
+      schema: {
+        type: 'object',
+        properties: {
+          ok: { type: 'boolean' },
+          cleared: { type: 'integer', description: '被清成「未入群」的 task 成员数' },
+          interrupted: { type: 'integer', description: '其中在跑被中断的数量' },
+          systemSeq: { type: 'integer', description: '收尾 system 播报的房内 seq' },
+        },
+        required: ['ok', 'cleared', 'interrupted', 'systemSeq'],
+        additionalProperties: false,
+      },
+      render: (_args, value) => textResult(value),
+    },
+    async execute(_args, exec) {
+      const sessionId = leadSessionIdOf(exec);
+      try {
+        return jsonSafe(resetTeam(pipelineDepsOf(deps), sessionId));
+      } catch (error) {
+        adaptPipelineError(error);
       }
     },
   };

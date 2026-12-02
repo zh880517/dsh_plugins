@@ -9,9 +9,9 @@
 （零新窗口、零自定义发送通路）。**
 
 这是本仓库的第五个 DSH 插件，包目录 [`plugins/teamagents/`](../../../plugins/teamagents/)。
-**v1.5.0 已完成 M1–M11**（v1.0.1 为总审修复波；v1.1.0 新增 AI 配置管理工具与关闭群聊文案修复；v1.1.1 补强配置工具返回信息；v1.2.0 新增一次性任务成员与会话临时目录；v1.3.0 新增角色 Agent Preset 绑定——角色专属技能与工具集；v1.4.0 插件数据迁入 DSH 数据根 `~/.dsh/teamagents/`；v1.5.0 新增角色卡通头像与颜色染色）：角色/预分组配置页、新建会话开群、
+**v1.6.0 已完成 M1–M12**（v1.0.1 为总审修复波；v1.1.0 新增 AI 配置管理工具与关闭群聊文案修复；v1.1.1 补强配置工具返回信息；v1.2.0 新增一次性任务成员与会话临时目录；v1.3.0 新增角色 Agent Preset 绑定——角色专属技能与工具集；v1.4.0 插件数据迁入 DSH 数据根 `~/.dsh/teamagents/`；v1.5.0 新增角色卡通头像与颜色染色；v1.6.0 新增**开发流水线**——任务队列、按序自动推进、判定协议、重建与团队重置、进度条）：角色/预分组配置页、新建会话开群、
 群聊页签与成员栏、@按钮与 @定向路由、成员间 @、Lead 派发与停止、让 Agent 直接管理配置、一次性任务角色、
-`.teamagents/<会话 id>/` 会话临时目录、**角色绑定 Agent preset（角色专属 Skill 只对该角色可见）**全部可用（见下文「当前版本能做什么」）。
+`.teamagents/<会话 id>/` 会话临时目录、**角色绑定 Agent preset（角色专属 Skill 只对该角色可见）**、**开发流水线（一次按顺序跑完任务列表）**全部可用（见下文「当前版本能做什么」）。
 
 ---
 
@@ -37,7 +37,7 @@ git+https://github.com/zh880517/dsh_plugins.git#main&path:/plugins/teamagents
 
 ---
 
-## 当前版本能做什么（v1.5.0）
+## 当前版本能做什么（v1.6.0）
 
 ### 配置页（左侧导航「TeamAgents」图标 → 整页面板，页内左导航切两个视图）
 
@@ -84,6 +84,24 @@ git+https://github.com/zh880517/dsh_plugins.git#main&path:/plugins/teamagents
   角色绑定本身保存即生效。
 - **最小权限**：preset 决定工具集——「取文档」角色可以只给 fs + web + skill，不给 shell。
 
+### 开发流水线：任务队列与按序自动推进（v1.6.0）
+
+- **一次贴一批任务，按顺序跑完**：给 Lead 一份任务列表，Lead 用 `teamagents_pipeline_create` 声明流水线
+  （阶段 → 角色映射，如 dev → review → test → push → deploy）与任务清单；任务按序逐条完成，前一条没到终态
+  不会开下一条。整个流程由 Host 的结算事件自动驱动，Lead 不需要逐段转发。
+- **判定协议**：门禁（review/test）成员的最终回复末行写 `PIPELINE_VERDICT: pass` 或 `PIPELINE_VERDICT: fail`；
+  不通过就回退到指定阶段重做（默认最多 3 轮），耗尽则任务失败并暂停队列等你处理。**解析不出标记 = 暂停**，
+  不默认通过也不默认失败。
+- **上下文隔离（回答「群聊上下文怎么办」）**：群聊历史**不注入任何成员**，阶段间只传 Host 组装的结构化交接包
+  （结论摘要 + 产物路径 + 重做原因）；开发/review/测试类一次性角色**每阶段新开子会话**（上下文干净），
+  推送/部署类常驻角色**全程复用同一会话**——按角色生命周期混合，正是你要的形态。
+- **重建与团队重置**：常驻成员长跑后上下文劣化，用 `rebuild` 换新会话（重装章程与当前 preset/技能面）；
+  一批任务做完用 `reset_team` 把一次性成员清理回「未入群」，下一批 @ 到的就是全新子代理。
+  （常驻成员压缩时，群聊 system 播报会附一句「建议 rebuild」。）
+- **进度条**：群聊页签顶部固定条显示「任务 3/12 · 实现 login · dev ✓ review ● test ○ … · 第 2/3 轮」，
+  阶段点形状区分会话策略（fresh 用 ○/●/✓，sticky 用 ◇/◆/✓）；右侧有暂停/继续/跳过/重试/重建按钮。
+  **流水线只是 opt-in**：没声明流水线的房间，行为与旧版完全一致。
+
 ### 会话内（全部长在宿主原生 UI 上）
 
 - **新建会话开房**：新建会话行右侧「角色群组」按钮 → 选预分组（或手选角色）→ 该会话成为 TeamAgents 房间；
@@ -103,12 +121,15 @@ git+https://github.com/zh880517/dsh_plugins.git#main&path:/plugins/teamagents
   同向连续 @ 有防 ping-pong 保护。
 - **Lead 派发**：Lead 用 `teamagents_dispatch` 派任务；成员首次被派发/@ 时惰性拉起（一次调用入群开工），
   完成后原生 settlement 通知 Lead 继续编排；成员执行中可在成员栏点「停止」中断。
-- **Agent 工具 ×7**（都按调用者身份条件可见）：Lead 侧 `teamagents_dispatch` / `teamagents_post` /
-  `teamagents_roster` / `teamagents_room_context`，成员侧 `teamagents_mention`，任意非房间成员会话侧
-  `teamagents_role` / `teamagents_team`（AI 配置管理）。
+- **Agent 工具 ×11**（都按调用者身份条件可见）：Lead 侧 `teamagents_dispatch` / `teamagents_post` /
+  `teamagents_roster` / `teamagents_room_context` + 流水线四件 `teamagents_pipeline_create` /
+  `teamagents_pipeline_status` / `teamagents_pipeline_control` / `teamagents_reset_team`，成员侧
+  `teamagents_mention`，任意非房间成员会话侧 `teamagents_role` / `teamagents_team`（AI 配置管理）。
 - **Host REST**（与宿主同源 `/teamagents` 前缀）：`state`（诊断，含数据目录 `db.home/path/migratedFrom`）、`models`、`presets`（Agent preset 列表）、角色 CRUD（含 `lifecycle` / `agentPreset`）、预分组 CRUD、
   `sessions/:id`（房间状态，含成员 `lifecycle` / `agentPreset` 与会话临时目录 `scratchDir`）、`sessions/:id/enable|disable`、
-  `sessions/:id/messages`（增量轮询）、`sessions/:id/interrupt`（停止成员）。
+  `sessions/:id/messages`（增量轮询）、`sessions/:id/interrupt`（停止成员）、
+  `sessions/:id/pipeline`（流水线台账，群聊页签 2s 轮询）、`sessions/:id/pipeline/control`（暂停/继续/跳过/重试/重建）、
+  `sessions/:id/rebuild`（常驻成员换新会话）、`sessions/:id/reset-team`（团队重置）。
 - **数据**落 `~/.dsh/teamagents/teamagents.db`（`node:sqlite`，单连接 WAL，懒打开）；群聊消息是会话日志的
   派生投影（缓存；Lead 会话可重放对齐补齐，成员会话离线事件不回补，P2）。
 
@@ -124,6 +145,22 @@ git+https://github.com/zh880517/dsh_plugins.git#main&path:/plugins/teamagents
 
 ---
 
+## 开发流水线怎么用（v1.6.0 使用姿势）
+
+1. **建混合角色 → 建分组**：开发/review/测试类角色设「一次性任务成员」（fresh，每阶段新会话），推送/部署类设
+   「常驻成员」（sticky，全程同一会话），编进同一个预分组。
+2. **新建会话开房**：新建会话选这个分组，房间开启；在群里把任务清单直接发给 Lead（例如「按顺序做这 5 条：
+   1) … 2) …」，可附每条验收口径）。
+3. **让 Lead 建流水线**：让 Lead 用 `teamagents_pipeline_create` 声明阶段 → 角色映射与任务列表（它会先查
+   `teamagents_roster` 确认角色名）。创建后首任务立即激活，自动模式直接派发 dev 阶段。
+4. **看进度**：群聊页签顶部进度条显示任务序/阶段点/轮次（fresh ○●✓，sticky ◇◆✓），阶段流转有 system 播报；
+   成员回复里能看到判定标记行。Lead 可用 `teamagents_pipeline_status` 随时报台账。
+5. **需要时干预**：暂停/继续（pause/resume）、跳过一条（skip）、重试失败阶段（retry）、给常驻成员换新会话
+   （rebuild）；一批任务做完用 `reset_team` 清空一次性成员簿记，再贴下一批任务建新流水线
+   （典型节奏：跑完 → teardown → reset_team → 下一批）。
+
+---
+
 ## 路线
 
 **v1.1.0（M1–M7）已完成**：配置页 → 开房/章程/投影 → 派发/成员/状态机 → @路由/mention/停止 →
@@ -132,13 +169,14 @@ UX 打磨（@高亮、文件链接、快捷 @、可访问性）→ AI 配置管�
 **v1.2.0（M8）**：一次性任务成员（每次派发新开会话、完成即退场）+ 会话临时目录 `.teamagents/<会话 id>/`
 + 产物识别 chip + 容量口径修正（容量池是并发子代理数，空闲成员不占槽）。
 **v1.3.0（M9）**：角色绑定 Agent Preset——角色专属 Skill 与工具集随 preset 作用域走（只有该角色成员可见），
-配置页可选预设、派发透传、预设不存在三段式自愈。**v1.4.0（M10）**：插件数据从 `~/.teamagents/` 迁入 DSH 数据根 `~/.dsh/teamagents/`（旧库自动复制迁移、旧文件保留），`state` 暴露 `db.home/path/migratedFrom`。**v1.5.0（M11）**：角色头像——8 个内置卡通人头像 SVG 线稿、按角色颜色染色、「自动」按名字分配，七处展示面统一（角色卡/表单/成员栏/气泡/成员卡/@浮层/hero）。完整出口标准见 [design.md](./design.md) §15。
+配置页可选预设、派发透传、预设不存在三段式自愈。**v1.4.0（M10）**：插件数据从 `~/.teamagents/` 迁入 DSH 数据根 `~/.dsh/teamagents/`（旧库自动复制迁移、旧文件保留），`state` 暴露 `db.home/path/migratedFrom`。**v1.5.0（M11）**：角色头像——8 个内置卡通人头像 SVG 线稿、按角色颜色染色、「自动」按名字分配，七处展示面统一（角色卡/表单/成员栏/气泡/成员卡/@浮层/hero）。完整出口标准见 [design.md](./design.md) §15。**v1.6.0（M12）**：开发流水线——房间级任务队列、按序自动推进、`PIPELINE_VERDICT` 判定协议与失败策略、fresh/sticky 混合会话策略、`rebuild`（换新会话）与 `reset_team`（团队重置）、群聊页签进度条与控制按钮（§22，D43–D59）。
 
 P2 展望（未排期）：
 
 - SSE / 逐 token 流式（现在轮询 2s/6s）
 - 文件链接接宿主右栏文档预览（现在点击复制路径）
 - 成员全量重放对齐、重启后 running 状态自动校正、成员栏全局右栏版
+- 流水线：自动 rebuild（压缩即换会话）、每阶段独立尝试计数、任务全览浮层/阶段时间线、并行多任务（§22.12）
 - 折叠态持久化、已有会话开启、孤儿房间清理、房间内共享任务板（接官方 Agent Teams）
 - 成员间任意自由消息（P3）
 
@@ -154,7 +192,7 @@ P2 展望（未排期）：
 5. **角色配置确定性注入** — 成员提示词、模型、强度由 Host 从角色快照直接组装，不经 Lead 转述。
 6. **降噪投影** — 工具调用、reasoning、settlement 通知不进群消息流；群里只有用户/Lead/成员发言与少量系统事件。
 
-完整架构、数据流、42 条决策记录（D1–D42）与已知局限见 [design.md](./design.md)。
+完整架构、数据流、59 条决策记录（D1–D59）与已知局限见 [design.md](./design.md)。
 
 ---
 

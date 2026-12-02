@@ -349,7 +349,7 @@ describe('迁移', () => {
     const records = second.prepare('SELECT version FROM ta_migrations ORDER BY version ASC').all() as Array<{
       version: number;
     }>;
-    expect(records.map((row) => row.version)).toEqual([1, 2, 3, 4, 5, 6]);
+    expect(records.map((row) => row.version)).toEqual([1, 2, 3, 4, 5, 6, 7]);
     second.close();
   });
 
@@ -372,7 +372,7 @@ describe('迁移', () => {
     db.close();
   });
 
-  it('v1 库升级到 v6：v1 数据不丢（既有角色 lifecycle 回填 resident、agent_preset 与 avatar 回填空串）、v2 三表与 v3 索引就位、只追加 v2–v6 迁移记录', () => {
+  it('v1 库升级到 v7：v1 数据不丢（既有角色 lifecycle 回填 resident、agent_preset 与 avatar 回填空串）、v2 三表与 v3 索引就位、只追加 v2–v7 迁移记录', () => {
     // 手工造一个只有 v1 表与数据的库（模拟 M1 时代升级上来的真实库）
     const file = path.join(tmp, 'v1-upgrade.db');
     const raw = new DatabaseSync(file);
@@ -387,7 +387,7 @@ describe('迁移', () => {
 
     const db = new NodeSqliteDb(file);
     migrateSchema(db);
-    expect(db.userVersion()).toBe(6);
+    expect(db.userVersion()).toBe(7);
     // v1 数据原样保留（v4 只加列，旧行由 DEFAULT 回填 resident；v5/v6 同口径回填 agent_preset / avatar 空串）
     expect(getRole(db, 'role-keep')).toMatchObject({
       name: 'Keeper',
@@ -406,7 +406,7 @@ describe('迁移', () => {
       expect(row.n).toBe(0);
     }
     const records = db.prepare('SELECT version FROM ta_migrations ORDER BY version ASC').all() as Array<{ version: number }>;
-    expect(records.map((row) => row.version)).toEqual([1, 2, 3, 4, 5, 6]);
+    expect(records.map((row) => row.version)).toEqual([1, 2, 3, 4, 5, 6, 7]);
     // v2 表写入读回可用（快照列 + 去重键形状）
     db.prepare(
       "INSERT INTO rooms (id, team_id, team_name, status, enabled_at, last_activity) VALUES ('s-1', NULL, NULL, 'active', 't1', 't1')",
@@ -435,7 +435,7 @@ describe('迁移', () => {
     db.close();
   });
 
-  it('v2 库升级到 v6：房间数据不丢、idx_room_members_child 索引就位、rooms.scratch_dir 可空、重开幂等', () => {
+  it('v2 库升级到 v7：房间数据不丢、idx_room_members_child 索引就位、rooms.scratch_dir 可空、重开幂等', () => {
     // 手工造一个只到 v2 的库：房间 + 成员（含 child_session_id）+ 消息各一行
     const file = path.join(tmp, 'v2-upgrade.db');
     const raw = new DatabaseSync(file);
@@ -458,8 +458,8 @@ describe('迁移', () => {
 
     const db = new NodeSqliteDb(file);
     migrateSchema(db);
-    expect(db.userVersion()).toBe(6);
-    // v2 房间数据原样保留（升级不丢数据）；v4–v6 只加列：旧房间 scratch_dir 为 NULL
+    expect(db.userVersion()).toBe(7);
+    // v2 房间数据原样保留（升级不丢数据）；v4–v7 只加列：旧房间 scratch_dir 为 NULL
     const member = db.prepare('SELECT snapshot, child_session_id, child_name, member_status, dispatch_count FROM room_members WHERE room_id = ?').get('s-2') as {
       snapshot: string; child_session_id: string; child_name: string; member_status: string; dispatch_count: number;
     };
@@ -469,12 +469,12 @@ describe('迁移', () => {
     // 索引存在且只建一次（重开幂等：v3 不重复追加记录）
     expect(childIndexColumns(db)).toEqual(['child_session_id']);
     const records = db.prepare('SELECT version FROM ta_migrations ORDER BY version ASC').all() as Array<{ version: number }>;
-    expect(records.map((row) => row.version)).toEqual([1, 2, 3, 4, 5, 6]);
+    expect(records.map((row) => row.version)).toEqual([1, 2, 3, 4, 5, 6, 7]);
     db.close();
 
     const reopened = new NodeSqliteDb(file);
     migrateSchema(reopened); // 重开幂等
-    expect(reopened.userVersion()).toBe(6);
+    expect(reopened.userVersion()).toBe(7);
     expect(childIndexColumns(reopened)).toEqual(['child_session_id']);
     reopened.close();
   });

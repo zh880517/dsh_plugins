@@ -11,6 +11,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { apply, replayAlignRooms } from '../../plugins/teamagents/src/host.js';
 import { createRole as dbCreateRole, migrateSchema } from '../../plugins/teamagents/src/db.js';
+import { createPipeline, getRoomTask } from '../../plugins/teamagents/src/pipeline-tasks.js';
 import { NodeSqliteDb, closeDatabase, displayPath, openDatabase } from '../../plugins/teamagents/src/sqlite.js';
 
 interface Mounted {
@@ -297,7 +298,7 @@ describe('state 与 OPTIONS', () => {
     expect(json).toEqual({
       available: true,
       counts: { roles: 0, teams: 0 },
-      db: { version: 6, home: dataHome, path: path.join(home, 'teamagents.db'), migratedFrom: false },
+      db: { version: 7, home: dataHome, path: path.join(home, 'teamagents.db'), migratedFrom: false },
       reason: null,
     });
   });
@@ -792,11 +793,15 @@ describe('sessions 房间路由（M2-1）', () => {
 });
 
 describe('Lead 工具与 agent/created 重挂（M2-1）', () => {
-  it('apply 注册四件 Lead 工具 + 一件成员 mention + 两件配置工具，与路由共存；when 由房间表/成员表派生', async () => {
+  it('apply 注册既有 Lead 工具 + 流水线四件 + 一件成员 mention + 两件配置工具，与路由共存；when 由房间表/成员表派生', async () => {
     expect(mounted.tools.map((tool) => tool.name).sort()).toEqual([
       'teamagents_dispatch',
       'teamagents_mention',
+      'teamagents_pipeline_control',
+      'teamagents_pipeline_create',
+      'teamagents_pipeline_status',
       'teamagents_post',
+      'teamagents_reset_team',
       'teamagents_role',
       'teamagents_room_context',
       'teamagents_roster',
@@ -860,11 +865,15 @@ describe('Lead 工具与 agent/created 重挂（M2-1）', () => {
       expect(agent.sections).toHaveLength(1);
       expect(agent.sections[0]!.input.name).toBe('teamagents:lead-charter');
       expect(agent.sections[0]!.input.text).toContain('SweepRole');
-      // 新 host 也注册了同款四件 Lead 工具 + 一件成员 mention + 两件配置工具（多 host 实例共存无冲突）
+      // 新 host 也注册了同款既有 Lead 工具 + 流水线四件 + 一件成员 mention + 两件配置工具（多 host 实例共存无冲突）
       expect(fresh.tools.map((tool) => tool.name).sort()).toEqual([
         'teamagents_dispatch',
         'teamagents_mention',
+        'teamagents_pipeline_control',
+        'teamagents_pipeline_create',
+        'teamagents_pipeline_status',
         'teamagents_post',
+        'teamagents_reset_team',
         'teamagents_role',
         'teamagents_room_context',
         'teamagents_roster',
@@ -1536,7 +1545,7 @@ describe('state 的数据目录与旧库迁移（M10）', () => {
       expect(state.json.counts.roles).toBe(1); // 读的就是复制后的新库
       const target = path.join(dsh, 'teamagents', 'teamagents.db');
       expect(state.json.db).toEqual({
-        version: 6,
+        version: 7,
         home: displayPath(path.join(dsh, 'teamagents')),
         path: target,
         migratedFrom: true,
@@ -1569,7 +1578,7 @@ describe('state 的数据目录与旧库迁移（M10）', () => {
       expect(state.status).toBe(200);
       expect(state.json.available).toBe(true); // 回退旧库继续可用，不丢数据
       expect(state.json.counts.roles).toBe(1);
-      expect(state.json.db.version).toBe(6);
+      expect(state.json.db.version).toBe(7);
       expect(state.json.db.path).toBe(path.resolve(legacyFile));
       expect(state.json.db.home).toBe(displayPath(legacyDir));
       expect(state.json.db.migratedFrom).toBe(false);
@@ -1919,5 +1928,79 @@ describe('会话临时目录（M8 / D32）', () => {
     } finally {
       fs.rmSync(cwd, { recursive: true, force: true });
     }
+  });
+});
+
+describe('流水线自动推进挂点（M12 / T2，设计 §22.6）', () => {
+  /**
+   * 轮询等待条件成立（审查修复 M8）：结算/派发链是 fire-and-forget，固定 sleep 在慢 CI
+   * 上有偶发 flaky 风险；改成「条件满足即返回，超时才失败」。
+   */
+  async function waitFor(predicate: () => boolean, timeoutMs = 3000): Promise<void> {
+    const deadline = Date.now() + timeoutMs;
+    while (!predicate()) {
+      if (Date.now() > deadline) throw new Error('等待流水线推进超时（fire-and-forget 链未在时限内完成）');
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+  }
+
+  it('agent/created → kick 派发首阶段；subagent/end → 结算后自动派发下一阶段', async () => {
+    const dev = await createRole('PipeDev', { lifecycle: 'task' });
+    const review = await createRole('PipeReview', { lifecycle: 'task' });
+    const sessionId = 'sess-pipeline-1';
+    mounted.sessionQuery.value = blankSessions(sessionId);
+    const agent = fakeAgent(sessionId);
+    mounted.agents.set(sessionId, agent);
+    const enabled = await call(mounted, 'POST', `/teamagents/sessions/${sessionId}/enable`, { roleIds: [dev.id, review.id] });
+    expect(enabled.status).toBe(200);
+
+    const db = openDatabase();
+    createPipeline(db, {
+      roomId: sessionId,
+      definition: {
+        stages: [
+          { id: 'dev', role: 'PipeDev', kind: 'work' },
+          { id: 'review', role: 'PipeReview', kind: 'gate', failTo: 'dev' },
+        ],
+        autoAdvance: true,
+        maxAttempts: 3,
+      },
+      tasks: [{ title: '管线任务', detail: '验收：两阶段' }],
+      gen: { taskId: () => 'task-pipe-1', now: () => '2026-12-03T00:00:00.000Z' },
+    });
+
+    // agent/created 兜底链：attach 成功后 kick → 首阶段派发（parent = live Agent）
+    const created = mounted.listeners.get('agent/created') ?? [];
+    expect(created.length).toBeGreaterThan(0);
+    const startsBefore = mounted.subagentStarts.length;
+    for (const listener of created) listener({ agent });
+    await waitFor(() => mounted.subagentStarts.length === startsBefore + 1);
+    expect(mounted.subagentStarts.length).toBe(startsBefore + 1);
+    let task = getRoomTask(db, sessionId, 'task-pipe-1')!;
+    expect(task).toMatchObject({ stage: 'dev', stageStatus: 'running', attempts: 1, status: 'active' });
+    const child = task.stageChild!;
+    expect(child).not.toBeNull();
+
+    // subagent/end(completed) → 成员行状态机 + settlement 收口 → 自动派发 review（gate）
+    const ends = mounted.listeners.get('subagent/end') ?? [];
+    expect(ends.length).toBeGreaterThan(0);
+    for (const listener of ends) listener({ id: child, stopReason: 'completed', lastAssistantMessage: 'dev 完成\nD:\\repo\\a.cs' });
+    // 条件等待：结算推进 + 下一阶段派发都完成（无固定 sleep）
+    await waitFor(() => {
+      const current = getRoomTask(db, sessionId, 'task-pipe-1');
+      return current?.stage === 'review' && current.stageStatus === 'running' && mounted.subagentStarts.length === startsBefore + 2;
+    });
+    task = getRoomTask(db, sessionId, 'task-pipe-1')!;
+    expect(task).toMatchObject({ stage: 'review', stageStatus: 'running', attempts: 1 });
+    expect(task.artifacts).toEqual(['D:\\repo\\a.cs']);
+    expect(mounted.subagentStarts.length).toBe(startsBefore + 2);
+    // 阶段播报进群（meta.pipeline 契约）
+    const messages = (await call(mounted, 'GET', `/teamagents/sessions/${sessionId}/messages`)).json.messages as Array<{
+      kind: string;
+      content: string;
+      meta: any;
+    }>;
+    const start = messages.find((message) => message.kind === 'system' && message.content.includes('dev 阶段开始'));
+    expect(start?.meta).toEqual({ pipeline: { taskId: 'task-pipe-1', seq: 1, stage: 'dev', round: 1 } });
   });
 });
