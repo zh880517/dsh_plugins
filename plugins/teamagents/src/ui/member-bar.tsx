@@ -10,7 +10,9 @@
 // - **停止按钮**（running/error 才显示）：POST /sessions/:id/interrupt {roleId}；成功后乐观把该行
 //   显示成 ended（optimisticMemberStatus 只在轮询未对齐时生效）+ 关闭按钮，随即 onChanged()
 //   驱动 RoomTracker 刷新——群内「<名> 已停止」system 消息随下一拍轮询落地；失败给行内小字，
-//   不阻塞其余行；busy 防双击（同步 ref + disabled）。
+//   不阻塞其余行；busy 防双击（同步 ref + interruptBlocked + disabled）。
+// - 乐观 ended 的**失效**：名册每变一次就 pruneSettledEnded 剪掉「实际状态已离开可停态」的标记
+//   （M4-2 审查 I1）——对齐轮之后重新 @ 拉起的成员会如实显示 running、停止按钮重新出现。
 // - Lead 行点击插入 `@Lead `（与名册行同一插入姿势；Lead 无停止按钮——它是宿主原生会话）。
 //
 // 其余 M3-2 口径不变：数据来自 RoomTracker 快照（roster + messages）；Lead 行状态优先读
@@ -25,8 +27,11 @@ import {
   applyInterruptOutcome,
   beginInterrupt,
   EMPTY_MEMBER_INTERACTIONS,
+  interruptBlocked,
+  interruptOutcomeApplies,
   leadStatusFromMessages,
   optimisticMemberStatus,
+  pruneSettledEnded,
   requestMemberInterrupt,
   stoppableStatus,
   type MemberBarEntry,
@@ -92,7 +97,11 @@ export const MemberRow = React.memo(function MemberRow(props: {
   const insert = onInsert === undefined ? undefined : (): void => {
     onInsert(entry.name);
   };
+  // 行是 role=button（键盘快捷 @）；行内还有真 <button>（停止）——嵌套 interactive 的取舍：
+  // 紧凑 IM 行里无法把「行点击」与「停止」拆成并列可聚焦元素，用 target 守卫保证按钮上的
+  // Enter/Space 只触发按钮（M4-2 审查 M1：否则停止按钮的键盘激活会插入 @名 而不是停止）。
   const insertKeyDown = onInsert === undefined ? undefined : (event: React.KeyboardEvent<HTMLDivElement>): void => {
+    if (event.target !== event.currentTarget) return;
     if (event.key !== 'Enter' && event.key !== ' ') return;
     event.preventDefault();
     onInsert(entry.name);
@@ -123,6 +132,11 @@ export const MemberRow = React.memo(function MemberRow(props: {
             onClick={(event) => {
               event.stopPropagation();
               onStop(entry.roleId);
+            }}
+            onKeyDown={(event) => {
+              // 键盘激活（Enter/Space）的 keydown 会冒泡到行上的 role=button handler；这里截断，
+              // 保证按钮只触发停止（点击路径的 stopPropagation 只挡 click 不挡 keydown）。
+              event.stopPropagation();
             }}
           >
             {props.busy ? t('members.stopping') : t('members.stop')}
@@ -219,12 +233,18 @@ export function TeamMemberBar(props: {
   const [interactions, setInteractions] = React.useState<MemberInteractions>(EMPTY_MEMBER_INTERACTIONS);
   /** 同步在飞集合：两次点击落在同一渲染帧内也能挡住（state 要等重渲染才可见） */
   const inFlight = React.useRef<Set<string>>(new Set());
+  /** 当前会话的最新值（异步续体在 await 之后要用它判断「是否已经切走」） */
+  const sessionRef = React.useRef<string | undefined>(props.sessionId);
+  sessionRef.current = props.sessionId;
   // 草稿只服务「退化追加」分支；captureInsertion/insertText 可用时不会读它做覆盖写。
   // 走 ref 读避免把 draft 放进回调依赖（否则每次键入都换 insertMention 引用，成员行 memo 失效）。
   const draft = readDraft(props.useInput);
   const draftRef = React.useRef('');
   draftRef.current = draft;
 
+  // 行点击快捷 @ 只在真有插入通道时接（M4-2 审查 M3）：inputActions 缺席的退化宿主下面，
+  // 行不再显示成可点却静默无操作（data-clickable=false、无 role/键盘入口）。
+  const canInsert = typeof props.inputActions === 'object' && props.inputActions !== null;
   const insertMention = React.useCallback((name: string) => {
     insertMentionTokens(props.inputActions, draftRef.current, [name]);
   }, [props.inputActions]);
@@ -235,20 +255,30 @@ export function TeamMemberBar(props: {
     setInteractions(EMPTY_MEMBER_INTERACTIONS);
   }, [props.sessionId]);
 
+  // M4-2 审查 I1：名册一刷新就剪掉「实际状态已离开可停态」的乐观 ended。
+  // 停止成功后 onChanged() 会强制 state 探测，对齐轮（成员 ended/idle/not_started）在这里
+  // 把标记删掉；之后成员被重新 @ 拉起（实际 running）如实显示 running、停止按钮重新出现。
+  React.useEffect(() => {
+    setInteractions((current) => pruneSettledEnded(current, props.roster));
+  }, [props.roster]);
+
   const stopMember = React.useCallback((roleId: string) => {
     const api = props.api;
     const sessionId = props.sessionId;
     if (api === undefined || sessionId === undefined) return;
-    if (inFlight.current.has(roleId)) return; // busy 防双击（同步集合；state 的 disabled 是第二道保险）
+    // busy 防双击：同步 ref（同一帧双击）+ 纯判定（state 已置 busy）+ 按钮 disabled 三道。
+    if (inFlight.current.has(roleId) || interruptBlocked(interactions, roleId)) return;
     inFlight.current.add(roleId);
     setInteractions((current) => beginInterrupt(current, roleId));
     void (async () => {
       const outcome = await requestMemberInterrupt(api, sessionId, roleId, props.t);
       inFlight.current.delete(roleId);
+      // M4-2 审查 M2：切会话后迟到的 resolve 必须丢弃（roleId 全局唯一，不能写进新房间）。
+      if (!interruptOutcomeApplies(sessionRef.current, sessionId)) return;
       setInteractions((current) => applyInterruptOutcome(current, roleId, outcome));
       if (outcome.kind === 'stopped') props.onChanged?.(); // 轮询对齐 + 「已停止」system 消息
     })();
-  }, [props.api, props.sessionId, props.t, props.onChanged]);
+  }, [interactions, props.api, props.sessionId, props.t, props.onChanged]);
 
   return (
     <MemberBarView
@@ -260,7 +290,7 @@ export function TeamMemberBar(props: {
       onToggleCollapsed={() => {
         setCollapsed((value) => !value);
       }}
-      onInsertMention={insertMention}
+      onInsertMention={canInsert ? insertMention : undefined}
       onStopMember={props.api === undefined || props.sessionId === undefined ? undefined : stopMember}
       interactions={interactions}
     />

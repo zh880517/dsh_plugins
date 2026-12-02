@@ -1,6 +1,7 @@
-// @按钮与成员选择浮层（M4-2，mention-dock.tsx）：renderToStaticMarkup + 真字典做结构回归，
-// 并对纯视图 MentionDockView 做「元素树直调」的行为断言（视图无 hook，可直接调用取元素树，
-// 再调用按钮/复选框的 onClick/onChange——不引入 jsdom）。
+// @按钮与成员选择浮层（M4-2，mention-dock.tsx + mention-dock-logic.ts）：
+// renderToStaticMarkup + 真字典做结构回归；纯视图 MentionDockView 做「元素树直调」的行为断言
+// （视图无 hook，可直接调用取元素树，再调用按钮/复选框的 onClick/onChange——不引入 jsdom）；
+// 容器状态机（mention-dock-logic）直测：打开复位/复选保序/确认成功关闭清空/失败保持打开保留选中。
 // 覆盖：@按钮形态与 aria；浮层复选（复选/取消调 onToggle）/快捷项所有人/Lead/确认禁用态/预览序列；
 // 插入失败提示；英文文案；遮罩/取消关闭。
 import * as React from 'react';
@@ -9,6 +10,13 @@ import { describe, expect, it, vi } from 'vitest';
 
 import { TEXTS, interpolate, type Translate } from '../../plugins/teamagents/src/ui/i18n.js';
 import { MentionDockView } from '../../plugins/teamagents/src/ui/mention-dock.js';
+import {
+  CLOSED_MENTION_DOCK,
+  closeMentionDock,
+  confirmMentionDock,
+  openMentionDock,
+  toggleMentionToken,
+} from '../../plugins/teamagents/src/ui/mention-dock-logic.js';
 import type { MemberBarEntry } from '../../plugins/teamagents/src/ui/room-logic.js';
 
 function tr(locale: 'zh' | 'en' = 'zh'): Translate {
@@ -183,5 +191,82 @@ describe('@按钮交互接线（元素树直调）', () => {
     expect((confirm.props as { disabled?: boolean }).disabled).toBe(false);
     (confirm.props as { onClick: () => void }).onClick();
     expect(onConfirm).toHaveBeenCalledTimes(1);
+  });
+});
+
+// ———————————————— 容器状态机（mention-dock-logic，M4-2 审查 M4 补测） ————————————————
+
+/** 记录插入调用形状的假 inputActions（TokenSpan 按宿主真实形状 {start,end,draftRev}） */
+function fakeActions(options: { insertResult?: boolean } = {}): { calls: Array<Record<string, unknown>>; actions: Record<string, unknown> } {
+  const calls: Array<Record<string, unknown>> = [];
+  return {
+    calls,
+    actions: {
+      captureInsertion: () => ({ start: 0, end: 0, draftRev: 1 }),
+      insertText: (text: string, span: unknown): boolean => {
+        calls.push({ text, span });
+        return options.insertResult ?? true;
+      },
+      setDraft: (text: string): void => {
+        calls.push({ setDraft: text });
+      },
+    },
+  };
+}
+
+describe('@按钮浮层状态机（mention-dock-logic）', () => {
+  it('打开：清空选中与上次失败提示（每次从干净状态开始选）', () => {
+    const dirty = { open: false, selected: ['Dev'], insertFailed: true };
+    expect(openMentionDock(dirty)).toEqual({ open: true, selected: [], insertFailed: false });
+    // 已打开且本来干净 → 返回原引用（无谓重渲染护栏）
+    const clean = CLOSED_MENTION_DOCK;
+    const opened = openMentionDock(clean);
+    expect(openMentionDock(opened)).toBe(opened);
+  });
+
+  it('复选保序（= 插入顺序）且可取消；关闭只改 open', () => {
+    let state = openMentionDock(CLOSED_MENTION_DOCK);
+    state = toggleMentionToken(state, 'QA');
+    state = toggleMentionToken(state, '所有人');
+    state = toggleMentionToken(state, 'Dev');
+    expect(state.selected).toEqual(['QA', '所有人', 'Dev']); // 点击顺序
+    state = toggleMentionToken(state, '所有人');
+    expect(state.selected).toEqual(['QA', 'Dev']);
+    expect(closeMentionDock(state).open).toBe(false);
+    expect(closeMentionDock(state).selected).toEqual(['QA', 'Dev']);
+  });
+
+  it('确认成功：按选中顺序一次插入 → 关闭 + 清空 + 清失败提示（setDraft 不调用）', () => {
+    const { calls, actions } = fakeActions();
+    let state = openMentionDock(CLOSED_MENTION_DOCK);
+    state = toggleMentionToken(state, 'QA');
+    state = toggleMentionToken(state, 'Dev');
+    const result = confirmMentionDock(state, actions, '既有草稿');
+    expect(result.outcome).toBe('inserted');
+    expect(result.state).toEqual(CLOSED_MENTION_DOCK);
+    expect(calls).toEqual([{ text: '@QA @Dev ', span: { start: 0, end: 0, draftRev: 1 } }]);
+    expect(calls.some((call) => 'setDraft' in call)).toBe(false);
+  });
+
+  it('确认失败（输入框发送中/冻结）：保持打开 + 保留选中 + 置失败提示（可重试）', () => {
+    const { actions } = fakeActions({ insertResult: false });
+    let state = openMentionDock(CLOSED_MENTION_DOCK);
+    state = toggleMentionToken(state, 'Dev');
+    const result = confirmMentionDock(state, actions, '');
+    expect(result.outcome).toBe('failed');
+    expect(result.state).toEqual({ open: true, selected: ['Dev'], insertFailed: true });
+    // 无插入通道（actions 形状不对）同样保持打开
+    const noActions = confirmMentionDock(state, undefined, '');
+    expect(noActions.outcome).toBe('failed');
+    expect(noActions.state.insertFailed).toBe(true);
+  });
+
+  it('空选中确认：失败但状态不动（按钮禁用之外的防御分支）', () => {
+    const { calls, actions } = fakeActions();
+    const state = openMentionDock(CLOSED_MENTION_DOCK);
+    const result = confirmMentionDock(state, actions, '');
+    expect(result.outcome).toBe('failed');
+    expect(result.state).toBe(state);
+    expect(calls).toEqual([]);
   });
 });

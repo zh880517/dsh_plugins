@@ -20,10 +20,14 @@ interface Call {
   span?: unknown;
 }
 
+/** 真实 TokenSpan 形状（宿主 draft-editor.ts:7-12：{start, end, draftRev}；不带 from/to） */
+const CAPTURED_SPAN = { start: 2, end: 2, draftRev: 7 } as const;
+
 /** 记录调用形状的假 inputActions；insertResult 控制 insertText 的返回值 */
 function fakeActions(options: { insertResult?: boolean | (() => boolean); withCapture?: boolean; withInsert?: boolean; withSetDraft?: boolean } = {}): {
   calls: Call[];
   actions: Record<string, unknown>;
+  span: typeof CAPTURED_SPAN;
 } {
   const calls: Call[] = [];
   const withCapture = options.withCapture ?? true;
@@ -34,7 +38,7 @@ function fakeActions(options: { insertResult?: boolean | (() => boolean); withCa
   if (withCapture) {
     actions.captureInsertion = (): unknown => {
       calls.push({ kind: 'capture' });
-      return { from: 2, to: 2, draftRev: 7 };
+      return CAPTURED_SPAN;
     };
   }
   if (withInsert) {
@@ -48,7 +52,7 @@ function fakeActions(options: { insertResult?: boolean | (() => boolean); withCa
       calls.push({ kind: 'setDraft', text });
     };
   }
-  return { calls, actions };
+  return { calls, actions, span: CAPTURED_SPAN };
 }
 
 describe('mentionSequence：选中项 → 插入文本', () => {
@@ -81,23 +85,26 @@ describe('appendDraft：退化追加', () => {
 });
 
 describe('insertMentions：首选 captureInsertion + insertText（不 setDraft）', () => {
-  it('正常路径：一次 captureInsertion，随后 insertText(text, span) 返回 true → inserted；setDraft 不调用', () => {
-    const { calls, actions } = fakeActions();
+  it('正常路径：一次 captureInsertion，随后 insertText(text, span) 返回 true → inserted；span 原样转发；setDraft 不调用', () => {
+    const { calls, actions, span } = fakeActions();
     expect(insertMentions(actions, '@Dev ', '既有草稿')).toBe('inserted');
     expect(calls).toEqual([
       { kind: 'capture' },
-      { kind: 'insert', text: '@Dev ', span: { from: 2, to: 2, draftRev: 7 } },
+      { kind: 'insert', text: '@Dev ', span },
     ]);
+    // 捕获对象**原样**转发给 insertText（引用相等；TokenSpan 是 {start,end,draftRev} 且由宿主做 revision CAS）
+    expect(calls[1]!.span).toBe(span);
+    expect(calls[1]!.span).toEqual({ start: 2, end: 2, draftRev: 7 });
     // 关键断言：绝不走 setDraft（会清引用 chips，设计 §9.1）
     expect(calls.some((call) => call.kind === 'setDraft')).toBe(false);
   });
 
   it('多选序列整段一次插入（一个 undo step）：@A @B ', () => {
-    const { calls, actions } = fakeActions();
+    const { calls, actions, span } = fakeActions();
     expect(insertMentionTokens(actions, '', ['A', 'B'])).toBe('inserted');
     expect(calls).toEqual([
       { kind: 'capture' },
-      { kind: 'insert', text: '@A @B ', span: { from: 2, to: 2, draftRev: 7 } },
+      { kind: 'insert', text: '@A @B ', span },
     ]);
   });
 

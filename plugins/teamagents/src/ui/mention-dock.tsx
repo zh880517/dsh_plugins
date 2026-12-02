@@ -10,6 +10,8 @@
 // - 浮层走 OverlayLayer（createPortal 到 body）：composerSeat 是 fixed 后代的包含块，宿主文档
 //   明确要求 composer.dock 的固定浮层 portal（README.md:119）。
 // - 名册数据来自 RoomTracker 快照（state 轮刷新）；名册为空给「读取中」提示，快捷项仍可用。
+// - 浮层状态机（打开/复选/确认 → 插入结果 + 下一状态）在 mention-dock-logic.ts，本文件只做
+//   useState 接线与渲染（与 hero-option/hero-logic 同法）。
 import * as React from 'react';
 
 import { Styles } from '../styles.js';
@@ -18,10 +20,18 @@ import { ColorDot } from './widgets.js';
 import { OverlayLayer } from './overlay.js';
 import { StatusBadge } from './member-bar.js';
 import type { MemberBarEntry } from './room-logic.js';
-import { MENTION_ALL_TOKEN, MENTION_LEAD_TOKEN, insertMentionTokens, mentionSequence, readDraft } from './mention-insert.js';
+import {
+  CLOSED_MENTION_DOCK,
+  closeMentionDock,
+  confirmMentionDock,
+  openMentionDock,
+  toggleMentionToken,
+  type MentionDockState,
+} from './mention-dock-logic.js';
+import { MENTION_ALL_TOKEN, MENTION_LEAD_TOKEN, mentionSequence, readDraft } from './mention-insert.js';
 import type { RoomTracker } from './room-store.js';
 
-/** @按钮 + 成员选择浮层容器：持有「开/选中集/插入失败」状态，数据来自 tracker 快照 */
+/** @按钮 + 成员选择浮层容器：持有浮层状态机，数据来自 tracker 快照 */
 export function MentionDock(props: {
   t: Translate;
   tracker: RoomTracker;
@@ -32,44 +42,28 @@ export function MentionDock(props: {
 }): React.ReactElement {
   // getSnapshot 兼作 getServerSnapshot（静态渲染只读当前值）。
   const snapshot = React.useSyncExternalStore(props.tracker.subscribe, props.tracker.getSnapshot, props.tracker.getSnapshot);
-  const [open, setOpen] = React.useState(false);
-  // 选中 token 顺序 = 插入顺序（复选保留点击序；名册规范名 / 所有人 / Lead 混排）
-  const [selected, setSelected] = React.useState<readonly string[]>([]);
-  const [insertFailed, setInsertFailed] = React.useState(false);
+  const [state, setState] = React.useState<MentionDockState>(CLOSED_MENTION_DOCK);
   // 渲染期读草稿（selector hook 不能在事件处理里调用）；只服务退化追加分支。
   const draft = readDraft(props.useInput);
-
-  const openPicker = (): void => {
-    setSelected([]);
-    setInsertFailed(false);
-    setOpen(true);
-  };
-  const toggle = (token: string): void => {
-    setSelected((current) => (current.includes(token) ? current.filter((item) => item !== token) : [...current, token]));
-  };
-  const confirm = (): void => {
-    const outcome = insertMentionTokens(props.inputActions, draft, selected);
-    if (outcome === 'failed') {
-      setInsertFailed(true); // 输入框不可编辑/无插入通道：留在浮层给提示，不清选中
-      return;
-    }
-    setOpen(false);
-    setSelected([]);
-    setInsertFailed(false);
-  };
 
   return (
     <MentionDockView
       t={props.t}
       roster={snapshot.roster}
-      selected={selected}
-      open={open}
-      insertFailed={insertFailed}
-      onOpen={openPicker}
-      onToggle={toggle}
-      onConfirm={confirm}
+      selected={state.selected}
+      open={state.open}
+      insertFailed={state.insertFailed}
+      onOpen={() => {
+        setState(openMentionDock);
+      }}
+      onToggle={(token) => {
+        setState((current) => toggleMentionToken(current, token));
+      }}
+      onConfirm={() => {
+        setState((current) => confirmMentionDock(current, props.inputActions, draft).state);
+      }}
       onClose={() => {
-        setOpen(false);
+        setState(closeMentionDock);
       }}
     />
   );

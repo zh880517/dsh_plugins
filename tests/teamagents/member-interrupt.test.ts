@@ -10,8 +10,10 @@ import {
   applyInterruptOutcome,
   beginInterrupt,
   interruptBlocked,
+  interruptOutcomeApplies,
   optimisticMemberStatus,
   parseInterruptResult,
+  pruneSettledEnded,
   requestMemberInterrupt,
   stoppableStatus,
   type MemberInterruptApi,
@@ -37,20 +39,61 @@ describe('parseInterruptResult：interrupt 响应防御解析', () => {
   });
 });
 
-describe('可停状态与乐观 ended', () => {
+describe('可停状态与乐观 ended 窗口', () => {
   it('只有 running / error 可停（与 Host interrupt.ts 同口径）', () => {
     expect(stoppableStatus('running')).toBe(true);
     expect(stoppableStatus('error')).toBe(true);
     for (const status of ['not_started', 'idle', 'ended'] as const) expect(stoppableStatus(status), status).toBe(false);
   });
 
-  it('乐观 ended 只在实际仍是 running/error 时生效（轮询对齐/重新拉起后自动失效）', () => {
+  it('乐观窗口内：实际 running/error + 未失效的标记 → 显示 ended；实际已离开可停态用实际值', () => {
     expect(optimisticMemberStatus('running', true)).toBe('ended');
     expect(optimisticMemberStatus('error', true)).toBe('ended');
     expect(optimisticMemberStatus('ended', true)).toBe('ended');
     expect(optimisticMemberStatus('idle', true)).toBe('idle');
     expect(optimisticMemberStatus('not_started', true)).toBe('not_started');
     expect(optimisticMemberStatus('running', false)).toBe('running');
+  });
+});
+
+describe('pruneSettledEnded：乐观标记在对齐轮失效（M4-2 审查 I1）', () => {
+  it('停止成功 → 对齐轮看到实际 ended：标记被剪掉，之后重新拉起（running）如实显示', () => {
+    // 1) 停止成功：乐观标记在窗口内生效（实际仍是 running）
+    let state = applyInterruptOutcome(beginInterrupt(EMPTY_MEMBER_INTERACTIONS, 'role-a'), 'role-a', { kind: 'stopped', name: 'Dev' });
+    expect(optimisticMemberStatus('running', state.ended.has('role-a'))).toBe('ended');
+    // 2) 对齐轮：名册实际状态变 ended → 剪掉
+    state = pruneSettledEnded(state, [{ roleId: 'role-a', memberStatus: 'ended' }]);
+    expect(state.ended.has('role-a')).toBe(false);
+    // 3) 重新 @ 拉起：实际 running → 如实显示 running（停止按钮按 stoppableStatus 重新出现）
+    expect(optimisticMemberStatus('running', state.ended.has('role-a'))).toBe('running');
+  });
+
+  it('实际 idle / not_started / 成员不在名册里 → 同样剪掉；实际仍 running/error（未对齐）→ 保留', () => {
+    const ended = new Set(['role-a', 'role-b', 'role-c', 'role-d']);
+    const state = { ...EMPTY_MEMBER_INTERACTIONS, ended };
+    const pruned = pruneSettledEnded(state, [
+      { roleId: 'role-a', memberStatus: 'idle' },
+      { roleId: 'role-b', memberStatus: 'not_started' },
+      { roleId: 'role-c', memberStatus: 'running' },
+      { roleId: 'role-d', memberStatus: 'error' },
+    ]);
+    expect([...pruned.ended].sort()).toEqual(['role-c', 'role-d']); // running/error 保留（对齐窗口内）
+    // role-c 不在名册 → 剪掉
+    expect(pruneSettledEnded(state, [{ roleId: 'role-a', memberStatus: 'running' }]).ended.has('role-c')).toBe(false);
+  });
+
+  it('无标记 / 无需修剪时返回原引用（effect 里不触发无谓重渲染）', () => {
+    expect(pruneSettledEnded(EMPTY_MEMBER_INTERACTIONS, [])).toBe(EMPTY_MEMBER_INTERACTIONS);
+    const state = { ...EMPTY_MEMBER_INTERACTIONS, ended: new Set(['role-a']) };
+    expect(pruneSettledEnded(state, [{ roleId: 'role-a', memberStatus: 'running' }])).toBe(state);
+  });
+});
+
+describe('interruptOutcomeApplies：迟到 resolve 的会话守卫（M4-2 审查 M2）', () => {
+  it('同一会话才落地；切会话后返回 false（roleId 全局唯一，不能写进新房间）', () => {
+    expect(interruptOutcomeApplies('s1', 's1')).toBe(true);
+    expect(interruptOutcomeApplies('s2', 's1')).toBe(false);
+    expect(interruptOutcomeApplies(undefined, 's1')).toBe(false);
   });
 });
 

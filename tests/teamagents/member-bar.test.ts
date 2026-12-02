@@ -16,6 +16,10 @@ import { TEXTS, interpolate, type Translate } from '../../plugins/teamagents/src
 import { MemberBarView, MemberRow, TeamMemberBar } from '../../plugins/teamagents/src/ui/member-bar.js';
 import { insertMentionTokens } from '../../plugins/teamagents/src/ui/mention-insert.js';
 import {
+  EMPTY_MEMBER_INTERACTIONS,
+  applyInterruptOutcome,
+  beginInterrupt,
+  pruneSettledEnded,
   type MemberBarEntry,
   type MemberInteractions,
   type MemberStatus,
@@ -276,13 +280,15 @@ function leadRowDom(props: Parameters<typeof MemberBarView>[0]): React.ReactElem
   return (element.type as (input: unknown) => React.ReactElement)(element.props);
 }
 
-/** 记录插入调用形状的假 inputActions */
-function fakeMentionActions(): { calls: Array<{ kind: string; text?: string }>; actions: Record<string, unknown> } {
+/** 记录插入调用形状的假 inputActions（TokenSpan 按宿主真实形状 {start,end,draftRev}） */
+function fakeMentionActions(): { calls: Array<{ kind: string; text?: string }>; actions: Record<string, unknown>; span: { start: number; end: number; draftRev: number } } {
   const calls: Array<{ kind: string; text?: string }> = [];
+  const span = { start: 4, end: 4, draftRev: 2 };
   return {
     calls,
+    span,
     actions: {
-      captureInsertion: () => ({ from: 4, to: 4, draftRev: 2 }),
+      captureInsertion: () => span,
       insertText: (text: string): boolean => {
         calls.push({ kind: 'insert', text });
         return true;
@@ -326,6 +332,39 @@ describe('成员栏：行点击快捷 @（M4-2）', () => {
     handler?.({ key: 'x', preventDefault: () => undefined });
     expect(onInsertMention).toHaveBeenCalledTimes(1);
     expect(onInsertMention).toHaveBeenCalledWith('Dev');
+  });
+
+  it('M1：行内停止按钮的键盘激活不插 @名（keydown 的 target 不是行本身时行 handler 直接返回）', () => {
+    const onInsertMention = vi.fn();
+    const onStopMember = vi.fn();
+    const row = memberRowDom(
+      viewProps({
+        roster: [entry({ roleId: 'role-a', name: 'Dev', memberStatus: 'running' })],
+        onInsertMention,
+        onStopMember,
+      }),
+      'role-a',
+    );
+    const handler = (row.props as { onKeyDown?: (event: unknown) => void }).onKeyDown;
+    const preventDefault = vi.fn();
+    // 事件来自内部 button：target !== currentTarget → 行只管插入的 handler 不动作
+    handler?.({ key: 'Enter', target: { nodeName: 'BUTTON' }, currentTarget: { nodeName: 'DIV' }, preventDefault });
+    expect(onInsertMention).not.toHaveBeenCalled();
+    expect(preventDefault).not.toHaveBeenCalled();
+    // 行自己的 Enter（target === currentTarget）才插入
+    const self = { nodeName: 'DIV' };
+    handler?.({ key: 'Enter', target: self, currentTarget: self, preventDefault: () => undefined });
+    expect(onInsertMention).toHaveBeenCalledWith('Dev');
+    // 停止按钮自身的 keydown 会 stopPropagation（不冒泡到行）
+    const stop = collect(row).find((node) => {
+      const className = (node.props as { className?: unknown }).className;
+      return typeof className === 'string' && className.split(/\s+/).includes('ta-memberbar-stop');
+    });
+    if (stop === undefined) throw new Error('no stop button');
+    const stopBubble = vi.fn();
+    (stop.props as { onKeyDown: (event: { stopPropagation: () => void }) => void }).onKeyDown({ stopPropagation: stopBubble });
+    expect(stopBubble).toHaveBeenCalledTimes(1);
+    expect(onInsertMention).toHaveBeenCalledTimes(1); // 仍是行自身那一次
   });
 
   it('Lead 置顶行点击 / 键盘 → 插入 `@Lead `（与名册行同一插入姿势）', () => {
@@ -434,5 +473,32 @@ describe('成员栏：乐观 ended 与行内错误（M4-2）', () => {
     const roleB = segments.find((segment) => segment.startsWith('role-b"'));
     expect(roleA).toContain('不可停止');
     expect(roleB).not.toContain('不可停止');
+  });
+
+  it('I1：停止 → 对齐轮 → 重新拉起（实际 running，标记已剪）→ 如实显示 running 且停止按钮回来', () => {
+    // 完整状态序列（与容器同一套纯函数）：
+    // ① 停止成功：乐观标记生效（实际仍是 running → 显示 ended、按钮消失）
+    let state = applyInterruptOutcome(beginInterrupt(EMPTY_MEMBER_INTERACTIONS, 'role-a'), 'role-a', { kind: 'stopped', name: 'Dev' });
+    const optimistic = renderBar({
+      roster: [entry({ roleId: 'role-a', name: 'Dev', memberStatus: 'running' })],
+      onStopMember: () => undefined,
+      interactions: state,
+    });
+    expect(optimistic).toContain('data-status="ended"');
+    expect(optimistic).not.toContain('ta-memberbar-stop');
+
+    // ② 对齐轮：名册实际 ended → pruneSettledEnded 剪掉标记（容器该 effect 的同一函数）
+    state = pruneSettledEnded(state, [{ roleId: 'role-a', memberStatus: 'ended' }]);
+    expect(state.ended.has('role-a')).toBe(false);
+
+    // ③ 重新 @ 拉起：实际 running → 如实 running + 停止按钮重新出现（不再撒谎）
+    const revived = renderBar({
+      roster: [entry({ roleId: 'role-a', name: 'Dev', memberStatus: 'running' })],
+      onStopMember: () => undefined,
+      interactions: state,
+    });
+    expect(revived).toContain('data-status="running"');
+    expect(revived).toContain('ta-memberbar-stop');
+    expect(revived).toContain('停止');
   });
 });

@@ -236,12 +236,37 @@ export function stoppableStatus(status: MemberStatus): boolean {
 
 /**
  * 成员行的展示状态：停止请求成功后的乐观 ended 只在成员实际状态仍是 running/error
- * （轮询尚未对齐）时生效；实际状态一旦离开这两态（ended/idle/not_started/新任务 running
- * 之前先 ended 等）就用实际值——乐观覆盖自动失效，不会把后来的重新拉起也显示成已停止。
+ * （轮询尚未对齐）时生效；实际状态离开这两态就用实际值。
+ * **注意**：本函数只做「乐观窗口内」的显示投影；窗口何时结束由 pruneSettledEnded 决定
+ * （对齐轮观察到实际离开可停态时把 flag 剪掉），否则成员被重新 @ 拉起后 flag 残留会把
+ * running 误显示成 ended、并让停止按钮永久消失（M4-2 审查 I1）。
  */
 export function optimisticMemberStatus(actual: MemberStatus, optimisticEnded: boolean): MemberStatus {
   if (!optimisticEnded) return actual;
   return stoppableStatus(actual) ? 'ended' : actual;
+}
+
+/**
+ * 修剪乐观 ended 集合（M4-2 审查 I1）：名册里该 roleId 的实际状态已离开可停态
+ * （ended/idle/not_started）→ 删掉乐观标记。既保留「停止成功 → 轮询对齐」窗口内的乐观显示，
+ * 又保证之后重新 @ 拉起（实际 running）如实显示、停止按钮重新出现。
+ * 名册里暂时没有该 roleId（成员被移出名册/房间复位）同样删掉——行都不在了，标记没有意义。
+ * 无变化返回原引用（避免 effect 里无谓重渲染）。
+ */
+export function pruneSettledEnded(
+  state: MemberInteractions,
+  roster: readonly { roleId: string; memberStatus: MemberStatus }[],
+): MemberInteractions {
+  if (state.ended.size === 0) return state;
+  const statusById = new Map<string, MemberStatus>();
+  for (const entry of roster) statusById.set(entry.roleId, entry.memberStatus);
+  const ended = new Set(state.ended);
+  for (const roleId of state.ended) {
+    const status = statusById.get(roleId);
+    if (status === undefined || !stoppableStatus(status)) ended.delete(roleId);
+  }
+  if (ended.size === state.ended.size) return state;
+  return { busy: state.busy, ended, errors: state.errors };
 }
 
 /**
@@ -251,7 +276,7 @@ export function optimisticMemberStatus(actual: MemberStatus, optimisticEnded: bo
 export interface MemberInteractions {
   /** 停止请求在飞的 roleId（busy 防双击） */
   busy: ReadonlySet<string>;
-  /** 乐观已停止的 roleId（轮询对齐后由 optimisticMemberStatus 自然失效） */
+  /** 乐观已停止的 roleId（对齐轮由 pruneSettledEnded 剪掉；见该函数） */
   ended: ReadonlySet<string>;
   /** 行内错误文案（roleId → 一句话；成功后清除） */
   errors: ReadonlyMap<string, string>;
@@ -259,9 +284,18 @@ export interface MemberInteractions {
 
 export const EMPTY_MEMBER_INTERACTIONS: MemberInteractions = { busy: new Set(), ended: new Set(), errors: new Map() };
 
-/** busy 判定（容器防双击：同一 roleId 的请求在飞时不重复发起） */
+/** busy 判定（容器防双击；与同步 inFlight ref 双保险） */
 export function interruptBlocked(state: MemberInteractions, roleId: string): boolean {
   return state.busy.has(roleId);
+}
+
+/**
+ * 停止请求的异步续体是否还该落地（M4-2 审查 M2）：切会话后迟到的 resolve 必须丢弃——
+ * roleId 是全局 id，把旧房间的 ended 写进新房间会让新会话的成员徽标撒谎。
+ * 容器在 await 之后用它对比「发起时的 sessionId」与「当前 sessionId」。
+ */
+export function interruptOutcomeApplies(currentSessionId: string | undefined, interruptedSessionId: string): boolean {
+  return currentSessionId === interruptedSessionId;
 }
 
 /**

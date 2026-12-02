@@ -1949,18 +1949,55 @@ function stoppableStatus(status) {
 }
 /**
 * 成员行的展示状态：停止请求成功后的乐观 ended 只在成员实际状态仍是 running/error
-* （轮询尚未对齐）时生效；实际状态一旦离开这两态（ended/idle/not_started/新任务 running
-* 之前先 ended 等）就用实际值——乐观覆盖自动失效，不会把后来的重新拉起也显示成已停止。
+* （轮询尚未对齐）时生效；实际状态离开这两态就用实际值。
+* **注意**：本函数只做「乐观窗口内」的显示投影；窗口何时结束由 pruneSettledEnded 决定
+* （对齐轮观察到实际离开可停态时把 flag 剪掉），否则成员被重新 @ 拉起后 flag 残留会把
+* running 误显示成 ended、并让停止按钮永久消失（M4-2 审查 I1）。
 */
 function optimisticMemberStatus(actual, optimisticEnded) {
 	if (!optimisticEnded) return actual;
 	return stoppableStatus(actual) ? "ended" : actual;
+}
+/**
+* 修剪乐观 ended 集合（M4-2 审查 I1）：名册里该 roleId 的实际状态已离开可停态
+* （ended/idle/not_started）→ 删掉乐观标记。既保留「停止成功 → 轮询对齐」窗口内的乐观显示，
+* 又保证之后重新 @ 拉起（实际 running）如实显示、停止按钮重新出现。
+* 名册里暂时没有该 roleId（成员被移出名册/房间复位）同样删掉——行都不在了，标记没有意义。
+* 无变化返回原引用（避免 effect 里无谓重渲染）。
+*/
+function pruneSettledEnded(state, roster) {
+	if (state.ended.size === 0) return state;
+	const statusById = /* @__PURE__ */ new Map();
+	for (const entry of roster) statusById.set(entry.roleId, entry.memberStatus);
+	const ended = new Set(state.ended);
+	for (const roleId of state.ended) {
+		const status = statusById.get(roleId);
+		if (status === void 0 || !stoppableStatus(status)) ended.delete(roleId);
+	}
+	if (ended.size === state.ended.size) return state;
+	return {
+		busy: state.busy,
+		ended,
+		errors: state.errors
+	};
 }
 var EMPTY_MEMBER_INTERACTIONS = {
 	busy: /* @__PURE__ */ new Set(),
 	ended: /* @__PURE__ */ new Set(),
 	errors: /* @__PURE__ */ new Map()
 };
+/** busy 判定（容器防双击；与同步 inFlight ref 双保险） */
+function interruptBlocked(state, roleId) {
+	return state.busy.has(roleId);
+}
+/**
+* 停止请求的异步续体是否还该落地（M4-2 审查 M2）：切会话后迟到的 resolve 必须丢弃——
+* roleId 是全局 id，把旧房间的 ended 写进新房间会让新会话的成员徽标撒谎。
+* 容器在 await 之后用它对比「发起时的 sessionId」与「当前 sessionId」。
+*/
+function interruptOutcomeApplies(currentSessionId, interruptedSessionId) {
+	return currentSessionId === interruptedSessionId;
+}
 /**
 * 发起停止请求的占位：busy 置位、清掉该行旧错误。重复调用返回同一引用
 * （幂等；容器另外用 interruptBlocked 挡住双击）。
@@ -2556,6 +2593,7 @@ var MemberRow = react.memo(function MemberRow(props) {
 		onInsert(entry.name);
 	};
 	const insertKeyDown = onInsert === void 0 ? void 0 : (event) => {
+		if (event.target !== event.currentTarget) return;
 		if (event.key !== "Enter" && event.key !== " ") return;
 		event.preventDefault();
 		onInsert(entry.name);
@@ -2587,6 +2625,9 @@ var MemberRow = react.memo(function MemberRow(props) {
 		onClick: (event) => {
 			event.stopPropagation();
 			onStop(entry.roleId);
+		},
+		onKeyDown: (event) => {
+			event.stopPropagation();
 		}
 	}, props.busy ? t("members.stopping") : t("members.stop"))), props.error !== null && /* @__PURE__ */ react.createElement("p", {
 		className: "ta-memberbar-row-error",
@@ -2662,9 +2703,13 @@ function TeamMemberBar(props) {
 	const [interactions, setInteractions] = react.useState(EMPTY_MEMBER_INTERACTIONS);
 	/** 同步在飞集合：两次点击落在同一渲染帧内也能挡住（state 要等重渲染才可见） */
 	const inFlight = react.useRef(/* @__PURE__ */ new Set());
+	/** 当前会话的最新值（异步续体在 await 之后要用它判断「是否已经切走」） */
+	const sessionRef = react.useRef(props.sessionId);
+	sessionRef.current = props.sessionId;
 	const draft = readDraft(props.useInput);
 	const draftRef = react.useRef("");
 	draftRef.current = draft;
+	const canInsert = typeof props.inputActions === "object" && props.inputActions !== null;
 	const insertMention = react.useCallback((name) => {
 		insertMentionTokens(props.inputActions, draftRef.current, [name]);
 	}, [props.inputActions]);
@@ -2672,20 +2717,25 @@ function TeamMemberBar(props) {
 		inFlight.current.clear();
 		setInteractions(EMPTY_MEMBER_INTERACTIONS);
 	}, [props.sessionId]);
+	react.useEffect(() => {
+		setInteractions((current) => pruneSettledEnded(current, props.roster));
+	}, [props.roster]);
 	const stopMember = react.useCallback((roleId) => {
 		const api = props.api;
 		const sessionId = props.sessionId;
 		if (api === void 0 || sessionId === void 0) return;
-		if (inFlight.current.has(roleId)) return;
+		if (inFlight.current.has(roleId) || interruptBlocked(interactions, roleId)) return;
 		inFlight.current.add(roleId);
 		setInteractions((current) => beginInterrupt(current, roleId));
 		(async () => {
 			const outcome = await requestMemberInterrupt(api, sessionId, roleId, props.t);
 			inFlight.current.delete(roleId);
+			if (!interruptOutcomeApplies(sessionRef.current, sessionId)) return;
 			setInteractions((current) => applyInterruptOutcome(current, roleId, outcome));
 			if (outcome.kind === "stopped") props.onChanged?.();
 		})();
 	}, [
+		interactions,
 		props.api,
 		props.sessionId,
 		props.t,
@@ -2700,7 +2750,7 @@ function TeamMemberBar(props) {
 		onToggleCollapsed: () => {
 			setCollapsed((value) => !value);
 		},
-		onInsertMention: insertMention,
+		onInsertMention: canInsert ? insertMention : void 0,
 		onStopMember: props.api === void 0 || props.sessionId === void 0 ? void 0 : stopMember,
 		interactions
 	});
@@ -3174,41 +3224,85 @@ function TeamChatView(props) {
 }
 //#endregion
 //#region
-/** @按钮 + 成员选择浮层容器：持有「开/选中集/插入失败」状态，数据来自 tracker 快照 */
+var CLOSED_MENTION_DOCK = {
+	open: false,
+	selected: [],
+	insertFailed: false
+};
+/** 打开浮层：清空选中与失败提示（每次从干净状态开始） */
+function openMentionDock(state) {
+	if (state.open && state.selected.length === 0 && !state.insertFailed) return state;
+	return {
+		open: true,
+		selected: [],
+		insertFailed: false
+	};
+}
+/** 关闭浮层（保留选中集：再次打开会重置，这里只关） */
+function closeMentionDock(state) {
+	return state.open ? {
+		...state,
+		open: false
+	} : state;
+}
+/** 复选：未选加入末尾（保序），已选移除；不动其它状态 */
+function toggleMentionToken(state, token) {
+	const selected = state.selected.includes(token) ? state.selected.filter((item) => item !== token) : [...state.selected, token];
+	return {
+		...state,
+		selected
+	};
+}
+/**
+* 点「插入」：把选中项以 mentionSequence 交给 insertMentionTokens（captureInsertion+insertText）。
+* 成功（inserted/replaced）→ 关闭浮层并清空；失败 → 保持打开 + 保留选中 + 置失败提示，便于重试。
+* 空选中直接返回失败但不动状态（按钮禁用，防御分支）。
+* @param state 当前浮层状态
+* @param actions 槽位下发的 inputActions（形状异常按不可用处理）
+* @param draft 当前草稿（仅退化追加分支使用）
+*/
+function confirmMentionDock(state, actions, draft) {
+	if (state.selected.length === 0) return {
+		state,
+		outcome: "failed"
+	};
+	const outcome = insertMentionTokens(actions, draft, state.selected);
+	if (outcome === "failed") return {
+		state: {
+			...state,
+			insertFailed: true
+		},
+		outcome
+	};
+	return {
+		state: { ...CLOSED_MENTION_DOCK },
+		outcome
+	};
+}
+//#endregion
+//#region
+/** @按钮 + 成员选择浮层容器：持有浮层状态机，数据来自 tracker 快照 */
 function MentionDock(props) {
 	const snapshot = react.useSyncExternalStore(props.tracker.subscribe, props.tracker.getSnapshot, props.tracker.getSnapshot);
-	const [open, setOpen] = react.useState(false);
-	const [selected, setSelected] = react.useState([]);
-	const [insertFailed, setInsertFailed] = react.useState(false);
+	const [state, setState] = react.useState(CLOSED_MENTION_DOCK);
 	const draft = readDraft(props.useInput);
-	const openPicker = () => {
-		setSelected([]);
-		setInsertFailed(false);
-		setOpen(true);
-	};
-	const toggle = (token) => {
-		setSelected((current) => current.includes(token) ? current.filter((item) => item !== token) : [...current, token]);
-	};
-	const confirm = () => {
-		if (insertMentionTokens(props.inputActions, draft, selected) === "failed") {
-			setInsertFailed(true);
-			return;
-		}
-		setOpen(false);
-		setSelected([]);
-		setInsertFailed(false);
-	};
 	return /* @__PURE__ */ react.createElement(MentionDockView, {
 		t: props.t,
 		roster: snapshot.roster,
-		selected,
-		open,
-		insertFailed,
-		onOpen: openPicker,
-		onToggle: toggle,
-		onConfirm: confirm,
+		selected: state.selected,
+		open: state.open,
+		insertFailed: state.insertFailed,
+		onOpen: () => {
+			setState(openMentionDock);
+		},
+		onToggle: (token) => {
+			setState((current) => toggleMentionToken(current, token));
+		},
+		onConfirm: () => {
+			setState((current) => confirmMentionDock(current, props.inputActions, draft).state);
+		},
 		onClose: () => {
-			setOpen(false);
+			setState(closeMentionDock);
 		}
 	});
 }
