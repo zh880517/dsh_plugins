@@ -4,8 +4,8 @@
     "zh": "TeamAgents"
   },
   "description": {
-    "en": "Role-based multi-agent group chat: define roles and pre-grouped teams, upgrade a new session into an IM chat room where the Lead dispatches tasks to role subagents and @mentions route messages to specific members. M1 ships the role/team config page.",
-    "zh": "角色化多 Agent 群聊协作：预定义角色与预分组，新建会话开启群聊房间，Lead 派发任务给角色子代理，@成员 定向路由（M1：角色/预分组配置页）。"
+    "en": "Role-based multi-agent group chat: define roles and pre-grouped teams, turn a new session into an IM room where the Lead dispatches tasks to real subagent members. @mentions route messages to specific members, the member bar shows live status with a stop button, and members can @-hand off to each other. The chat view highlights mentions, opens member cards and copies file paths with one click.",
+    "zh": "角色化多 Agent 群聊协作：预定义角色与预分组，把新建会话变成 IM 群聊房间，Lead 派发任务给真实子代理成员；@成员 定向路由、成员栏实时状态与停止、成员间 @ 交接，群聊视图支持 @高亮、成员卡片与一键复制文件路径。"
   },
-  "keywords": ["agents", "team", "chat", "roles", "dispatch", "multi-agent", "dsh"]
+  "keywords": ["agents", "team", "chat", "mention", "roles", "dispatch", "multi-agent", "dsh"]
 }

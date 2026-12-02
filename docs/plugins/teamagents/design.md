@@ -1,11 +1,12 @@
 # TeamAgents — 角色化多 Agent 群聊协作插件 · 设计文档
 
 日期：2026-12-01（v2：按用户交互修订重写——房间=开启功能的普通会话；独立页面仅配置；群聊/成员列表/@按钮挂会话页槽位）
-状态：已实施 M1（插件骨架 + 角色/预分组 CRUD + 独立配置页）；M2–M6 演进中
+状态：已实施 M1–M6（v1.0.0 完成）
 适用范围：`plugins/teamagents/`
 图示：关键流程用 Mermaid 内嵌（GitHub / VS Code 直接渲染）。
 
 > 本文档已从 `docs/dev/` 评审稿迁入正式位置，随实现演进：里程碑落地后更新状态行与 §15 对应行。
+> v1.0.0 定稿时已把实现期推翻/修正的设计假设回写（§5.2、§5.5、§7.1、§8.2、§8.3、§11、§17；新决策见 §18 D14–D24）。
 > 「源码依据」标注的 `dsh-*` 路径均指本机 DSH 安装包 `…\app.asar\dsh\node_modules\@deepseek-ai\` 内的源文件。
 
 ---
@@ -137,13 +138,13 @@ flowchart LR
 `member_status` 状态机（同 v1）：
 
 ```
-not_started ──dispatch/@──▶ running ──turn/end──▶ idle ──dispatch/@──▶ running
-     │                        │                                    │
-     │                        └──interrupt──▶ ended                 └──interrupt──▶ ended
+not_started ──dispatch/@──▶ running ──subagent/end(completed)──▶ idle ──dispatch/@──▶ running
+     │                        │                                              │
+     │                        └──interrupt(aborted end)──▶ ended              └──interrupt──▶ ended
      └──（房间归档）──▶ ended          error：拉起或执行失败（可重试→running）
 ```
 
-插件重启后成员回 `idle` 再按名册对账校正（`subagents.listDescendants(roomId)`，§4.3 名册对账同 v1：catalog 前序遍历不加载 Agent；Lead 原生工具拉的「未编入名册子代理」显示只读行，收编 P2）。
+**状态来源只有一个**：`subagent/start|end` 事件驱动（§8.2）。**重启/名册对账未接线（P2）**：插件重启后成员状态不会自动校正，`subagents.listDescendants(roomId)` 名册对账、Lead 原生工具拉的「未编入名册子代理」只读行与收编都留 P2（§17 局限 10）；丢失 `subagent/end` 的异常态会停在 running/error，直到下一条事件或重新拉起。
 
 ### 4.4 群消息（投影缓存，同 v1）
 
@@ -186,15 +187,22 @@ sequenceDiagram
     1. 文本解析 @token（@名 / @所有人 / @Lead，按空白切段，成员名匹配 room_members）
     2. 对每个被 @成员执行投递（§9.2：未入群拉起 / 空闲注入 / 忙碌排队）
     3. 消息过滤：保留「@Lead 或无成员 @」的消息进本 step；纯成员 @ 的消息从 step 剔除
-       （{...decision, messages: 保留列表}，practices.md 官方改写姿势）
+       （{...decision, messages: 保留列表}，官方同款改写姿势 model-selection.ts:157-173）
     4. 保留列表为空 → reject 该 step（Lead 本回合不跑模型调用）
-→ 投影层把该用户消息收进群聊页签（kind=user，meta.mentions=解析结果）
+→ 投影：保留给 Lead 的消息走宿主 user/message 事件投影（kind=user，meta.mentions=解析结果）；
+   被剔除的纯成员 @ 消息由路由在剔除时自落 kind=user 投影行（§8.3 C1）
 ```
 
-- `agent/pre-step` 是宿主官方的「拒绝 step / 改写进入 step 的消息」瀑布（Event 目录原文；practices.md:16 要求 spread decision 保 `startsRequestSeries` 等字段）。
+- `agent/pre-step` 是宿主官方的「拒绝 step / 改写进入 step 的消息」瀑布（Event 目录原文）；改写必须 spread 保留 `startsRequestSeries`（官方先例 `model-selection.ts:157-173`）。
 - **不过滤**的消息类型：settlement 通知（`source.kind='subagent-settled'`）、成员→Lead 的 agent-message、无 @ 的普通用户消息——这些是 Lead 该处理的。
-- 派发投递失败（拉起报错等）：消息仍留在日志与群聊投影，落 system 错误消息；**不**回退给 Lead（保持隔离，用户看到错误可重试或 @Lead）。
-- **实现期验证项（风险点）**：`PreStepDecision` 精确形态、reject 后被剔除消息的 inbox 消费语义（防重复投递：Host 以 messageId 记忆已路由消息，幂等）；M4 验收含此边界测试。
+- 派发投递失败（拉起报错等）：**消息仍留在群聊投影**（C1 自落的 kind=user 行先于投递；被剔除消息本就不进会话日志），并落 system 错误消息；**不**回退给 Lead（保持隔离，用户看到错误可重试或 @Lead）。
+- **已核实的宿主语义**（M4 实现前置核验；v1.0.0 定稿口径）：
+  - `PreStepDecision = {kind:'reject'} | {kind:'enter'; messages: UserMessage[]; startsRequestSeries?: true}`（`dsh-agent/src/runtime-types.ts:138-146`）。改写进入 step 的正确姿势是 `{...decision, messages: 保留列表}`（spread 保 `startsRequestSeries`，官方先例 `model-selection.ts:157-173`）；**返回 `undefined` 非法**（loop 直接读 `decision.kind`）。
+  - **被 claim 的消息 reject 后「既不丢弃也不再发 user/message」**（`agent/inbox/claimed` 文档 `runtime-types.ts:319-322`；`consumed-work.ts:36-38`）：同一 messageId 一次会话只进 pre-step 一次。Host 的 messageId 记忆因此是**防御性幂等**（512 条插入序淘汰，per-attach），不是正确性依赖。
+  - **`agent.ctx` 的 pre-step 监听自动按会话过滤**（事件声明注明 scope-filtered，`runtime-types.ts:348-349`；scope admission 沿链向上继承），不必手动判 sessionId。
+  - **handler 绝不抛错**：Cordis waterfall 对 listener 无 try/catch，抛错会 reject 整条 pre-step 链并记 `agent/error`（`cordis/src/events.ts:246-261`）——路由自身失败必须降级为「决策原样放行 + warn」（宁可 Lead 多看一条，不吞用户消息）。
+  - **reject 判定口径**：终端 fallback 会在 `messages` 后追加运行时上下文段（`source.kind='runtime-context'`），所以「`messages` 为空」≠「用户消息全被剔除」。**剔除后 `kept` 里除 runtime-context 外还有任何消息就 enter**（同批 claim 的成员 settlement / agent-message 必须留给 Lead），只剩上下文段才 `{kind:'reject'}`。
+  - **`payload.signal.aborted` 时零副作用**（已取消的 turn 不做拉起/落库；官方先例 `model-selection.ts:162`）。
 
 ### 5.3 Lead 派发（工具通路，同 v1）
 
@@ -203,7 +211,7 @@ Lead 章程引导它判断「自己答 / 派成员」；`teamagents_dispatch({ro
 ### 5.4 恢复（同 v1，绑定会话）
 
 - Lead 不在线（宿主重启/休眠）：原生路径 resume（用户从侧栏打开会话即触发宿主 resume）→ `agent/created` → 插件监听重挂章程/工具。
-- 成员子会话：`@`/派发时按需处理；名册对账发现失效 → 重拉（新 childId，旧会话留历史）。
+- 成员子会话：`@`/派发时按需处理（`not_started`/`ended`/child 缺失 → 重拉新子会话，旧会话留历史）；`listDescendants` 名册对账未接线（P2，§17 局限 10）。
 - 插件重启后：重放对齐（v1 只对齐 Lead 会话，§8.3）。
 
 ### 5.5 上下文压缩（compact / clear）
@@ -213,7 +221,7 @@ Lead 章程引导它判断「自己答 / 派成员」；`teamagents_dispatch({ro
 - **投影规则**：`compaction/*` 事件与带 replace `surfaceOp` 的表面事件**不作为群消息**（跳过），另落一条 `system` 消息「Lead 上下文已压缩（群聊记录不受影响）」；成员子会话压缩同理（已进群的消息不动，成员自身上下文摘要是宿主原生行为）。
 - **Lead 记忆补偿**：压缩后 Lead 对历史派发/成员结果的记忆被摘要——`teamagents_room_context`（群聊投影 = 比 Lead 上下文更持久的外部记忆）与 `teamagents_roster` 是恢复通道；章程明写「上下文被压缩后，先调 room_context 恢复现场再继续编排」。
 - **已知行为（接受，不修）**：压缩摘要由宿主对整个表面生成，可能把 @成员 消息的转述卷进 Lead 摘要——@ 是注意力管理不是保密（同 aiworkflow「Agent 看得到全图是次要问题」哲学）；接受弱泄漏，换取宿主原生压缩零改动。
-- **实现期验证项**：压缩 summary 事件的 source/表面形态（确保不被投影成用户/系统消息；M3 投影测试喂 compaction 事件序列断言零污染）。
+- **实现口径（已核并落地）**：压缩 system 消息的**触发点 = `compaction/end` 且 `data.error === undefined`**（压缩失败则上下文未变，不落提示）；**幂等键 = 该 `compaction/end` 事件自身的 `(session, seq)`**。`compaction/start|summary|prune` 纯跳过；真正的表面替换是紧随其后的**带 replace `surfaceOp`** 的事件（在 `user/message` 分派**之前**检查 `surfaceOp`，避免压缩摘要被误投影成用户消息）；成员子会话同口径（文案主体换成员名）。
 
 ## 6. 主 Agent（Lead）组装
 
@@ -222,18 +230,16 @@ Lead 章程引导它判断「自己答 / 派成员」；`teamagents_dispatch({ro
 同一个函数两条触发路径：
 
 ```ts
-function attachLeadScope(agent, room): () => void {
+function attachLeadScope(agent, room, deps): () => void {
+  const router = createPreStepRouter(deps.route);  // route.ts：解析/投递/过滤/reject，绝不抛错（§5.2）
   const disposeSection = agent.ctx.effect(() =>
     agent.ctx.systemPrompt.section({
       name: 'teamagents:lead-charter',
-      order: agent.ctx.systemPrompt.getSectionOrder(/* persona 槽位 */),
-      text: renderLeadCharter(room, membersSnapshot),
+      order: agent.ctx.systemPrompt.getSectionOrder('TEAM_POLICY'), // 宿主团队协作段位
+      text: renderLeadCharter(room, room.members),
     }));
-  const disposePreStep = agent.ctx.on('agent/pre-step', async (payload, next) => {
-    const decision = await next();                       // 不拥有决策时原样放行
-    return rewriteForMentions(agent, decision, payload); // §5.2 路由+过滤
-  });
-  return () => { disposeSection(); disposePreStep(); };
+  const disposePreStep = agent.ctx.on('agent/pre-step', router); // agent-scope 过滤，只听本会话
+  return () => { disposeSection(); disposePreStep(); };          // 同一 disposer 生命周期
 }
 ```
 
@@ -260,10 +266,12 @@ Lead 章程要点（同 v1：名册 + 派发协议 + room_context/roster 补偿�
 
 `ctx.subagents.startActivation({ provider:'spawn', label: 角色描述, name: childName(slug), prompt:[成员章程+任务], parent: leadAgent, signal, delivery:'parent', agentOptions: 角色快照 })` → `{childId, name, messageId?, result, dispose}`。
 
-- slug 规则：`^[a-z][a-z0-9-]{0,31}$` 且 ≠ `lead`（dsh-subagent/src/names.ts:67-112）；角色名小写化/非法字符转 `-`；空或撞名 → `member-<n>` / `<slug>-2`。群内显示名永远用角色快照 name。
+- slug 规则：`^[a-z][a-z0-9-]{0,31}$` 且 ≠ `lead`（dsh-subagent/src/names.ts:67-112）；宿主对非法名抛 `INVALID_AGENT_NAME`、对撞名抛 `DUPLICATE_AGENT_NAME`，**不会自动 `-2`**。角色名小写化/非法字符转 `-`；插件侧**预生成**唯一 slug（房间 `child_name` 去重）+ 撞名有界重试 `-2/-3…`（≤4 次），空/首字符非法回落 `member-<n>`。群内显示名永远用角色快照 name。
 - 模型预检 `llm.resolveCallConfig`；改路由未指 effort 会清父 effort 继承（child-agent.ts:116-117）。
 - 深度 = Lead+1；宿主默认 `maxDepth=1` → 成员不再委派（叶子工人）。
 - `subagent/catalog` 事件持久化成员关系进 Lead 会话日志。
+
+**实现期核实的 subagents 事件字段（§8.2 状态机消费）**：`subagent/start` 的 payload 是 `SubagentRunInfo = {runId, provider, parentSessionId, id, local}`——**子会话 id 在 `id` 字段**（不是 `childId`/`sessionId`），end 不带 name；`subagent/end` = 上者 + `{stopReason, lastAssistantMessage?}`；stopReason 词表 `completed|aborted|error|max-tokens|refusal`（merge-extensible，消费方须 default 兜底；**没有 "interrupted"**——turn/end 的 interrupted 在宿主归一为 `aborted`）。`subagent/*` 是 emit 模式 + root-scoped：插件根 ctx 监听见全树、宿主已对每个 listener 做 containment（插件仍整体 try/catch）。
 
 成员章程（Host 拼接）：
 
@@ -301,13 +309,14 @@ Lead 章程要点（同 v1：名册 + 派发协议 + room_context/roster 补偿�
 
 ### 8.2 成员状态追踪（同 v1）
 
-`subagent/start|end`（root-scoped，全树可见）→ childSessionId 反查 → 状态机 + system 消息；`subagent/end` 的 stopReason 决定 idle/error 文案。
+`subagent/start|end`（root-scoped，全树可见；emit 模式）→ 子会话 id（payload 的 `id`，§7.1）反查 `room_members.child_session_id` → 状态机 + system 消息。`subagent/end.stopReason` 映射：`completed`→idle + system；`aborted`（中断路径，宿主没有 "interrupted" 值）→ended 无消息；`error`/`max-tokens`/`refusal`/未知→error + system（带结束原因标签）。详细错误摘要不在 end payload 里，由 `turn/end(error)` 投影的系统消息承载。
 
 ### 8.3 消息投影（会话日志 → 群聊页签）
 
 | 来源会话 | 事件（type + source 过滤） | 投影动作 |
 |---|---|---|
-| Lead | `user/message`，`source.kind ∈ {user, user-rpc, retry-rpc}` | **投影** kind=user（@文本解析出 meta.mentions；v2：消息在日志里，无需乐观写入） |
+| Lead | `user/message`，`source.kind ∈ {user, user-rpc, retry-rpc}`（消息**保留给 Lead**：无 @ 或 @Lead） | **投影** kind=user（@文本解析出 meta.mentions；消息在日志里，无需乐观写入） |
+| Lead / pre-step 路由层 | **无 `user/message` 事件**（被剔除的纯成员 @ 消息；reject 不开 step，见 §5.2） | **由 `route.ts` 在剔除时自落** kind=user 投影行（`meta.mentions` 同口径、`source` 空不参与 `(source_session, source_seq)` 去重键）。否则群聊里看不到该消息、`locked` 永不置真（C1） |
 | Lead | `user/message`，`source.kind = 'subagent-settled'` | 跳过（成员产出已投影，降噪去重） |
 | Lead | `user/message`，`source.kind = 'agent-message'`（senderSessionId=成员） | 兜底映射 kind=member（成员原生 send_message 给 Lead；mention 工具 @Lead 路径也走这里，§9.4，投影时剥 relay 前缀） |
 | Lead | `assistant/message` | kind=lead |
@@ -315,17 +324,17 @@ Lead 章程要点（同 v1：名册 + 派发协议 + room_context/roster 补偿�
 | 成员子会话 | `user/message`，`source.kind = 'agent-message'`（sender=Lead） | 兜底映射 kind=lead，meta.to_role |
 | 成员子会话 | 其余 `user/message`（初始 prompt、@注入、派发注入） | 跳过（dispatch 落 lead 气泡、@消息由 Lead 日志投影，均已覆盖） |
 | 成员子会话 | `assistant/message` | kind=member（author=角色快照） |
-| 任一 | `turn/end`（error 等） | 成员置 error，system 消息 |
+| 任一 | `turn/end`，`reason.kind = 'error'` | 落 system 消息（含错误摘要）；成员 `error` 态由 `subagent/end` 状态机置（§8.2），其余 `turn/end` reason 跳过 |
 | 任一 | `compaction/*`、带 replace `surfaceOp` 的表面事件 | 跳过（§5.5；仅落一条 system 压缩提示） |
-| 任一 | `agent/assistant-stream` | v1 仅置「正在输入」状态位（P2 流式） |
+| 任一 | `agent/assistant-stream` 等流式事件 | 跳过（v1 无逐 token 流式；成员「执行任务中」由状态徽标体现，P2 流式） |
 
 去重键 `(source_session, source_seq)`；重放对齐同 v1（Lead 会话最小对齐，成员全量 P2）。
 
-投影取数口的投递语义已源码核实（dsh-session/src/index.ts:66-79, 858-871, 972-985）：`session/event` 对每次 append（单条/批量/插件记录）**统一发布、无事件种类过滤**；唯二边界——构造期种子事件不发布、agent 作用域 listener 按会话归属过滤（插件根 ctx 监听不受此限）。**M3 首任务实测**：插件 ctx 监听是否收到全部会话（含成员子会话）的事件；若否，回退方案 = 注册 `sessionProjections` 投影（apply 仅对 watched 会话折叠、其余返回同引用零开销，`onChanged` 通知 Host 捕获）。
+投影取数口的投递语义已源码核实（dsh-session/src/index.ts:66-79, 858-871, 972-985）：`session/event` 对每次 append（单条/批量/插件记录）**统一发布、无事件种类过滤**；唯二边界——构造期种子事件不发布、agent 作用域 listener 按会话归属过滤（插件根 ctx 监听不受此限）。**实现期结论（M3 起已实测并落地）**：插件根 ctx 监听确实收到全部会话（含成员子会话）的事件，无需回退到 `sessionProjections` 方案；重放对齐的回读用 `sessionQuery.readSession`（`listEvents` 记录不带 `data`，无法折叠）。
 
 ### 8.4 流式（P2，同 v1）
 
-轮询：群聊页签打开 2s / 关闭但会话开着 6s（页签状态+房间状态）/ 隐藏暂停；SSE 无先例留 P2。
+轮询：房间开启 + 群聊页签选中 **2s** 一拍（`state` + `messages` 同拍）；页签未选中 **6s** 只轮 `messages`（游标保持新鲜，roster 由打开页签时的 `state` 轮刷新）；房间未开启 **6s** 状态探测（外部 enable 也能被发现）；窗口隐藏/无会话暂停。SSE 无先例留 P2。
 
 ## 9. @机制（v2：文本解析 + pre-step 路由）
 
@@ -338,7 +347,8 @@ Lead 章程要点（同 v1：名册 + 派发协议 + room_context/roster 补偿�
 
 ### 9.2 路由侧（pre-step 过滤 + 转投，§5.2）
 
-- **解析规则**：`@` 后取到下一个空白字符为 token；token 匹配（不区分大小写）room_members 名册 / `所有人`|`all`（全体成员，不含 Lead）/ `Lead`。角色名禁空白（§4.1 校验）保证可解析。
+- **解析规则**：空白切段，只认 **ASCII `@`** 开头的 token（全角 `＠` 不触发；`hi@Dev` 这类 mid-token `@` 不算）；token 与名册名严格相等（大小写不敏感），**名册名优先于特殊值**（名册里叫 `Lead`/`all` 的成员按成员解析，不给特殊语义）；特殊值 `所有人`|`all` = 全体成员（**不含 Lead**）、`Lead` = Lead 本人。角色名禁空白（§4.1 校验）保证可解析；`@名，`（标点紧贴）不计入。**手打 `@` 与 @按钮插入走完全相同的文本解析**，没有第二套通路。
+- **UI 文案**：@按钮快捷项与预览一律写「全体成员（不含 Lead）」（预览展开成「所有人（N 名成员，不含 Lead）」），避免用户误以为 Lead 也收到；插入文本仍是 `@所有人 `。
 - **路由语义**：消息含成员 @ → 逐个投递（未入群自动拉起=「拉人进群」；空闲 `subagents.prompt` queue 开新回合；忙碌排队下一回合）；消息含 @Lead 或无成员 @ → 留给 Lead；两类可并存（@Lead @Developer → 双投）。
 - **投递幂等**：以 messageId 记忆已路由消息（pre-step 可能重入）。
 - 成员收到的正文头：`[群聊] <房间名> · 用户 @你：<原文>`；不携带全群历史（成员私有上下文=自己会话累积）。
@@ -383,8 +393,10 @@ Lead 章程要点（同 v1：名册 + 派发协议 + room_context/roster 补偿�
 
 仅两个视图（页内左导航）：**角色** / **预分组**。
 
-- 角色：卡片列表 + 新建/编辑表单（名称（禁空白校验）、身份描述、职责提示词多行、模型与强度下拉 `GET /teamagents/models`、颜色 token 色板）；删除确认（提示：仅影响此后开启的会话）。
-- 预分组：名称 + 角色拖拽排序 + 描述。
+- 角色：卡片列表 + 新建/编辑表单（名称（禁空白校验）、身份描述、职责提示词多行、模型与强度下拉 `GET /teamagents/models`、颜色 token 色板（radio 有可读颜色名与键盘焦点环））；删除确认（提示：仅影响此后开启的会话）。
+- 预分组：名称 + 角色拖拽排序 + 描述；卡片显示成员名一行（不只色点）。
+- **角色 `enabled` 真生效**：hero 手选与预分组成员候选只列启用角色；按分组开启时**跳过**停用角色（卡片色点/计数同口径并标注「N 名已停用（开启时跳过）」）；手选含停用角色 → 400 `role-disabled`，分组全停用 → 400 `team-no-enabled-members`；**已开启房间不受影响**（按 enable 时快照继续运行）。
+- **编辑安全**：切换编辑对象或切视图时若有未保存改动 → 先弹「放弃未保存的修改？」确认（取消则保留原编辑对象）；刷新按钮有 in-flight 标记、过期批次丢弃；删除成功提示 3s 自动清。
 - 首页空库起步（D8：无预置数据）；无房间列表（房间=会话，侧栏原生）。
 
 ### 11.2 新建会话入口（`conversation.hero.options`）
@@ -398,16 +410,20 @@ Lead 章程要点（同 v1：名册 + 派发协议 + room_context/roster 补偿�
 - **条件注册**：当前会话已 enable（sync 模式——会话切换/enable 动作/6s 状态轮询驱动 `GET /teamagents/sessions/:id`，注册/注销页签；aiworkflow 运行图页签同款动态注册范式，client.tsx:56-96）。props 已核实：渲染 props 带 `sessionId`（+ owner props `inspectCall/openView` 等，本插件不用）；注册项 `id/order/label`（label 走 locale）。**conversation.view 区在会话空白时不渲染**（DefaultConversationViews.tsx:32-43 实证）——enable 发生在 hero 相位，首条消息发出后页签/成员栏/@按钮同批出现。
 - 布局：左主区消息流 + 右侧成员栏（可折叠）。
 - **消息流**（IM 气泡，按 author 分组）：
-  - `user` 右侧主色；`member` 左侧带角色色边；`lead` 左侧带 Lead 标识；`system` 居中灰字；`meta.to_role` 渲染「→ @名」标记
-  - **@处理**：`@token` 高亮着色；点击 @名 → 成员卡片浮层（状态/描述/模型）
-  - **文件链接**：正文中的路径类 token（含扩展名或路径分隔符的相对/绝对路径）渲染为可点击链接；v1 点击**复制路径**并 toast 提示；接宿主右栏文档预览（sidebar-right 资源协议）留 P2（客户端无通用文件打开 API，实现期再验证）
+  - `user` 右侧主色；`member` 左侧带角色色边；`lead` 左侧带 Lead 标识；`system` 居中灰字；`meta.to_role` 渲染「→ @名」标记（统一用角色名）
+  - **@处理**：只在 markdown **纯文本段**扫描（围栏代码块 / 行内代码 / 粗体强调符内不解析——与 Host 路由严格同边界）；成员与 `@Lead` 是可点 chip → 成员卡片浮层（实时状态/描述/模型；随名册轮询更新）；`@所有人` 只高亮（中性静态样式，不可点——组提及没有单人卡片）
+  - **文件链接**：正文中的路径类 token 渲染为可点按钮（非导航语义）；v1 点击**复制路径**并 3s toast（失败提示手动选中）；识别口径——URL 优先、代码块/行内代码内不识别、Windows 盘符（含 `:行:列`）/中文目录/`./`·`../` 可识别、含分隔符的相对路径要求末段带已知扩展名或尾 `/`（防 `and/or`、`1/2`、域名片段误判）；接宿主右栏文档预览（sidebar-right 资源协议）留 P2（客户端无通用文件打开 API）
   - Markdown 渲染（代码块等宽，对齐宿主会话页行为）
-- **成员栏**（右侧）：每行 `色点 + 角色名 + 状态徽标（未入群/空闲/执行任务中/已结束/出错）+ 模型徽标 + 停止按钮（未入群/空闲态隐藏）`；行点击 → 插入 `@名 ` 到输入框（快捷 @；@未入群成员即拉起入群，§7.1）；名册对账出的「未编入名册子代理」只读行；Lead 置顶行（状态=会话运行态）。
+  - **滚动跟随**：贴底（阈值 8px）才跟随新消息；用户上翻时不抢滚动，底部出现「有新消息 ↓」；切会话复位为贴底
+- **成员栏**（右侧）：每行**两行布局**——第一行 `色点 + 角色名`（`title` 全文，截断可找回），第二行 `状态徽标（未入群/空闲/执行任务中/已结束/出错）+ 模型徽标（跟随 Lead 时有语义标注）+ 停止按钮（仅 running/error 显示）`；栏 `overflow-x:hidden` + 第二行 `flex-wrap` 兜底（230px 窄栏不横向溢出）。行点击（Enter/Space 同）→ 插入 `@名 ` 到输入框（快捷 @；@未入群成员即拉起入群，§7.1），插入失败行内提示（不静默）；停止失败行内 `pre-wrap` 两行（summary+hint）、该行下次操作时清除；折叠态用「圆点 + N」显示执行任务中的成员数；Lead 置顶行（状态=会话运行态）。
 - 输入：无独立 composer——用**原生输入框**（页签切换时 composer 常驻，正好形成完整 IM 体验）。
 
 ### 11.4 @按钮（`conversation.composer.dock`）
 
 输入框卡片下方条目：@图标按钮 → 成员选择浮层（复选：单/多/所有人/Lead，含状态显示）→ `captureInsertion`+`insertText` 在光标处插入 `@<名> ` 序列（保留引用 chips）。仅房间会话且非 hero 相位显示；props 已核实齐备（§9.1），无兜底需要。
+
+- **浮层与焦点**：浮层 portal 到 `document.body`（composer 座位带 `will-change: transform`，会成为 fixed 后代的包含块）；打开移焦进浮层、`Tab`/`Shift+Tab` 在浮层内循环、`Esc` 关闭（busy 时不响应）、关闭/卸载时焦点回到触发元素；触发按钮不用 `disabled` 表达展开态（改 `aria-expanded`），否则关闭后焦点无处可回。四个浮层（删除确认 / @选择 / hero 选组 / 成员卡片）**共用一个 `useOverlayFocus`**。
+- **快捷 @**：成员栏行点击与 @按钮走同一个插入函数（`insertText` 返回 false 时不覆盖用户草稿、给失败提示；`setDraft` 只在宿主两个通道都缺席时退化追加）。
 
 ### 11.5 工程纪律（同 v1）
 
@@ -421,7 +437,7 @@ React 单实例/禁 jsx-runtime；不 require `@deepseek-ai/dsh-client-*`；`--d
 
 ### 13.1 包与激活（同 v1）
 
-`@teamagents/dsh-plugin` 0.1.0；`dsh.bundle.patch` + `dsh.client{platform:'web', immediately:true, inject:['@deepseek-ai/dsh-client-ui-conversation']}`；Host `inject = ['webServer','tools','agents','subagents']`（`llm`/`sessionController` 经 `ctx.get` 可选）；命名前缀 `teamagents`/`ta-` 贯穿。
+`@teamagents/dsh-plugin` 1.0.0；`dsh.bundle.patch` + `dsh.client{platform:'web', immediately:true, inject:['@deepseek-ai/dsh-client-ui-conversation']}`；Host `inject = ['webServer','tools','agents','subagents']`（`llm` 与 `sessionQuery` 经 `ctx.get` 可选，缺席时预检/模型目录/重放对齐降级、enable 无法核验会话时 503 三段式）；命名前缀 `teamagents`/`ta-` 贯穿。
 
 ### 13.2 REST 路由一览（v2：按会话寻址，去掉消息 POST 与房间 CRUD）
 
@@ -458,18 +474,18 @@ sequenceDiagram
 - vitest：内存库；房间状态机、**@解析器**（token 切分/所有人/大小写/手打）、**pre-step 过滤决策**（假 decision/messages 断言改写与 reject 分支、投递幂等）、**压缩边界**（喂 `compaction/start|summary|end` + replace `surfaceOp` 事件序列，断言群消息零污染、system 提示落库、去重键不失效，§5.5）、投影折叠矩阵、工具契约、host 路由（fake ctx）。不真拉 Agent。
 - typecheck/build/layering。
 - 实机：`install-profile.ps1 -Plugin teamagents` → 新建会话选分组 → 原生输入框发任务 + @ → 观察 dispatch/成员产出/群聊页签/成员栏状态；UX review 子代理（verification.md 流程）。
-- 门禁：`git add` 后 `npm run check`；首版先 `release:plugin -- --only teamagents` 刷市场索引。
+- 门禁：`git add` 后 `npm run check`；发版跑 `release:plugin -- --only teamagents`（构建 → 提交源码与产物 → 刷市场索引）。
 
 ## 15. 里程碑（v2 调整）
 
 | 里程碑 | 内容 | 出口标准 |
 |---|---|---|
 | M1 ✅ 已完成 | 插件骨架 + 角色/预分组 CRUD + 独立配置页 | 测试绿；配置页实机可用 |
-| M2 | 新建会话分组选择（hero）+ enable/disable + 章程/工具挂载 + 群聊页签条件注册 + 用户/Lead 消息投影（原生发送）+ 轮询 | 房间会话与 Lead 群聊闭环（无成员） |
-| M3 | dispatch 工具 + 成员拉起 + 成员消息投影 + settlement + 成员栏 + 状态机 | 完整协作闭环 |
-| M4 | @按钮 + pre-step 路由（解析/过滤/转投/幂等/防重入）+ 成员间 mention + interrupt | @定向闭环（用户/成员双向）；pre-step 边界测试过 |
-| M5 | 打磨：@高亮、文件链接、快捷 @、UX review 修复 | UX review 通过 |
-| M6 | 门禁全绿 + release + 本机安装验证 + 文档定稿 | `npm run check` 绿；市场条目就位 |
+| M2 ✅ 已完成 | 新建会话分组选择（hero）+ enable/disable + 章程/工具挂载 + 群聊页签条件注册 + 用户/Lead 消息投影（原生发送）+ 轮询 | 房间会话与 Lead 群聊闭环（无成员） |
+| M3 ✅ 已完成 | dispatch 工具 + 成员拉起 + 成员消息投影 + settlement + 成员栏 + 状态机 | 完整协作闭环 |
+| M4 ✅ 已完成 | @按钮 + pre-step 路由（解析/过滤/转投/幂等/防重入）+ 成员间 mention + interrupt | @定向闭环（用户/成员双向）；pre-step 边界测试过 |
+| M5 ✅ 已完成 | 打磨：@高亮、文件链接、快捷 @、UX review 修复 | UX review 通过 |
+| M6 ✅ 已完成（v1.0.0） | 门禁全绿 + release + 本机安装验证 + 文档定稿 | `npm run check` 绿；市场条目就位 |
 
 ## 16. v1 范围外（v2 更新）
 
@@ -479,7 +495,7 @@ sequenceDiagram
 - 项目目录共享角色库；消息缓存全量重建；房间 fork
 - 附件/图片消息（v1 纯文本）
 - 文件链接接宿主文档预览（v1 复制路径；P2）
-- 已有会话（非空白）开启功能（UI 仅新建会话入口；API 层面留能力）
+- 已有会话（非空白）开启功能（仅新建会话入口；enable 对非空白会话 400 拒绝）
 - 孤儿房间清理扫尾、成员收编、长驻成员容量回收（P2）
 
 ## 17. 已知局限（v2 更新）
@@ -487,15 +503,20 @@ sequenceDiagram
 1. **Lead 编排质量取决于模型自觉**（同 v1）。
 2. **settlement 投递窗口**：Lead 不在线时通知丢弃（同 v1）。
 3. **并发容量 8 / 深度 1**：子树容量池默认 8 且**已拉起成员常驻即占槽（无论空闲）**——房间「先后用过且仍在线的不同成员数」上限即此值，超限拉起自愈提示（§7.3）；maxDepth 默认 1，成员不能再委派（叶子工人；均可在 DSH 设置调高）。
-4. **投影完整性窗口**：重放对齐 v1 只覆盖 Lead 会话（同 v1）。
+4. **投影完整性窗口**：重放对齐只回读 **Lead 会话**；插件离线期间成员子会话的事件不回补（成员产出若插件错过 live 事件会缺条）。成员全量重放对齐留 P2。
 5. **轮询延迟** 2s（同 v1）。
 6. **角色快照固化**（同 v1）。
-7. **pre-step 过滤语义风险**：`PreStepDecision` 形态与 reject 后消息消费语义需实现期验证（M4 边界测试兜底，Host 以 messageId 幂等防重投）。
-8. **@解析按空白切段**：角色名含空白无法被 @（配置端校验拦截）；名字以特殊字符结尾等极端形态在解析测试矩阵覆盖。
-9. **成员栏只在群聊页签内**：看普通「对话」页签时看不到成员状态（P2 可加右栏全局页签版）。
-10. **压缩摘要的弱泄漏**：宿主压缩摘要可能转述 @成员 消息进 Lead 上下文（注意力管理而非保密，§5.5 接受）。
+7. **@解析边界**：角色名含空白无法被 @（配置端校验拦截）；`@名，`（标点紧贴）、全角 `＠`、`**@名**`（粗体/强调符包裹）都**不路由也不高亮**——展示与路由严格同边界，用户应直接写 `@名`（名称以特殊字符结尾等极端形态由解析测试矩阵覆盖）。
+8. **成员栏只在群聊页签内**：看普通「对话」页签时看不到成员状态（P2 可加右栏全局页签版）。
+9. **压缩摘要的弱泄漏**：宿主压缩摘要可能转述 @成员 消息进 Lead 上下文（注意力管理而非保密，§5.5 接受）。
+10. **重启后 running 态不自动校正**：插件重启/宿主丢失 `subagent/end` 时成员卡停在「执行任务中」，直到下一条 end 或重新拉起；`subagents.listDescendants` 名册对账尚未接线（P2）。
+11. **mention 拉起依赖 Lead live**：成员 @ 未入群成员时以 `ctx.agents.get(roomId)` 作 `startActivation` 的 parent；Lead 不在线 → 宿主 `UNAUTHORIZED`，工具三段式提示改 @Lead（该分支未在真机覆盖）。
+12. **折叠态与滚动跟随不持久化**：成员栏折叠状态、滚动跟随标记只存组件 state；`conversation.view` 切页签即卸载，回来复位为展开 / 贴底（P2 可接 localStorage）。
+13. **`@所有人` 撞容量上限**：大房间逐成员拉起，超出 `maxActiveSubagents`（默认 8）的成员逐个落 system 错误、消息不回退 Lead；逃生口是 DSH 设置调高容量或改 @单人。
+14. **`dispatch_count` 语义**：= Lead 派发 + 用户 @ + 成员 @ 三条通道的总投递次数（字段名沿用，`teamagents_roster` 按此口径展示）。
+15. **停止的乐观窗口**：中断成功先在 UI 投影 ended，轮询对齐后由 `pruneSettledEnded` 收口；极端情况下（成员被重新拉起且名册未观测到中间态）标记会残留到下一次对齐——实际不可达，且下次对齐自我修正。
 
-## 18. 评审决策点（结论记录，2026-12-01 v2）
+## 18. 评审决策点（结论记录；D1–D13 = 2026-12-01 v2 评审，D14–D24 = 实现期决策 / v1.0.0 定稿）
 
 | # | 决策 | 结论 |
 |---|---|---|
@@ -507,8 +528,19 @@ sequenceDiagram
 | D6 | @Lead 显式点名 | **含**（用户 @ 与成员 mention 均可） |
 | D7 | 里程碑节奏 | **M1→M6 连续推进**（用户已确认） |
 | D8 | 预置数据 | **空库起步**（用户已确认） |
-| D9 | 成员列表位置 | **群聊页签内右侧栏**（用户需求「右侧」按此解释；备选右栏全局页签 P2，见局限 9） |
+| D9 | 成员列表位置 | **群聊页签内右侧栏**（用户需求「右侧」按此解释；备选右栏全局页签 P2，见局限 8） |
 | D10 | @语义 | 严格 IM 路由：@成员→成员；@Lead/无@→Lead；@所有人→全体成员（不含 Lead）；手打 @ 同路由（用户需求 §1/§9.2 落地） |
 | D11 | 开启窗口 | 仅**新建会话**（空白）入口；首条用户消息后名册锁定（用户需求「仅新建会话」） |
 | D12 | 文件链接 | v1 点击复制路径；宿主文档预览 P2（客户端暂无通用文件打开 API） |
 | D13 | 成员实例创建时机 | **首次使用时（惰性）**：enable 只落名册；首次派发/@ 才拉起，首 prompt=章程+任务一次调用入群开工。理由：容量池默认 8 且常驻即占槽、未用角色零开销、@=拉人进群。备选「入群即全员激活」预分组可选项 P2 |
+| D14 | 剔除消息的群聊投影 | **由 pre-step 路由层自落** kind=user 投影行（`meta.mentions` 同口径、`source` 空不参与去重键）——被 reject 的用户消息永远不会产生 `user/message` 事件（C1） |
+| D15 | pre-step reject 判定 | 剔除被 @ 用户消息后，`kept` 里除 `runtime-context` 外**还有任何消息就 enter**（同批 claim 的 settlement/agent-message 必须留给 Lead）；只剩上下文段才 `{kind:'reject'}` |
+| D16 | stopReason → 成员状态映射 | `completed`→idle+system；`aborted`（=设计稿里的 interrupted，宿主词表无 "interrupted"）→ended 无消息；`error`/`max-tokens`/`refusal`/未知→error+system（带结束原因标签） |
+| D17 | `meta.to_role` 口径 | 统一用**角色名**（不用 roleId）——dispatch 定向气泡与成员子会话 lead 兜底投影同口径，群聊「→ @名」不出现 uuid 字样 |
+| D18 | 角色 `enabled` 语义 | **真生效**：hero 手选/预分组成员候选只列启用角色，按分组开启跳过停用角色；手选含停用 → `role-disabled`，全停用 → `team-no-enabled-members`（均 400 三段式）；已开启房间按快照不受影响 |
+| D19 | 文件链接识别口径 | v1 点击**复制路径** + toast（D12）；URL 优先、代码块/行内代码内不识别、相对路径末段须带已知扩展名或尾 `/`；接宿主文档预览 P2 |
+| D20 | 浮层焦点管理 | 四个浮层（删除确认 / @选择 / hero 选组 / 成员卡片）共用一个 `useOverlayFocus`：打开移焦、Tab 围栏、Esc 关闭（busy 不响应）、关闭焦点回归；`addEventListener('keydown')` 全仓只有这一处实现 |
+| D21 | 粗体 @ 边界 | 显示与路由**严格同边界**：`**@名**` 不路由（token 是 `**@名**` 不以 @ 开头）→ 也不高亮；原始 brief 的「粗体内也高亮」前提已证伪 |
+| D22 | 名册容错 | 单条坏名册行按条跳过、未知/缺失 `memberStatus` 映射 `error`，不拖垮整包 state（否则页签/@按钮永不注册）；`roster` 非数组仍整包失败 |
+| D23 | 停止的乐观 ended | 只在轮询未对齐的窗口内投影 ended；对齐轮由 `pruneSettledEnded` 剪掉，重新拉起后如实显示 running（I1 复审结论） |
+| D24 | `dispatch_count` 语义 | = Lead 派发 + 用户 @ + 成员 @ 三条通道总投递次数（字段名沿用，注释与 roster 展示按此口径；不为此开迁移） |
