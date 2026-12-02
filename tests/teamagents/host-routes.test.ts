@@ -1067,8 +1067,9 @@ describe('重放对齐（M2-2：插件离线期间错过的投影补齐）', () 
     // 两个房间：第一间在 await 期间关连接，第二间 loadProjectionRoom 撞上已关句柄——
     // 修复前 SQLITE_MISUSE 会逃出 fire-and-forget 的 promise（Node 默认终止宿主进程）。
     const role = await createRole('A3Role');
-    await call(mounted, 'POST', '/teamagents/sessions/sess-a3-a/enable', { roleIds: [role.id] });
-    await call(mounted, 'POST', '/teamagents/sessions/sess-a3-b/enable', { roleIds: [role.id] });
+    mounted.sessionQuery.value = blankSessions('sess-a3-a', 'sess-a3-b');
+    await expect(call(mounted, 'POST', '/teamagents/sessions/sess-a3-a/enable', { roleIds: [role.id] })).resolves.toMatchObject({ status: 200 });
+    await expect(call(mounted, 'POST', '/teamagents/sessions/sess-a3-b/enable', { roleIds: [role.id] })).resolves.toMatchObject({ status: 200 });
     mounted.sessionQuery.value = {
       async readSession() {
         closeDatabase(); // 模拟插件卸载 / 另一请求的 503·500 路径关掉共享连接
