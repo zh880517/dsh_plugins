@@ -671,13 +671,15 @@ describe('sessions 房间路由（M2-1）', () => {
 });
 
 describe('Lead 工具与 agent/created 重挂（M2-1）', () => {
-  it('apply 注册四件 Lead 工具 + 一件成员 mention，与路由共存；when 由房间表/成员表派生', async () => {
+  it('apply 注册四件 Lead 工具 + 一件成员 mention + 两件配置工具，与路由共存；when 由房间表/成员表派生', async () => {
     expect(mounted.tools.map((tool) => tool.name).sort()).toEqual([
       'teamagents_dispatch',
       'teamagents_mention',
       'teamagents_post',
+      'teamagents_role',
       'teamagents_room_context',
       'teamagents_roster',
+      'teamagents_team',
     ]);
     const role = await createRole('ToolRole');
     mounted.sessionQuery.value = blankSessions('sess-tool-1');
@@ -687,6 +689,12 @@ describe('Lead 工具与 agent/created 重挂（M2-1）', () => {
         // 成员工具：Lead 会话不可见（还不是任何房间的成员子会话）
         expect(tool.when({ agent: { id: 'sess-tool-1' } })).toBe(false);
         expect(tool.when({ agent: { id: 'sess-no-room' } })).toBe(false);
+        continue;
+      }
+      if (tool.name === 'teamagents_role' || tool.name === 'teamagents_team') {
+        // M7-1 配置工具（D22）：全局可见——普通会话与房间 Lead 都可见，只对房间成员子代理隐藏
+        expect(tool.when({ agent: { id: 'sess-tool-1' } })).toBe(true);
+        expect(tool.when({ agent: { id: 'sess-no-room' } })).toBe(true);
         continue;
       }
       expect(tool.when({ agent: { id: 'sess-tool-1' } })).toBe(true);
@@ -731,13 +739,15 @@ describe('Lead 工具与 agent/created 重挂（M2-1）', () => {
       expect(agent.sections).toHaveLength(1);
       expect(agent.sections[0]!.input.name).toBe('teamagents:lead-charter');
       expect(agent.sections[0]!.input.text).toContain('SweepRole');
-      // 新 host 也注册了同款四件 Lead 工具 + 一件成员 mention（多 host 实例共存无冲突）
+      // 新 host 也注册了同款四件 Lead 工具 + 一件成员 mention + 两件配置工具（多 host 实例共存无冲突）
       expect(fresh.tools.map((tool) => tool.name).sort()).toEqual([
         'teamagents_dispatch',
         'teamagents_mention',
         'teamagents_post',
+        'teamagents_role',
         'teamagents_room_context',
         'teamagents_roster',
+        'teamagents_team',
       ]);
     } finally {
       fresh.dispose();

@@ -1,0 +1,513 @@
+// 配置管理工具（M7-1，设计 §10）：teamagents_role / teamagents_team —— 让 Agent 在任意
+// 会话里直接增删改查角色库与预分组（用户说「帮我建一个测试工程师角色」即可，不必去配置页点）。
+//
+// 裁定 D21：**直接复用服务层**（db.ts 的 CRUD，内部走 validation.ts 的字段校验），与
+// REST /teamagents/roles|teams 完全同口径；不经过 HTTP 自调用（避免端口/鉴权/序列化绕圈）。
+//
+// 裁定 D22 可见性：`when` = **不是房间成员的子代理**（普通会话、房间 Lead 可见；叶子工人
+// 不该改全局配置）。库不可用时「是不是成员」判定按 false 处理 → 工具仍可见：用户至少能看到
+// 工具存在，调用时三段式说明库故障，不静默隐藏。
+//
+// 裁定 D23 删除门槛：必须显式 `confirm: true`（模型误判的保险）；删角色返回级联影响的
+// 预分组**名**（内部 id 对用户/模型都不好读）。
+//
+// 纪律与 tools.ts 一致：三段式自愈（summary/hint/state 换行拼接，宿主把 Error message 原样
+// 回给模型）、返回过 jsonSafe、description 短句化。本文件是纯逻辑层：不 import node:，
+// 库经 deps.openDb 注入；字段校验不复制（db 层已调用 validation.ts）。
+import { ROLE_COLORS } from './constants.js';
+import {
+  DuplicateRoleNameError,
+  UnknownRoleIdsError,
+  createRole,
+  createTeam,
+  deleteRole,
+  deleteTeam,
+  getRole,
+  getTeam,
+  listRoles,
+  listTeams,
+  updateRole,
+  updateTeam,
+  type IdGen,
+  type Role,
+  type SqlWriter,
+  type Team,
+} from './db.js';
+import { isRoomMemberSession } from './rooms.js';
+import { FieldValidationError } from './validation.js';
+
+/** 注册时需要的宿主能力（host.ts 装配传 openDb/idGen；与 REST 共用同一条连接与时钟） */
+export interface ConfigToolsDeps {
+  openDb: () => SqlWriter;
+  gen: IdGen;
+}
+
+/** 工具执行上下文的最小形状（可见性由 `when` 判定，execute 不再校验身份） */
+interface ToolExec {
+  readonly agent?: { readonly id?: unknown };
+}
+
+/** 配置工具的模型可见描述形状（与 tools.ts 的 LeadToolDefinition 同款） */
+interface ConfigToolDefinition {
+  readonly name: string;
+  readonly description: string;
+  readonly parameters: Record<string, unknown>;
+  readonly output: {
+    readonly schema: Record<string, unknown>;
+    readonly render: (args: unknown, value: unknown) => Array<{ type: 'text'; text: string }>;
+  };
+  execute(args: unknown, exec: ToolExec): Promise<unknown>;
+}
+
+/** 角色/预分组工具的四种动作（enum 与 description 共用同一份定义） */
+const ACTIONS = ['list', 'create', 'update', 'delete'] as const;
+
+type Action = (typeof ACTIONS)[number];
+
+/** 角色输入字段（action/id/includePrompt/confirm 是工具控制面，不进 CRUD 请求体） */
+const ROLE_INPUT_FIELDS = [
+  'name',
+  'description',
+  'prompt',
+  'provider',
+  'model',
+  'reasoningEffort',
+  'color',
+  'sort',
+  'enabled',
+] as const;
+
+/** 预分组输入字段（roleIds 有序即成员顺序） */
+const TEAM_INPUT_FIELDS = ['name', 'description', 'roleIds'] as const;
+
+/** action 的统一说明（两个工具共用：必填项随动作变化） */
+const ACTION_DESCRIPTION = '动作：list 查看（无其它必填）、create 新建（name 必填）、update 修改（id 必填）、delete 删除（id 与 confirm: true 必填）';
+
+/** 角色视图 schema（list 摘要与写回执共用；prompt 只在 includePrompt/写回执时出现） */
+const ROLE_VIEW_SCHEMA = {
+  type: 'object',
+  properties: {
+    id: { type: 'string' },
+    name: { type: 'string' },
+    description: { type: 'string' },
+    color: { type: 'string' },
+    sort: { type: 'integer' },
+    enabled: { type: 'boolean' },
+    model: { type: 'string', description: 'provider/model 合成串；空串 = 跟随 Lead' },
+    prompt: { type: 'string', description: '职责提示词全文（仅 includePrompt 或写回执时返回）' },
+  },
+  required: ['id', 'name', 'description', 'color', 'sort', 'enabled', 'model'],
+  additionalProperties: false,
+} as const;
+
+/** 预分组视图 schema（成员顺序即群内顺序） */
+const TEAM_VIEW_SCHEMA = {
+  type: 'object',
+  properties: {
+    id: { type: 'string' },
+    name: { type: 'string' },
+    description: { type: 'string' },
+    memberCount: { type: 'integer' },
+    members: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: {
+          id: { type: 'string' },
+          name: { type: 'string' },
+          color: { type: 'string' },
+          enabled: { type: 'boolean' },
+        },
+        required: ['id', 'name', 'color', 'enabled'],
+        additionalProperties: false,
+      },
+    },
+  },
+  required: ['id', 'name', 'description', 'memberCount', 'members'],
+  additionalProperties: false,
+} as const;
+
+/**
+ * 注册配置管理两件工具（teamagents_role / teamagents_team），返回一次性释放句柄。
+ * 全局注册 + `when` 条件可见（D22）：非房间成员子代理可见。
+ */
+export function registerConfigTools(
+  ctx: {
+    tools: {
+      register(
+        definition: ConfigToolDefinition,
+        options: { when: (context: { agent?: { id?: unknown } }) => boolean },
+      ): () => void;
+    };
+  },
+  deps: ConfigToolsDeps,
+): () => void {
+  const when = ({ agent }: { agent?: { id?: unknown } }): boolean => !isRoomMemberAgent(deps, agent?.id);
+  const disposers = [roleTool(deps), teamTool(deps)].map((definition) => ctx.tools.register(definition, { when }));
+  return () => {
+    for (const dispose of disposers.reverse()) {
+      try {
+        dispose();
+      } catch {
+        // 重复释放忽略
+      }
+    }
+  };
+}
+
+/** 房间成员子代理判定（D22）：库不可用时按「不是成员」→ 工具可见（不静默隐藏） */
+function isRoomMemberAgent(deps: ConfigToolsDeps, agentId: unknown): boolean {
+  if (typeof agentId !== 'string' || agentId === '') return false;
+  try {
+    return isRoomMemberSession(deps.openDb(), agentId);
+  } catch {
+    return false;
+  }
+}
+
+function textResult(value: unknown): Array<{ type: 'text'; text: string }> {
+  return [{ type: 'text', text: typeof value === 'string' ? value : JSON.stringify(value, null, 2) }];
+}
+
+/** 三段式拼接成工具错误 message（宿主把 Error message 原样回给模型；空段跳过） */
+function toolError(summary: string, hint: string, state: string): never {
+  throw new Error([summary, hint, state].filter((part) => part !== '').join('\n'));
+}
+
+/** 工具返回值必须可无损 JSON 化（undefined 字段会被宿主序列化拒绝，统一过一遍） */
+function jsonSafe<T>(value: T): T {
+  return JSON.parse(JSON.stringify(value)) as T;
+}
+
+/** args 归一成对象（宿主按 schema 校验，这里只防御非对象形态） */
+function argsOf(args: unknown): Record<string, unknown> {
+  return args !== null && typeof args === 'object' && !Array.isArray(args) ? (args as Record<string, unknown>) : {};
+}
+
+/** 只取出现的字段（未出现的键由 db 层保持原值/补默认值） */
+function pickFields(input: Record<string, unknown>, fields: readonly string[]): Record<string, unknown> {
+  const picked: Record<string, unknown> = {};
+  for (const field of fields) {
+    if (Object.hasOwn(input, field)) picked[field] = input[field];
+  }
+  return picked;
+}
+
+/** 打开数据库；失败转三段式（提示检查数据文件权限/占用） */
+function openOrExplain(deps: ConfigToolsDeps): SqlWriter {
+  try {
+    return deps.openDb();
+  } catch (error) {
+    // host.ts 的 openDb 把打开失败包成 { cause: 原始错误 }；直接抛原始错误的测试件也能读
+    const cause = (error as { cause?: unknown } | null)?.cause ?? error;
+    toolError(
+      'TeamAgents 数据库暂不可用，配置未读写。',
+      '稍后重试；若持续失败，检查 ~/.teamagents/teamagents.db 的权限，或是否有别的进程占用它（重启 DSH 也会重新打开）。',
+      `打开数据库失败：${cause instanceof Error ? cause.message : String(cause)}`,
+    );
+  }
+}
+
+/** 校验 action（未知/缺失 → 400 三段式，hint 说明各动作必填什么） */
+function actionOf(deps: ConfigToolsDeps, input: Record<string, unknown>): Action {
+  const action = input.action;
+  if (action !== 'list' && action !== 'create' && action !== 'update' && action !== 'delete') {
+    const label = typeof action === 'string' ? `「${action}」` : JSON.stringify(action) ?? '（未传）';
+    toolError(
+      `未知 action ${label}（可用：${ACTIONS.join('、')}）。`,
+      `${ACTION_DESCRIPTION}。`,
+      libraryState(deps),
+    );
+  }
+  return action;
+}
+
+/** update/delete 的 id 必填校验（list/create 返回空串） */
+function requiredIdOf(deps: ConfigToolsDeps, input: Record<string, unknown>, action: Action, kind: 'role' | 'team'): string {
+  if (action !== 'update' && action !== 'delete') return '';
+  const raw = input.id;
+  if (typeof raw !== 'string' || raw.trim() === '') {
+    const label = kind === 'role' ? '角色' : '预分组';
+    const example = kind === 'role' ? 'role-<uuid>' : 'team-<uuid>';
+    toolError(
+      `action:${action} 必须传 id（${label} id，形如 ${example}）。`,
+      `先 action:list 取 ${label} id 再调用；name 不是 id，不能当 id 用。`,
+      libraryState(deps),
+    );
+  }
+  return raw;
+}
+
+/** 当前角色/预分组清单（state 段：名字 + id，照着改就能过） */
+function libraryState(deps: ConfigToolsDeps, db?: SqlWriter): string {
+  try {
+    const conn = db ?? deps.openDb();
+    const roles = listRoles(conn);
+    const teams = listTeams(conn);
+    const rolesText =
+      roles.length === 0 ? '当前没有任何角色' : `当前有角色 ${roles.length} 个：${roles.map((role) => `${role.name}（${role.id}）`).join('、')}`;
+    const teamsText =
+      teams.length === 0 ? '没有任何预分组' : `预分组 ${teams.length} 个：${teams.map((team) => `${team.name}（${team.id}）`).join('、')}`;
+    return `${rolesText}；${teamsText}。`;
+  } catch {
+    return '数据库暂不可读，无法给出当前角色/预分组状态。';
+  }
+}
+
+/** roleIds 无效时的 state 段（只列角色：照着填就能过） */
+function validRolesState(deps: ConfigToolsDeps, db?: SqlWriter): string {
+  try {
+    const roles = listRoles(db ?? deps.openDb());
+    if (roles.length === 0) return '当前没有任何角色：先用 action:create 创建角色，再在预分组里引用 roleIds。';
+    return `当前有效角色：${roles.map((role) => `${role.name}（${role.id}）`).join('、')}。`;
+  } catch {
+    return '数据库暂不可读，无法列出有效角色 id。';
+  }
+}
+
+/** 类型化错误 → 三段式（透传校验层的 summary/hint，state 段补当前库状态）；未知错误原样抛 */
+function adaptConfigError(deps: ConfigToolsDeps, error: unknown, db?: SqlWriter): never {
+  if (error instanceof FieldValidationError) {
+    toolError(error.issue.summary, error.issue.hint, libraryState(deps, db));
+  }
+  if (error instanceof DuplicateRoleNameError) {
+    toolError(
+      `角色名「${error.requested}」与已有角色「${error.existing}」重名（角色名不区分大小写）。`,
+      '换一个角色名（名字里不能有任何空白字符）；要改既有角色请用 action:update + id。',
+      libraryState(deps, db),
+    );
+  }
+  if (error instanceof UnknownRoleIdsError) {
+    toolError(
+      error.message,
+      'roleIds 里只能放已存在的角色 id（先 action:list 查），数组顺序即成员顺序；不确定成员时就省略 roleIds。',
+      validRolesState(deps, db),
+    );
+  }
+  throw error;
+}
+
+/** id 不存在 → 三段式（hint 明确先 list 取 id） */
+function throwNotFound(deps: ConfigToolsDeps, db: SqlWriter, kind: 'role' | 'team', id: string): never {
+  const label = kind === 'role' ? '角色' : '预分组';
+  const example = kind === 'role' ? 'role-<uuid>' : 'team-<uuid>';
+  toolError(
+    `未找到${label}「${id}」（可能已被删除）。`,
+    `先 action:list 查看当前${label}的 id（形如 ${example}），再用返回的 id 重试；不要把 name 当 id。`,
+    libraryState(deps, db),
+  );
+}
+
+/** 删角色缺 confirm:true → 拒绝（不删任何东西），state 段列出会受影响的预分组名 */
+function rejectRoleDelete(deps: ConfigToolsDeps, db: SqlWriter, id: string): never {
+  const role = getRole(db, id);
+  if (role === undefined) throwNotFound(deps, db, 'role', id);
+  const teams = listTeams(db).filter((team) => team.roles.some((member) => member.roleId === id));
+  const cascade =
+    teams.length === 0
+      ? '它当前不在任何预分组里'
+      : `它当前在 ${teams.length} 个预分组里（${teams.map((team) => team.name).join('、')}），删除后会从这些预分组移除`;
+  toolError(
+    `删除角色「${role.name}」（${id}）需要显式确认：请带 confirm: true。`,
+    '本次调用没有删除任何东西。确认要删除才传 confirm: true；角色删除不可恢复，且会从所有预分组移除。',
+    `${cascade}。`,
+  );
+}
+
+/** 删预分组缺 confirm:true → 拒绝（不删任何东西），state 段列出成员影响 */
+function rejectTeamDelete(deps: ConfigToolsDeps, db: SqlWriter, id: string): never {
+  const team = getTeam(db, id);
+  if (team === undefined) throwNotFound(deps, db, 'team', id);
+  const members = team.roles.length === 0 ? '该分组当前没有成员' : `该分组当前有 ${team.roles.length} 名成员（${team.roles.map((role) => role.name).join('、')}）`;
+  toolError(
+    `删除预分组「${team.name}」（${id}）需要显式确认：请带 confirm: true。`,
+    '本次调用没有删除任何东西。确认要删除才传 confirm: true；只删分组定义，不影响角色库。',
+    `${members}。`,
+  );
+}
+
+/** 角色的模型标签：provider/model 合成串；两者都空 = 跟随 Lead（空串） */
+function modelLabel(role: Role): string {
+  if (role.provider === '' && role.model === '') return '';
+  if (role.provider === '') return role.model;
+  if (role.model === '') return role.provider;
+  return `${role.provider}/${role.model}`;
+}
+
+/** 角色视图（withPrompt=false 时省掉 prompt 全文——列表默认不灌上下文） */
+function roleView(role: Role, withPrompt: boolean): Record<string, unknown> {
+  const view: Record<string, unknown> = {
+    id: role.id,
+    name: role.name,
+    description: role.description,
+    color: role.color,
+    sort: role.sort,
+    enabled: role.enabled,
+    model: modelLabel(role),
+  };
+  if (withPrompt) view.prompt = role.prompt;
+  return view;
+}
+
+/** 角色 id → 角色（预分组视图的 enabled 来自角色库） */
+function roleIndex(db: SqlWriter): Map<string, Role> {
+  return new Map(listRoles(db).map((role) => [role.id, role]));
+}
+
+/** 预分组视图（成员顺序即 team.roles 顺序，不排序） */
+function teamView(team: Team, roles: Map<string, Role>): Record<string, unknown> {
+  const members = team.roles.map((entry) => ({
+    id: entry.roleId,
+    name: entry.name,
+    color: entry.color,
+    enabled: roles.get(entry.roleId)?.enabled ?? false,
+  }));
+  return { id: team.id, name: team.name, description: team.description, memberCount: members.length, members };
+}
+
+/** 删角色回执的级联影响：team id → team name（团队仍存在，删角色不删分组） */
+function teamNamesOf(db: SqlWriter, ids: readonly string[]): string[] {
+  const names = new Map(listTeams(db).map((team) => [team.id, team.name]));
+  return ids.map((id) => names.get(id) ?? id);
+}
+
+function roleTool(deps: ConfigToolsDeps): ConfigToolDefinition {
+  return {
+    name: 'teamagents_role',
+    description:
+      '管理角色库（新建/修改/删除/查看角色）。角色=成员的职责提示词与默认模型；删除会从所有预分组移除。用法：action 选 list/create/update/delete；update/delete 传 id，delete 还要 confirm: true。',
+    parameters: {
+      type: 'object',
+      properties: {
+        action: { type: 'string', enum: [...ACTIONS], description: ACTION_DESCRIPTION },
+        id: { type: 'string', description: '角色 id（role-<uuid>）；update/delete 必填，用 action:list 取（name 不是 id）' },
+        name: {
+          type: 'string',
+          description: '角色名（create 必填）：不区分大小写唯一、不能含任何空白字符（@ 提及按空白切段）',
+        },
+        description: { type: 'string', description: '一句话身份描述（谁/负责什么，展示用）' },
+        prompt: { type: 'string', description: '职责提示词全文（成员被拉起时作为其职责段；可省略）' },
+        provider: {
+          type: 'string',
+          description: '默认模型 provider；空串 = 跟随 Lead。与 model 分开传，不要把返回的 model 合成串塞回来',
+        },
+        model: { type: 'string', description: '默认模型 id；空串 = 跟随 Lead' },
+        reasoningEffort: { type: 'string', description: '默认推理强度 id；空串 = 跟随 Lead' },
+        color: { type: 'string', enum: [...ROLE_COLORS], description: '头像/气泡颜色 token（省略用缺省 blue）' },
+        sort: { type: 'integer', description: '列表排序值（小的在前，缺省 0）' },
+        enabled: { type: 'boolean', description: '停用后不出现在选择器、不能编入新房间（已开启房间不受影响）' },
+        includePrompt: { type: 'boolean', description: 'list 时是否返回每个角色的 prompt 全文（缺省 false：prompt 通常很长）' },
+        confirm: { type: 'boolean', description: '删除确认：delete 必须为 true，否则拒绝且不删除' },
+      },
+      required: ['action'],
+      additionalProperties: false,
+    },
+    output: {
+      schema: {
+        type: 'object',
+        properties: {
+          ok: { type: 'boolean' },
+          roles: { type: 'array', items: ROLE_VIEW_SCHEMA },
+          role: ROLE_VIEW_SCHEMA,
+          deleted: { type: 'boolean' },
+          removedFromTeams: { type: 'array', items: { type: 'string' }, description: '被级联移除该角色的预分组名' },
+        },
+        required: ['ok'],
+        additionalProperties: false,
+      },
+      render: (_args, value) => textResult(value),
+    },
+    async execute(args, _exec) {
+      const input = argsOf(args);
+      const action = actionOf(deps, input);
+      const id = requiredIdOf(deps, input, action, 'role');
+      const db = openOrExplain(deps);
+      try {
+        if (action === 'list') {
+          const includePrompt = input.includePrompt === true;
+          return jsonSafe({ ok: true, roles: listRoles(db).map((role) => roleView(role, includePrompt)) });
+        }
+        if (action === 'create') {
+          const role = createRole(db, pickFields(input, ROLE_INPUT_FIELDS), deps.gen);
+          return jsonSafe({ ok: true, role: roleView(role, true) });
+        }
+        if (action === 'update') {
+          const role = updateRole(db, id, pickFields(input, ROLE_INPUT_FIELDS), deps.gen);
+          if (role === undefined) throwNotFound(deps, db, 'role', id);
+          return jsonSafe({ ok: true, role: roleView(role, true) });
+        }
+        if (input.confirm !== true) rejectRoleDelete(deps, db, id);
+        const result = deleteRole(db, id);
+        if (result === undefined) throwNotFound(deps, db, 'role', id);
+        return jsonSafe({ ok: true, deleted: true, removedFromTeams: teamNamesOf(db, result.removedFromTeams) });
+      } catch (error) {
+        adaptConfigError(deps, error, db);
+      }
+    },
+  };
+}
+
+function teamTool(deps: ConfigToolsDeps): ConfigToolDefinition {
+  return {
+    name: 'teamagents_team',
+    description:
+      '管理预分组（新建/修改/删除/查看）。预分组=开房时选用的角色阵容，成员顺序即群内顺序。用法：action 选 list/create/update/delete；update/delete 传 id，delete 还要 confirm: true。',
+    parameters: {
+      type: 'object',
+      properties: {
+        action: { type: 'string', enum: [...ACTIONS], description: ACTION_DESCRIPTION },
+        id: { type: 'string', description: '预分组 id（team-<uuid>）；update/delete 必填，用 action:list 取（name 不是 id）' },
+        name: { type: 'string', description: '预分组名（create 必填；可含空格、可重名）' },
+        description: { type: 'string', description: '预分组说明（可选，展示用）' },
+        roleIds: {
+          type: 'array',
+          items: { type: 'string' },
+          description: '成员角色 id 的**有序**数组（顺序即群内成员顺序，不要排序）；update 传了就全量替换。先 action:list 查有效 id',
+        },
+        confirm: { type: 'boolean', description: '删除确认：delete 必须为 true，否则拒绝且不删除' },
+      },
+      required: ['action'],
+      additionalProperties: false,
+    },
+    output: {
+      schema: {
+        type: 'object',
+        properties: {
+          ok: { type: 'boolean' },
+          teams: { type: 'array', items: TEAM_VIEW_SCHEMA },
+          team: TEAM_VIEW_SCHEMA,
+          deleted: { type: 'boolean' },
+        },
+        required: ['ok'],
+        additionalProperties: false,
+      },
+      render: (_args, value) => textResult(value),
+    },
+    async execute(args, _exec) {
+      const input = argsOf(args);
+      const action = actionOf(deps, input);
+      const id = requiredIdOf(deps, input, action, 'team');
+      const db = openOrExplain(deps);
+      try {
+        if (action === 'list') {
+          const roles = roleIndex(db);
+          return jsonSafe({ ok: true, teams: listTeams(db).map((team) => teamView(team, roles)) });
+        }
+        if (action === 'create') {
+          const team = createTeam(db, pickFields(input, TEAM_INPUT_FIELDS), deps.gen);
+          return jsonSafe({ ok: true, team: teamView(team, roleIndex(db)) });
+        }
+        if (action === 'update') {
+          const team = updateTeam(db, id, pickFields(input, TEAM_INPUT_FIELDS), deps.gen);
+          if (team === undefined) throwNotFound(deps, db, 'team', id);
+          return jsonSafe({ ok: true, team: teamView(team, roleIndex(db)) });
+        }
+        if (input.confirm !== true) rejectTeamDelete(deps, db, id);
+        if (!deleteTeam(db, id)) throwNotFound(deps, db, 'team', id);
+        return jsonSafe({ ok: true, deleted: true });
+      } catch (error) {
+        adaptConfigError(deps, error, db);
+      }
+    },
+  };
+}

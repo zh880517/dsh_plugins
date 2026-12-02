@@ -1,0 +1,536 @@
+// 配置管理工具守门（M7-1，设计 §10 + 裁定 D21/D22/D23）：teamagents_role / teamagents_team
+// 的两工具契约（参数/返回/三段式错误）、action 矩阵（角色/预分组的 list/create/update/delete
+// happy path、部分更新、roleIds 全量替换与顺序、enabled 切换、provider/model 空串=跟随）、
+// 校验错误矩阵（空白名/重名 NOCASE/非法 color/缺 name/缺 id/未知 action/重复或无效 roleIds）、
+// delete 门槛（无 confirm 拒绝且未删除；confirm 后删角色返回级联预分组名）、id 不存在、
+// 可见性（普通会话/Lead 可见、房间成员不可见、库故障仍可见——D22）与库故障三段式、list 摘要
+// 默认不含 prompt。纯逻辑直测：内存 sqlite（node:sqlite）+ fake openDb/IdGen。
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { registerConfigTools, type ConfigToolsDeps } from '../../plugins/teamagents/src/config-tools.js';
+import {
+  createRole,
+  createTeam,
+  getRole,
+  getTeam,
+  listRoles,
+  listTeams,
+  migrateSchema,
+  type IdGen,
+  type SqlWriter,
+} from '../../plugins/teamagents/src/db.js';
+import { enableRoom, type RoomEnableDeps } from '../../plugins/teamagents/src/rooms.js';
+import { NodeSqliteDb } from '../../plugins/teamagents/src/sqlite.js';
+
+/** 工具注册的捕获形态 */
+interface RegisteredTool {
+  name: string;
+  description: string;
+  parameters: Record<string, unknown>;
+  output: { schema: Record<string, unknown>; render: (args: unknown, value: unknown) => Array<{ type: 'text'; text: string }> };
+  execute: (args: unknown, exec?: unknown) => Promise<unknown>;
+  when: (context: { agent?: { id?: unknown } }) => boolean;
+}
+
+function openMemoryDb(): NodeSqliteDb {
+  const db = new NodeSqliteDb(':memory:');
+  db.exec('PRAGMA foreign_keys = ON');
+  migrateSchema(db);
+  return db;
+}
+
+function makeIdGen(): IdGen {
+  let n = 0;
+  let tick = 0;
+  return {
+    roleId: () => `role-t${(n += 1)}`,
+    teamId: () => `team-t${(n += 1)}`,
+    now: () => `2026-12-02T00:00:0${(tick += 1)}.000Z`,
+  };
+}
+
+function mount(deps: ConfigToolsDeps): { tools: RegisteredTool[]; dispose: () => void } {
+  const tools: RegisteredTool[] = [];
+  const disposers: Array<() => void> = [];
+  const ctx = {
+    tools: {
+      register(
+        definition: {
+          name: string;
+          description: string;
+          parameters: Record<string, unknown>;
+          output: RegisteredTool['output'];
+          execute: (args: unknown, exec?: unknown) => Promise<unknown>;
+        },
+        options: { when: (context: { agent?: { id?: unknown } }) => boolean },
+      ) {
+        tools.push({ ...definition, when: options.when });
+        disposers.push(() => {});
+        return () => {};
+      },
+    },
+  };
+  const dispose = registerConfigTools(ctx as never, deps);
+  return { tools, dispose };
+}
+
+/** 工具执行错误的断言：抛错且 message 含给定关键词 */
+async function expectToolError(promise: Promise<unknown>, ...phrases: string[]): Promise<Error> {
+  const error = await promise.then(
+    () => new Error('应当抛错'),
+    (cause: unknown) => cause as Error,
+  );
+  expect(error.message).not.toBe('应当抛错');
+  for (const phrase of phrases) expect(error.message).toContain(phrase);
+  return error;
+}
+
+/** 三段式 message 的行数（summary/hint/state 各一行） */
+function errorLines(error: Error): string[] {
+  return error.message.split('\n');
+}
+
+const sessionChecks = (gen: IdGen): RoomEnableDeps => ({
+  sessionCheck: async () => ({ exists: true, blank: true }),
+  gen,
+});
+
+let db: NodeSqliteDb;
+let gen: IdGen;
+let tools: RegisteredTool[];
+let disposeTools: () => void;
+
+beforeEach(() => {
+  db = openMemoryDb();
+  gen = makeIdGen();
+  const mounted = mount({ openDb: () => db, gen });
+  tools = mounted.tools;
+  disposeTools = mounted.dispose;
+});
+
+afterEach(() => {
+  disposeTools();
+  db.close();
+});
+
+function toolOf(name: string): RegisteredTool {
+  const tool = tools.find((entry) => entry.name === name);
+  if (tool === undefined) throw new Error(`工具 ${name} 未注册`);
+  return tool;
+}
+
+const exec = { agent: { id: 'session-ordinary' } };
+
+function seedRole(name: string, extra: Record<string, unknown> = {}) {
+  return createRole(db, { name, ...extra }, gen);
+}
+
+function seedTeam(name: string, roleIds: string[]) {
+  return createTeam(db, { name, roleIds }, gen);
+}
+
+/** 建一个房间：Lead 会话 + 一个已入群的成员子会话（可见性矩阵用） */
+async function seedRoom(): Promise<{ lead: string; member: string }> {
+  const role = seedRole('RoomDev');
+  await enableRoom(db, { sessionId: 'session-lead', roleIds: [role.id] }, sessionChecks(gen));
+  db.prepare("UPDATE room_members SET child_session_id = 'child-room-dev' WHERE room_id = 'session-lead' AND role_id = ?").run(role.id);
+  return { lead: 'session-lead', member: 'child-room-dev' };
+}
+
+/** 角色/预分组结果的最小可读形状（断言用） */
+interface RoleView {
+  id: string;
+  name: string;
+  description: string;
+  color: string;
+  sort: number;
+  enabled: boolean;
+  model: string;
+  prompt?: string;
+}
+
+interface TeamView {
+  id: string;
+  name: string;
+  description: string;
+  memberCount: number;
+  members: Array<{ id: string; name: string; color: string; enabled: boolean }>;
+}
+
+describe('工具注册形状', () => {
+  it('注册两件配置工具，描述短句化且带用法；action enum 覆盖四动作、每个参数有 description', () => {
+    expect(tools.map((tool) => tool.name).sort()).toEqual(['teamagents_role', 'teamagents_team']);
+    for (const tool of tools) {
+      expect(tool.description).toContain('用法');
+      expect(tool.description).toContain('confirm');
+      const parameters = tool.parameters as {
+        type: string;
+        required: string[];
+        properties: Record<string, { description?: string; enum?: unknown[] }>;
+      };
+      expect(parameters.type).toBe('object');
+      expect(parameters.required).toEqual(['action']);
+      expect(parameters.properties.action?.enum).toEqual(['list', 'create', 'update', 'delete']);
+      for (const [field, schema] of Object.entries(parameters.properties)) {
+        expect(typeof schema.description, `${tool.name}.${field} 缺 description`).toBe('string');
+      }
+      expect(tool.output.render({}, { ok: true })[0]).toEqual({ type: 'text', text: JSON.stringify({ ok: true }, null, 2) });
+    }
+  });
+});
+
+describe('可见性 when（D22：非房间成员可见，库故障仍可见）', () => {
+  it('普通会话 / 房间 Lead / 无身份 可见；房间成员子代理（child_session_id）不可见', async () => {
+    const { lead, member } = await seedRoom();
+    for (const tool of tools) {
+      expect(tool.when({ agent: { id: 'session-stranger' } })).toBe(true);
+      expect(tool.when({ agent: { id: lead } })).toBe(true);
+      expect(tool.when({ agent: { id: member } })).toBe(false);
+      expect(tool.when({ agent: undefined })).toBe(true);
+      expect(tool.when({})).toBe(true);
+    }
+  });
+
+  it('库不可用：判定失败按「不是成员」→ 两件工具仍可见且已注册（D22 不静默隐藏）', () => {
+    const broken = mount({
+      openDb: () => {
+        throw new Error('db down');
+      },
+      gen: makeIdGen(),
+    });
+    try {
+      expect(broken.tools.map((tool) => tool.name).sort()).toEqual(['teamagents_role', 'teamagents_team']);
+      for (const tool of broken.tools) {
+        expect(tool.when({ agent: { id: 'session-any' } })).toBe(true);
+      }
+    } finally {
+      broken.dispose();
+    }
+  });
+});
+
+describe('teamagents_role：list 摘要', () => {
+  it('默认不返回 prompt；includePrompt:true 才返回；model 是 provider/model 合成串（空串=跟随 Lead）', async () => {
+    const architect = seedRole('Architect', { description: '把关', prompt: '你是架构师。', provider: 'deepseek', model: 'chat' });
+    const dev = seedRole('Dev', { description: '写代码' });
+
+    const summary = (await toolOf('teamagents_role').execute({ action: 'list' }, exec)) as { ok: boolean; roles: RoleView[] };
+    expect(summary.ok).toBe(true);
+    expect(summary.roles.map((role) => role.name)).toEqual(['Architect', 'Dev']);
+    const archView = summary.roles.find((role) => role.id === architect.id)!;
+    expect(archView).toEqual({
+      id: architect.id,
+      name: 'Architect',
+      description: '把关',
+      color: 'blue',
+      sort: 0,
+      enabled: true,
+      model: 'deepseek/chat',
+    });
+    expect(archView.prompt).toBeUndefined();
+    expect(summary.roles.find((role) => role.id === dev.id)?.model).toBe('');
+
+    const full = (await toolOf('teamagents_role').execute({ action: 'list', includePrompt: true }, exec)) as { roles: RoleView[] };
+    expect(full.roles.find((role) => role.id === architect.id)?.prompt).toBe('你是架构师。');
+    expect(full.roles.find((role) => role.id === dev.id)?.prompt).toBe('');
+  });
+});
+
+describe('teamagents_role：create / update', () => {
+  it('create：全字段落库，返回 {ok, role}（含 prompt 与 model 合成串），id 带 role- 前缀', async () => {
+    const result = (await toolOf('teamagents_role').execute(
+      {
+        action: 'create',
+        name: 'Tester',
+        description: '写测试',
+        prompt: '你是测试工程师。',
+        provider: 'deepseek',
+        model: 'chat',
+        reasoningEffort: 'high',
+        color: 'green',
+        sort: 5,
+        enabled: false,
+      },
+      exec,
+    )) as { ok: boolean; role: RoleView };
+    expect(result.ok).toBe(true);
+    expect(result.role).toMatchObject({
+      name: 'Tester',
+      description: '写测试',
+      prompt: '你是测试工程师。',
+      color: 'green',
+      sort: 5,
+      enabled: false,
+      model: 'deepseek/chat',
+    });
+    expect(result.role.id.startsWith('role-')).toBe(true);
+    expect(Object.keys(result.role).sort()).toEqual(['color', 'description', 'enabled', 'id', 'model', 'name', 'prompt', 'sort']);
+    const stored = getRole(db, result.role.id)!;
+    expect(stored).toMatchObject({ name: 'Tester', reasoningEffort: 'high', provider: 'deepseek', model: 'chat', enabled: false });
+  });
+
+  it('create：provider/model 空串 = 跟随 Lead（返回 model 为空串、其余默认值补齐）', async () => {
+    const result = (await toolOf('teamagents_role').execute({ action: 'create', name: 'Follower', provider: '', model: '' }, exec)) as {
+      role: RoleView;
+    };
+    expect(result.role.model).toBe('');
+    expect(result.role).toMatchObject({ color: 'blue', sort: 0, enabled: true, description: '', prompt: '' });
+    expect(getRole(db, result.role.id)).toMatchObject({ provider: '', model: '' });
+  });
+
+  it('update：只改出现的字段（其余保持原值），返回改后的 role', async () => {
+    const dev = seedRole('Dev', { description: '写代码', prompt: '你是开发。', provider: 'prov', model: 'mod', color: 'red', sort: 3 });
+    const result = (await toolOf('teamagents_role').execute(
+      { action: 'update', id: dev.id, description: '写更好的代码', enabled: false, reasoningEffort: 'low' },
+      exec,
+    )) as { ok: boolean; role: RoleView };
+    expect(result.ok).toBe(true);
+    expect(result.role).toMatchObject({
+      id: dev.id,
+      name: 'Dev',
+      description: '写更好的代码',
+      prompt: '你是开发。',
+      color: 'red',
+      sort: 3,
+      enabled: false,
+      model: 'prov/mod',
+    });
+    const stored = getRole(db, dev.id)!;
+    expect(stored).toMatchObject({ description: '写更好的代码', reasoningEffort: 'low', enabled: false, provider: 'prov', model: 'mod' });
+  });
+
+  it('update：改名生效（NOCASE 唯一），provider/model 可改为新路由', async () => {
+    const dev = seedRole('Dev');
+    const result = (await toolOf('teamagents_role').execute(
+      { action: 'update', id: dev.id, name: 'Developer', provider: 'p2', model: 'm2' },
+      exec,
+    )) as { role: RoleView };
+    expect(result.role).toMatchObject({ id: dev.id, name: 'Developer', model: 'p2/m2' });
+    expect(listRoles(db).map((role) => role.name)).toEqual(['Developer']);
+  });
+});
+
+describe('teamagents_role：delete 门槛（D23）', () => {
+  it('无 confirm：拒绝且未删除（角色仍在、预分组引用仍在），state 段列出受影响的预分组名', async () => {
+    const dev = seedRole('Dev');
+    const teamA = seedTeam('前端组', [dev.id]);
+    const teamB = seedTeam('评审组', [dev.id]);
+    const error = await expectToolError(
+      toolOf('teamagents_role').execute({ action: 'delete', id: dev.id }, exec),
+      'confirm: true',
+      '没有删除任何东西',
+      '前端组',
+      '评审组',
+    );
+    expect(errorLines(error)).toHaveLength(3);
+    expect(getRole(db, dev.id)).toBeDefined();
+    expect(getTeam(db, teamA.id)?.roles.map((entry) => entry.roleId)).toEqual([dev.id]);
+    expect(getTeam(db, teamB.id)?.roles.map((entry) => entry.roleId)).toEqual([dev.id]);
+  });
+
+  it('confirm:true：删除角色并返回级联的预分组名（多个分组全部列出），分组本身保留', async () => {
+    const dev = seedRole('Dev');
+    const teamA = seedTeam('前端组', [dev.id]);
+    const teamB = seedTeam('评审组', [dev.id]);
+    const result = (await toolOf('teamagents_role').execute({ action: 'delete', id: dev.id, confirm: true }, exec)) as {
+      ok: boolean;
+      deleted: boolean;
+      removedFromTeams: string[];
+    };
+    expect(result).toEqual({ ok: true, deleted: true, removedFromTeams: expect.any(Array) });
+    expect([...result.removedFromTeams].sort()).toEqual(['前端组', '评审组'].sort());
+    expect(getRole(db, dev.id)).toBeUndefined();
+    expect(getTeam(db, teamA.id)).toEqual({ id: teamA.id, name: '前端组', description: '', roles: [] });
+    expect(listTeams(db).map((team) => team.id)).toEqual([teamA.id, teamB.id]);
+  });
+
+  it('角色不在任何分组：removedFromTeams 为空数组', async () => {
+    const solo = seedRole('Solo');
+    const result = (await toolOf('teamagents_role').execute({ action: 'delete', id: solo.id, confirm: true }, exec)) as {
+      removedFromTeams: string[];
+    };
+    expect(result.removedFromTeams).toEqual([]);
+  });
+});
+
+describe('teamagents_team：list / create / update / delete', () => {
+  it('list：memberCount 与 members（顺序=roleIds 顺序），成员带 enabled（来自角色库）', async () => {
+    const architect = seedRole('Architect');
+    const dev = seedRole('Dev');
+    const disabled = seedRole('Retired', { enabled: false });
+    const team = seedTeam('评审组', [dev.id, architect.id, disabled.id]);
+
+    const result = (await toolOf('teamagents_team').execute({ action: 'list' }, exec)) as { ok: boolean; teams: TeamView[] };
+    expect(result.ok).toBe(true);
+    expect(result.teams).toHaveLength(1);
+    const view = result.teams[0]!;
+    expect(view).toEqual({
+      id: team.id,
+      name: '评审组',
+      description: '',
+      memberCount: 3,
+      members: [
+        { id: dev.id, name: 'Dev', color: 'blue', enabled: true },
+        { id: architect.id, name: 'Architect', color: 'blue', enabled: true },
+        { id: disabled.id, name: 'Retired', color: 'blue', enabled: false },
+      ],
+    });
+    expect(Object.keys(view).sort()).toEqual(['description', 'id', 'memberCount', 'members', 'name']);
+  });
+
+  it('create：name + 有序 roleIds；返回 {ok, team}', async () => {
+    const architect = seedRole('Architect');
+    const dev = seedRole('Dev');
+    const result = (await toolOf('teamagents_team').execute(
+      { action: 'create', name: '开发组', description: '写代码的人', roleIds: [dev.id, architect.id] },
+      exec,
+    )) as { ok: boolean; team: TeamView };
+    expect(result.ok).toBe(true);
+    expect(result.team).toMatchObject({ name: '开发组', description: '写代码的人', memberCount: 2 });
+    expect(result.team.members.map((member) => member.id)).toEqual([dev.id, architect.id]);
+    expect(getTeam(db, result.team.id)?.roles.map((entry) => entry.roleId)).toEqual([dev.id, architect.id]);
+  });
+
+  it('update：name/description 部分更新；roleIds 出现即全量替换且保持新顺序（空数组=清空成员）', async () => {
+    const architect = seedRole('Architect');
+    const dev = seedRole('Dev');
+    const tester = seedRole('Tester');
+    const team = seedTeam('评审组', [architect.id, dev.id]);
+
+    const renamed = (await toolOf('teamagents_team').execute(
+      { action: 'update', id: team.id, name: '前端评审组', description: '前端' },
+      exec,
+    )) as { team: TeamView };
+    expect(renamed.team).toMatchObject({ name: '前端评审组', description: '前端', memberCount: 2 });
+    expect(renamed.team.members.map((member) => member.id)).toEqual([architect.id, dev.id]);
+
+    const reordered = (await toolOf('teamagents_team').execute({ action: 'update', id: team.id, roleIds: [tester.id, architect.id] }, exec)) as {
+      team: TeamView;
+    };
+    expect(reordered.team.members.map((member) => member.id)).toEqual([tester.id, architect.id]);
+    expect(getTeam(db, team.id)?.roles.map((entry) => entry.roleId)).toEqual([tester.id, architect.id]);
+
+    const cleared = (await toolOf('teamagents_team').execute({ action: 'update', id: team.id, roleIds: [] }, exec)) as { team: TeamView };
+    expect(cleared.team).toMatchObject({ memberCount: 0, members: [] });
+  });
+
+  it('delete：无 confirm 拒绝且未删除；confirm:true 删除分组（角色库不受影响）', async () => {
+    const dev = seedRole('Dev');
+    const team = seedTeam('评审组', [dev.id]);
+    await expectToolError(toolOf('teamagents_team').execute({ action: 'delete', id: team.id }, exec), 'confirm: true', '没有删除任何东西');
+    expect(getTeam(db, team.id)).toBeDefined();
+
+    const result = (await toolOf('teamagents_team').execute({ action: 'delete', id: team.id, confirm: true }, exec)) as {
+      ok: boolean;
+      deleted: boolean;
+    };
+    expect(result).toEqual({ ok: true, deleted: true });
+    expect(getTeam(db, team.id)).toBeUndefined();
+    expect(getRole(db, dev.id)).toBeDefined();
+  });
+});
+
+describe('校验错误矩阵（复用 validation.ts，三段式 + 当前库状态）', () => {
+  it('未知 action / 缺失 action → 400 类三段式，hint 说明各动作必填什么', async () => {
+    for (const args of [{}, { action: 'remove' }, { action: 42 }]) {
+      const error = await expectToolError(toolOf('teamagents_role').execute(args, exec), '未知 action', 'list', 'create');
+      expect(errorLines(error)).toHaveLength(3);
+    }
+  });
+
+  it('update / delete 缺 id → 三段式（hint 提示先 action:list，name 不是 id）', async () => {
+    for (const action of ['update', 'delete']) {
+      await expectToolError(toolOf('teamagents_role').execute({ action, name: 'Dev' }, exec), '必须传 id', 'action:list');
+      await expectToolError(toolOf('teamagents_team').execute({ action }, exec), '必须传 id', 'action:list');
+    }
+  });
+
+  it('create 缺 name → 透传校验层 summary/hint + state 段列出现有角色/分组（名字+id）', async () => {
+    const architect = seedRole('Architect');
+    const team = seedTeam('评审组', [architect.id]);
+    const error = await expectToolError(toolOf('teamagents_role').execute({ action: 'create' }, exec), '缺少角色名');
+    const state = errorLines(error).at(-1)!;
+    expect(state).toContain('Architect');
+    expect(state).toContain(architect.id);
+    expect(state).toContain('评审组');
+    expect(state).toContain(team.id);
+    await expectToolError(toolOf('teamagents_team').execute({ action: 'create', roleIds: [] }, exec), '缺少分组名');
+  });
+
+  it('角色名含空白 / 重名（NOCASE）/ 非法 color → 三段式', async () => {
+    seedRole('Dev');
+    await expectToolError(toolOf('teamagents_role').execute({ action: 'create', name: 'Bad Name' }, exec), '空白');
+    await expectToolError(toolOf('teamagents_role').execute({ action: 'create', name: 'dev' }, exec), '重名');
+    await expectToolError(toolOf('teamagents_role').execute({ action: 'create', name: 'Pink', color: 'pink' }, exec), '不在允许列表');
+    // 非法 color 的 state 段给出可用 token（校验层 hint 的 allowlist）
+    const error = await expectToolError(toolOf('teamagents_role').execute({ action: 'create', name: 'Pink2', color: 'pink' }, exec));
+    expect(error.message).toContain('blue');
+  });
+
+  it('roleIds 重复 / 含无效 id → 三段式（无效 id 的 state 段列出可用角色）', async () => {
+    const architect = seedRole('Architect');
+    await expectToolError(toolOf('teamagents_team').execute({ action: 'create', name: '组', roleIds: [architect.id, architect.id] }, exec), '重复');
+    const error = await expectToolError(
+      toolOf('teamagents_team').execute({ action: 'create', name: '组', roleIds: [architect.id, 'role-nope'] }, exec),
+      '不存在',
+    );
+    const state = errorLines(error).at(-1)!;
+    expect(state).toContain('Architect');
+    expect(state).toContain(architect.id);
+  });
+});
+
+describe('id 不存在', () => {
+  it('role update/delete 与 team update/delete → 三段式（hint 先 action:list），不改库', async () => {
+    const before = { roles: listRoles(db).length, teams: listTeams(db).length };
+    for (const action of ['update', 'delete']) {
+      const roleError = await expectToolError(
+        toolOf('teamagents_role').execute({ action, id: 'role-nope', ...(action === 'delete' ? { confirm: true } : {}) }, exec),
+        '未找到角色',
+        'action:list',
+      );
+      expect(errorLines(roleError)).toHaveLength(3);
+      await expectToolError(
+        toolOf('teamagents_team').execute({ action, id: 'team-nope', ...(action === 'delete' ? { confirm: true } : {}) }, exec),
+        '未找到预分组',
+        'action:list',
+      );
+    }
+    expect(listRoles(db)).toHaveLength(before.roles);
+    expect(listTeams(db)).toHaveLength(before.teams);
+  });
+});
+
+describe('库故障（D22：工具仍注册，调用时三段式）', () => {
+  it('openDb 抛错 → role/team 的 list 都返回三段式（含 teamagents.db 权限/占用提示），不是裸异常', async () => {
+    const broken = mount({
+      openDb: () => {
+        throw new Error('disk on fire');
+      },
+      gen: makeIdGen(),
+    });
+    try {
+      for (const name of ['teamagents_role', 'teamagents_team']) {
+        const tool = broken.tools.find((entry) => entry.name === name)!;
+        const error = await expectToolError(tool.execute({ action: 'list' }, exec), '数据库暂不可用', 'teamagents.db', 'disk on fire');
+        expect(errorLines(error)).toHaveLength(3);
+      }
+    } finally {
+      broken.dispose();
+    }
+  });
+
+  it('openDb 抛带 cause 的包装错误（host.ts 的 DatabaseUnavailableError 形态）→ state 段用原始错误', async () => {
+    const broken = mount({
+      openDb: () => {
+        throw Object.assign(new Error('数据库不可用'), { cause: Object.assign(new Error('打开失败'), { code: 'SQLITE_CANTOPEN' }) });
+      },
+      gen: makeIdGen(),
+    });
+    try {
+      const error = await expectToolError(broken.tools[0]!.execute({ action: 'list' }, exec), '打开失败');
+      expect(errorLines(error)).toHaveLength(3);
+    } finally {
+      broken.dispose();
+    }
+  });
+});

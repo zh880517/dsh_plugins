@@ -10,6 +10,7 @@
 // error.{summary, hint, state}。
 import { randomUUID } from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
+import { registerConfigTools } from './config-tools.js';
 import { ROLE_ID_PREFIX, ROUTE_PREFIX, TEAM_ID_PREFIX } from './constants.js';
 import {
   DuplicateRoleNameError,
@@ -213,6 +214,15 @@ export function apply(ctx: any): void {
       resolveLlm: () => pluginCtx?.get?.('llm') as LlmPreflight | undefined,
       parentRoute: leadRouteOf,
       leadAgentOf: (sessionId: string) => pluginCtx?.agents?.get?.(sessionId) as LeadAgent | undefined,
+    }),
+  );
+
+  // M7-1：配置管理工具（角色/预分组增删改查）。**全局可见（除房间成员子代理，裁定 D22）**——
+  // 不依赖房间状态：普通会话的 Agent 也能改配置；服务层与 REST 同口径（裁定 D21 不绕 HTTP）。
+  ctx.effect(() =>
+    registerConfigTools(ctx, {
+      openDb,
+      gen: idGen,
     }),
   );
 
