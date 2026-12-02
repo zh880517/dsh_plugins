@@ -17,7 +17,7 @@
 // - Lead 行点击插入 `@Lead `（与名册行同一插入姿势；Lead 无停止按钮——它是宿主原生会话）。
 //
 // M5 打磨：
-// - **P0-1 行改两行布局**：第一行 色点 + 角色名（min-width:6em + ellipsis + title=名字），第二行
+// - **P0-1 行改两行布局**：第一行 头像 + 角色名（min-width:6em + ellipsis + title=名字），第二行
 //   状态/模型/停止；230px 栏宽下三者同屏时名字不再被压成 0 宽，栏 overflow-x:hidden 禁掉横滚。
 // - **P1-2 行点击插入失败不再静默**：insertMentionTokens 返回 failed 时行下方显示
 //   mention.insert.failed 同款文案（.ta-memberbar-row-error），3s 自动清；Lead 行同款。
@@ -28,7 +28,7 @@
 import * as React from 'react';
 
 import type { RoleLifecycle } from '../db.js';
-import { ColorDot } from './widgets.js';
+import { RoleAvatar } from './avatar.js';
 import type { Translate } from './i18n.js';
 import { insertMentionTokens, readDraft, type MentionInsertOutcome } from './mention-insert.js';
 import {
@@ -108,9 +108,10 @@ export function ModelBadge({ model, t }: { model: string; t: Translate }): React
 }
 
 /**
- * 名册行（M5 P0-1 改两行）：第一行 色点 + 角色名（名字永远可见），第二行 状态徽标 + 模型徽标
+ * 名册行（M5 P0-1 改两行）：第一行 头像 + 角色名（名字永远可见），第二行 状态徽标 + 模型徽标
  * +（可停时）停止按钮。230px 栏宽下「最长模型串 + 执行任务中 + 停止按钮」同屏时名字不再被压成
  * 0 宽；行显式列布局 + 栏 overflow-x:hidden 禁掉横向滚动条（宽度预算见任务报告）。
+ * M11：行首色点换成 20px 角色头像（`entry.avatar` 空串 = 按名字自动散列，见 avatar.tsx）。
  * title 挂角色名（此前是身份描述——名字被截断后无从找回）；描述仍在成员卡片里。
  * React.memo（M3-2 审查 Minor#24）——交互回调由容器用 useCallback 保持引用稳定，
  * entry/t/布尔量不变时一次轮询 publish 不重渲染全部成员行。导出给展示层测试断言 memo 包裹。
@@ -164,7 +165,8 @@ export const MemberRow = React.memo(function MemberRow(props: {
         onKeyDown={insertKeyDown}
       >
         <span className="ta-memberbar-row-main">
-          <ColorDot color={entry.color} />
+          {/* M11（D42 展示面③）：行首色点换成角色头像（头像按角色色 token 染色；空快照 = 按名字自动） */}
+          <RoleAvatar avatar={entry.avatar ?? ''} name={entry.name} color={entry.color} size={20} title="" />
           <span className="ta-memberbar-name" title={entry.name}>{entry.name}</span>
           {/* M8：一次性任务成员小标（常驻成员不标注——缺省语义不额外占位；名字仍是第一行主项） */}
           {entry.lifecycle === 'task' && (

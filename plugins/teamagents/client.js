@@ -101,6 +101,20 @@ var ZH = {
 	"roles.lifecycle.resident": "常驻成员",
 	"roles.lifecycle.task": "一次性任务成员",
 	"roles.task.badge": "一次性",
+	"roles.avatar": "头像",
+	"roles.avatar.hint": "用角色颜色染色的卡通人头像；不指定时按角色名自动分配（同名恒定）。",
+	"roles.avatar.preview": "染色预览",
+	"roles.avatar.previewEmpty": "未命名",
+	"roles.avatar.auto": "自动",
+	"roles.avatar.autoHint": "按名字自动：{name}",
+	"roles.avatar.short": "短发",
+	"roles.avatar.long": "长发",
+	"roles.avatar.bun": "丸子头",
+	"roles.avatar.curly": "卷发",
+	"roles.avatar.cap": "鸭舌帽",
+	"roles.avatar.glasses": "眼镜",
+	"roles.avatar.beard": "胡子",
+	"roles.avatar.headset": "耳机",
 	"roles.preset.inherit": "继承 Lead 的组合",
 	"roles.preset.inheritHint": "不指定 Agent 组合：成员沿用 Lead 的 persona、工具与技能组合。",
 	"roles.preset.broken": "（不可用）",
@@ -211,7 +225,7 @@ var ZH = {
 	"role.color.amber": "琥珀色",
 	"role.color.red": "红色",
 	"role.color.deepseek": "DeepSeek 蓝",
-	"form.color.hint": "用于成员栏色点与消息气泡边的颜色。",
+	"form.color.hint": "用于头像染色、预分组卡片色点与消息气泡边的颜色。",
 	"form.prompt": "职责提示词",
 	"form.prompt.hint": "角色章程：这个角色负责什么、按什么方式干活。",
 	"form.agentPreset": "Agent 组合",
@@ -286,6 +300,20 @@ var EN = {
 	"roles.lifecycle.resident": "Resident member",
 	"roles.lifecycle.task": "One-shot task member",
 	"roles.task.badge": "One-shot",
+	"roles.avatar": "Avatar",
+	"roles.avatar.hint": "A cartoon human-head avatar tinted with the role colour; when unset it is auto-assigned from the role name (stable per name).",
+	"roles.avatar.preview": "Tinted preview",
+	"roles.avatar.previewEmpty": "Unnamed",
+	"roles.avatar.auto": "Auto",
+	"roles.avatar.autoHint": "Auto from name: {name}",
+	"roles.avatar.short": "Short hair",
+	"roles.avatar.long": "Long hair",
+	"roles.avatar.bun": "Bun",
+	"roles.avatar.curly": "Curly",
+	"roles.avatar.cap": "Cap",
+	"roles.avatar.glasses": "Glasses",
+	"roles.avatar.beard": "Beard",
+	"roles.avatar.headset": "Headset",
 	"roles.preset.inherit": "Inherit Lead's preset",
 	"roles.preset.inheritHint": "No preset: members use the Lead's persona, tools and skills.",
 	"roles.preset.broken": " (unavailable)",
@@ -396,7 +424,7 @@ var EN = {
 	"role.color.amber": "Amber",
 	"role.color.red": "Red",
 	"role.color.deepseek": "DeepSeek blue",
-	"form.color.hint": "Used for the member-bar dot and the message bubble border.",
+	"form.color.hint": "Used for avatar tinting, team-card dots and message bubble borders.",
 	"form.prompt": "Duty prompt",
 	"form.prompt.hint": "The role charter: what this role is responsible for and how it works.",
 	"form.agentPreset": "Agent preset",
@@ -506,6 +534,22 @@ var css = `
 .ta-dot[data-color="amber"]{background:var(--dsw-static-amber-500, #c98a3d)}
 .ta-dot[data-color="red"]{background:var(--dsw-static-red-500, #e5484d)}
 .ta-dot[data-color="deepseek"]{background:var(--dsw-static-deepseek-500, #4d6bfe)}
+
+/* ---- M11 角色头像（§21.1 / D40、D42）：data-color = 角色色 token → 色族变量取色 + 同色淡底圆
+   （与 .ta-dot 同源色族；未知/空 data-color 退中性色，不隐形）。SVG 本身用 currentColor 填充。 ---- */
+.ta-avatar{display:inline-flex;align-items:center;justify-content:center;flex:0 0 auto;
+  box-sizing:border-box;border-radius:50%;overflow:hidden;
+  background:color-mix(in srgb, currentColor 14%, transparent);
+  color:var(--dsw-alias-label-secondary)}
+.ta-avatar svg{width:82%;height:82%;display:block}
+.ta-avatar[data-color="blue"]{color:var(--dsw-static-blue-500, #4c8bf5)}
+.ta-avatar[data-color="violet"]{color:var(--dsw-static-violet-400, #8b5cf6)}
+.ta-avatar[data-color="green"]{color:var(--dsw-static-green-500, #22a06b)}
+.ta-avatar[data-color="amber"]{color:var(--dsw-static-amber-500, #c98a3d)}
+.ta-avatar[data-color="red"]{color:var(--dsw-static-red-500, #e5484d)}
+.ta-avatar[data-color="deepseek"]{color:var(--dsw-static-deepseek-500, #4d6bfe)}
+/* 空 data-color（颜色 token 未知/缺失）= 中性色：不能落回浏览器默认黑，否则深浅主题都突兀 */
+.ta-avatar[data-color=""]{color:var(--dsw-alias-label-secondary)}
 
 /* ---- 通用按钮 ---- */
 .ta-btn{display:inline-flex;align-items:center;justify-content:center;gap:5px;
@@ -624,6 +668,35 @@ var css = `
 .ta-swatch-dot[data-color="amber"]{background:var(--dsw-static-amber-500, #c98a3d)}
 .ta-swatch-dot[data-color="red"]{background:var(--dsw-static-red-500, #e5484d)}
 .ta-swatch-dot[data-color="deepseek"]{background:var(--dsw-static-deepseek-500, #4d6bfe)}
+
+/* ---- M11 角色表单「头像」选择网格（第 9 项「自动」+ 8 个内置头像；原生 radio，与颜色色板同口径） ---- */
+.ta-avatar-grid{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.ta-avatar-option{position:relative;display:inline-flex;align-items:center;justify-content:center;flex:none;
+  box-sizing:border-box;width:44px;height:44px;padding:0;border:1px solid var(--dsw-alias-border-l2);
+  border-radius:12px;background:var(--dsw-alias-bg-base);cursor:pointer}
+/* 原生 radio 铺满整块（透明）：保留方向键切换/空格选中等原生行为，焦点环画在 label 上（同色板） */
+.ta-avatar-option input{position:absolute;inset:0;width:100%;height:100%;margin:0;opacity:0;cursor:pointer}
+.ta-avatar-option:hover{border-color:var(--dsw-alias-brand-primary)}
+/* 选中态必须一眼可辨：品牌色描边 + 2px 外环（暗色底也看得出）+ 提亮底色。
+   环用 box-shadow 不占布局，9 个选项排一排时不会把行撑开。 */
+.ta-avatar-option[data-selected="true"]{border-color:var(--dsw-alias-brand-primary);
+  background:color-mix(in srgb, var(--dsw-alias-brand-primary) 20%, transparent);
+  box-shadow:0 0 0 2px var(--dsw-alias-brand-primary)}
+.ta-avatar-option:has(input:focus-visible){outline:2px solid var(--dsw-alias-brand-primary);outline-offset:2px}
+@supports not selector(:has(*)){
+  .ta-avatar-option:focus-within{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:2px}
+}
+.ta-avatar-option:has(input:disabled){cursor:default;opacity:.55}
+/* 「自动」项带可见文字（纯图标无法表达「按名字散列」）；虚线描边只在**未选中**时出现——
+   选中后走实线 + 环，否则显式选中别的头像时「自动」的虚线也会被误读成选中态。 */
+.ta-avatar-option-auto{width:auto;gap:8px;padding:0 13px 0 7px}
+.ta-avatar-option-auto[data-selected="false"]{border-style:dashed}
+.ta-avatar-option-label{font-size:11.5px;line-height:1.3;color:var(--dsw-alias-label-primary);white-space:nowrap}
+.ta-avatar-preview{display:flex;align-items:center;gap:9px;min-width:0}
+.ta-avatar-preview-name{display:inline-flex;align-items:center;gap:6px;min-width:0;
+  font-size:12px;line-height:1.35;color:var(--dsw-alias-label-primary);word-break:break-word}
+/* 自动态的一行说明（当前按名字散列到哪个头像），与现有 hint 同为次要文字 */
+.ta-avatar-auto-note{margin:0;font-size:10.5px;line-height:1.45;color:var(--dsw-alias-label-secondary)}
 
 /* ---- 卡片列表（角色 / 预分组共用骨架） ---- */
 .ta-cards{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:8px;min-width:0}
@@ -787,6 +860,8 @@ var css = `
 .ta-bubble-author{flex:none;padding-bottom:6px;display:flex;flex-direction:column;gap:3px;max-width:130px}
 .ta-bubble-author-name{font-size:10.5px;line-height:1.3;color:var(--dsw-alias-label-secondary);
   overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+/* M11：成员气泡作者行改成「小头像 + 名字」横排（Lead 仍是竖排徽标；头像与名字同一行才读得顺） */
+.ta-bubble-author-member{flex-direction:row;align-items:center;gap:5px;max-width:180px}
 .ta-bubble-lead-badge{display:inline-flex;align-items:center;padding:1px 7px;border-radius:999px;
   border:1px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-layer-1);
   font-size:10px;line-height:1.3;font-weight:600;color:var(--dsw-alias-label-secondary);white-space:nowrap}
@@ -1009,6 +1084,28 @@ var ROLE_COLORS = [
 	"red",
 	"deepseek"
 ];
+/**
+* 内置卡通**人头像** id allowlist（M11，设计 §21 / D40）：头像不是图片文件，而是随 client bundle
+* 内联发布的单色线稿 SVG（Host/Client 共用这份 id 表）；空串 = **自动**——由客户端按角色名稳定
+* 散列取一个内置头像，Host 侧不做自动选择，也不为老角色回填。
+* 造型全部是「卡通人头/半身像」（短发 / 长发 / 丸子头 / 卷发 / 鸭舌帽 / 眼镜 / 胡子 / 耳机），
+* 按用户反馈不使用动物造型；v1.5.0 尚未推送，id 集合直接整体替换（旧值不兼容，DB 里若残留旧 id
+* 由客户端 normalizeRoleAvatar / resolveAvatar 归一成「自动」）。
+*/
+var ROLE_AVATARS = [
+	"short",
+	"long",
+	"bun",
+	"curly",
+	"cap",
+	"glasses",
+	"beard",
+	"headset"
+];
+/** 头像 id 是否在 allowlist 内（空串不在此列：「自动」由校验层单独放行，这里只认 8 个 id） */
+function isRoleAvatar(value) {
+	return ROLE_AVATARS.includes(value);
+}
 /** Host REST 路由前缀（不以 `/` 结尾，宿主按前缀路由匹配）；Client fetch 也用它拼路径 */
 var ROUTE_PREFIX = "/teamagents";
 /** 颜色 token 是否在 allowlist 内 */
@@ -1395,11 +1492,20 @@ function roleDraftOf(values, sort) {
 		model: values.model.trim(),
 		reasoningEffort: values.reasoningEffort.trim(),
 		color: values.color,
+		avatar: values.avatar,
 		sort,
 		enabled: values.enabled,
 		lifecycle: values.lifecycle,
 		agentPreset: values.agentPreset
 	};
+}
+/**
+* 头像入参归一（M11 / D41，与 lifecycle/agentPreset 的防御口径一致）：只有 8 个 allowlist id 才算显式值，
+* 空串/缺字段/**非空但非法**（旧版本数据、脏数据）一律归一成 `''` =「自动」。
+* 这样表单网格会选中「自动」、预览走名字散列、提交的 payload 永远不会把非法 id 写回服务端。
+*/
+function normalizeRoleAvatar(avatar) {
+	return avatar !== null && avatar !== void 0 && isRoleAvatar(avatar) ? avatar : "";
 }
 /** 角色表单初值（新建/编辑统一；与 RoleForm 的 useState 初值逐字段同源） */
 function roleFormValues(initial) {
@@ -1411,6 +1517,7 @@ function roleFormValues(initial) {
 		model: initial?.model ?? "",
 		reasoningEffort: initial?.reasoningEffort ?? "",
 		color: initial?.color ?? "blue",
+		avatar: normalizeRoleAvatar(initial?.avatar),
 		sortText: String(initial?.sort ?? 0),
 		enabled: initial?.enabled ?? true,
 		lifecycle: initial?.lifecycle ?? "resident",
@@ -1479,6 +1586,269 @@ function sortIssueText(t) {
 		summary: t("form.sortError.summary"),
 		hint: t("form.sortError.hint")
 	};
+}
+//#endregion
+//#region
+/**
+* 基础结构（所有头像共用，避免 8 份重复）：
+* - 头部椭圆（cx 12 / cy 11.2 / rx 5.1 / ry 5.4，约等于 r5；尽量占满圆形色块，24px 下五官才不糊）
+* - 肩部/半身弧（与头底相接，形成半身像）
+* - 小嘴微笑弧（beard 造型隐藏，由胡子遮住）
+*/
+var HEAD = "M 12 5.8 C 9.2 5.8 6.9 8.2 6.9 11.2 C 6.9 14.3 9.2 16.6 12 16.6 C 14.8 16.6 17.1 14.3 17.1 11.2 C 17.1 8.2 14.8 5.8 12 5.8 Z";
+var SHOULDERS = "M 5 21 C 5 18.1 8.1 16.3 12 16.3 C 15.9 16.3 19 18.1 19 21";
+var MOUTH = "M 10.7 13.8 C 11.35 14.4 12.65 14.4 13.3 13.8";
+/**
+* 短直发：发际线贴头 + 额前**粗锯齿刘海**（2px 折线，24px 下也能看出「刘海」）+ 两鬓发丝。
+* short / glasses / beard 共用这层短发型（三者再靠配饰区分）。
+*/
+var SHORT_HAIRLINE = "M 7.2 10.2 C 7.1 7.2 9.2 5 12 5 C 14.8 5 16.9 7.2 16.8 10.2";
+/**
+* 八个头像的造型表（键与 constants.ROLE_AVATARS 一一对应；写成 Record 让新增 id 时编译器提醒）。
+* 全部是卡通人头：发型/配饰之外的头部、肩、眼、嘴由 RoleAvatar 统一画，配饰 path 只画差异部分。
+* 区分特征刻意放大/加粗：选择器选项 30px、成员栏 20px、气泡 18px，小尺寸下必须一眼区分。
+*/
+var AVATAR_ART = {
+	short: { features: [
+		SHORT_HAIRLINE,
+		{
+			d: "M 7.8 8.2 L 9.3 9.3 L 10.6 8.4 L 11.9 9.3 L 13.2 8.4 L 14.5 9.3 L 16.1 8.2",
+			width: 2
+		},
+		...["M 7.2 10.2 C 6.9 11.2 7 12.2 7.4 13", "M 16.8 10.2 C 17.1 11.2 17 12.2 16.6 13"]
+	] },
+	long: { features: [
+		"M 6.6 10.8 C 6.5 6.4 8.9 3.9 12 3.9 C 15.1 3.9 17.5 6.4 17.4 10.8",
+		{
+			d: "M 6.6 10.2 C 4.9 13.6 4.5 17.8 5.1 21.6",
+			width: 2
+		},
+		{
+			d: "M 17.4 10.2 C 19.1 13.6 19.5 17.8 18.9 21.6",
+			width: 2
+		},
+		"M 7.5 11.6 C 7 14.2 7.1 16.8 7.8 19.2",
+		"M 16.5 11.6 C 17 14.2 16.9 16.8 16.2 19.2"
+	] },
+	bun: { features: [
+		{
+			d: "M 14.2 0.8 C 12.6 0.8 11.4 2 11.4 3.6 C 11.4 5.2 12.6 6.4 14.2 6.4 C 15.8 6.4 17 5.2 17 3.6 C 17 2 15.8 0.8 14.2 0.8 Z",
+			width: 2
+		},
+		"M 9.2 6 C 10.8 5 12.8 4.8 14.2 5.3",
+		"M 7.3 10 C 7.4 7 9.5 5.1 12 5.1 C 14.5 5.1 16.6 7 16.7 10"
+	] },
+	curly: { features: [{
+		d: "M 5.4 10 C 4 7.8 5.6 5.1 7.8 5.6 C 7.3 3 9.8 1.6 11.7 3.2 C 12 1.4 13.2 1.4 13.5 3.2 C 15.4 1.6 17.9 3 17.4 5.6 C 19.6 5.1 21.2 7.8 19.8 10",
+		width: 1.9
+	}] },
+	cap: { features: ["M 6.6 9.6 C 6.6 5.2 8.8 2.8 12 2.8 C 15.2 2.8 17.4 5.2 17.4 9.6", {
+		d: "M 4.6 9.9 C 8 8.5 16 8.5 19.4 9.9",
+		width: 2.8
+	}] },
+	glasses: { features: [
+		SHORT_HAIRLINE,
+		{
+			d: "M 11.9 10.8 C 11.9 9.42 10.78 8.3 9.4 8.3 C 8.02 8.3 6.9 9.42 6.9 10.8 C 6.9 12.18 8.02 13.3 9.4 13.3 C 10.78 13.3 11.9 12.18 11.9 10.8 Z",
+			width: 2.4
+		},
+		{
+			d: "M 17.1 10.8 C 17.1 9.42 15.98 8.3 14.6 8.3 C 13.22 8.3 12.1 9.42 12.1 10.8 C 12.1 12.18 13.22 13.3 14.6 13.3 C 15.98 13.3 17.1 12.18 17.1 10.8 Z",
+			width: 2.4
+		},
+		{
+			d: "M 11.9 10.8 L 12.1 10.8",
+			width: 2.4
+		},
+		{
+			d: "M 6.9 10.8 L 5.8 10.2",
+			width: 2.4
+		},
+		{
+			d: "M 17.1 10.8 L 18.2 10.2",
+			width: 2.4
+		}
+	] },
+	beard: {
+		hideMouth: true,
+		features: [
+			SHORT_HAIRLINE,
+			{
+				d: "M 6 11.3 C 6 15.8 8.5 18.3 12 18.3 C 15.5 18.3 18 15.8 18 11.3",
+				width: 2.2
+			},
+			"M 7.3 12.2 C 8.1 14.7 9.8 16.1 12 16.3",
+			"M 16.7 12.2 C 15.9 14.7 14.2 16.1 12 16.3",
+			{
+				d: "M 9.4 13 C 10.4 12.2 11.5 12.4 12 13.2 C 12.5 12.4 13.6 12.2 14.6 13",
+				width: 2.4
+			}
+		]
+	},
+	headset: { features: [
+		{
+			d: "M 5.8 10.4 C 5.8 5.4 8.7 3.2 12 3.2 C 15.3 3.2 18.2 5.4 18.2 10.4",
+			width: 2.6
+		},
+		{
+			d: "M 7.6 8.8 C 5 8.8 3.8 10.3 3.8 12 L 3.8 13.4 C 3.8 15.1 5 16.4 7.6 16.4",
+			width: 2.6
+		},
+		{
+			d: "M 16.4 8.8 C 19 8.8 20.2 10.3 20.2 12 L 20.2 13.4 C 20.2 15.1 19 16.4 16.4 16.4",
+			width: 2.6
+		},
+		{
+			d: "M 19.4 16.2 C 18.2 18.2 16 19 13.6 18.6",
+			width: 2.2
+		}
+	] }
+};
+/** 名字为空时自动头像的固定落点（新建角色还没起名时不要每次散列到随机头像） */
+var EMPTY_NAME_AVATAR = "short";
+function clampAvatarSize(size) {
+	if (!Number.isFinite(size)) return 24;
+	return Math.min(48, Math.max(16, Math.round(size)));
+}
+/**
+* 存储值 + 角色名 → 实际要画的头像 id（纯逻辑，测试直测）：
+* - 合法 allowlist id：原样使用（角色显式选过）；
+* - 其余（空串 =「自动」、旧服务端未知值——含 v1.5.0 定稿前残留的旧 id、畸形数据）：按角色名稳定
+*   散列取一个内置头像——同一 name 永远同一结果（FNV-1a，UTF-16 code unit 逐个混入），因此老角色
+*   升级后自动有头像、不需要 Host 回填；name 为空串时固定用 short（新建角色未命名阶段不闪变）。
+*/
+function resolveAvatar(avatar, name) {
+	if (isRoleAvatar(avatar)) return avatar;
+	const nameText = typeof name === "string" ? name : "";
+	if (nameText === "") return EMPTY_NAME_AVATAR;
+	let hash = 2166136261;
+	for (let index = 0; index < nameText.length; index += 1) {
+		hash ^= nameText.charCodeAt(index);
+		hash = Math.imul(hash, 16777619);
+	}
+	return ROLE_AVATARS[(hash >>> 0) % ROLE_AVATARS.length];
+}
+/**
+* 角色头像（只展示，不交互）：外层 span 承载尺寸与染色（`data-color` → styles.tsx 的色族变量 +
+* color-mix 底色圆），内部单色**线稿** SVG 用 `stroke: currentColor` 取到那支颜色。
+* @param props.avatar 存储值（'' = 自动，按 name 散列；非法值同样退回自动）
+* @param props.name 角色名（自动散列 + 缺省 title 用）
+* @param props.color 颜色 token（ROLE_COLORS 之一；未知/空串退中性色）
+* @param props.size 像素尺寸（缺省 24，收口在 16–48）
+* @param props.className 追加类名（气泡作者行等局部布局用）
+* @param props.title 悬停可访问名；旁边已有名字时传 '' 省略（避免重复念一遍）
+*/
+function RoleAvatar(props) {
+	const size = clampAvatarSize(props.size ?? 24);
+	const id = resolveAvatar(props.avatar, props.name);
+	const art = AVATAR_ART[id];
+	const color = isRoleColor(props.color) ? props.color : "";
+	const className = props.className === void 0 || props.className === "" ? "ta-avatar" : `ta-avatar ${props.className}`;
+	const title = props.title ?? props.name;
+	return /* @__PURE__ */ react.createElement("span", {
+		className,
+		"data-avatar": id,
+		"data-color": color,
+		style: {
+			width: size,
+			height: size
+		},
+		title: title === "" ? void 0 : title
+	}, /* @__PURE__ */ react.createElement("svg", {
+		viewBox: "0 0 24 24",
+		fill: "none",
+		stroke: "currentColor",
+		strokeWidth: 1.7,
+		strokeLinecap: "round",
+		strokeLinejoin: "round",
+		"aria-hidden": "true",
+		focusable: "false"
+	}, /* @__PURE__ */ react.createElement("path", { d: HEAD }), /* @__PURE__ */ react.createElement("path", { d: SHOULDERS }), /* @__PURE__ */ react.createElement("circle", {
+		cx: "9.9",
+		cy: "10.8",
+		r: "0.62",
+		fill: "currentColor",
+		stroke: "none"
+	}), /* @__PURE__ */ react.createElement("circle", {
+		cx: "14.1",
+		cy: "10.8",
+		r: "0.62",
+		fill: "currentColor",
+		stroke: "none"
+	}), art.hideMouth !== true && /* @__PURE__ */ react.createElement("path", { d: MOUTH }), art.features.map((feature, index) => {
+		const stroke = typeof feature === "string" ? { d: feature } : feature;
+		return /* @__PURE__ */ react.createElement("path", {
+			key: index,
+			d: stroke.d,
+			strokeWidth: "width" in stroke ? stroke.width : void 0
+		});
+	})));
+}
+/**
+* 角色表单里的头像选择器（M11，只做受控展示；无 hook → 静态渲染/元素树直调都能测）：
+* - 网格首位是第 9 个选项「自动」（存储值 `''` = 按角色名散列），其后才是 8 个内置头像；
+*   语义与颜色色板同口径：`role="radiogroup"` + 原生 radio（方向键切换、`:has(input:focus-visible)` 焦点环）；
+* - 选中态：`data-selected` 由受控值直接判定（自动态只选中「自动」那一项，不再把散列结果冒充显式选择）；
+* - 40px 染色预览 + 名字；自动态再加一行「按名字自动：<头像名>」，让用户知道当前画的是哪个。
+* @param props.avatar 受控值（`''` = 自动；由调用方 state 持有，提交走 roleDraftOf）
+* @param props.onChange 选中某一项 → 新的存储值（自动项传 `''`）
+*/
+function RoleAvatarPicker(props) {
+	const { t, avatar, name, color } = props;
+	const disabled = props.disabled === true;
+	const autoNote = t("roles.avatar.autoHint", { name: t(`roles.avatar.${resolveAvatar("", name)}`) });
+	return /* @__PURE__ */ react.createElement("div", { className: "ta-field ta-field-wide" }, /* @__PURE__ */ react.createElement("span", { className: "ta-field-label" }, t("roles.avatar")), /* @__PURE__ */ react.createElement("div", {
+		className: "ta-avatar-grid",
+		role: "radiogroup",
+		"aria-label": t("roles.avatar")
+	}, /* @__PURE__ */ react.createElement("label", {
+		className: "ta-avatar-option ta-avatar-option-auto",
+		"data-selected": avatar === "" ? "true" : "false",
+		title: autoNote
+	}, /* @__PURE__ */ react.createElement("input", {
+		type: "radio",
+		name: "ta-role-avatar",
+		value: "",
+		checked: avatar === "",
+		onChange: () => props.onChange(""),
+		disabled,
+		"aria-label": t("roles.avatar.auto")
+	}), /* @__PURE__ */ react.createElement(RoleAvatar, {
+		avatar: "",
+		name,
+		color,
+		size: 30,
+		title: ""
+	}), /* @__PURE__ */ react.createElement("span", { className: "ta-avatar-option-label" }, t("roles.avatar.auto"))), ROLE_AVATARS.map((id) => {
+		const label = t(`roles.avatar.${id}`);
+		const selected = avatar === id;
+		return /* @__PURE__ */ react.createElement("label", {
+			key: id,
+			className: "ta-avatar-option",
+			"data-selected": selected ? "true" : "false",
+			title: label
+		}, /* @__PURE__ */ react.createElement("input", {
+			type: "radio",
+			name: "ta-role-avatar",
+			value: id,
+			checked: selected,
+			onChange: () => props.onChange(id),
+			disabled,
+			"aria-label": label
+		}), /* @__PURE__ */ react.createElement(RoleAvatar, {
+			avatar: id,
+			name,
+			color,
+			size: 30,
+			title: ""
+		}));
+	})), /* @__PURE__ */ react.createElement("div", { className: "ta-avatar-preview" }, /* @__PURE__ */ react.createElement(RoleAvatar, {
+		avatar,
+		name,
+		color,
+		size: 40,
+		title: t("roles.avatar.preview")
+	}), /* @__PURE__ */ react.createElement("span", { className: "ta-avatar-preview-name" }, name.trim() === "" ? t("roles.avatar.previewEmpty") : name)), avatar === "" && /* @__PURE__ */ react.createElement("p", { className: "ta-avatar-auto-note" }, autoNote), /* @__PURE__ */ react.createElement("span", { className: "ta-field-hint" }, t("roles.avatar.hint")));
 }
 //#endregion
 //#region
@@ -1676,6 +2046,8 @@ function RoleForm(props) {
 	const [model, setModel] = react.useState(initial?.model ?? "");
 	const [reasoningEffort, setReasoningEffort] = react.useState(initial?.reasoningEffort ?? "");
 	const [color, setColor] = react.useState(initial?.color ?? "blue");
+	/** M11：内置卡通头像 id（空串 = 自动；非法值归一成自动，与 roleFormValues 同源） */
+	const [avatar, setAvatar] = react.useState(normalizeRoleAvatar(initial?.avatar));
 	const [sortText, setSortText] = react.useState(String(initial?.sort ?? 0));
 	const [enabled, setEnabled] = react.useState(initial?.enabled ?? true);
 	/** M8：生命周期（缺省 resident，与 logic.roleFormValues 同源） */
@@ -1698,6 +2070,7 @@ function RoleForm(props) {
 		model,
 		reasoningEffort,
 		color,
+		avatar,
 		sortText,
 		enabled,
 		lifecycle,
@@ -1855,7 +2228,14 @@ function RoleForm(props) {
 			"data-color": token,
 			"aria-hidden": "true"
 		}));
-	})), /* @__PURE__ */ react.createElement("span", { className: "ta-field-hint" }, t("form.color.hint"))), /* @__PURE__ */ react.createElement("div", { className: "ta-form-row" }, /* @__PURE__ */ react.createElement("label", { className: "ta-field" }, /* @__PURE__ */ react.createElement("span", { className: "ta-field-label" }, t("form.sort")), /* @__PURE__ */ react.createElement("input", {
+	})), /* @__PURE__ */ react.createElement("span", { className: "ta-field-hint" }, t("form.color.hint"))), /* @__PURE__ */ react.createElement(RoleAvatarPicker, {
+		t,
+		avatar,
+		name,
+		color,
+		disabled: busy,
+		onChange: setAvatar
+	}), /* @__PURE__ */ react.createElement("div", { className: "ta-form-row" }, /* @__PURE__ */ react.createElement("label", { className: "ta-field" }, /* @__PURE__ */ react.createElement("span", { className: "ta-field-label" }, t("form.sort")), /* @__PURE__ */ react.createElement("input", {
 		className: "ta-input ta-input-num",
 		value: sortText,
 		onChange: (event) => setSortText(event.target.value),
@@ -2008,7 +2388,12 @@ function RolesView(props) {
 			key: role.id,
 			className: "ta-card",
 			"data-enabled": role.enabled ? "true" : "false"
-		}, /* @__PURE__ */ react.createElement("div", { className: "ta-card-head" }, /* @__PURE__ */ react.createElement(ColorDot, { color: role.color }), /* @__PURE__ */ react.createElement("span", { className: "ta-card-name" }, role.name), /* @__PURE__ */ react.createElement("span", {
+		}, /* @__PURE__ */ react.createElement("div", { className: "ta-card-head" }, /* @__PURE__ */ react.createElement(RoleAvatar, {
+			avatar: role.avatar,
+			name: role.name,
+			color: role.color,
+			title: ""
+		}), /* @__PURE__ */ react.createElement("span", { className: "ta-card-name" }, role.name), /* @__PURE__ */ react.createElement("span", {
 			className: "ta-badge",
 			"data-kind": role.enabled ? "enabled" : "disabled"
 		}, role.enabled ? t("roles.badge.enabled") : t("roles.badge.disabled")), role.lifecycle === "task" && /* @__PURE__ */ react.createElement("span", {
@@ -2637,6 +3022,8 @@ function parseRosterEntry(raw) {
 	const lifecycle = rawLifecycle === "task" || rawLifecycle === "resident" ? rawLifecycle : void 0;
 	const rawAgentPreset = readString(raw.agentPreset);
 	const agentPreset = rawAgentPreset === null || rawAgentPreset === "" ? void 0 : rawAgentPreset;
+	const rawAvatar = readString(raw.avatar);
+	const avatar = rawAvatar === null || rawAvatar === "" ? void 0 : rawAvatar;
 	const entry = {
 		roleId,
 		name,
@@ -2645,6 +3032,7 @@ function parseRosterEntry(raw) {
 		memberStatus,
 		model
 	};
+	if (avatar !== void 0) entry.avatar = avatar;
 	if (lifecycle !== void 0) entry.lifecycle = lifecycle;
 	if (agentPreset !== void 0) entry.agentPreset = agentPreset;
 	return entry;
@@ -3215,9 +3603,12 @@ function HeroManualList(props) {
 		checked: props.selected.has(role.id),
 		onChange: () => props.onToggle(role.id),
 		disabled: props.busy
-	}), /* @__PURE__ */ react.createElement(ColorDot, {
+	}), /* @__PURE__ */ react.createElement(RoleAvatar, {
+		avatar: role.avatar,
+		name: role.name,
 		color: role.color,
-		title: role.name
+		size: 18,
+		title: ""
 	}), /* @__PURE__ */ react.createElement("span", { className: "ta-hero-role-name" }, role.name), role.lifecycle === "task" && /* @__PURE__ */ react.createElement("span", {
 		className: "ta-badge",
 		"data-kind": "task",
@@ -3452,9 +3843,10 @@ function ModelBadge({ model, t }) {
 	}, model);
 }
 /**
-* 名册行（M5 P0-1 改两行）：第一行 色点 + 角色名（名字永远可见），第二行 状态徽标 + 模型徽标
+* 名册行（M5 P0-1 改两行）：第一行 头像 + 角色名（名字永远可见），第二行 状态徽标 + 模型徽标
 * +（可停时）停止按钮。230px 栏宽下「最长模型串 + 执行任务中 + 停止按钮」同屏时名字不再被压成
 * 0 宽；行显式列布局 + 栏 overflow-x:hidden 禁掉横向滚动条（宽度预算见任务报告）。
+* M11：行首色点换成 20px 角色头像（`entry.avatar` 空串 = 按名字自动散列，见 avatar.tsx）。
 * title 挂角色名（此前是身份描述——名字被截断后无从找回）；描述仍在成员卡片里。
 * React.memo（M3-2 审查 Minor#24）——交互回调由容器用 useCallback 保持引用稳定，
 * entry/t/布尔量不变时一次轮询 publish 不重渲染全部成员行。导出给展示层测试断言 memo 包裹。
@@ -3482,7 +3874,13 @@ var MemberRow = react.memo(function MemberRow(props) {
 		"aria-label": onInsert === void 0 ? void 0 : entry.lifecycle === "task" ? t("members.row.insertHintTask", { name: entry.name }) : t("members.row.insertHint", { name: entry.name }),
 		onClick: insert,
 		onKeyDown: insertKeyDown
-	}, /* @__PURE__ */ react.createElement("span", { className: "ta-memberbar-row-main" }, /* @__PURE__ */ react.createElement(ColorDot, { color: entry.color }), /* @__PURE__ */ react.createElement("span", {
+	}, /* @__PURE__ */ react.createElement("span", { className: "ta-memberbar-row-main" }, /* @__PURE__ */ react.createElement(RoleAvatar, {
+		avatar: entry.avatar ?? "",
+		name: entry.name,
+		color: entry.color,
+		size: 20,
+		title: ""
+	}), /* @__PURE__ */ react.createElement("span", {
 		className: "ta-memberbar-name",
 		title: entry.name
 	}, entry.name), entry.lifecycle === "task" && /* @__PURE__ */ react.createElement("span", {
@@ -3852,7 +4250,13 @@ function MemberCardDialog(props) {
 		onClick: (event) => {
 			event.stopPropagation();
 		}
-	}, /* @__PURE__ */ react.createElement("div", { className: "ta-membercard-head" }, member === null ? /* @__PURE__ */ react.createElement("span", { className: "ta-memberbar-lead-badge" }, "Lead") : /* @__PURE__ */ react.createElement(ColorDot, { color: member.color }), /* @__PURE__ */ react.createElement("span", { className: "ta-membercard-name" }, name), member === null ? /* @__PURE__ */ react.createElement(LeadStatus, {
+	}, /* @__PURE__ */ react.createElement("div", { className: "ta-membercard-head" }, member === null ? /* @__PURE__ */ react.createElement("span", { className: "ta-memberbar-lead-badge" }, "Lead") : /* @__PURE__ */ react.createElement(RoleAvatar, {
+		avatar: member.avatar ?? "",
+		name: member.name,
+		color: member.color,
+		size: 22,
+		title: ""
+	}), /* @__PURE__ */ react.createElement("span", { className: "ta-membercard-name" }, name), member === null ? /* @__PURE__ */ react.createElement(LeadStatus, {
 		t,
 		useSession: props.useSession,
 		messages: props.messages
@@ -4256,13 +4660,21 @@ function MessageBubble(props) {
 		"data-seq": message.seq
 	}, message.content);
 	const isUser = message.kind === "user";
+	const authorTarget = message.kind === "member" && props.mentionLookup !== void 0 ? props.mentionLookup(message.authorName) : null;
+	const authorAvatar = authorTarget !== null && authorTarget.kind === "member" ? authorTarget.entry.avatar ?? "" : "";
 	return /* @__PURE__ */ react.createElement("div", {
 		className: `ta-bubble-row${isUser ? " ta-bubble-row-self" : ""}`,
 		"data-seq": message.seq
 	}, !isUser && /* @__PURE__ */ react.createElement("span", {
-		className: "ta-bubble-author",
+		className: `ta-bubble-author${message.kind === "member" ? " ta-bubble-author-member" : ""}`,
 		"data-color": message.kind === "member" ? message.authorColor : void 0
-	}, message.kind === "lead" ? /* @__PURE__ */ react.createElement("span", { className: "ta-bubble-lead-badge" }, "Lead") : /* @__PURE__ */ react.createElement("span", { className: "ta-bubble-author-name" }, message.authorName)), /* @__PURE__ */ react.createElement("div", {
+	}, message.kind === "lead" ? /* @__PURE__ */ react.createElement("span", { className: "ta-bubble-lead-badge" }, "Lead") : /* @__PURE__ */ react.createElement(react.Fragment, null, /* @__PURE__ */ react.createElement(RoleAvatar, {
+		avatar: authorAvatar,
+		name: message.authorName,
+		color: message.authorColor ?? "",
+		size: 18,
+		title: ""
+	}), /* @__PURE__ */ react.createElement("span", { className: "ta-bubble-author-name" }, message.authorName))), /* @__PURE__ */ react.createElement("div", {
 		className: `ta-bubble ta-bubble-${message.kind}`,
 		"data-color": message.kind === "member" ? message.authorColor : void 0
 	}, /* @__PURE__ */ react.createElement(MessageContent, {
@@ -4529,7 +4941,7 @@ function MentionDock(props) {
 }
 /**
 * @按钮 + 浮层纯视图（静态渲染测试直测）：按钮一行；浮层 = 快捷项（所有人/Lead）+
-* 名册复选（色点 + 名字 + 状态徽标）+ 插入失败提示 + 取消/插入。
+* 名册复选（头像 + 名字 + 状态徽标；M11 起色点换成角色头像）+ 插入失败提示 + 取消/插入。
 */
 function MentionDockView(props) {
 	const { t } = props;
@@ -4573,7 +4985,13 @@ function MentionDockView(props) {
 		type: "checkbox",
 		checked: props.selected.includes(entry.name),
 		onChange: () => props.onToggle(entry.name)
-	}), /* @__PURE__ */ react.createElement(ColorDot, { color: entry.color }), /* @__PURE__ */ react.createElement("span", { className: "ta-composer-picker-name" }, entry.name), /* @__PURE__ */ react.createElement(StatusBadge, {
+	}), /* @__PURE__ */ react.createElement(RoleAvatar, {
+		avatar: entry.avatar ?? "",
+		name: entry.name,
+		color: entry.color,
+		size: 18,
+		title: ""
+	}), /* @__PURE__ */ react.createElement("span", { className: "ta-composer-picker-name" }, entry.name), /* @__PURE__ */ react.createElement(StatusBadge, {
 		status: entry.memberStatus,
 		lifecycle: entry.lifecycle,
 		t

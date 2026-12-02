@@ -50,6 +50,11 @@ export interface Role {
   model: string;
   reasoningEffort: string;
   color: string;
+  /**
+   * 内置卡通头像 id（M11，设计 §21 / D41）：`constants.ROLE_AVATARS` 之一，用 color token 染色；
+   * 空串 = **自动**（客户端按角色名稳定散列取一个内置头像）。Host 侧只存不选，也不回填老角色。
+   */
+  avatar: string;
   sort: number;
   enabled: boolean;
   lifecycle: RoleLifecycle;
@@ -213,6 +218,12 @@ export const MIGRATIONS: readonly string[] = [
   -- DEFAULT 回填空串。只存引用与格式，preset 存在性/可部署性在派发时校验。
   ALTER TABLE roles ADD COLUMN agent_preset TEXT NOT NULL DEFAULT '';
   `,
+  `
+  -- v6（M11）：角色内置卡通头像（设计 §21 / D40、D41）。只追加，不改历史迁移。
+  -- roles.avatar：内置头像 id（constants.ROLE_AVATARS 之一）；空串 = 自动（客户端按角色名
+  -- 稳定散列取头像），旧库升级后既有角色由 DEFAULT 回填空串——老角色自动获得头像，免回填。
+  ALTER TABLE roles ADD COLUMN avatar TEXT NOT NULL DEFAULT '';
+  `,
 ];
 
 /**
@@ -246,12 +257,13 @@ interface RoleRow {
   enabled: number;
   lifecycle: string;
   agent_preset: string;
+  avatar: string;
   created_at: string;
   updated_at: string;
 }
 
 const ROLE_COLUMNS =
-  'id, name, description, prompt, provider, model, reasoning_effort, color, sort, enabled, created_at, updated_at, lifecycle, agent_preset';
+  'id, name, description, prompt, provider, model, reasoning_effort, color, sort, enabled, created_at, updated_at, lifecycle, agent_preset, avatar';
 
 /** 库列 → lifecycle：只认两个字面量，其它值（历史脏数据）退回缺省 resident，读路径不崩 */
 function toLifecycle(raw: string): RoleLifecycle {
@@ -268,6 +280,7 @@ function toRole(row: RoleRow): Role {
     model: row.model,
     reasoningEffort: row.reasoning_effort,
     color: row.color,
+    avatar: row.avatar,
     sort: row.sort,
     enabled: row.enabled === 1,
     lifecycle: toLifecycle(row.lifecycle),
@@ -341,7 +354,7 @@ export function createRole(db: SqlWriter, input: unknown, gen: IdGen): Role {
   const id = gen.roleId();
   const now = gen.now();
   db.prepare(
-    `INSERT INTO roles (${ROLE_COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO roles (${ROLE_COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   ).run(
     id,
     fields.name,
@@ -357,6 +370,7 @@ export function createRole(db: SqlWriter, input: unknown, gen: IdGen): Role {
     now,
     fields.lifecycle,
     fields.agentPreset,
+    fields.avatar,
   );
   return getRole(db, id)!;
 }
@@ -374,7 +388,7 @@ export function updateRole(db: SqlWriter, id: string, input: unknown, gen: IdGen
   const next: Role = { ...current, ...patch };
   const now = gen.now();
   db.prepare(
-    `UPDATE roles SET name = ?, description = ?, prompt = ?, provider = ?, model = ?, reasoning_effort = ?, color = ?, sort = ?, enabled = ?, updated_at = ?, lifecycle = ?, agent_preset = ? WHERE id = ?`,
+    `UPDATE roles SET name = ?, description = ?, prompt = ?, provider = ?, model = ?, reasoning_effort = ?, color = ?, sort = ?, enabled = ?, updated_at = ?, lifecycle = ?, agent_preset = ?, avatar = ? WHERE id = ?`,
   ).run(
     next.name,
     next.description,
@@ -388,6 +402,7 @@ export function updateRole(db: SqlWriter, id: string, input: unknown, gen: IdGen
     now,
     next.lifecycle,
     next.agentPreset,
+    next.avatar,
     id,
   );
   return { ...next, updatedAt: now };

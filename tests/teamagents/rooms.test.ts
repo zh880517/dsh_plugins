@@ -340,6 +340,7 @@ describe('getRoomState 两态', () => {
     expect(Object.keys(state).sort()).toEqual(['counts', 'enabled', 'locked', 'roster', 'scratchDir', 'teamName']);
     expect(state.enabled && Object.keys(state.roster[0]!).sort()).toEqual([
       'agentPreset',
+      'avatar',
       'color',
       'description',
       'lifecycle',
@@ -608,7 +609,7 @@ describe('成员快照的角色生命周期（M8 / D29）', () => {
 
   it('旧快照（无 lifecycle 字段）→ parseMemberSnapshot 回填 resident 且不抛错；坏 json / 未知值同样退回 resident', () => {
     const legacy = parseMemberSnapshot({ snapshot: JSON.stringify({ name: 'Old', color: 'green' }) });
-    expect(legacy).toMatchObject({ name: 'Old', color: 'green', lifecycle: 'resident' });
+    expect(legacy).toMatchObject({ name: 'Old', color: 'green', lifecycle: 'resident', avatar: '' });
     expect(parseMemberSnapshot({ snapshot: 'not-json' }).lifecycle).toBe('resident');
     expect(parseMemberSnapshot({ snapshot: JSON.stringify({ lifecycle: 'task' }) }).lifecycle).toBe('task');
     expect(parseMemberSnapshot({ snapshot: JSON.stringify({ lifecycle: 'weird' }) }).lifecycle).toBe('resident');
@@ -627,6 +628,7 @@ describe('成员快照的角色生命周期（M8 / D29）', () => {
     const state = getRoomState(db, 's-legacy');
     if (!state.enabled) throw new Error('unreachable');
     expect(state.roster[0]?.lifecycle).toBe('resident');
+    expect(state.roster[0]?.avatar).toBe(''); // M11：旧快照同样没有 avatar → 回填空串（自动头像）
     expect(rosterSummary(db, 's-legacy').roster[0]?.lifecycle).toBe('resident');
     db.close();
   });
@@ -683,7 +685,7 @@ describe('成员快照的 Agent preset 绑定（M9 / D36）', () => {
 
   it('v5 之前写入的旧快照（无 agentPreset）→ parseMemberSnapshot 回填空串，state/rosterSummary 同样回填', async () => {
     const legacy = parseMemberSnapshot({ snapshot: JSON.stringify({ name: 'Old', color: 'green', lifecycle: 'task' }) });
-    expect(legacy).toMatchObject({ name: 'Old', color: 'green', lifecycle: 'task', agentPreset: '' });
+    expect(legacy).toMatchObject({ name: 'Old', color: 'green', lifecycle: 'task', agentPreset: '', avatar: '' });
     expect(parseMemberSnapshot({ snapshot: 'not-json' }).agentPreset).toBe('');
     expect(parseMemberSnapshot({ snapshot: JSON.stringify({ agentPreset: 42 }) }).agentPreset).toBe('');
     expect(parseMemberSnapshot({ snapshot: JSON.stringify({ agentPreset: 'cordis' }) }).agentPreset).toBe('cordis');
@@ -700,7 +702,84 @@ describe('成员快照的 Agent preset 绑定（M9 / D36）', () => {
     const state = getRoomState(db, 's-legacy-preset');
     if (!state.enabled) throw new Error('unreachable');
     expect(state.roster[0]?.agentPreset).toBe('');
+    expect(state.roster[0]?.avatar).toBe(''); // M11：v5 旧快照没有 avatar → 回填空串
     expect(rosterSummary(db, 's-legacy-preset').roster[0]?.agentPreset).toBe('');
+    db.close();
+  });
+});
+
+// ———————————————— M11：成员快照的角色头像（D41） ————————————————
+
+describe('成员快照的角色头像（M11 / D41）', () => {
+  it('enable 把角色 avatar 固化进快照：state/rosterSummary/LeadRoom/DispatchRoom 都带出（空串照原样）', async () => {
+    const db = openMemoryDb();
+    const gen = makeIdGen();
+    const fox = createRole(db, { name: 'Fox', avatar: 'long', color: 'amber' }, gen);
+    const auto = createRole(db, { name: 'Auto' }, gen);
+    await enableRoom(db, { sessionId: 's-avatar', roleIds: [fox.id, auto.id] }, ALWAYS);
+
+    // 快照 JSON 本身带 avatar（enable 时固化；空串 = 自动，照原样落库）
+    const rows = db.prepare('SELECT role_id, snapshot FROM room_members WHERE room_id = ? ORDER BY role_id ASC').all('s-avatar') as Array<{
+      role_id: string;
+      snapshot: string;
+    }>;
+    const snapshots = new Map(rows.map((row) => [row.role_id, JSON.parse(row.snapshot) as { avatar?: string }]));
+    expect(snapshots.get(fox.id)?.avatar).toBe('long');
+    expect(snapshots.get(auto.id)?.avatar).toBe('');
+
+    const state = getRoomState(db, 's-avatar');
+    if (!state.enabled) throw new Error('unreachable');
+    const stateAvatars = new Map(state.roster.map((entry) => [entry.roleId, entry.avatar]));
+    expect(stateAvatars.get(fox.id)).toBe('long');
+    expect(stateAvatars.get(auto.id)).toBe('');
+
+    const summary = rosterSummary(db, 's-avatar');
+    expect(summary.roster.find((entry) => entry.roleId === fox.id)?.avatar).toBe('long');
+    expect(summary.roster.find((entry) => entry.roleId === auto.id)?.avatar).toBe('');
+
+    expect(loadLeadRoom(db, 's-avatar')?.members.find((member) => member.roleId === fox.id)?.avatar).toBe('long');
+    expect(loadDispatchRoom(db, 's-avatar')?.members.find((member) => member.roleId === auto.id)?.avatar).toBe('');
+    db.close();
+  });
+
+  it('快照固化：enable 后改角色库 avatar，已开启房间的名册不变（同 D3 快照语义）', async () => {
+    const db = openMemoryDb();
+    const gen = makeIdGen();
+    const role = createRole(db, { name: 'Stable', avatar: 'bun' }, gen);
+    await enableRoom(db, { sessionId: 's-avatar-stable', roleIds: [role.id] }, ALWAYS);
+    updateRole(db, role.id, { avatar: 'beard' }, gen);
+
+    expect(getRole(db, role.id)?.avatar).toBe('beard'); // 角色库已是新值（对照）
+    const state = getRoomState(db, 's-avatar-stable');
+    if (!state.enabled) throw new Error('unreachable');
+    expect(state.roster[0]?.avatar).toBe('bun');
+    db.close();
+  });
+
+  it('v6 之前写入的旧快照（无 avatar）→ parseMemberSnapshot 回填空串；坏 json / 非字符串同样回填', () => {
+    const legacy = parseMemberSnapshot({
+      snapshot: JSON.stringify({ name: 'Old', color: 'green', lifecycle: 'task', agentPreset: '' }),
+    });
+    expect(legacy).toMatchObject({ name: 'Old', color: 'green', avatar: '' });
+    expect(parseMemberSnapshot({ snapshot: 'not-json' }).avatar).toBe('');
+    expect(parseMemberSnapshot({ snapshot: JSON.stringify({ avatar: 42 }) }).avatar).toBe('');
+    expect(parseMemberSnapshot({ snapshot: JSON.stringify({ avatar: 'cap' }) }).avatar).toBe('cap');
+  });
+
+  it('v5 时代写入的旧房间快照（无 avatar）升级后 state/rosterSummary 回填空串（不迁移历史快照）', async () => {
+    const db = openMemoryDb();
+    const role = createRole(db, { name: 'LegacyAvatar', avatar: 'short' }, makeIdGen());
+    await enableRoom(db, { sessionId: 's-legacy-avatar', roleIds: [role.id] }, ALWAYS);
+    // 抹掉 avatar 字段，模拟 v5 时代写入的快照
+    db.prepare('UPDATE room_members SET snapshot = ? WHERE room_id = ? AND role_id = ?').run(
+      JSON.stringify({ name: 'LegacyAvatar', description: '', prompt: '', provider: '', model: '', reasoningEffort: '', color: 'blue', lifecycle: 'resident', agentPreset: '' }),
+      's-legacy-avatar',
+      role.id,
+    );
+    const state = getRoomState(db, 's-legacy-avatar');
+    if (!state.enabled) throw new Error('unreachable');
+    expect(state.roster[0]?.avatar).toBe('');
+    expect(rosterSummary(db, 's-legacy-avatar').roster[0]?.avatar).toBe('');
     db.close();
   });
 });

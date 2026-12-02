@@ -31,6 +31,8 @@ function role(overrides: Partial<Role> = {}): Role {
     model: 'glm-5',
     reasoningEffort: 'high',
     color: 'blue',
+    // M11：头像（空串 = 自动，按角色名散列）
+    avatar: '',
     sort: 10,
     enabled: true,
     lifecycle: 'resident',
@@ -74,7 +76,7 @@ function render(element: React.ReactElement): string {
 }
 
 describe('角色视图', () => {
-  it('列表：色点 + 名称 + 描述 + enabled 徽标 + sort + 模型行 + 编辑/删除/新建', () => {
+  it('列表：头像 + 名称 + 描述 + enabled 徽标 + sort + 模型行 + 编辑/删除/新建', () => {
     const roles = [
       role(),
       role({ id: 'role-b', name: 'Dev', description: '开发', color: 'green', enabled: false, sort: 20, provider: '', model: '' }),
@@ -84,8 +86,10 @@ describe('角色视图', () => {
     );
     expect(html).toContain('Reviewer');
     expect(html).toContain('只读代码审查');
-    expect(html).toContain('class="ta-dot" data-color="blue"');
-    expect(html).toContain('class="ta-dot" data-color="green"');
+    // M11：卡片头色点换成「头像 × 颜色」——avatar 空串按名字散列（Reviewer → bear，回归锚）
+    expect(html).toContain('class="ta-avatar" data-avatar="bun" data-color="blue"');
+    expect(html).toContain('class="ta-avatar" data-avatar="cap" data-color="green"');
+    expect(html).not.toContain('class="ta-dot" data-color="blue"');
     expect(html).toContain('启用');
     expect(html).toContain('已停用');
     expect(html).toContain('排序 10');
@@ -94,6 +98,21 @@ describe('角色视图', () => {
     expect(html).toContain('编辑');
     expect(html).toContain('删除');
     expect(html).toContain('新建角色');
+  });
+
+  it('M11：角色卡用显式 avatar（选了耳机就画耳机，不再按名字散列）', () => {
+    const html = render(
+      React.createElement(RolesView, {
+        t: tr(),
+        roles: [role({ name: 'DocReader', avatar: 'headset', color: 'violet' })],
+        models: CATALOG,
+        api: noopApi,
+      }),
+    );
+    expect(html).toContain('data-avatar="headset"');
+    expect(html).toContain('data-color="violet"');
+    // 卡片头保留名字（头像不是可访问名的唯一来源）
+    expect(html).toContain('>DocReader<');
   });
 
   it('空库空态（D8）：引导创建第一个角色，含主行动按钮', () => {
@@ -154,7 +173,8 @@ describe('角色表单', () => {
     }
     expect(html).toContain('title="蓝色"');
     expect(html).not.toContain('title="blue"'); // 此前 label 的 title 是 token 本身
-    expect(html).toContain('用于成员栏色点与消息气泡边');
+    // M11：颜色现在先用在「头像染色」上（成员栏色点已被头像替代），hint 随之如实改写
+    expect(html).toContain('用于头像染色、预分组卡片色点与消息气泡边');
     // 键盘聚焦可见：样式表里有 :has(input:focus-visible)/:focus-within 焦点环
     const styles = fs.readFileSync(path.resolve(import.meta.dirname, '..', '..', 'plugins', 'teamagents', 'src', 'styles.tsx'), 'utf8');
     expect(styles).toContain('.ta-swatch:focus-within{outline:2px solid');

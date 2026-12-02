@@ -87,14 +87,27 @@ describe('成员栏：名册行', () => {
     }
   });
 
-  it('色点 + 角色名 + 行 title（角色名——M5 P0-1 名字截断后仍可悬停找回）三件都在行里', () => {
+  it('头像 + 角色名 + 行 title（角色名——M5 P0-1 名字截断后仍可悬停找回）三件都在行里', () => {
     const html = renderBar({ roster: [entry({ roleId: 'role-b', name: 'Dev', description: '改代码', color: 'green', memberStatus: 'running' })] });
     expect(html).toContain('data-role-id="role-b"');
-    expect(html).toContain('data-color="green"'); // ColorDot 的角色色
+    // M11（D42 展示面③）：行首色点换成 20px 角色头像（用角色色 token 染色）
+    expect(html).toContain('class="ta-avatar" data-avatar="cap" data-color="green" style="width:20px;height:20px"');
+    expect(html).not.toContain('ta-dot');
     expect(html).toContain('>Dev<');
     // P0-1：行 title 换成名字（此前是身份描述，名字被截断后无从找回）
     expect(html).toContain('title="Dev"');
     expect(html).not.toContain('title="改代码"');
+  });
+
+  it('M11：快照 avatar 优先于按名字散列（同一名字配不同头像要各画各的）', () => {
+    const html = renderBar({
+      roster: [
+        entry({ roleId: 'role-fox', name: 'Dev', color: 'blue', avatar: 'long' }),
+        entry({ roleId: 'role-auto', name: 'Dev', color: 'green' }),
+      ],
+    });
+    expect(html.match(/data-avatar="long"/g)?.length).toBe(1);
+    expect(html.match(/data-avatar="cap"/g)?.length).toBe(1); // 'Dev' 的自动散列落点（回归锚）
   });
 
   it('模型徽标两形态：非空 provider/model（title 给截断前全文）；空串「跟随 Lead」', () => {
@@ -515,7 +528,7 @@ describe('成员栏：乐观 ended 与行内错误（M4-2）', () => {
 // ———————————————— M5 P0-1：成员栏两行布局（230px 宽度预算） ————————————————
 
 describe('成员栏两行布局（M5 P0-1）', () => {
-  it('行结构：第一行 row-main（色点 + 角色名），第二行 row-meta（状态 + 模型 + 停止）', () => {
+  it('行结构：第一行 row-main（头像 + 角色名），第二行 row-meta（状态 + 模型 + 停止）', () => {
     const html = renderBar({
       roster: [entry({ roleId: 'role-a', name: 'Dev', model: 'deepseek/deepseek-reasoner', memberStatus: 'running' })],
       onStopMember: () => undefined,
@@ -529,7 +542,7 @@ describe('成员栏两行布局（M5 P0-1）', () => {
     const main = html.slice(mainStart, metaStart);
     // 名字独占第一行：状态徽标 / 模型徽标 / 停止按钮都不在 main 里
     expect(main).toContain('>Dev<');
-    expect(main).toContain('ta-dot');
+    expect(main).toContain('ta-avatar');
     expect(main).not.toContain('ta-memberbar-status');
     expect(main).not.toContain('ta-memberbar-model');
     expect(main).not.toContain('ta-memberbar-stop');
@@ -820,5 +833,21 @@ describe('名册 lifecycle / agentPreset 解析（M8/M9：REST roster 行 → Me
     if (parsed === null || !parsed.enabled) throw new Error('state 应可解析');
     expect(parsed.roster.map((entry) => entry.agentPreset)).toEqual(['cordis', undefined, undefined, undefined, undefined]);
     expect(parsed.roster).toHaveLength(5); // 形状不对只丢字段，不丢行
+  });
+
+  // M11（§21.2 / D41）：roster 行带 enable 时固化的内置头像 id；空串/缺字段/非字符串 = 自动（undefined，
+  // 客户端按角色名散列），同样不丢整行（名册容错 D22）。
+  it('avatar 原样带出；空串/缺字段/形状不对都当「自动」（undefined，不丢整行）', () => {
+    const parsed = parseRoomState(
+      stateWith([
+        { ...base, avatar: 'long' },
+        { ...base, roleId: 'role-b', avatar: '' },
+        { ...base, roleId: 'role-c' },
+        { ...base, roleId: 'role-d', avatar: 42 },
+      ]),
+    );
+    if (parsed === null || !parsed.enabled) throw new Error('state 应可解析');
+    expect(parsed.roster.map((entry) => entry.avatar)).toEqual(['long', undefined, undefined, undefined]);
+    expect(parsed.roster).toHaveLength(4); // 形状不对只丢字段，不丢行
   });
 });

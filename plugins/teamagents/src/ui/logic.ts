@@ -4,7 +4,7 @@
 // 类型来源：Role/Team 直接 `import type` 自 Host 的 db.ts（REST 契约的 JSON 形态，
 // 编译期擦除、不进 client bundle）——单一事实源，避免两份字段漂移。
 import type { Role, RoleLifecycle, Team } from '../db.js';
-import { DEFAULT_ROLE_COLOR } from '../constants.js';
+import { DEFAULT_ROLE_COLOR, isRoleAvatar } from '../constants.js';
 import { TaHttpError, type AgentPresetCatalog, type AgentPresetEntry } from './ta-fetch.js';
 
 // ———————— REST 契约类型（Client 视角） ————————
@@ -25,6 +25,8 @@ export interface RoleDraft {
   model: string;
   reasoningEffort: string;
   color: string;
+  /** M11（§21 / D40、D41）：内置卡通头像 id；空串 = 自动（按角色名稳定散列，客户端解析） */
+  avatar: string;
   sort: number;
   enabled: boolean;
   /** M8（设计 §19.1 / D29）：常驻成员 / 一次性任务成员；与 Role.lifecycle 同源 */
@@ -370,6 +372,7 @@ export function roleDraftOf(values: RoleFormValues, sort: number): RoleDraft {
     model: values.model.trim(),
     reasoningEffort: values.reasoningEffort.trim(),
     color: values.color,
+    avatar: values.avatar,
     sort,
     enabled: values.enabled,
     lifecycle: values.lifecycle,
@@ -393,12 +396,23 @@ export interface RoleFormValues {
   model: string;
   reasoningEffort: string;
   color: string;
+  /** M11：内置头像 id（空串 = 自动；与 RoleForm 的 useState 初值同源） */
+  avatar: string;
   sortText: string;
   enabled: boolean;
   /** M8：生命周期（缺省 resident，与 RoleForm 的 useState 初值同源） */
   lifecycle: RoleLifecycle;
   /** M9：Agent preset id（空串 = 继承 Lead 组合，与 RoleForm 的 useState 初值同源） */
   agentPreset: string;
+}
+
+/**
+ * 头像入参归一（M11 / D41，与 lifecycle/agentPreset 的防御口径一致）：只有 8 个 allowlist id 才算显式值，
+ * 空串/缺字段/**非空但非法**（旧版本数据、脏数据）一律归一成 `''` =「自动」。
+ * 这样表单网格会选中「自动」、预览走名字散列、提交的 payload 永远不会把非法 id 写回服务端。
+ */
+export function normalizeRoleAvatar(avatar: string | null | undefined): string {
+  return avatar !== null && avatar !== undefined && isRoleAvatar(avatar) ? avatar : '';
 }
 
 /** 角色表单初值（新建/编辑统一；与 RoleForm 的 useState 初值逐字段同源） */
@@ -411,6 +425,8 @@ export function roleFormValues(initial?: Role | null): RoleFormValues {
     model: initial?.model ?? '',
     reasoningEffort: initial?.reasoningEffort ?? '',
     color: initial?.color ?? DEFAULT_ROLE_COLOR,
+    // M11：缺字段 → ''；非空但非法 → ''（自动），与 normalizeRoleAvatar 同源（D41）
+    avatar: normalizeRoleAvatar(initial?.avatar),
     sortText: String(initial?.sort ?? 0),
     enabled: initial?.enabled ?? true,
     lifecycle: initial?.lifecycle ?? 'resident',

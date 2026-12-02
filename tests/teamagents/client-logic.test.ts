@@ -48,6 +48,8 @@ function role(overrides: Partial<Role> = {}): Role {
     model: 'glm-5',
     reasoningEffort: 'high',
     color: 'blue',
+    // M11：头像字段（空串 = 自动；老数据/旧服务端缺该字段时按 '' 处理）
+    avatar: '',
     sort: 0,
     enabled: true,
     lifecycle: 'resident',
@@ -420,7 +422,7 @@ describe('splitEnabledMembers（I2：卡片计数与 enable 实际编入一致�
 // ———————————————— M5-2 P1-7：切换编辑对象前的脏检查 ————————————————
 
 describe('角色表单脏检查（P1-7）', () => {
-  it('初值：新建/编辑两形态与 RoleForm 的 useState 初值同源（排序是字符串、颜色有缺省、生命周期缺省 resident）', () => {
+  it('初值：新建/编辑两形态与 RoleForm 的 useState 初值同源（排序是字符串、颜色有缺省、生命周期缺省 resident、头像缺省自动）', () => {
     expect(roleFormValues(null)).toEqual({
       name: '',
       description: '',
@@ -429,6 +431,7 @@ describe('角色表单脏检查（P1-7）', () => {
       model: '',
       reasoningEffort: '',
       color: 'blue',
+      avatar: '',
       sortText: '0',
       enabled: true,
       lifecycle: 'resident',
@@ -442,6 +445,7 @@ describe('角色表单脏检查（P1-7）', () => {
       model: 'glm-5',
       reasoningEffort: 'high',
       color: 'blue',
+      avatar: '',
       sortText: '0',
       enabled: true,
       lifecycle: 'resident',

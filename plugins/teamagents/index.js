@@ -15,6 +15,28 @@ var ROLE_COLORS = [
 ];
 /** 新建角色未指定 color 时的缺省 token */
 var DEFAULT_ROLE_COLOR = "blue";
+/**
+* 内置卡通**人头像** id allowlist（M11，设计 §21 / D40）：头像不是图片文件，而是随 client bundle
+* 内联发布的单色线稿 SVG（Host/Client 共用这份 id 表）；空串 = **自动**——由客户端按角色名稳定
+* 散列取一个内置头像，Host 侧不做自动选择，也不为老角色回填。
+* 造型全部是「卡通人头/半身像」（短发 / 长发 / 丸子头 / 卷发 / 鸭舌帽 / 眼镜 / 胡子 / 耳机），
+* 按用户反馈不使用动物造型；v1.5.0 尚未推送，id 集合直接整体替换（旧值不兼容，DB 里若残留旧 id
+* 由客户端 normalizeRoleAvatar / resolveAvatar 归一成「自动」）。
+*/
+var ROLE_AVATARS = [
+	"short",
+	"long",
+	"bun",
+	"curly",
+	"cap",
+	"glasses",
+	"beard",
+	"headset"
+];
+/** 头像 id 是否在 allowlist 内（空串不在此列：「自动」由校验层单独放行，这里只认 8 个 id） */
+function isRoleAvatar(value) {
+	return ROLE_AVATARS.includes(value);
+}
 /** 实体 id 前缀：Host 生成 id 时拼接；Client 仅用于展示与格式校验 */
 var ROLE_ID_PREFIX = "role-";
 var TEAM_ID_PREFIX = "team-";
@@ -82,6 +104,18 @@ function readColor(object) {
 	if (!isRoleColor(value)) fail("color", `颜色 token「${value}」不在允许列表内`, `color 只能取这些 token：${ROLE_COLORS.join("、")}；省略该字段则用缺省 ${DEFAULT_ROLE_COLOR}。`);
 	return value;
 }
+/**
+* 内置卡通头像（M11，D41）：空串/null = **自动**（客户端按角色名稳定散列取头像，Host 不做选择）；
+* 非空必须是 `ROLE_AVATARS` 里的 id。REST 与 `teamagents_role` 工具同口径。
+*/
+function readAvatar(object) {
+	if (!Object.hasOwn(object, "avatar")) return void 0;
+	const value = object.avatar;
+	if (value === null) return "";
+	if (typeof value !== "string") fail("avatar", "头像（avatar）必须是字符串", `avatar 传内置头像 id（可用值：${ROLE_AVATARS.join("、")}）；空串表示自动（按角色名散列），省略 = 创建时自动、更新时不改。`);
+	if (value !== "" && !isRoleAvatar(value)) fail("avatar", `头像 id「${value}」不在允许列表内`, `avatar 只能取这些内置头像：${ROLE_AVATARS.join("、")}；空串表示自动（客户端按角色名稳定散列取一个头像）。`);
+	return value;
+}
 /** 排序值：整数 */
 function readSort(object) {
 	if (!Object.hasOwn(object, "sort")) return void 0;
@@ -141,6 +175,7 @@ function readRoleInput(body) {
 		model: readText(object, "model") ?? "",
 		reasoningEffort: readText(object, "reasoningEffort") ?? "",
 		color: readColor(object) ?? "blue",
+		avatar: readAvatar(object) ?? "",
 		sort: readSort(object) ?? 0,
 		enabled: readEnabled(object) ?? true,
 		lifecycle: readLifecycle(object) ?? "resident",
@@ -167,6 +202,8 @@ function readRolePatch(body) {
 	if (reasoningEffort !== void 0) patch.reasoningEffort = reasoningEffort;
 	const color = readColor(object);
 	if (color !== void 0) patch.color = color;
+	const avatar = readAvatar(object);
+	if (avatar !== void 0) patch.avatar = avatar;
 	const sort = readSort(object);
 	if (sort !== void 0) patch.sort = sort;
 	const enabled = readEnabled(object);
@@ -373,6 +410,12 @@ var MIGRATIONS = [
   -- roles.agent_preset：preset id 引用（空串 = 继承 Lead 的组合）；旧库升级后既有角色由
   -- DEFAULT 回填空串。只存引用与格式，preset 存在性/可部署性在派发时校验。
   ALTER TABLE roles ADD COLUMN agent_preset TEXT NOT NULL DEFAULT '';
+  `,
+	`
+  -- v6（M11）：角色内置卡通头像（设计 §21 / D40、D41）。只追加，不改历史迁移。
+  -- roles.avatar：内置头像 id（constants.ROLE_AVATARS 之一）；空串 = 自动（客户端按角色名
+  -- 稳定散列取头像），旧库升级后既有角色由 DEFAULT 回填空串——老角色自动获得头像，免回填。
+  ALTER TABLE roles ADD COLUMN avatar TEXT NOT NULL DEFAULT '';
   `
 ];
 /**
@@ -388,7 +431,7 @@ function migrateSchema(db) {
 		db.prepare("INSERT INTO ta_migrations (version, applied_at) VALUES (?, ?)").run(v + 1, (/* @__PURE__ */ new Date()).toISOString());
 	})();
 }
-var ROLE_COLUMNS = "id, name, description, prompt, provider, model, reasoning_effort, color, sort, enabled, created_at, updated_at, lifecycle, agent_preset";
+var ROLE_COLUMNS = "id, name, description, prompt, provider, model, reasoning_effort, color, sort, enabled, created_at, updated_at, lifecycle, agent_preset, avatar";
 /** 库列 → lifecycle：只认两个字面量，其它值（历史脏数据）退回缺省 resident，读路径不崩 */
 function toLifecycle(raw) {
 	return raw === "task" ? "task" : "resident";
@@ -403,6 +446,7 @@ function toRole(row) {
 		model: row.model,
 		reasoningEffort: row.reasoning_effort,
 		color: row.color,
+		avatar: row.avatar,
 		sort: row.sort,
 		enabled: row.enabled === 1,
 		lifecycle: toLifecycle(row.lifecycle),
@@ -453,7 +497,7 @@ function createRole(db, input, gen) {
 	assertNameAvailable(db, fields.name, null);
 	const id = gen.roleId();
 	const now = gen.now();
-	db.prepare(`INSERT INTO roles (${ROLE_COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(id, fields.name, fields.description, fields.prompt, fields.provider, fields.model, fields.reasoningEffort, fields.color, fields.sort, fields.enabled ? 1 : 0, now, now, fields.lifecycle, fields.agentPreset);
+	db.prepare(`INSERT INTO roles (${ROLE_COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(id, fields.name, fields.description, fields.prompt, fields.provider, fields.model, fields.reasoningEffort, fields.color, fields.sort, fields.enabled ? 1 : 0, now, now, fields.lifecycle, fields.agentPreset, fields.avatar);
 	return getRole(db, id);
 }
 /**
@@ -471,7 +515,7 @@ function updateRole(db, id, input, gen) {
 		...patch
 	};
 	const now = gen.now();
-	db.prepare(`UPDATE roles SET name = ?, description = ?, prompt = ?, provider = ?, model = ?, reasoning_effort = ?, color = ?, sort = ?, enabled = ?, updated_at = ?, lifecycle = ?, agent_preset = ? WHERE id = ?`).run(next.name, next.description, next.prompt, next.provider, next.model, next.reasoningEffort, next.color, next.sort, next.enabled ? 1 : 0, now, next.lifecycle, next.agentPreset, id);
+	db.prepare(`UPDATE roles SET name = ?, description = ?, prompt = ?, provider = ?, model = ?, reasoning_effort = ?, color = ?, sort = ?, enabled = ?, updated_at = ?, lifecycle = ?, agent_preset = ?, avatar = ? WHERE id = ?`).run(next.name, next.description, next.prompt, next.provider, next.model, next.reasoningEffort, next.color, next.sort, next.enabled ? 1 : 0, now, next.lifecycle, next.agentPreset, next.avatar, id);
 	return {
 		...next,
 		updatedAt: now
@@ -596,6 +640,7 @@ function snapshotOfRole(role) {
 		model: role.model,
 		reasoningEffort: role.reasoningEffort,
 		color: role.color,
+		avatar: role.avatar,
 		lifecycle: role.lifecycle,
 		agentPreset: role.agentPreset
 	});
@@ -604,7 +649,8 @@ function snapshotOfRole(role) {
 * 快照 json → 成员视图（坏 json 不抛：缺字段退回空值，名册不崩）；导出给 member-status.ts 复用。
 * `lifecycle` 对 v4 之前写入的旧快照（没有该字段）回填 `resident`——旧房间语义就是常驻成员，
 * 升级后不需要迁移历史快照（M8 / D29）；`agentPreset` 对 v5 之前的旧快照回填空串（M9 / D36，
-* 空 = 继承 Lead 组合，与旧房间语义一致）。
+* 空 = 继承 Lead 组合，与旧房间语义一致）；`avatar` 对 v6 之前的旧快照回填空串（M11 / D41，
+* 空 = 自动头像，客户端按角色名散列——旧房间同样不需要迁移快照）。
 */
 function parseMemberSnapshot(row) {
 	let parsed = {};
@@ -619,6 +665,7 @@ function parseMemberSnapshot(row) {
 		model: typeof parsed.model === "string" ? parsed.model : "",
 		reasoningEffort: typeof parsed.reasoningEffort === "string" ? parsed.reasoningEffort : "",
 		color: typeof parsed.color === "string" ? parsed.color : "",
+		avatar: typeof parsed.avatar === "string" ? parsed.avatar : "",
 		lifecycle: parsed.lifecycle === "task" ? "task" : "resident",
 		agentPreset: typeof parsed.agentPreset === "string" ? parsed.agentPreset : ""
 	};
@@ -939,6 +986,7 @@ function getRoomState(db, sessionId) {
 				name: snapshot.name,
 				description: snapshot.description,
 				color: snapshot.color,
+				avatar: snapshot.avatar,
 				memberStatus: member.member_status,
 				lifecycle: snapshot.lifecycle,
 				agentPreset: snapshot.agentPreset,
@@ -1015,6 +1063,7 @@ function rosterSummary(db, sessionId) {
 				name: snapshot.name,
 				description: snapshot.description,
 				color: snapshot.color,
+				avatar: snapshot.avatar,
 				memberStatus: member.member_status,
 				lifecycle: snapshot.lifecycle,
 				agentPreset: snapshot.agentPreset,
@@ -1096,6 +1145,7 @@ var ROLE_INPUT_FIELDS = [
 	"model",
 	"reasoningEffort",
 	"color",
+	"avatar",
 	"sort",
 	"enabled",
 	"lifecycle",
@@ -1117,6 +1167,10 @@ var ROLE_VIEW_SCHEMA = {
 		name: { type: "string" },
 		description: { type: "string" },
 		color: { type: "string" },
+		avatar: {
+			type: "string",
+			description: `内置卡通头像 id（用角色 color token 染色）；空串 = 自动（客户端按角色名稳定散列取一个头像，可选 id：${ROLE_AVATARS.join("/")}）`
+		},
 		sort: { type: "integer" },
 		enabled: { type: "boolean" },
 		lifecycle: {
@@ -1159,6 +1213,7 @@ var ROLE_VIEW_SCHEMA = {
 		"name",
 		"description",
 		"color",
+		"avatar",
 		"sort",
 		"enabled",
 		"lifecycle",
@@ -1374,6 +1429,7 @@ function roleView(role, withPrompt, teams) {
 		name: role.name,
 		description: role.description,
 		color: role.color,
+		avatar: role.avatar,
 		sort: role.sort,
 		enabled: role.enabled,
 		lifecycle: role.lifecycle,
@@ -1448,6 +1504,7 @@ function roleFields(role) {
 		model: role.model,
 		reasoningEffort: role.reasoningEffort,
 		color: role.color,
+		avatar: role.avatar,
 		sort: role.sort,
 		enabled: role.enabled,
 		lifecycle: role.lifecycle,
@@ -1506,6 +1563,11 @@ function roleTool(deps) {
 					type: "string",
 					enum: [...ROLE_COLORS],
 					description: "头像/气泡颜色 token（省略用缺省 blue）"
+				},
+				avatar: {
+					type: "string",
+					enum: [...ROLE_AVATARS, ""],
+					description: "内置卡通头像 id（用角色 color token 染色）；空串 = 自动（客户端按角色名稳定散列取一个头像）；省略 = 创建时自动、更新时不改"
 				},
 				sort: {
 					type: "integer",
@@ -3560,6 +3622,10 @@ function rosterTool(deps) {
 								name: { type: "string" },
 								description: { type: "string" },
 								color: { type: "string" },
+								avatar: {
+									type: "string",
+									description: "内置头像 id；空串 = 按角色名自动"
+								},
 								memberStatus: { type: "string" },
 								lifecycle: {
 									type: "string",
@@ -3593,6 +3659,7 @@ function rosterTool(deps) {
 								"name",
 								"description",
 								"color",
+								"avatar",
 								"memberStatus",
 								"lifecycle",
 								"agentPreset",

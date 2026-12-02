@@ -191,17 +191,32 @@ describe('@chip 点击（元素树直调）', () => {
 });
 
 describe('成员卡片（MemberCardDialog）', () => {
-  it('成员卡：角色名 + 状态徽标 + 身份描述 + 模型徽标', () => {
+  it('成员卡：角色头像 + 角色名 + 状态徽标 + 身份描述 + 模型徽标', () => {
     const html = markup(
       React.createElement(MemberCardDialog, { t: tr(), target: memberTarget('Dev'), messages: [], onClose: () => undefined }),
     );
     expect(html).toContain('ta-membercard');
+    // M11（D42 展示面⑤）：名字前是 22px 角色头像（快照没有 avatar 时按名字散列：Dev → panda）
+    expect(html).toContain('class="ta-avatar" data-avatar="cap" data-color="green" style="width:22px;height:22px"');
     expect(html).toContain('>Dev<');
     expect(html).toContain('data-status="running"');
     expect(html).toContain('执行任务中');
     expect(html).toContain('改代码');
     expect(html).toContain('deepseek/glm-5');
     expect(html).toContain('关闭');
+  });
+
+  it('M11：成员卡用快照里的显式头像；@Lead 卡不是角色、没有头像（仍是 Lead 徽标）', () => {
+    const withAvatar: MemberBarEntry = { ...roster[0]!, avatar: 'short' };
+    const html = markup(
+      React.createElement(MemberCardDialog, { t: tr(), target: { kind: 'member', entry: withAvatar }, messages: [], onClose: () => undefined }),
+    );
+    expect(html).toContain('data-avatar="short"');
+    const lead = markup(
+      React.createElement(MemberCardDialog, { t: tr(), target: { kind: 'lead' }, messages: [], onClose: () => undefined }),
+    );
+    expect(lead).toContain('ta-memberbar-lead-badge');
+    expect(lead).not.toContain('class="ta-avatar"');
   });
 
   it('模型跟随 Lead 的成员：模型徽标走「跟随 Lead」文案', () => {

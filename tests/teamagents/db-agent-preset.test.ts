@@ -1,4 +1,4 @@
-// M9 数据层守门（T1）：迁移 v5（roles.agent_preset，只追加）、旧库（v4/v3）升级后既有角色
+// M9 数据层守门（T1）：迁移 v5（roles.agent_preset，只追加；M11 v6 追加后版本号断言已对齐到 6）、旧库（v4/v3）升级后既有角色
 // 回填空串（= 继承 Lead 组合）、agentPreset 字段格式校验矩阵（空串合法 / 大写 / 空白 /
 // 路径分隔符 / 超长 / 非字符串）、角色 CRUD 的 agentPreset 读写与部分更新不回落。
 // 纯逻辑直测：内存 node:sqlite（旧库升级用临时文件 + 手工 apply 前 N 段迁移），
@@ -47,7 +47,7 @@ function migrationVersions(db: NodeSqliteDb): number[] {
 
 /**
  * 建一个只到 v4 的库：手工 apply 前四段迁移 + 一条 M8 时代的老角色（带 lifecycle 列），
- * 模拟 M8 已发版后的真实库（升级到 v5 时只需追加 agent_preset 列）。
+ * 模拟 M8 已发版后的真实库（升级到 v5/v6 时只需各追加 agent_preset / avatar 列）。
  */
 function seedV4Database(file: string): void {
   const raw = new DatabaseSync(file);
@@ -107,11 +107,11 @@ afterAll(() => {
 });
 
 describe('迁移 v5（M9：角色绑定 Agent preset）', () => {
-  it('MIGRATIONS 只追加到 5 段；新库 user_version=5、迁移记录 [1,2,3,4,5]；roles.agent_preset NOT NULL DEFAULT 空串', () => {
-    expect(MIGRATIONS).toHaveLength(5);
+  it('MIGRATIONS 只追加到 6 段；新库 user_version=6、迁移记录 [1..6]；roles.agent_preset NOT NULL DEFAULT 空串', () => {
+    expect(MIGRATIONS).toHaveLength(6);
     const db = openMemoryDb();
-    expect(db.userVersion()).toBe(5);
-    expect(migrationVersions(db)).toEqual([1, 2, 3, 4, 5]);
+    expect(db.userVersion()).toBe(6);
+    expect(migrationVersions(db)).toEqual([1, 2, 3, 4, 5, 6]);
     const roleColumns = db.prepare('PRAGMA table_info(roles)').all() as Array<{
       name: string;
       notnull: number;
@@ -123,16 +123,16 @@ describe('迁移 v5（M9：角色绑定 Agent preset）', () => {
     db.close();
   });
 
-  it('v4 库升级到 v5：既有角色 agent_preset 回填空串（继承 Lead），lifecycle 等旧字段不丢；重开幂等', () => {
+  it('v4 库升级到 v6：既有角色 agent_preset 与 avatar 回填空串（继承 Lead / 自动头像），lifecycle 等旧字段不丢；重开幂等', () => {
     const file = path.join(tmp, 'v4-upgrade.db');
     seedV4Database(file);
 
     const db = new NodeSqliteDb(file);
     migrateSchema(db);
-    expect(db.userVersion()).toBe(5);
-    expect(migrationVersions(db)).toEqual([1, 2, 3, 4, 5]); // v5 只追加一条记录
+    expect(db.userVersion()).toBe(6);
+    expect(migrationVersions(db)).toEqual([1, 2, 3, 4, 5, 6]); // v5/v6 各只追加一条记录
 
-    // M8 角色数据原样保留；新列由 DEFAULT 回填空串（旧房间语义 = 继承 Lead 组合，D36）
+    // M8 角色数据原样保留；新列由 DEFAULT 回填空串（旧房间语义 = 继承 Lead 组合，D36；avatar 空 = 自动头像）
     expect(getRole(db, 'role-old')).toMatchObject({
       id: 'role-old',
       name: 'OldDev',
@@ -146,31 +146,33 @@ describe('迁移 v5（M9：角色绑定 Agent preset）', () => {
       enabled: true,
       lifecycle: 'task',
       agentPreset: '',
+      avatar: '',
     });
-    const raw = db.prepare('SELECT lifecycle, agent_preset FROM roles WHERE id = ?').get('role-old') as {
+    const raw = db.prepare('SELECT lifecycle, agent_preset, avatar FROM roles WHERE id = ?').get('role-old') as {
       lifecycle: string;
       agent_preset: string;
+      avatar: string;
     };
-    expect(raw).toEqual({ lifecycle: 'task', agent_preset: '' });
+    expect(raw).toEqual({ lifecycle: 'task', agent_preset: '', avatar: '' });
     db.close();
 
     // 重开幂等：再次 migrate 不重复追加迁移记录
     const reopened = new NodeSqliteDb(file);
     migrateSchema(reopened);
-    expect(reopened.userVersion()).toBe(5);
-    expect(migrationVersions(reopened)).toEqual([1, 2, 3, 4, 5]);
+    expect(reopened.userVersion()).toBe(6);
+    expect(migrationVersions(reopened)).toEqual([1, 2, 3, 4, 5, 6]);
     reopened.close();
   });
 
-  it('v3 库跨两代升级到 v5：v3 角色 lifecycle 回填 resident、agent_preset 回填空串，顺序迁移记录 [1,2,3,4,5]', () => {
+  it('v3 库跨三代升级到 v6：v3 角色 lifecycle 回填 resident、agent_preset 与 avatar 回填空串，顺序迁移记录 [1..6]', () => {
     const file = path.join(tmp, 'v3-upgrade.db');
     seedV3Database(file);
 
     const db = new NodeSqliteDb(file);
     migrateSchema(db);
-    expect(db.userVersion()).toBe(5);
-    expect(migrationVersions(db)).toEqual([1, 2, 3, 4, 5]);
-    expect(getRole(db, 'role-v3')).toMatchObject({ name: 'V3Dev', lifecycle: 'resident', agentPreset: '' });
+    expect(db.userVersion()).toBe(6);
+    expect(migrationVersions(db)).toEqual([1, 2, 3, 4, 5, 6]);
+    expect(getRole(db, 'role-v3')).toMatchObject({ name: 'V3Dev', lifecycle: 'resident', agentPreset: '', avatar: '' });
     db.close();
   });
 

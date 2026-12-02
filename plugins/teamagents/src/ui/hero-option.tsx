@@ -11,6 +11,7 @@ import * as React from 'react';
 import { Styles } from '../styles.js';
 import type { Role, Team } from '../db.js';
 import { ColorDot, ConfirmDialog, ErrorBanner } from './widgets.js';
+import { RoleAvatar } from './avatar.js';
 import type { Translate } from './i18n.js';
 import { classifyTaError, enabledRoles, splitEnabledMembers } from './logic.js';
 import { useOverlayFocus } from './overlay-focus.js';
@@ -349,7 +350,8 @@ export function HeroManualList(props: {
       {roles.map((role) => (
         <label key={role.id} className="ta-hero-role">
           <input type="checkbox" checked={props.selected.has(role.id)} onChange={() => props.onToggle(role.id)} disabled={props.busy} />
-          <ColorDot color={role.color} title={role.name} />
+          {/* M11（D42 展示面⑦）：手选行在角色名前给 18px 角色头像（分组卡片的色点序列保持不变） */}
+          <RoleAvatar avatar={role.avatar} name={role.name} color={role.color} size={18} title="" />
           <span className="ta-hero-role-name">{role.name}</span>
           {/* M8：手选列表逐条列出角色 → 一次性任务成员给与成员栏/角色卡同一个徽标与 key */}
           {role.lifecycle === 'task' && (

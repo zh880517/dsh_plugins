@@ -397,7 +397,29 @@ describe('HeroManualList（手选角色分支）', () => {
     role({ id: 'role-b', name: 'Dev', description: '实现', color: 'green', sort: 20 }),
   ];
 
-  it('复选列表：色点 + 名称 + 描述；未勾选时提交禁用', () => {
+  it('M11：手选行在角色名前给 18px 角色头像（用角色色 token 染色；分组卡片的色点序列保持不变）', () => {
+    const html = renderToStaticMarkup(
+      React.createElement(HeroManualList, {
+        t: tr(),
+        roles: [role({ name: 'Reviewer', avatar: 'long', color: 'violet' })],
+        selected: new Set<string>(),
+        busy: false,
+        onToggle: () => undefined,
+        onBack: () => undefined,
+        onSubmit: () => undefined,
+      }),
+    );
+    const rowStart = html.indexOf('class="ta-hero-role"');
+    const nameAt = html.indexOf('>Reviewer<');
+    expect(rowStart).toBeGreaterThan(-1);
+    expect(nameAt).toBeGreaterThan(rowStart);
+    const row = html.slice(rowStart, nameAt);
+    expect(row).toContain('class="ta-avatar" data-avatar="long" data-color="violet" style="width:18px;height:18px"');
+    // 头像在名字之前（brief：每行角色名前加 RoleAvatar）
+    expect(html.indexOf('class="ta-avatar"')).toBeLessThan(nameAt);
+  });
+
+  it('复选列表：头像 + 名称 + 描述；未勾选时提交禁用', () => {
     const html = renderToStaticMarkup(
       React.createElement(HeroManualList, {
         t: tr(),

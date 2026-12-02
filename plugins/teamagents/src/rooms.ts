@@ -26,6 +26,11 @@ export interface RoomMemberSnapshot {
   model: string;
   reasoningEffort: string;
   color: string;
+  /**
+   * 内置卡通头像 id（M11，D41）：enable 时随角色一起固化进快照；空串 = 自动（客户端按
+   * 角色名稳定散列取头像）。旧快照缺字段由 parseMemberSnapshot 回填空串。
+   */
+  avatar: string;
   /** 角色生命周期（M8，D29）：enable 时固化；旧快照缺字段由 parseMemberSnapshot 回填 resident */
   lifecycle: RoleLifecycle;
   /**
@@ -41,6 +46,8 @@ export interface RoomRosterEntry {
   name: string;
   description: string;
   color: string;
+  /** 内置卡通头像 id（M11，D41）：空串照原样输出，客户端按角色名散列显示「自动」头像 */
+  avatar: RoomMemberSnapshot['avatar'];
   memberStatus: string;
   lifecycle: RoomMemberSnapshot['lifecycle'];
   /** 绑定的 Agent preset id（M9）：空串照原样输出，客户端显示「继承」 */
@@ -147,6 +154,7 @@ function snapshotOfRole(role: Role): string {
     model: role.model,
     reasoningEffort: role.reasoningEffort,
     color: role.color,
+    avatar: role.avatar,
     lifecycle: role.lifecycle,
     agentPreset: role.agentPreset,
   });
@@ -156,7 +164,8 @@ function snapshotOfRole(role: Role): string {
  * 快照 json → 成员视图（坏 json 不抛：缺字段退回空值，名册不崩）；导出给 member-status.ts 复用。
  * `lifecycle` 对 v4 之前写入的旧快照（没有该字段）回填 `resident`——旧房间语义就是常驻成员，
  * 升级后不需要迁移历史快照（M8 / D29）；`agentPreset` 对 v5 之前的旧快照回填空串（M9 / D36，
- * 空 = 继承 Lead 组合，与旧房间语义一致）。
+ * 空 = 继承 Lead 组合，与旧房间语义一致）；`avatar` 对 v6 之前的旧快照回填空串（M11 / D41，
+ * 空 = 自动头像，客户端按角色名散列——旧房间同样不需要迁移快照）。
  */
 export function parseMemberSnapshot(row: { snapshot: string }): RoomMemberSnapshot {
   let parsed: Partial<RoomMemberSnapshot> = {};
@@ -173,6 +182,7 @@ export function parseMemberSnapshot(row: { snapshot: string }): RoomMemberSnapsh
     model: typeof parsed.model === 'string' ? parsed.model : '',
     reasoningEffort: typeof parsed.reasoningEffort === 'string' ? parsed.reasoningEffort : '',
     color: typeof parsed.color === 'string' ? parsed.color : '',
+    avatar: typeof parsed.avatar === 'string' ? parsed.avatar : '',
     lifecycle: parsed.lifecycle === 'task' ? 'task' : 'resident',
     agentPreset: typeof parsed.agentPreset === 'string' ? parsed.agentPreset : '',
   };
@@ -716,6 +726,7 @@ export function getRoomState(db: SqlDatabase, sessionId: string): RoomState {
         name: snapshot.name,
         description: snapshot.description,
         color: snapshot.color,
+        avatar: snapshot.avatar,
         memberStatus: member.member_status,
         lifecycle: snapshot.lifecycle,
         agentPreset: snapshot.agentPreset,
@@ -853,6 +864,7 @@ export function rosterSummary(db: SqlDatabase, sessionId: string): {
         name: snapshot.name,
         description: snapshot.description,
         color: snapshot.color,
+        avatar: snapshot.avatar,
         memberStatus: member.member_status,
         lifecycle: snapshot.lifecycle,
         agentPreset: snapshot.agentPreset,

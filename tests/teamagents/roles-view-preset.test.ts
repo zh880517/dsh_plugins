@@ -45,6 +45,8 @@ function role(overrides: Partial<Role> = {}): Role {
     model: 'glm-5',
     reasoningEffort: 'high',
     color: 'blue',
+    // M11：内置头像 id（空串 = 自动）
+    avatar: '',
     sort: 10,
     enabled: true,
     lifecycle: 'resident',

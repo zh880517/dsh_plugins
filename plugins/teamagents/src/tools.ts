@@ -242,6 +242,8 @@ function rosterTool(deps: LeadToolsDeps): LeadToolDefinition {
                 name: { type: 'string' },
                 description: { type: 'string' },
                 color: { type: 'string' },
+                // M11/D41：内置头像 id（enable 快照固化）；空串 = 按角色名自动散列（客户端选择）
+                avatar: { type: 'string', description: '内置头像 id；空串 = 按角色名自动' },
                 memberStatus: { type: 'string' },
                 // M8/D29：角色生命周期（resident 常驻 / task 一次性任务成员），房间内按 enable 快照固化
                 lifecycle: { type: 'string', enum: ['resident', 'task'], description: '角色生命周期：resident 常驻成员，task 一次性任务成员（完成即退场，可再派）' },
@@ -265,7 +267,7 @@ function rosterTool(deps: LeadToolsDeps): LeadToolDefinition {
                   ],
                 },
               },
-              required: ['roleId', 'name', 'description', 'color', 'memberStatus', 'lifecycle', 'agentPreset', 'dispatchCount', 'lastMessage'],
+              required: ['roleId', 'name', 'description', 'color', 'avatar', 'memberStatus', 'lifecycle', 'agentPreset', 'dispatchCount', 'lastMessage'],
               additionalProperties: false,
             },
           },

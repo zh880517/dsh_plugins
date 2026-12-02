@@ -2,7 +2,7 @@
 // ——类型在构建时擦除，浏览器侧将来也能复用）。
 // 三段式自愈的前两段在这里产出：issue.summary = 错在哪、issue.hint = 正确姿势；
 // state 段（当前状态）由路由层补——只有它知道库里现在有什么。
-import { DEFAULT_ROLE_COLOR, ROLE_COLORS, isRoleColor } from './constants.js';
+import { DEFAULT_ROLE_COLOR, ROLE_AVATARS, ROLE_COLORS, isRoleAvatar, isRoleColor } from './constants.js';
 import type { RoleLifecycle } from './db.js';
 
 /** POST /teamagents/roles 收敛后的角色字段（全量、已补默认值） */
@@ -14,6 +14,8 @@ export interface RoleFields {
   model: string;
   reasoningEffort: string;
   color: string;
+  /** 内置卡通头像 id（M11，D41）：空串 = 自动（客户端按角色名稳定散列）；非空必须是 8 个 id 之一 */
+  avatar: string;
   sort: number;
   enabled: boolean;
   lifecycle: RoleLifecycle;
@@ -98,6 +100,31 @@ function readColor(object: Record<string, unknown>): string | undefined {
   }
   if (!isRoleColor(value)) {
     fail('color', `颜色 token「${value}」不在允许列表内`, `color 只能取这些 token：${ROLE_COLORS.join('、')}；省略该字段则用缺省 ${DEFAULT_ROLE_COLOR}。`);
+  }
+  return value;
+}
+
+/**
+ * 内置卡通头像（M11，D41）：空串/null = **自动**（客户端按角色名稳定散列取头像，Host 不做选择）；
+ * 非空必须是 `ROLE_AVATARS` 里的 id。REST 与 `teamagents_role` 工具同口径。
+ */
+function readAvatar(object: Record<string, unknown>): string | undefined {
+  if (!Object.hasOwn(object, 'avatar')) return undefined;
+  const value = object.avatar;
+  if (value === null) return '';
+  if (typeof value !== 'string') {
+    fail(
+      'avatar',
+      '头像（avatar）必须是字符串',
+      `avatar 传内置头像 id（可用值：${ROLE_AVATARS.join('、')}）；空串表示自动（按角色名散列），省略 = 创建时自动、更新时不改。`,
+    );
+  }
+  if (value !== '' && !isRoleAvatar(value)) {
+    fail(
+      'avatar',
+      `头像 id「${value}」不在允许列表内`,
+      `avatar 只能取这些内置头像：${ROLE_AVATARS.join('、')}；空串表示自动（客户端按角色名稳定散列取一个头像）。`,
+    );
   }
   return value;
 }
@@ -188,6 +215,7 @@ export function readRoleInput(body: unknown): RoleFields {
     model: readText(object, 'model') ?? '',
     reasoningEffort: readText(object, 'reasoningEffort') ?? '',
     color: readColor(object) ?? DEFAULT_ROLE_COLOR,
+    avatar: readAvatar(object) ?? '',
     sort: readSort(object) ?? 0,
     enabled: readEnabled(object) ?? true,
     lifecycle: readLifecycle(object) ?? 'resident',
@@ -215,6 +243,8 @@ export function readRolePatch(body: unknown): Partial<RoleFields> {
   if (reasoningEffort !== undefined) patch.reasoningEffort = reasoningEffort;
   const color = readColor(object);
   if (color !== undefined) patch.color = color;
+  const avatar = readAvatar(object);
+  if (avatar !== undefined) patch.avatar = avatar;
   const sort = readSort(object);
   if (sort !== undefined) patch.sort = sort;
   const enabled = readEnabled(object);

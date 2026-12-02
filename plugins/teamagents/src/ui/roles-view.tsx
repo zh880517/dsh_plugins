@@ -1,7 +1,8 @@
-// 角色视图：卡片列表（色点 + 名称 + 一行描述 + enabled 徽标 + sort）+ 新建/编辑表单
+// 角色视图：卡片列表（头像 + 名称 + 一行描述 + enabled 徽标 + sort）+ 新建/编辑表单
 // （同一表单组件复用）+ 删除确认（提示仅影响此后开启的会话）+ 空库空态引导（D8）。
 // M8：角色生命周期（常驻成员 / 一次性任务成员）——表单加 radio 组、卡片给「一次性」徽标；
 // 取值与文案 key 统一在 logic.ts（lifecycleOptions / lifecycleLabel），提交草稿走 roleDraftOf。
+// M11：卡片头改角色头像（内置卡通 SVG × 颜色 token 染色），表单加「头像」选择网格 + 染色预览。
 // 校验矩阵与错误分类在 logic.ts；REST 调用经 props.api（config-page 用 taJson 实现）。
 import * as React from 'react';
 
@@ -18,6 +19,7 @@ import {
   isRoleFormDirty,
   lifecycleOptions,
   modelOptionsFor,
+  normalizeRoleAvatar,
   parseSortInput,
   providerOptions,
   roleDraftOf,
@@ -31,7 +33,8 @@ import {
   type RoleDraft,
 } from './logic.js';
 import { fetchAgentPresets, type AgentPresetCatalog } from './ta-fetch.js';
-import { ColorDot, ConfirmDialog, EmptyState, ErrorBanner, NoticeLine, useTransientNotice } from './widgets.js';
+import { RoleAvatar, RoleAvatarPicker } from './avatar.js';
+import { ConfirmDialog, EmptyState, ErrorBanner, NoticeLine, useTransientNotice } from './widgets.js';
 
 /** 角色表单（新建/编辑复用）：同步禁空白校验 + 模型三项下拉（目录空时降级自由文本） */
 export function RoleForm(props: {
@@ -59,6 +62,8 @@ export function RoleForm(props: {
   const [model, setModel] = React.useState(initial?.model ?? '');
   const [reasoningEffort, setReasoningEffort] = React.useState(initial?.reasoningEffort ?? '');
   const [color, setColor] = React.useState(initial?.color ?? DEFAULT_ROLE_COLOR);
+  /** M11：内置卡通头像 id（空串 = 自动；非法值归一成自动，与 roleFormValues 同源） */
+  const [avatar, setAvatar] = React.useState(normalizeRoleAvatar(initial?.avatar));
   const [sortText, setSortText] = React.useState(String(initial?.sort ?? 0));
   const [enabled, setEnabled] = React.useState(initial?.enabled ?? true);
   /** M8：生命周期（缺省 resident，与 logic.roleFormValues 同源） */
@@ -86,6 +91,7 @@ export function RoleForm(props: {
     model,
     reasoningEffort,
     color,
+    avatar,
     sortText,
     enabled,
     lifecycle,
@@ -342,6 +348,18 @@ export function RoleForm(props: {
         <span className="ta-field-hint">{t('form.color.hint')}</span>
       </div>
 
+      {/* M11（§21.1 / D40、D42）：内置卡通头像 = 形状 × 颜色。选择器（含第 9 项「自动」+ 40px 染色
+          预览 + 自动态提示）整块收在 avatar.tsx 的 RoleAvatarPicker（无 hook，元素树直测）；
+          提交 payload 的 avatar 由 roleDraftOf 带出。 */}
+      <RoleAvatarPicker
+        t={t}
+        avatar={avatar}
+        name={name}
+        color={color}
+        disabled={busy}
+        onChange={setAvatar}
+      />
+
       <div className="ta-form-row">
         <label className="ta-field">
           <span className="ta-field-label">{t('form.sort')}</span>
@@ -561,7 +579,8 @@ export function RolesView(props: {
             return (
             <li key={role.id} className="ta-card" data-enabled={role.enabled ? 'true' : 'false'}>
               <div className="ta-card-head">
-                <ColorDot color={role.color} />
+                {/* M11：色点换成「头像 × 颜色」的染色头像（颜色仍保留给气泡/预分组卡等其它用途） */}
+                <RoleAvatar avatar={role.avatar} name={role.name} color={role.color} title="" />
                 <span className="ta-card-name">{role.name}</span>
                 <span className="ta-badge" data-kind={role.enabled ? 'enabled' : 'disabled'}>
                   {role.enabled ? t('roles.badge.enabled') : t('roles.badge.disabled')}

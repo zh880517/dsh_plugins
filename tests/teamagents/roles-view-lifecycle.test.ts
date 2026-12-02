@@ -42,6 +42,8 @@ function role(overrides: Partial<Role> = {}): Role {
     model: 'glm-5',
     reasoningEffort: 'high',
     color: 'blue',
+    // M11：内置头像 id（空串 = 自动）
+    avatar: '',
     sort: 10,
     enabled: true,
     lifecycle: 'resident',
@@ -134,6 +136,7 @@ describe('roleDraftOf：提交草稿（含 lifecycle，字段不漏）', () => {
       model: 'glm-5',
       reasoningEffort: 'high',
       color: 'blue',
+      avatar: '',
       sort: 7,
       enabled: true,
       lifecycle: 'resident',
@@ -141,7 +144,7 @@ describe('roleDraftOf：提交草稿（含 lifecycle，字段不漏）', () => {
     });
     // 字段集合显式锁死：表单加字段忘了带进提交 payload 时这里先红
     expect(Object.keys(draft).sort()).toEqual(
-      ['agentPreset', 'color', 'description', 'enabled', 'lifecycle', 'model', 'name', 'prompt', 'provider', 'reasoningEffort', 'sort'].sort(),
+      ['agentPreset', 'avatar', 'color', 'description', 'enabled', 'lifecycle', 'model', 'name', 'prompt', 'provider', 'reasoningEffort', 'sort'].sort(),
     );
   });
 

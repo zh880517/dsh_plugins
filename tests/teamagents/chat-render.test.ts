@@ -92,15 +92,32 @@ describe('四 kind 气泡', () => {
     expect(html).not.toContain('data-color');
   });
 
-  it('member：左侧 + 角色名 + 角色色边（data-color=快照色）', () => {
+  it('member：左侧 + 小头像 + 角色名 + 角色色边（data-color=快照色）', () => {
     const html = renderToStaticMarkup(
       React.createElement(MessageBubble, { t: tr(), message: message({ kind: 'member', authorName: 'Dev', authorColor: 'green', content: '改完了' }) }),
     );
     expect(html).toContain('class="ta-bubble ta-bubble-member"');
-    expect(html).toContain('class="ta-bubble-author"');
+    // M11（D42 展示面④）：作者行改成「头像 + 名字」横排——头像按作者色 token 染色，空 avatar 走自动散列
+    expect(html).toContain('class="ta-bubble-author ta-bubble-author-member"');
+    expect(html).toContain('class="ta-avatar" data-avatar="cap" data-color="green"');
     expect(html).toContain('data-color="green"');
     expect(html).toContain('Dev');
     expect(html).not.toContain('ta-bubble-lead-badge');
+  });
+
+  it('M11：成员气泡的头像优先用名册快照 avatar（mentionLookup 按作者名解析），不再按名字散列', () => {
+    const roster = [
+      { roleId: 'role-dev', name: 'Dev', description: '', color: 'green', avatar: 'headset', memberStatus: 'idle' as const, model: '' },
+    ];
+    const html = renderToStaticMarkup(
+      React.createElement(MessageBubble, {
+        t: tr(),
+        message: message({ kind: 'member', authorName: 'Dev', authorColor: 'green', content: '改完了' }),
+        mentionLookup: createMentionLookup(roster),
+      }),
+    );
+    expect(html).toContain('data-avatar="headset"');
+    expect(html).toContain('style="width:18px;height:18px"');
   });
 
   it('system：居中灰字（无头像无行结构），正文直出', () => {

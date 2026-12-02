@@ -29,6 +29,11 @@ export interface MemberBarEntry {
   name: string;
   description: string;
   color: string;
+  /**
+   * 内置卡通头像 id（M11 / D41，enable 时固化进快照）：空串/缺省 = 自动——客户端按角色名稳定
+   * 散列取头像；旧快照（无该字段）同样按自动展示。只做展示增强，非法值也不丢整行。
+   */
+  avatar?: string;
   memberStatus: MemberStatus;
   /** `provider/model` 合成显示行；空串 = 跟随 Lead（显示文案在客户端） */
   model: string;
@@ -184,7 +189,12 @@ function parseRosterEntry(raw: unknown): MemberBarEntry | null {
   // 形状不对也不丢整行。
   const rawAgentPreset = readString(raw.agentPreset);
   const agentPreset = rawAgentPreset === null || rawAgentPreset === '' ? undefined : rawAgentPreset;
+  // M11：avatar 同样只做展示增强——缺字段/空串 = 自动头像（客户端按角色名散列），不丢整行；
+  // 非字符串/未知 id 也交给 resolveAvatar 退回自动，这里只保形状（字符串）不做 allowlist 判定。
+  const rawAvatar = readString(raw.avatar);
+  const avatar = rawAvatar === null || rawAvatar === '' ? undefined : rawAvatar;
   const entry: MemberBarEntry = { roleId, name, description, color, memberStatus, model };
+  if (avatar !== undefined) entry.avatar = avatar;
   if (lifecycle !== undefined) entry.lifecycle = lifecycle;
   if (agentPreset !== undefined) entry.agentPreset = agentPreset;
   return entry;

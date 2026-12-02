@@ -10,7 +10,8 @@
 // - M4-2 @高亮：正文**纯文本节点**里的 @token 按名册解析为 ta-md-mention chip（代码块/行内代码/
 //   粗体/链接文本不解析——Host 路由对原始文本切段，`**@Dev**` 的 token 不以 @ 开头因而不会被
 //   投递，展示必须与路由同边界）；点击成员/Lead chip 弹成员卡片浮层（成员卡片数据来自 roster）；
-// - 气泡：user 右侧主色；lead 左侧带 Lead 标识；member 左侧带角色色边；system 居中灰字；
+// - 气泡：user 右侧主色；lead 左侧带 Lead 标识；member 左侧带角色色边（角色色走 CSS 变量映射）；
+//   system 居中灰字；M11：member 气泡作者行在名字前加角色小头像（快照 avatar，空串按名字自动）；
 //   meta.to_role → 「→ @名」小标；meta.mentions → @小 chip（M2-3 口径保留，不受 @高亮影响）；
 // - 正文走 markdown.ts 的最小渲染（代码块等宽；行内代码/粗体/链接/路径）；
 // - 滚动（M5 P1-4）：只在「贴着底部」时自动跟随新消息；用户上翻读历史时不抢滚动，
@@ -25,6 +26,7 @@ import * as React from 'react';
 
 import { Styles } from '../styles.js';
 import { ErrorBanner, LoadingState, NoticeLine } from './widgets.js';
+import { RoleAvatar } from './avatar.js';
 import type { Translate } from './i18n.js';
 import { classifyTaError } from './logic.js';
 import { pollErrorVisible, type MemberInterruptApi, type RoomMessage } from './room-logic.js';
@@ -270,11 +272,26 @@ export function MessageBubble(props: {
     );
   }
   const isUser = message.kind === 'user';
+  // M11（D42 展示面④）：成员的快照头像不在消息体里——用 @解析器（同一份 roster 建）按作者名取；
+  // 名册里没有该名字（成员被移出/旧快照）→ '' 走自动散列（同名恒定，观感不会跳）。
+  const authorTarget =
+    message.kind === 'member' && props.mentionLookup !== undefined ? props.mentionLookup(message.authorName) : null;
+  const authorAvatar = authorTarget !== null && authorTarget.kind === 'member' ? authorTarget.entry.avatar ?? '' : '';
   return (
     <div className={`ta-bubble-row${isUser ? ' ta-bubble-row-self' : ''}`} data-seq={message.seq}>
       {!isUser && (
-        <span className="ta-bubble-author" data-color={message.kind === 'member' ? message.authorColor : undefined}>
-          {message.kind === 'lead' ? <span className="ta-bubble-lead-badge">Lead</span> : <span className="ta-bubble-author-name">{message.authorName}</span>}
+        <span
+          className={`ta-bubble-author${message.kind === 'member' ? ' ta-bubble-author-member' : ''}`}
+          data-color={message.kind === 'member' ? message.authorColor : undefined}
+        >
+          {message.kind === 'lead' ? (
+            <span className="ta-bubble-lead-badge">Lead</span>
+          ) : (
+            <>
+              <RoleAvatar avatar={authorAvatar} name={message.authorName} color={message.authorColor ?? ''} size={18} title="" />
+              <span className="ta-bubble-author-name">{message.authorName}</span>
+            </>
+          )}
         </span>
       )}
       <div className={`ta-bubble ta-bubble-${message.kind}`} data-color={message.kind === 'member' ? message.authorColor : undefined}>

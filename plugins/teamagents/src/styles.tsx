@@ -14,6 +14,22 @@ export const css = `
 .ta-dot[data-color="red"]{background:var(--dsw-static-red-500, #e5484d)}
 .ta-dot[data-color="deepseek"]{background:var(--dsw-static-deepseek-500, #4d6bfe)}
 
+/* ---- M11 角色头像（§21.1 / D40、D42）：data-color = 角色色 token → 色族变量取色 + 同色淡底圆
+   （与 .ta-dot 同源色族；未知/空 data-color 退中性色，不隐形）。SVG 本身用 currentColor 填充。 ---- */
+.ta-avatar{display:inline-flex;align-items:center;justify-content:center;flex:0 0 auto;
+  box-sizing:border-box;border-radius:50%;overflow:hidden;
+  background:color-mix(in srgb, currentColor 14%, transparent);
+  color:var(--dsw-alias-label-secondary)}
+.ta-avatar svg{width:82%;height:82%;display:block}
+.ta-avatar[data-color="blue"]{color:var(--dsw-static-blue-500, #4c8bf5)}
+.ta-avatar[data-color="violet"]{color:var(--dsw-static-violet-400, #8b5cf6)}
+.ta-avatar[data-color="green"]{color:var(--dsw-static-green-500, #22a06b)}
+.ta-avatar[data-color="amber"]{color:var(--dsw-static-amber-500, #c98a3d)}
+.ta-avatar[data-color="red"]{color:var(--dsw-static-red-500, #e5484d)}
+.ta-avatar[data-color="deepseek"]{color:var(--dsw-static-deepseek-500, #4d6bfe)}
+/* 空 data-color（颜色 token 未知/缺失）= 中性色：不能落回浏览器默认黑，否则深浅主题都突兀 */
+.ta-avatar[data-color=""]{color:var(--dsw-alias-label-secondary)}
+
 /* ---- 通用按钮 ---- */
 .ta-btn{display:inline-flex;align-items:center;justify-content:center;gap:5px;
   min-height:26px;padding:3px 10px;border:1px solid var(--dsw-alias-border-l2);border-radius:8px;
@@ -131,6 +147,35 @@ export const css = `
 .ta-swatch-dot[data-color="amber"]{background:var(--dsw-static-amber-500, #c98a3d)}
 .ta-swatch-dot[data-color="red"]{background:var(--dsw-static-red-500, #e5484d)}
 .ta-swatch-dot[data-color="deepseek"]{background:var(--dsw-static-deepseek-500, #4d6bfe)}
+
+/* ---- M11 角色表单「头像」选择网格（第 9 项「自动」+ 8 个内置头像；原生 radio，与颜色色板同口径） ---- */
+.ta-avatar-grid{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.ta-avatar-option{position:relative;display:inline-flex;align-items:center;justify-content:center;flex:none;
+  box-sizing:border-box;width:44px;height:44px;padding:0;border:1px solid var(--dsw-alias-border-l2);
+  border-radius:12px;background:var(--dsw-alias-bg-base);cursor:pointer}
+/* 原生 radio 铺满整块（透明）：保留方向键切换/空格选中等原生行为，焦点环画在 label 上（同色板） */
+.ta-avatar-option input{position:absolute;inset:0;width:100%;height:100%;margin:0;opacity:0;cursor:pointer}
+.ta-avatar-option:hover{border-color:var(--dsw-alias-brand-primary)}
+/* 选中态必须一眼可辨：品牌色描边 + 2px 外环（暗色底也看得出）+ 提亮底色。
+   环用 box-shadow 不占布局，9 个选项排一排时不会把行撑开。 */
+.ta-avatar-option[data-selected="true"]{border-color:var(--dsw-alias-brand-primary);
+  background:color-mix(in srgb, var(--dsw-alias-brand-primary) 20%, transparent);
+  box-shadow:0 0 0 2px var(--dsw-alias-brand-primary)}
+.ta-avatar-option:has(input:focus-visible){outline:2px solid var(--dsw-alias-brand-primary);outline-offset:2px}
+@supports not selector(:has(*)){
+  .ta-avatar-option:focus-within{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:2px}
+}
+.ta-avatar-option:has(input:disabled){cursor:default;opacity:.55}
+/* 「自动」项带可见文字（纯图标无法表达「按名字散列」）；虚线描边只在**未选中**时出现——
+   选中后走实线 + 环，否则显式选中别的头像时「自动」的虚线也会被误读成选中态。 */
+.ta-avatar-option-auto{width:auto;gap:8px;padding:0 13px 0 7px}
+.ta-avatar-option-auto[data-selected="false"]{border-style:dashed}
+.ta-avatar-option-label{font-size:11.5px;line-height:1.3;color:var(--dsw-alias-label-primary);white-space:nowrap}
+.ta-avatar-preview{display:flex;align-items:center;gap:9px;min-width:0}
+.ta-avatar-preview-name{display:inline-flex;align-items:center;gap:6px;min-width:0;
+  font-size:12px;line-height:1.35;color:var(--dsw-alias-label-primary);word-break:break-word}
+/* 自动态的一行说明（当前按名字散列到哪个头像），与现有 hint 同为次要文字 */
+.ta-avatar-auto-note{margin:0;font-size:10.5px;line-height:1.45;color:var(--dsw-alias-label-secondary)}
 
 /* ---- 卡片列表（角色 / 预分组共用骨架） ---- */
 .ta-cards{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:8px;min-width:0}
@@ -294,6 +339,8 @@ export const css = `
 .ta-bubble-author{flex:none;padding-bottom:6px;display:flex;flex-direction:column;gap:3px;max-width:130px}
 .ta-bubble-author-name{font-size:10.5px;line-height:1.3;color:var(--dsw-alias-label-secondary);
   overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+/* M11：成员气泡作者行改成「小头像 + 名字」横排（Lead 仍是竖排徽标；头像与名字同一行才读得顺） */
+.ta-bubble-author-member{flex-direction:row;align-items:center;gap:5px;max-width:180px}
 .ta-bubble-lead-badge{display:inline-flex;align-items:center;padding:1px 7px;border-radius:999px;
   border:1px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-layer-1);
   font-size:10px;line-height:1.3;font-weight:600;color:var(--dsw-alias-label-secondary);white-space:nowrap}

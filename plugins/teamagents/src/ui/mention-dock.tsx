@@ -16,7 +16,7 @@ import * as React from 'react';
 
 import { Styles } from '../styles.js';
 import type { Translate } from './i18n.js';
-import { ColorDot } from './widgets.js';
+import { RoleAvatar } from './avatar.js';
 import { OverlayLayer } from './overlay.js';
 import { useOverlayFocus } from './overlay-focus.js';
 import { StatusBadge } from './member-bar.js';
@@ -84,7 +84,7 @@ export function MentionDock(props: {
 
 /**
  * @按钮 + 浮层纯视图（静态渲染测试直测）：按钮一行；浮层 = 快捷项（所有人/Lead）+
- * 名册复选（色点 + 名字 + 状态徽标）+ 插入失败提示 + 取消/插入。
+ * 名册复选（头像 + 名字 + 状态徽标；M11 起色点换成角色头像）+ 插入失败提示 + 取消/插入。
  */
 export function MentionDockView(props: {
   t: Translate;
@@ -160,7 +160,8 @@ export function MentionDockView(props: {
                       checked={props.selected.includes(entry.name)}
                       onChange={() => props.onToggle(entry.name)}
                     />
-                    <ColorDot color={entry.color} />
+                    {/* M11（D42 展示面⑥）：成员选项行的色点换成 18px 角色头像 */}
+                    <RoleAvatar avatar={entry.avatar ?? ''} name={entry.name} color={entry.color} size={18} title="" />
                     <span className="ta-composer-picker-name">{entry.name}</span>
                     {/* M8：与成员栏同口径——一次性任务成员 ended 显示「已退场」 */}
                     <StatusBadge status={entry.memberStatus} lifecycle={entry.lifecycle} t={t} />

@@ -116,7 +116,8 @@ flowchart LR
 | `description` | string | 一句话身份描述（tooltip / 名册 / 子代理 `label`） |
 | `prompt` | text | 职责提示词（角色章程） |
 | `provider` / `model` / `reasoningEffort` | string? | 默认模型与强度；空 = 跟随 Lead 当前路由（子代理 options 合并语义，child-agent.ts:98-119） |
-| `color` | string | 头像/气泡色（主题 token 索引） |
+| `color` | string | 头像/气泡色（主题 token 索引；头像染色用它） |
+| `avatar` | string | 内置卡通人头像 id（`short/long/bun/curly/cap/glasses/beard/headset`）；空串 = 按角色名稳定散列自动（§21.2，迁移 v6） |
 | `lifecycle` | `resident` \| `task` | 成员生命周期：常驻成员 / 一次性任务成员（§19.1，D29）；缺省 `resident` |
 | `agentPreset` | string | 绑定的 Agent preset id（§20，D35）；空 = 继承 Lead 组合。preset 承载角色专属技能与工具集 |
 | `sort` / `enabled` | number / bool | 排序与停用 |
@@ -544,6 +545,7 @@ sequenceDiagram
 | M8 ✅ 已完成（v1.2.0） | 一次性（任务型）成员 + 会话临时目录 `.teamagents/<sessionId>/` + 产物识别 + 容量口径修正（§19） | 单测 42 文件全绿（含跨层集成用例）；真机验证：真实库迁移 v4、AI 配置工具 lifecycle 往返、REST 旁证、测试数据清理；`npm run check` 绿。**群聊内的一次性成员派发 / 产物 chip / 退场 UI 待用户实机点一遍**（§19.6） |
 | M9 ✅ 已完成（v1.3.0） | 角色 Agent Preset 绑定：`roles.agent_preset`（迁移 v5）+ preset 列表路由 + 派发透传 + 配置页下拉（§20） | 单测 45 文件 / 916 例全绿；真机验证：真实库迁移 v5、`GET /presets`（含本地自定义 preset `role-doc-reader` 健康）、角色 `agentPreset` create/list/update(非法拒绝)/删除与清理；`npm run check` 绿。**群聊内 preset 派发与「角色技能仅角色可见」待用户实机点验**（§20.6） |
 | M10 ✅ 已完成（v1.4.0） | 插件数据迁入 DSH 数据根：<DSH_HOME>/teamagents/（默认 ~/.dsh/teamagents/）+ 旧 ~/.teamagents 自动复制迁移 + state 暴露 db.home/path/migratedFrom（§12 / D39） | 单测绿（路径优先级/迁移/回退/展示）；真机迁移后新路径落库、旧库保留；`npm run check` 绿 |
+| M11 ✅ 已完成（v1.5.0） | 角色头像 + 颜色染色：内置 8 个卡通 SVG、迁移 v6（`roles.avatar`）、自动头像散列、七处展示面（§21） | 单测 48 文件 / 995 例全绿；真机：真实库迁移 v6、REST 角色 `avatar/color` 往返、房间 roster 带 `avatar`；8 头像接触表截图确认造型与染色；client bundle 含头像组件。**GUI 内实际像素观感待用户刷新后点验** |
 
 ## 16. v1 范围外（v2 更新）
 
@@ -579,6 +581,7 @@ sequenceDiagram
 19. **产物路径的识别边界**：只认会话临时目录下的路径，代码块 / 行内代码内不识别；路径含空格时以空白为 token 终止——cwd 含空格时写成绝对路径的产物不会被识别（相对 `.teamagents/<roomId>/…` 写法仍可识别，D34）。
 20. **一次性成员的上下文不跨任务**：`task` 成员每次派发新开子会话（§19.1 / D30），不记得上一轮任务；跨轮信息只能经群聊投影或产物文件传递。
 21. **新增/修改 Agent preset 的生效时机**：preset 声明在 DSH 启动时装载；实测修改 profile patch 后仅重载 TeamAgents 插件（plugin_manager 关/开）列表即更新，若未出现则重启 DSH。角色绑定 preset 本身可热更（§20.4 / D37）。
+22. **头像只支持内置 8 个**：不支持自定义图片上传（设计取舍：零静态资源/零上传通道，头像随 client bundle 内联；颜色染色由角色 color token 驱动，§21）。
 
 ## 19. 一次性（任务型）成员与会话临时目录（v1.2.0 / M8）
 
@@ -681,6 +684,27 @@ sequenceDiagram
 - 真机（已完成 2026-12-02）：插件热重载后真实库迁移 v5；`GET /teamagents/presets` 返回内置 4 个 + 本地自定义 `role-doc-reader`（技能目录 `~/.dsh/role-skills/doc-reader`，健康无 broken）；`teamagents_role` 的 `agentPreset` create/list/update（含非法值拒绝、原值不被改坏）/删除与测试数据清理全部通过。
 - **待用户实机**：房间内绑定 preset 派发（成员子会话 header 带该 preset、成员按 preset 的工具/技能运行）；「角色技能仅角色可见」——用该 preset 的角色成员能看到 `role-skill-demo`，普通会话 `skill` 工具查不到；绑定不存在 preset 的三段式提示。
 
+## 21. 角色头像与颜色染色（v1.5.0 / M11）
+
+### 21.1 形态
+
+- 角色 = **头像形状 × 地图色**：新增 `avatar`（内置卡通头像 id），用角色既有的 `color` token **染色**；不引入图片文件/静态资源路由，头像随 client bundle 内联发布。
+- 预置 8 个**卡通人头像**（`constants.ROLE_AVATARS`，Host/Client 共用 allowlist）：`short / long / bun / curly / cap / glasses / beard / headset`（短发 / 长发 / 丸子头 / 卷发 / 鸭舌帽 / 眼镜 / 胡子 / 耳机）。造型为单色线稿（`stroke=currentColor`，统一头部+半身轮廓，发型/配饰区分），20–40px 可辨识；不用动物造型。
+- 染色：外层 `data-color` → CSS `color: var(--dsw-static-<family>-500, #fallback)`（与既有 `.ta-dot` 同源色族），背景 `color-mix(in srgb, currentColor 12–16%, transparent)` 形成色块头像。
+- 展示面：角色卡、角色表单（头像选择 + 染色预览；选择器含 9 项 =「自动」+ 8 个内置头像，自动项按名字散列）、成员栏行、群聊成员气泡作者行、成员卡片、@选择浮层、hero 手选角色列表。
+
+### 21.2 数据与兼容
+
+- 迁移 v6：`roles.avatar TEXT NOT NULL DEFAULT ''`。
+- 空串 = **自动**：按角色名稳定散列取一个内置头像（同名恒定；老角色升级后自动有头像，不需要回填/迁移数据）。
+- 校验：空串合法；非空必须是 8 个 id 之一（REST 与 `teamagents_role` 同口径）。
+- enable 时进成员快照（`RoomMemberSnapshot.avatar`），旧快照回填 `''`；state/roster 行带 `avatar`（空 = 客户端按名散列显示）。
+
+### 21.3 验收（M11）
+
+- 单测：迁移回填 `''`；校验矩阵；快照/旧快照回填/state roster；`teamagents_role` 与 REST 往返；`resolveAvatar` 自动散列确定性；UI 渲染（表单头像选择与提交、角色卡、成员栏、气泡作者行、成员卡、@浮层）；i18n zh/en 双侧。
+- 真机（已完成 2026-12-02）：真实库迁移 v6；REST 角色 `avatar=fox / color=violet` 往返；房间 state roster 带 `avatar`（经快照注入验证）；8 头像接触表（40px×6 色 + 24/18/16 + 自动散列）目检造型与染色正常；client bundle 含 `ta-avatar`/头像数据。
+- **待用户实机**：刷新页面后在配置页给两个角色配不同头像/颜色，确认角色卡、成员栏、群聊气泡、成员卡片、@浮层、hero 手选六处一致染色与像素观感。
 ## 18. 评审决策点（结论记录；D1–D13 = 2026-12-01 v2 评审，D14–D24 = 实现期决策 / v1.0.0 定稿，D25–D28 = M7 配置管理 / v1.1.x，D29–D34 = M8 一次性成员 / v1.2.0，D35–D38 = M9 角色 Preset / v1.3.0）
 
 | # | 决策 | 结论 |
@@ -724,6 +748,11 @@ sequenceDiagram
 | D37 | 技能包本地投放 | 技能 = 标准 `SKILL.md` 目录；技能根放 `~/.dsh/role-skills/<role>/`；preset 声明进 profile `cordis.patch.yml`（从 `standard` 精简复制 + `customSkillDirs` + `tool-skill` + 角色所需工具）。**新增/修改 preset 需重启 DSH**，TeamAgents 侧热重载即可 |
 | D38 | 预设列表降级 | `GET /teamagents/presets` 经 `ctx.get('agentPresets')` 可选读取；服务缺失/读取失败 → `available:false` + 中文 reason，配置页只保留「继承 Lead 的组合」与**当前绑定项**（避免保存时静默重置绑定）并提示，**不阻塞**其它字段编辑 |
 | D39 | 插件数据迁入 DSH 数据根 | 数据目录从 ~/.teamagents/ 改为 <DSH_HOME>/teamagents/（默认 ~/.dsh/teamagents/，与 sessions/、skills/ 等并列）；旧库在新库缺失时用 VACUUM INTO 复制迁移、旧文件保留；不用 DSH storage domain（自定义关系 schema + 自有迁移，domain 是记录型 KV 不匹配）；TEAMAGENTS_HOME 仍最优先（§12） |
+| D40 | 角色头像形态 | 内置**单色卡通人头 SVG 线稿**（`constants.ROLE_AVATARS` 8 个 id：`short/long/bun/curly/cap/glasses/beard/headset`）+ 角色 `color` token 染色（`data-color` → 主题色族变量 + `color-mix` 背景）；不引入图片文件/静态资源路由，随 client bundle 内联发布（§21.1） |
+| D41 | 头像存储与自动值 | 迁移 v6 `roles.avatar TEXT NOT NULL DEFAULT ''`；空串 = 按角色名稳定散列自动选头像（老角色免回填）；非空必须是 allowlist id；enable 进快照、旧快照回填 ''（§21.2） |
+| D42 | 头像展示面 | 角色卡 / 表单（选择 + 染色预览）/ 成员栏 / 群聊成员气泡作者行 / 成员卡片 / @选择浮层 / hero 手选列表七处统一用 `RoleAvatar`；颜色仍只有现有 6 个 token（§21.1） |
+
+
 
 
 

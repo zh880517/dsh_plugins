@@ -297,7 +297,7 @@ describe('state 与 OPTIONS', () => {
     expect(json).toEqual({
       available: true,
       counts: { roles: 0, teams: 0 },
-      db: { version: 5, home: dataHome, path: path.join(home, 'teamagents.db'), migratedFrom: false },
+      db: { version: 6, home: dataHome, path: path.join(home, 'teamagents.db'), migratedFrom: false },
       reason: null,
     });
   });
@@ -415,6 +415,7 @@ describe('roles 路由', () => {
     expect(role.enabled).toBe(true);
     expect(role.lifecycle).toBe('resident'); // M8：缺省常驻成员（D29，REST JSON 直接来自 db.ts 的 Role）
     expect(role.agentPreset).toBe(''); // M9：缺省空串 = 继承 Lead 组合（D36，REST JSON 直接来自 db.ts 的 Role）
+    expect(role.avatar).toBe(''); // M11：缺省空串 = 自动头像（D41，客户端按角色名散列）
     expect(role.id).toMatch(/^role-[0-9a-f-]{36}$/);
     expect(role.createdAt).toMatch(/^\d{4}-\d{2}-\d{2}T/);
   });
@@ -468,6 +469,36 @@ describe('roles 路由', () => {
 
     const cleared = (await call(mounted, 'PUT', `/teamagents/roles/${bound.id}`, { agentPreset: '' })).json.role;
     expect(cleared.agentPreset).toBe('');
+  });
+
+  it('POST 带 avatar → REST 原样读回；非法 id → 400 三段式；PUT 可清空回自动；enable 后 state roster 带 avatar', async () => {
+    const panda = await createRole('AvatarPanda', { avatar: 'cap' });
+    expect(panda.avatar).toBe('cap');
+    const list = (await call(mounted, 'GET', '/teamagents/roles')).json.roles as Array<{ id: string; avatar: string }>;
+    expect(list.find((entry) => entry.id === panda.id)?.avatar).toBe('cap');
+
+    const auto = await createRole('AvatarAuto');
+    expect(auto.avatar).toBe('');
+
+    const error = expectSelfHealing(await call(mounted, 'POST', '/teamagents/roles', { name: 'BadAvatar', avatar: 'dragon' }), 400);
+    expect(error.summary).toContain('头像');
+    expect(error.hint).toContain('avatar');
+    expect(error.hint).toContain('空串');
+
+    // avatar 快照：enable 后 GET session 的 roster 行带出（空串也照原样带出 = 自动）
+    mounted.sessionQuery.value = blankSessions('sess-avatar-1');
+    mounted.agents.set('sess-avatar-1', fakeAgent('sess-avatar-1'));
+    const enabled = await call(mounted, 'POST', '/teamagents/sessions/sess-avatar-1/enable', { roleIds: [panda.id, auto.id] });
+    expect(enabled.status).toBe(200);
+    const state = (await call(mounted, 'GET', '/teamagents/sessions/sess-avatar-1')).json;
+    const avatars = new Map<string, string>(
+      (state.roster as Array<{ roleId: string; avatar: string }>).map((entry) => [entry.roleId, entry.avatar]),
+    );
+    expect(avatars.get(panda.id)).toBe('cap');
+    expect(avatars.get(auto.id)).toBe('');
+
+    const cleared = (await call(mounted, 'PUT', `/teamagents/roles/${panda.id}`, { avatar: '' })).json.role;
+    expect(cleared.avatar).toBe('');
   });
 
   it('GET /roles 按 sort 升序', async () => {
@@ -1505,7 +1536,7 @@ describe('state 的数据目录与旧库迁移（M10）', () => {
       expect(state.json.counts.roles).toBe(1); // 读的就是复制后的新库
       const target = path.join(dsh, 'teamagents', 'teamagents.db');
       expect(state.json.db).toEqual({
-        version: 5,
+        version: 6,
         home: displayPath(path.join(dsh, 'teamagents')),
         path: target,
         migratedFrom: true,
@@ -1538,7 +1569,7 @@ describe('state 的数据目录与旧库迁移（M10）', () => {
       expect(state.status).toBe(200);
       expect(state.json.available).toBe(true); // 回退旧库继续可用，不丢数据
       expect(state.json.counts.roles).toBe(1);
-      expect(state.json.db.version).toBe(5);
+      expect(state.json.db.version).toBe(6);
       expect(state.json.db.path).toBe(path.resolve(legacyFile));
       expect(state.json.db.home).toBe(displayPath(legacyDir));
       expect(state.json.db.migratedFrom).toBe(false);

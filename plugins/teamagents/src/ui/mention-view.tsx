@@ -1,13 +1,13 @@
 // 消息正文 @ 高亮与成员卡片浮层（M4-2，设计 §11.3「@处理」）：
 // - `MentionChip`：正文里的 `@token` 渲染成 `ta-md-mention` 高亮 chip；名册成员/Lead 可点击打开
 //   成员卡片，`@所有人` 只高亮（组提及没有单人卡片——名单在成员栏/@按钮浮层里）。
-// - `MemberCardDialog`：角色名 + 状态徽标 + 身份描述 + 模型徽标（复用成员栏的 Badge 组件），
-//   遮罩/关闭按钮关闭；@Lead 卡片用会话运行态徽标（无模型徽标——Lead 用宿主原生模型菜单）。
+// - `MemberCardDialog`：角色头像 + 角色名 + 状态徽标 + 身份描述 + 模型徽标（复用成员栏的 Badge
+//   组件），遮罩/关闭按钮关闭；@Lead 卡片用会话运行态徽标（无模型徽标——Lead 用宿主原生模型菜单）。
 // - 纯展示组件：状态由 chat-view 持有，静态渲染测试直测两种卡片与 chip 形态。
 import * as React from 'react';
 
 import type { Translate } from './i18n.js';
-import { ColorDot } from './widgets.js';
+import { RoleAvatar } from './avatar.js';
 import { useOverlayFocus } from './overlay-focus.js';
 import { LeadStatus, ModelBadge, StatusBadge } from './member-bar.js';
 import type { MentionTarget } from './mention-logic.js';
@@ -84,7 +84,12 @@ export function MemberCardDialog(props: {
         }}
       >
         <div className="ta-membercard-head">
-          {member === null ? <span className="ta-memberbar-lead-badge">Lead</span> : <ColorDot color={member.color} />}
+          {/* M11（D42 展示面⑤）：成员卡片名字前给 22px 角色头像（@Lead 不是角色，保留 Lead 徽标） */}
+          {member === null ? (
+            <span className="ta-memberbar-lead-badge">Lead</span>
+          ) : (
+            <RoleAvatar avatar={member.avatar ?? ''} name={member.name} color={member.color} size={22} title="" />
+          )}
           <span className="ta-membercard-name">{name}</span>
           {member === null ? (
             <LeadStatus t={t} useSession={props.useSession} messages={props.messages} />

@@ -51,6 +51,21 @@ const ZH: Record<string, string> = {
   'roles.lifecycle.resident': '常驻成员',
   'roles.lifecycle.task': '一次性任务成员',
   'roles.task.badge': '一次性',
+  // M11（§21 / D40、D42）：内置卡通人头像——角色 = 头像造型 × 颜色 token（空串 = 自动散列）
+  'roles.avatar': '头像',
+  'roles.avatar.hint': '用角色颜色染色的卡通人头像；不指定时按角色名自动分配（同名恒定）。',
+  'roles.avatar.preview': '染色预览',
+  'roles.avatar.previewEmpty': '未命名',
+  'roles.avatar.auto': '自动',
+  'roles.avatar.autoHint': '按名字自动：{name}',
+  'roles.avatar.short': '短发',
+  'roles.avatar.long': '长发',
+  'roles.avatar.bun': '丸子头',
+  'roles.avatar.curly': '卷发',
+  'roles.avatar.cap': '鸭舌帽',
+  'roles.avatar.glasses': '眼镜',
+  'roles.avatar.beard': '胡子',
+  'roles.avatar.headset': '耳机',
   // M9（§20.3 / D35）：「Agent 组合」= preset 引用（承载角色专属技能与工具集）；空 = 继承 Lead
   'roles.preset.inherit': '继承 Lead 的组合',
   'roles.preset.inheritHint': '不指定 Agent 组合：成员沿用 Lead 的 persona、工具与技能组合。',
@@ -188,7 +203,7 @@ const ZH: Record<string, string> = {
   'role.color.red': '红色',
   'role.color.deepseek': 'DeepSeek 蓝',
   // M5-2 P1-10：色板区块 hint——说明颜色用在哪（不再只有悬停 title）
-  'form.color.hint': '用于成员栏色点与消息气泡边的颜色。',
+  'form.color.hint': '用于头像染色、预分组卡片色点与消息气泡边的颜色。',
   'form.prompt': '职责提示词',
   'form.prompt.hint': '角色章程：这个角色负责什么、按什么方式干活。',
   // M9（§20.3）：角色「Agent 组合」——preset 决定该角色子会话的 persona / 工具 / 技能作用域
@@ -281,6 +296,22 @@ const EN: Record<string, string> = {
   'roles.lifecycle.resident': 'Resident member',
   'roles.lifecycle.task': 'One-shot task member',
   'roles.task.badge': 'One-shot',
+  // M11 (§21 / D40, D42): built-in cartoon human-head avatars — a role = avatar style × colour token
+  // (empty = auto-assigned from the role name)
+  'roles.avatar': 'Avatar',
+  'roles.avatar.hint': 'A cartoon human-head avatar tinted with the role colour; when unset it is auto-assigned from the role name (stable per name).',
+  'roles.avatar.preview': 'Tinted preview',
+  'roles.avatar.previewEmpty': 'Unnamed',
+  'roles.avatar.auto': 'Auto',
+  'roles.avatar.autoHint': 'Auto from name: {name}',
+  'roles.avatar.short': 'Short hair',
+  'roles.avatar.long': 'Long hair',
+  'roles.avatar.bun': 'Bun',
+  'roles.avatar.curly': 'Curly',
+  'roles.avatar.cap': 'Cap',
+  'roles.avatar.glasses': 'Glasses',
+  'roles.avatar.beard': 'Beard',
+  'roles.avatar.headset': 'Headset',
   // M9 (§20.3 / D35): "Agent preset" is a preset reference (the role's own skills and tool set);
   // empty = inherit the Lead's combination
   'roles.preset.inherit': "Inherit Lead's preset",
@@ -428,7 +459,7 @@ const EN: Record<string, string> = {
   'role.color.red': 'Red',
   'role.color.deepseek': 'DeepSeek blue',
   // M5-2 P1-10: swatch field hint — where the colour is used
-  'form.color.hint': 'Used for the member-bar dot and the message bubble border.',
+  'form.color.hint': 'Used for avatar tinting, team-card dots and message bubble borders.',
   'form.prompt': 'Duty prompt',
   'form.prompt.hint': 'The role charter: what this role is responsible for and how it works.',
   // M9 (§20.3): the role's "Agent preset" — the preset decides persona / tools / skill scope

@@ -8,6 +8,7 @@
 // 可见性（普通会话/Lead 可见、房间成员不可见、库故障仍可见——D26）与 execute 二次兜底、
 // 库故障三段式、list 摘要默认不含 prompt。纯逻辑直测：内存 sqlite（node:sqlite）+ fake openDb/IdGen。
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { ROLE_AVATARS } from '../../plugins/teamagents/src/constants.js';
 import { registerConfigTools, type ConfigToolsDeps } from '../../plugins/teamagents/src/config-tools.js';
 import {
   createRole,
@@ -169,6 +170,7 @@ interface RoleView {
   name: string;
   description: string;
   color: string;
+  avatar: string;
   sort: number;
   enabled: boolean;
   lifecycle: 'resident' | 'task';
@@ -280,6 +282,7 @@ describe('teamagents_role：list 摘要', () => {
       name: 'Architect',
       description: '把关',
       color: 'blue',
+      avatar: '',
       sort: 0,
       enabled: true,
       lifecycle: 'resident',
@@ -355,6 +358,7 @@ describe('teamagents_role：create / update', () => {
     expect(result.role.id.startsWith('role-')).toBe(true);
     expect(Object.keys(result.role).sort()).toEqual([
       'agentPreset',
+      'avatar',
       'color',
       'description',
       'enabled',
@@ -534,6 +538,96 @@ describe('teamagents_role：Agent preset 绑定（M9 / D36）', () => {
     const roleViewSchema = schema.properties.role.oneOf[0]!;
     expect(roleViewSchema.properties).toHaveProperty('agentPreset');
     expect(roleViewSchema.required).toContain('agentPreset');
+  });
+});
+
+describe('teamagents_role：角色头像（M11 / D41）', () => {
+  it('create 缺省空串（自动）；8 个内置 id 都能落库并在 list/写回执里带出', async () => {
+    const auto = (await toolOf('teamagents_role').execute({ action: 'create', name: 'AutoAvatar' }, exec)) as { role: RoleView };
+    expect(auto.role.avatar).toBe('');
+    expect(getRole(db, auto.role.id)?.avatar).toBe('');
+
+    const created: RoleView[] = [];
+    for (const [index, avatar] of ROLE_AVATARS.entries()) {
+      const result = (await toolOf('teamagents_role').execute({ action: 'create', name: `Avatar${index}`, avatar }, exec)) as {
+        role: RoleView;
+      };
+      expect(result.role.avatar, avatar).toBe(avatar);
+      expect(getRole(db, result.role.id)?.avatar).toBe(avatar);
+      created.push(result.role);
+    }
+
+    const list = (await toolOf('teamagents_role').execute({ action: 'list' }, exec)) as { roles: RoleView[] };
+    expect(list.roles.find((role) => role.id === auto.role.id)?.avatar).toBe('');
+    for (const role of created) {
+      expect(list.roles.find((entry) => entry.id === role.id)?.avatar).toBe(role.avatar);
+    }
+  });
+
+  it('update 改 avatar → changed 含 avatar；同值重复提交 → changed 为空；清空回自动也计入 changed', async () => {
+    const dev = seedRole('Dev');
+    const bound = (await toolOf('teamagents_role').execute({ action: 'update', id: dev.id, avatar: 'headset' }, exec)) as {
+      role: RoleView;
+      changed: string[];
+    };
+    expect(bound.role.avatar).toBe('headset');
+    expect(bound.changed).toEqual(['avatar']);
+    expect(getRole(db, dev.id)?.avatar).toBe('headset');
+
+    const same = (await toolOf('teamagents_role').execute({ action: 'update', id: dev.id, avatar: 'headset' }, exec)) as {
+      changed: string[];
+    };
+    expect(same.changed).toEqual([]);
+
+    const cleared = (await toolOf('teamagents_role').execute({ action: 'update', id: dev.id, avatar: '' }, exec)) as {
+      role: RoleView;
+      changed: string[];
+    };
+    expect(cleared.role.avatar).toBe('');
+    expect(cleared.changed).toEqual(['avatar']);
+
+    // update 不提 avatar 时保持原值（不回落成空串）
+    const rebound = (await toolOf('teamagents_role').execute({ action: 'update', id: dev.id, avatar: 'cap' }, exec)) as {
+      role: RoleView;
+    };
+    expect(rebound.role.avatar).toBe('cap');
+    const renamed = (await toolOf('teamagents_role').execute({ action: 'update', id: dev.id, name: 'Dev2' }, exec)) as {
+      role: RoleView;
+    };
+    expect(renamed.role.avatar).toBe('cap');
+  });
+
+  it('非法 avatar → 三段式（summary/hint/state 三行，hint 列出 8 个可选值），被拒的创建不落库', async () => {
+    const error = await expectToolError(
+      toolOf('teamagents_role').execute({ action: 'create', name: 'BadAvatar', avatar: 'dragon' }, exec),
+      'avatar',
+      '不在允许列表内',
+      '空串',
+    );
+    expect(errorLines(error)).toHaveLength(3);
+    expect(listRoles(db).some((role) => role.name === 'BadAvatar')).toBe(false);
+  });
+
+  it('工具 parameters 暴露 avatar（enum 含 8 个内置 id 与空串，description 说明空串 = 自动）；输出视图 schema 含该字段', () => {
+    const roleTool = toolOf('teamagents_role');
+    const parameters = roleTool.parameters as {
+      properties: Record<string, { type?: string; description?: string; enum?: unknown[] }>;
+    };
+    expect(parameters.properties.avatar).toMatchObject({ type: 'string' });
+    expect(parameters.properties.avatar?.enum).toEqual([...ROLE_AVATARS, '']);
+    expect(parameters.properties.avatar?.description).toContain('空串');
+    expect(parameters.properties.avatar?.description).toContain('自动');
+
+    const schema = roleTool.output.schema as {
+      properties: {
+        role: { oneOf: Array<{ properties?: Record<string, unknown>; required?: string[] }> };
+        roles: { items: { properties?: Record<string, unknown>; required?: string[] } };
+      };
+    };
+    const roleViewSchema = schema.properties.role.oneOf[0]!;
+    expect(roleViewSchema.properties).toHaveProperty('avatar');
+    expect(roleViewSchema.required).toContain('avatar');
+    expect(schema.properties.roles.items.properties).toHaveProperty('avatar');
   });
 });
 

@@ -101,7 +101,7 @@ describe('@按钮（composer.dock 条目）', () => {
     expect(trigger).not.toContain('disabled');
   });
 
-  it('展开态：标题/说明 + 快捷项（全体成员（不含 Lead）、Lead）+ 名册复选（色点/名字/状态徽标）+ 取消/插入', () => {
+  it('展开态：标题/说明 + 快捷项（全体成员（不含 Lead）、Lead）+ 名册复选（头像/名字/状态徽标）+ 取消/插入', () => {
     const html = markup(viewProps({ open: true }));
     expect(html).toContain('ta-composer-picker');
     expect(html).toContain('勾选成员');
@@ -124,9 +124,14 @@ describe('@按钮（composer.dock 条目）', () => {
     const allLabel = '全体成员（不含 Lead）';
     const allChip = html.slice(html.indexOf(`>${allLabel}<`) - 300, html.indexOf(`>${allLabel}<`));
     expect(allChip).toContain('aria-pressed="true"');
-    // Dev 的 checkbox 选中
-    const devSegment = html.slice(html.indexOf('>Dev<') - 200, html.indexOf('>Dev<'));
+    // Dev 的 checkbox 选中（M11 起行首是头像，按行起点切片——不能再按名字前固定字符数回退）
+    const devAt = html.indexOf('>Dev<');
+    const devRow = html.lastIndexOf('class="ta-composer-picker-member"', devAt);
+    const devSegment = html.slice(devRow, devAt);
     expect(devSegment).toContain('checked=""');
+    // M11（D42 展示面⑥）：成员选项行前是 18px 角色头像（按角色色 token 染色）
+    expect(devSegment).toContain('class="ta-avatar"');
+    expect(devSegment).toContain('style="width:18px;height:18px"');
     // 预览按点击序（所有人先、Dev 后）；组提及展开成员数（M5 P1-1）
     expect(html).toContain('将插入：@所有人（2 名成员，不含 Lead） @Dev');
   });

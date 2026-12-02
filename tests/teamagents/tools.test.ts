@@ -222,12 +222,19 @@ describe('teamagents_post', () => {
 });
 
 describe('teamagents_roster', () => {
-  it('输出形状：ok/room/locked/roster（memberStatus + lifecycle + dispatchCount + lastMessage）', async () => {
+  it('输出形状：ok/room/locked/roster（memberStatus + lifecycle + avatar + dispatchCount + lastMessage）', async () => {
     const roster = (await toolOf('teamagents_roster').execute({}, { agent: { id: 'session-lead' } })) as {
       ok: boolean;
       room: { sessionId: string; teamName: string | null; memberCount: number };
       locked: boolean;
-      roster: Array<{ name: string; memberStatus: string; lifecycle: string; dispatchCount: number; lastMessage: unknown }>;
+      roster: Array<{
+        name: string;
+        memberStatus: string;
+        lifecycle: string;
+        avatar: string;
+        dispatchCount: number;
+        lastMessage: unknown;
+      }>;
     };
     expect(roster.ok).toBe(true);
     expect(roster.room).toEqual({ sessionId: 'session-lead', teamName: '评审组', memberCount: 2 });
@@ -235,6 +242,8 @@ describe('teamagents_roster', () => {
     expect(roster.roster.map((entry) => entry.name).sort()).toEqual(['Architect', 'Dev']);
     expect(roster.roster.every((entry) => entry.memberStatus === 'not_started')).toBe(true);
     expect(roster.roster.every((entry) => entry.lifecycle === 'resident')).toBe(true); // 缺省生命周期
+    // M11/D41：缺省空串 = 按角色名自动（自动头像由客户端散列）
+    expect(roster.roster.every((entry) => entry.avatar === '')).toBe(true);
     // M9/D36：空串 = 继承 Lead 的 Agent 组合（schema 契约见下一条用例）
     expect(roster.roster.every((entry) => (entry as { agentPreset?: string }).agentPreset === '')).toBe(true);
     expect(roster.roster.every((entry) => entry.dispatchCount === 0)).toBe(true);
@@ -268,6 +277,30 @@ describe('teamagents_roster', () => {
       roster: Array<{ name: string; lifecycle: string }>;
     };
     expect(taskRoster.roster).toEqual([expect.objectContaining({ name: 'Tasker', lifecycle: 'task' })]);
+  });
+
+  it('M11：输出 schema 声明 avatar（string，空串 = 按角色名自动，required）；行数据带快照 avatar', async () => {
+    // schema：rosterSummary 行已带 avatar，模型可见契约必须同步声明（additionalProperties:false）
+    const schema = toolOf('teamagents_roster').output?.schema as {
+      properties: { roster: { items: { properties: Record<string, unknown>; required: string[] } } };
+    };
+    expect(schema.properties.roster.items.properties.avatar).toMatchObject({
+      type: 'string',
+      description: expect.stringContaining('自动'),
+    });
+    expect(schema.properties.roster.items.required).toContain('avatar');
+
+    // 行数据：enable 时快照固化 avatar——显式 id 原样带出，空串照原样（= 自动）
+    const db = openDatabase();
+    const fox = createRole(db, { name: 'Fox', avatar: 'long' }, idGen);
+    const auto = createRole(db, { name: 'Auto' }, idGen);
+    await enableRoom(db, { sessionId: 'session-avatar', roleIds: [fox.id, auto.id] }, sessionChecks);
+    const avatarRoster = (await toolOf('teamagents_roster').execute({}, { agent: { id: 'session-avatar' } })) as {
+      roster: Array<{ name: string; avatar: string }>;
+    };
+    const avatars = new Map(avatarRoster.roster.map((entry) => [entry.name, entry.avatar]));
+    expect(avatars.get('Fox')).toBe('long');
+    expect(avatars.get('Auto')).toBe('');
   });
 
   it('非 Lead 调用 → 三段式拒绝', async () => {

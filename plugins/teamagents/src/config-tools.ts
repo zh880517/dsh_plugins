@@ -19,7 +19,7 @@
 // 纪律与 tools.ts 一致：三段式自愈（summary/hint/state 换行拼接，宿主把 Error message 原样
 // 回给模型）、返回过 jsonSafe、description 短句化。本文件是纯逻辑层：不 import node:，
 // 库经 deps.openDb 注入；字段校验不复制（db 层已调用 validation.ts）。
-import { ROLE_COLORS } from './constants.js';
+import { ROLE_AVATARS, ROLE_COLORS } from './constants.js';
 import {
   DuplicateRoleNameError,
   UnknownRoleIdsError,
@@ -78,6 +78,7 @@ const ROLE_INPUT_FIELDS = [
   'model',
   'reasoningEffort',
   'color',
+  'avatar',
   'sort',
   'enabled',
   'lifecycle',
@@ -98,6 +99,10 @@ const ROLE_VIEW_SCHEMA = {
     name: { type: 'string' },
     description: { type: 'string' },
     color: { type: 'string' },
+    avatar: {
+      type: 'string',
+      description: `内置卡通头像 id（用角色 color token 染色）；空串 = 自动（客户端按角色名稳定散列取一个头像，可选 id：${ROLE_AVATARS.join('/')}）`,
+    },
     sort: { type: 'integer' },
     enabled: { type: 'boolean' },
     lifecycle: {
@@ -128,6 +133,7 @@ const ROLE_VIEW_SCHEMA = {
     'name',
     'description',
     'color',
+    'avatar',
     'sort',
     'enabled',
     'lifecycle',
@@ -415,6 +421,7 @@ function roleView(role: Role, withPrompt: boolean, teams: readonly string[]): Re
     name: role.name,
     description: role.description,
     color: role.color,
+    avatar: role.avatar,
     sort: role.sort,
     enabled: role.enabled,
     lifecycle: role.lifecycle,
@@ -500,6 +507,7 @@ function roleFields(role: Role): Record<string, unknown> {
     model: role.model,
     reasoningEffort: role.reasoningEffort,
     color: role.color,
+    avatar: role.avatar,
     sort: role.sort,
     enabled: role.enabled,
     lifecycle: role.lifecycle,
@@ -539,6 +547,12 @@ function roleTool(deps: ConfigToolsDeps): ConfigToolDefinition {
         model: { type: 'string', description: '默认模型 id（不含 provider）；空串 = 跟随 Lead。注意返回的 model 是展示用合成串，不要塞回来' },
         reasoningEffort: { type: 'string', description: '默认推理强度 id；空串 = 跟随 Lead' },
         color: { type: 'string', enum: [...ROLE_COLORS], description: '头像/气泡颜色 token（省略用缺省 blue）' },
+        avatar: {
+          type: 'string',
+          enum: [...ROLE_AVATARS, ''],
+          description:
+            '内置卡通头像 id（用角色 color token 染色）；空串 = 自动（客户端按角色名稳定散列取一个头像）；省略 = 创建时自动、更新时不改',
+        },
         sort: { type: 'integer', description: '列表排序值（小的在前，缺省 0）' },
         enabled: { type: 'boolean', description: '停用后不出现在选择器、不能编入新房间（已开启房间不受影响）' },
         lifecycle: {
