@@ -1,0 +1,169 @@
+// room-logic 纯逻辑直测（M2-3）：REST 契约防御解析（两态 state / messages 分页 / enable 响应，
+// 形状不对一律 null）、轮询节奏三档（open 2s / closed 6s / paused）、失败阈值、消息合并
+// （seq 去重 + 排序 + 缓冲上限）。对齐 client-logic.test.ts 的隔离纪律。
+import { describe, expect, it } from 'vitest';
+
+import {
+  MESSAGE_BUFFER_LIMIT,
+  POLL_CLOSED_MS,
+  POLL_FAILURE_THRESHOLD,
+  POLL_OPEN_MS,
+  mergeMessages,
+  parseEnableResult,
+  parseMessagesPage,
+  parseRoomState,
+  pollDelayOf,
+  pollErrorVisible,
+  pollRhythm,
+  type RoomMessage,
+} from '../../plugins/teamagents/src/ui/room-logic.js';
+
+function message(overrides: Partial<RoomMessage> = {}): RoomMessage {
+  return {
+    seq: 1,
+    kind: 'user',
+    authorName: '用户',
+    authorColor: null,
+    content: '你好',
+    ts: '2026-12-02T00:00:00.000Z',
+    meta: null,
+    ...overrides,
+  };
+}
+
+describe('parseRoomState：两态契约', () => {
+  it('未开启 → {enabled:false}（这是合法形状，不是失败）', () => {
+    expect(parseRoomState({ enabled: false })).toEqual({ enabled: false });
+  });
+
+  it('开启态全字段采信：teamName null=手选、roster、locked、counts', () => {
+    const body = {
+      enabled: true,
+      teamName: null,
+      roster: [
+        { roleId: 'role-a', name: 'Reviewer', description: '审查', color: 'blue', memberStatus: 'not_started' },
+      ],
+      locked: false,
+      counts: { messages: 3 },
+    };
+    expect(parseRoomState(body)).toEqual(body);
+  });
+
+  it('非契约形状一律 null：非对象 / enabled 缺失或异值 / teamName 缺字段 / roster 坏项 / locked 非 bool / counts 坏', () => {
+    expect(parseRoomState(null)).toBeNull();
+    expect(parseRoomState('str')).toBeNull();
+    expect(parseRoomState({})).toBeNull();
+    expect(parseRoomState({ enabled: 'yes' })).toBeNull();
+    // teamName 字段缺失（≠ null=手选）：不能误判成手选
+    expect(parseRoomState({ enabled: true, roster: [], locked: false, counts: { messages: 0 } })).toBeNull();
+    expect(parseRoomState({ enabled: true, teamName: 'x', roster: 'no', locked: false, counts: { messages: 0 } })).toBeNull();
+    expect(
+      parseRoomState({ enabled: true, teamName: 'x', roster: [{ roleId: 'r', name: 1, description: '', color: '', memberStatus: '' }], locked: false, counts: { messages: 0 } }),
+    ).toBeNull();
+    expect(parseRoomState({ enabled: true, teamName: 'x', roster: [], locked: 1, counts: { messages: 0 } })).toBeNull();
+    expect(parseRoomState({ enabled: true, teamName: 'x', roster: [], locked: false, counts: {} })).toBeNull();
+  });
+});
+
+describe('parseMessagesPage：分页契约（dropped 条件字段 ?? 0）', () => {
+  it('常规页：messages + lastSeq；dropped 缺省补 0', () => {
+    const page = parseMessagesPage({ messages: [message(), message({ seq: 2, kind: 'lead' })], lastSeq: 2 });
+    expect(page).toEqual({ messages: [message(), message({ seq: 2, kind: 'lead' })], lastSeq: 2, dropped: 0 });
+  });
+
+  it('dropped 出现时采信（积压追赶信号）', () => {
+    expect(parseMessagesPage({ messages: [], lastSeq: 7, dropped: 13 })?.dropped).toBe(13);
+  });
+
+  it('消息条目逐字段校验：kind 白名单 / seq 非负整数 / 字符串字段 / authorColor null / meta 形状', () => {
+    expect(parseMessagesPage({ messages: [message({ kind: 'hacker' })], lastSeq: 1 })).toBeNull();
+    expect(parseMessagesPage({ messages: [message({ seq: -1 })], lastSeq: 1 })).toBeNull();
+    expect(parseMessagesPage({ messages: [message({ seq: 1.5 })], lastSeq: 1 })).toBeNull();
+    expect(parseMessagesPage({ messages: [message({ content: undefined })], lastSeq: 1 })).toBeNull();
+    expect(parseMessagesPage({ messages: [message({ ts: 123 })], lastSeq: 1 })).toBeNull();
+    // authorColor 允许 null（非 member 消息恒 null）
+    expect(parseMessagesPage({ messages: [message({ authorColor: null })], lastSeq: 1 })).not.toBeNull();
+    // meta：mentions 数组全字符串 / to_role 字符串；坏形状整页拒绝
+    expect(parseMessagesPage({ messages: [message({ meta: { mentions: ['Lead'] } })], lastSeq: 1 })).not.toBeNull();
+    expect(parseMessagesPage({ messages: [message({ meta: { to_role: 'Dev' } })], lastSeq: 1 })).not.toBeNull();
+    expect(parseMessagesPage({ messages: [message({ meta: { mentions: 'Lead' } })], lastSeq: 1 })).toBeNull();
+    expect(parseMessagesPage({ messages: [message({ meta: { to_role: 3 } })], lastSeq: 1 })).toBeNull();
+  });
+
+  it('整体形状不对 → null：缺 messages/lastSeq、lastSeq 负数、dropped 非数', () => {
+    expect(parseMessagesPage(null)).toBeNull();
+    expect(parseMessagesPage({ messages: [] })).toBeNull();
+    expect(parseMessagesPage({ lastSeq: 0 })).toBeNull();
+    expect(parseMessagesPage({ messages: [], lastSeq: -1 })).toBeNull();
+    expect(parseMessagesPage({ messages: [], lastSeq: 0, dropped: -2 })).toBeNull();
+    expect(parseMessagesPage({ messages: [], lastSeq: 0, dropped: 'x' })).toBeNull();
+  });
+});
+
+describe('parseEnableResult', () => {
+  it('enable 成功响应形状：{room:{sessionId, teamName(可 null), memberCount}}', () => {
+    expect(parseEnableResult({ room: { sessionId: 's1', teamName: '评审组', memberCount: 3 } })).toEqual({
+      room: { sessionId: 's1', teamName: '评审组', memberCount: 3 },
+    });
+    expect(parseEnableResult({ room: { sessionId: 's1', teamName: null, memberCount: 2 } })?.room.teamName).toBeNull();
+  });
+
+  it('非契约形状 → null（缺 room / 缺字段 / teamName 缺失不等于 null）', () => {
+    expect(parseEnableResult({})).toBeNull();
+    expect(parseEnableResult({ room: {} })).toBeNull();
+    expect(parseEnableResult({ room: { sessionId: 's1', memberCount: 2 } })).toBeNull();
+    expect(parseEnableResult({ room: { sessionId: 's1', teamName: 'x', memberCount: 'n' } })).toBeNull();
+  });
+});
+
+describe('轮询节奏（§8.4：打开 2s / 关闭 6s / 隐藏或无会话暂停）', () => {
+  it('页签打开且房间开启 → open(2000ms)；页签未选 → closed(6000ms)', () => {
+    expect(pollRhythm({ hasSession: true, enabled: true, viewOpen: true, hidden: false })).toBe('open');
+    expect(pollRhythm({ hasSession: true, enabled: true, viewOpen: false, hidden: false })).toBe('closed');
+    expect(pollDelayOf('open')).toBe(POLL_OPEN_MS);
+    expect(pollDelayOf('closed')).toBe(POLL_CLOSED_MS);
+  });
+
+  it('房间未开启 → closed（6s 状态探测）；窗口隐藏 / 无会话 → paused（定时器清空）', () => {
+    expect(pollRhythm({ hasSession: true, enabled: false, viewOpen: false, hidden: false })).toBe('closed');
+    expect(pollRhythm({ hasSession: true, enabled: false, viewOpen: true, hidden: false })).toBe('closed');
+    expect(pollRhythm({ hasSession: true, enabled: true, viewOpen: true, hidden: true })).toBe('paused');
+    expect(pollRhythm({ hasSession: false, enabled: true, viewOpen: true, hidden: false })).toBe('paused');
+    expect(pollDelayOf('paused')).toBeNull();
+  });
+
+  it('失败阈值：连续 3 轮才展示（成功即复位由 tracker 测试覆盖）', () => {
+    expect(POLL_FAILURE_THRESHOLD).toBe(3);
+    expect(pollErrorVisible(2)).toBe(false);
+    expect(pollErrorVisible(3)).toBe(true);
+    expect(pollErrorVisible(7)).toBe(true);
+  });
+});
+
+describe('mergeMessages：去重 + 升序 + 缓冲上限', () => {
+  it('增量追加按 seq 升序合并；空增量返回原引用（不触发无谓重渲染）', () => {
+    const a = [message({ seq: 1 }), message({ seq: 2, kind: 'system' })];
+    const merged = mergeMessages(a, []);
+    expect(merged).toBe(a);
+    const next = mergeMessages(a, [message({ seq: 4, kind: 'lead' }), message({ seq: 3, kind: 'member' })]);
+    expect(next.map((m) => m.seq)).toEqual([1, 2, 3, 4]);
+  });
+
+  it('同 seq 重发去重（游标回退自愈路径不重复渲染），后到覆盖', () => {
+    const a = [message({ seq: 1, content: '旧' })];
+    const next = mergeMessages(a, [message({ seq: 1, content: '新' }), message({ seq: 2 })]);
+    expect(next).toHaveLength(2);
+    expect(next[0]?.content).toBe('新');
+  });
+
+  it('乱序输入也按 seq 排序；超过缓冲上限丢最旧', () => {
+    const existing = Array.from({ length: MESSAGE_BUFFER_LIMIT - 2 }, (_, i) => message({ seq: i + 1 }));
+    const next = mergeMessages(existing, [message({ seq: MESSAGE_BUFFER_LIMIT - 1 }), message({ seq: MESSAGE_BUFFER_LIMIT }), message({ seq: 1 })]);
+    expect(next).toHaveLength(MESSAGE_BUFFER_LIMIT);
+    expect(next[0]?.seq).toBe(1);
+    expect(next.at(-1)?.seq).toBe(MESSAGE_BUFFER_LIMIT);
+    const overflow = mergeMessages(next, [message({ seq: MESSAGE_BUFFER_LIMIT + 1 })]);
+    expect(overflow).toHaveLength(MESSAGE_BUFFER_LIMIT);
+    expect(overflow[0]?.seq).toBe(2);
+  });
+});

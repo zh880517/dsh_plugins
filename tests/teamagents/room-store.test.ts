@@ -1,0 +1,304 @@
+// RoomTracker 轮询循环直测（M2-3）：注入 IO 假件 + vi.useFakeTimers 驱动定时器。
+// 覆盖：状态探测驱动 enabled 翻转（页签条件注册的数据源）、轮询节奏三档（2s/6s/paused——
+// 按毫秒步进断言调用点）、游标推进（after=lastSeq）、dropped>0 立即再拉、连续失败计数
+// 与复位、messages 404 的房间复位（不算失败）、会话切换复位与迟到响应丢弃、
+// setViewOpen/refresh 驱动事件、消息合并进快照。
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { TaHttpError } from '../../plugins/teamagents/src/ui/ta-fetch.js';
+import { createRoomTracker, type RoomApi, type RoomTracker } from '../../plugins/teamagents/src/ui/room-store.js';
+
+interface ApiCall {
+  kind: 'state' | 'messages';
+  sessionId: string;
+  after?: number;
+  at: number;
+}
+
+const NO_TRIPLE = { summary: null, hint: null, state: null } as const;
+
+function enabledState(teamName: string | null, count = 2): unknown {
+  return {
+    enabled: true,
+    teamName,
+    roster: Array.from({ length: count }, (_, i) => ({
+      roleId: `role-${i + 1}`,
+      name: `Role${i + 1}`,
+      description: '',
+      color: 'blue',
+      memberStatus: 'not_started',
+    })),
+    locked: false,
+    counts: { messages: 0 },
+  };
+}
+
+function page(seqs: number[], dropped?: number): unknown {
+  const messages = seqs.map((seq) => ({
+    seq,
+    kind: seq % 2 === 0 ? 'lead' : 'user',
+    authorName: seq % 2 === 0 ? 'Lead' : '用户',
+    authorColor: null,
+    content: `m${seq}`,
+    ts: '2026-12-02T00:00:00.000Z',
+    meta: null,
+  }));
+  const lastSeq = seqs.length > 0 ? seqs[seqs.length - 1]! : 0;
+  return dropped === undefined ? { messages, lastSeq } : { messages, lastSeq, dropped };
+}
+
+describe('RoomTracker 轮询循环', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  function rig(options?: { hidden?: () => boolean }): {
+    tracker: RoomTracker;
+    calls: ApiCall[];
+    setState: (body: unknown) => void;
+    setMessages: (body: unknown) => void;
+    stateImpl: (impl: (sessionId: string) => Promise<unknown>) => void;
+    messagesImpl: (impl: (sessionId: string, after: number) => Promise<unknown>) => void;
+  } {
+    const calls: ApiCall[] = [];
+    let stateBody: unknown = { enabled: false };
+    let messagesBody: unknown = page([]);
+    let stateImpl: ((sessionId: string) => Promise<unknown>) | null = null;
+    let messagesImpl: ((sessionId: string, after: number) => Promise<unknown>) | null = null;
+    const api: RoomApi = {
+      fetchState: async (sessionId) => {
+        calls.push({ kind: 'state', sessionId, at: Date.now() });
+        if (stateImpl !== null) return stateImpl(sessionId);
+        return stateBody;
+      },
+      fetchMessages: async (sessionId, after) => {
+        calls.push({ kind: 'messages', sessionId, after, at: Date.now() });
+        if (messagesImpl !== null) return messagesImpl(sessionId, after);
+        return messagesBody;
+      },
+    };
+    const tracker = createRoomTracker({ api, hidden: options?.hidden ?? (() => false) });
+    return {
+      tracker,
+      calls,
+      setState: (body) => {
+        stateBody = body;
+      },
+      setMessages: (body) => {
+        messagesBody = body;
+      },
+      stateImpl: (impl) => {
+        stateImpl = impl;
+      },
+      messagesImpl: (impl) => {
+        messagesImpl = impl;
+      },
+    };
+  }
+
+  it('订阅即轮询；状态探测驱动 enabled 翻转（未开启 → 6s 节奏只探测 state）', async () => {
+    const { tracker, calls, setState } = rig();
+    tracker.subscribe(() => undefined);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(tracker.getSnapshot().sessionId).toBeNull();
+    expect(calls).toEqual([]); // 没有会话：不发请求
+
+    tracker.setSession('s1');
+    await vi.advanceTimersByTimeAsync(0);
+    expect(calls.filter((c) => c.kind === 'state')).toHaveLength(1); // 切会话立即探测
+    expect(tracker.getSnapshot().enabled).toBe(false);
+
+    // 未开启：6000ms 节奏（5999 无请求，+1 触发）
+    await vi.advanceTimersByTimeAsync(5999);
+    expect(calls).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(calls).toHaveLength(2);
+    expect(calls[1]?.kind).toBe('state');
+
+    setState(enabledState('评审组'));
+    await vi.advanceTimersByTimeAsync(6000);
+    const snapshot = tracker.getSnapshot();
+    expect(snapshot.enabled).toBe(true);
+    expect(snapshot.teamName).toBe('评审组');
+    expect(snapshot.memberCount).toBe(2);
+    expect(snapshot.locked).toBe(false);
+    expect(snapshot.messages).toEqual([]);
+    tracker.dispose();
+  });
+
+  it('页签打开：2s 消息轮询（1999 无请求 +1 触发）；游标 after=lastSeq 推进', async () => {
+    const { tracker, calls, setState, setMessages } = rig();
+    tracker.subscribe(() => undefined);
+    tracker.setSession('s1');
+    setState(enabledState('G'));
+    await vi.advanceTimersByTimeAsync(6000); // 探测 → enabled 翻转 → 立即一轮消息拉取（首载 after=0）
+    expect(calls.find((c) => c.kind === 'messages')?.after).toBe(0);
+
+    tracker.setViewOpen(true); // 页签挂载：立即拉一轮 + 升 2s 节奏
+    await vi.advanceTimersByTimeAsync(0);
+    setMessages(page([1, 2, 3]));
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(tracker.getSnapshot().messages.map((m) => m.seq)).toEqual([1, 2, 3]);
+    expect(tracker.getSnapshot().lastSeq).toBe(3);
+
+    // 页签打开的节奏：以最后一轮为基线，2000ms 一拍（1999 未到点）
+    const baseline = calls.filter((c) => c.kind === 'messages').length;
+    setMessages(page([4]));
+    await vi.advanceTimersByTimeAsync(1999);
+    expect(calls.filter((c) => c.kind === 'messages')).toHaveLength(baseline);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(calls.filter((c) => c.kind === 'messages')).toHaveLength(baseline + 1);
+    expect(calls.at(-1)?.after).toBe(3); // 游标推进：下一轮 after=lastSeq
+    tracker.dispose();
+  });
+
+  it('页签未选：房间开启也降到 6s 消息节奏（游标保持新鲜）', async () => {
+    const { tracker, calls, setState } = rig();
+    tracker.subscribe(() => undefined);
+    tracker.setSession('s1');
+    setState(enabledState('G'));
+    tracker.setViewOpen(true);
+    await vi.advanceTimersByTimeAsync(0);
+    tracker.setViewOpen(false); // 离开页签
+    const baseline = calls.filter((c) => c.kind === 'messages').length;
+    await vi.advanceTimersByTimeAsync(5999);
+    expect(calls.filter((c) => c.kind === 'messages')).toHaveLength(baseline); // 6s 节奏：5999 无请求
+    await vi.advanceTimersByTimeAsync(1);
+    expect(calls.filter((c) => c.kind === 'messages')).toHaveLength(baseline + 1);
+    tracker.dispose();
+  });
+
+  it('dropped>0：立即再拉一轮（积压追赶），无 dropped 后回正常节奏', async () => {
+    const { tracker, calls, setState, messagesImpl } = rig();
+    tracker.subscribe(() => undefined);
+    tracker.setSession('s1');
+    setState(enabledState('G'));
+    tracker.setViewOpen(true);
+    // 按游标步进的脚本：after=0 一页 + 20 积压；after=1 一页 + 5；after=3 收尾
+    messagesImpl(async (_sessionId, after) => {
+      if (after === 0) return page([1], 20);
+      if (after === 1) return page([2, 3], 5);
+      return page([4]);
+    });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(calls.filter((c) => c.kind === 'messages')).toHaveLength(3); // 不走定时器：追赶轮在微任务里连续跑
+    expect(calls.filter((c) => c.kind === 'messages').map((c) => c.after)).toEqual([0, 1, 3]);
+    expect(tracker.getSnapshot().messages.map((m) => m.seq)).toEqual([1, 2, 3, 4]);
+    expect(tracker.getSnapshot().lastSeq).toBe(4);
+    // 追赶完回正常节奏：2s 内不再有请求
+    await vi.advanceTimersByTimeAsync(1999);
+    expect(calls.filter((c) => c.kind === 'messages')).toHaveLength(3);
+    tracker.dispose();
+  });
+
+  it('连续失败 3 轮计数、成功复位；失败期间照常排程（静默重试）', async () => {
+    const { tracker, calls, setState, setMessages } = rig();
+    tracker.subscribe(() => undefined);
+    tracker.setSession('s1');
+    setState(enabledState('G'));
+    tracker.setViewOpen(true);
+    setMessages(page([])); // 启动期立即轮先成功一轮，让节奏稳定在 2s 一拍
+    await vi.advanceTimersByTimeAsync(0);
+
+    setMessages('not-a-page'); // 解析失败
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(tracker.getSnapshot().failureCount).toBe(1);
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(tracker.getSnapshot().failureCount).toBe(2);
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(tracker.getSnapshot().failureCount).toBe(3); // 连续第 3 轮到展示阈值
+    setMessages(page([1]));
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(tracker.getSnapshot().failureCount).toBe(0); // 成功即复位
+    expect(tracker.getSnapshot().lastError).toBeNull();
+    expect(calls.filter((c) => c.kind === 'messages').length).toBeGreaterThanOrEqual(5); // 失败期间没有停
+    tracker.dispose();
+  });
+
+  it('messages 404：房间外部 disable 的对齐信号——复位房间面且不算失败', async () => {
+    const { tracker, setState, messagesImpl } = rig();
+    tracker.subscribe(() => undefined);
+    tracker.setSession('s1');
+    setState(enabledState('G'));
+    tracker.setViewOpen(true);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(tracker.getSnapshot().enabled).toBe(true);
+    messagesImpl(() => Promise.reject(new TaHttpError(404, NO_TRIPLE)));
+    await vi.advanceTimersByTimeAsync(2000);
+    const snapshot = tracker.getSnapshot();
+    expect(snapshot.enabled).toBe(false);
+    expect(snapshot.messages).toEqual([]);
+    expect(snapshot.failureCount).toBe(0); // 404 不计失败
+    tracker.dispose();
+  });
+
+  it('会话切换：房间面复位并立即重探测；在飞请求的迟到响应对旧会话丢弃', async () => {
+    const { tracker, stateImpl } = rig();
+    tracker.subscribe(() => undefined);
+    let resolveState: ((body: unknown) => void) | null = null;
+    stateImpl(
+      () =>
+        new Promise((resolve) => {
+          resolveState = resolve;
+        }),
+    );
+    tracker.setSession('s1');
+    await vi.advanceTimersByTimeAsync(0);
+    expect(resolveState).not.toBeNull();
+    tracker.setSession('s2'); // 在飞期间切会话
+    resolveState!(enabledState('旧会话的房间')); // s1 的迟到响应
+    await vi.advanceTimersByTimeAsync(0);
+    const snapshot = tracker.getSnapshot();
+    expect(snapshot.sessionId).toBe('s2');
+    expect(snapshot.enabled).toBe(false); // 旧会话的 enabled 不污染新会话
+    tracker.dispose();
+  });
+
+  it('refresh()：强制状态探测（enable/disable 动作后的即时对齐）', async () => {
+    const { tracker, calls, setState } = rig();
+    tracker.subscribe(() => undefined);
+    tracker.setSession('s1');
+    await vi.advanceTimersByTimeAsync(0);
+    expect(tracker.getSnapshot().enabled).toBe(false);
+    setState(enabledState('新房间'));
+    tracker.refresh();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(tracker.getSnapshot().enabled).toBe(true); // 不等 6s，立即看到
+    expect(calls.filter((c) => c.kind === 'state').length).toBeGreaterThanOrEqual(2);
+    tracker.dispose();
+  });
+
+  it('窗口隐藏：暂停（零请求，定时器清空）；驱动事件（refresh/setSession）恢复', async () => {
+    let hidden = true;
+    const { tracker, calls, setState } = rig({ hidden: () => hidden });
+    tracker.subscribe(() => undefined);
+    tracker.setSession('s1');
+    await vi.advanceTimersByTimeAsync(60000);
+    expect(calls).toEqual([]); // 暂停：不发请求
+
+    hidden = false;
+    setState(enabledState('G'));
+    tracker.refresh(); // 宿主等价事件：visible 时 visibilitychange → tick；测试用 refresh 模拟
+    await vi.advanceTimersByTimeAsync(0);
+    expect(tracker.getSnapshot().enabled).toBe(true);
+    tracker.dispose();
+  });
+
+  it('快照订阅：publish 通知监听器（client.tsx 的页签同步靠它驱动）', async () => {
+    const { tracker, setState } = rig();
+    const events: boolean[] = [];
+    tracker.subscribe(() => events.push(tracker.getSnapshot().enabled));
+    tracker.setSession('s1');
+    await vi.advanceTimersByTimeAsync(0);
+    expect(events[0]).toBe(false); // setSession 复位通知
+    setState(enabledState('G'));
+    await vi.advanceTimersByTimeAsync(6000);
+    expect(events).toContain(true); // enabled 翻转通知（页签注册时机）
+    expect(events.at(-1)).toBe(true); // 后续消息轮的 publish 仍以 enabled=true 收尾
+    tracker.dispose();
+  });
+});

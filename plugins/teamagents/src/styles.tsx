@@ -187,6 +187,115 @@ export const css = `
   color:var(--dsw-alias-label-secondary);word-break:break-word;text-align:left}
 .ta-phase-error{display:flex;flex-direction:column;align-items:flex-start;gap:10px;
   flex:none;padding-top:14px}
+
+/* ---- M2-3 hero 分组选择（conversation.hero.options：紧凑行内控件 + fixed 浮层） ---- */
+.ta-hero{display:flex;align-items:center;gap:5px;min-width:0;flex-wrap:wrap}
+.ta-hero-loading{font-size:10.5px;color:var(--dsw-alias-label-secondary);white-space:nowrap}
+.ta-hero-entry{gap:4px}
+.ta-hero-chip{display:inline-flex;align-items:center;gap:5px;min-width:0;flex:none;
+  padding:2px 4px 2px 9px;border:1px solid var(--dsw-alias-border-l2);border-radius:999px;
+  background:var(--dsw-alias-bg-layer-1)}
+.ta-hero-chip[data-phase="locked"]{opacity:.75}
+.ta-hero-chip-text{font-size:10.5px;line-height:1.3;color:var(--dsw-alias-label-primary);
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:220px}
+.ta-hero-error{flex:1 1 100%;min-width:0;max-width:420px;margin-top:4px}
+
+/* hero 浮层（fixed 遮罩——宿主 composerHero 特意不用 transform，fixed 后代按视口定位） */
+.ta-hero-dialog{max-height:min(80vh,620px)}
+.ta-hero-dialog-sub{margin:-4px 0 0;font-size:11px;line-height:1.5;
+  color:var(--dsw-alias-label-secondary);word-break:break-word}
+.ta-hero-dialog-body{display:flex;flex-direction:column;gap:6px;min-height:120px;min-width:0;
+  overflow-y:auto;padding-right:2px}
+.ta-hero-dialog-note{margin:0;font-size:10.5px;color:var(--dsw-alias-label-secondary)}
+.ta-hero-teams{display:flex;flex-direction:column;gap:6px;min-width:0}
+.ta-hero-team{display:flex;flex-direction:column;gap:4px;min-width:0;text-align:left;
+  padding:8px 11px;border:1px solid var(--dsw-alias-border-l1);border-radius:9px;
+  background:var(--dsw-alias-bg-base);cursor:pointer;font-family:inherit}
+.ta-hero-team:hover:not(:disabled){border-color:var(--dsw-alias-brand-primary)}
+.ta-hero-team:disabled{opacity:.55;cursor:default}
+.ta-hero-team-main{display:flex;align-items:center;gap:8px;min-width:0;flex-wrap:wrap}
+.ta-hero-team-name{font-size:12.5px;font-weight:600;line-height:1.35;word-break:break-word}
+.ta-hero-team-count{font-size:10.5px;color:var(--dsw-alias-label-secondary);white-space:nowrap}
+.ta-hero-team-desc{font-size:11px;line-height:1.45;color:var(--dsw-alias-label-secondary);
+  word-break:break-word}
+.ta-hero-manual-entry{display:flex;align-items:center;justify-content:center;gap:6px;
+  padding:7px 11px;border:1px dashed var(--dsw-alias-border-l2);border-radius:9px;
+  background:transparent;color:var(--dsw-alias-label-secondary);font-family:inherit;
+  font-size:12px;cursor:pointer}
+.ta-hero-manual-entry:hover:not(:disabled){border-color:var(--dsw-alias-brand-primary);color:var(--dsw-alias-label-primary)}
+.ta-hero-roles{display:flex;flex-direction:column;gap:5px;min-width:0}
+.ta-hero-role{display:flex;align-items:center;gap:7px;min-width:0;cursor:pointer;
+  padding:5px 9px;border:1px solid var(--dsw-alias-border-l1);border-radius:7px;
+  background:var(--dsw-alias-bg-base)}
+.ta-hero-role:hover{border-color:var(--dsw-alias-brand-primary)}
+.ta-hero-role input{accent-color:var(--dsw-alias-brand-primary);flex:none}
+.ta-hero-role-name{flex:none;font-size:12px;line-height:1.35;word-break:break-word}
+.ta-hero-role-desc{flex:1;min-width:0;font-size:10.5px;line-height:1.4;
+  color:var(--dsw-alias-label-secondary);word-break:break-word;text-align:right}
+.ta-hero-empty{min-height:120px;padding:20px 14px}
+
+/* ---- M2-3 群聊页签（conversation.view：消息流主区 + M3 右侧成员栏预留位） ---- */
+.ta-chat{display:flex;flex-direction:column;height:100%;min-height:0;width:100%;box-sizing:border-box;
+  padding:10px 0 0;font-family:inherit;font-size:13px;line-height:1.5;
+  background:var(--dsw-alias-bg-base);color:var(--dsw-alias-label-primary)}
+/* 右侧成员栏（M3）追加为 .ta-chat 里的 aside；当前只有主区 */
+.ta-chat-error{flex:none;padding:0 16px 10px;max-width:560px}
+.ta-chat-stream{flex:1;min-height:0;display:flex;overflow:hidden}
+.ta-chat-list{flex:1;min-width:0;display:flex;flex-direction:column;gap:10px;
+  overflow-y:auto;padding:2px 16px 14px;scrollbar-gutter:stable}
+.ta-chat-empty{min-height:200px}
+
+/* 气泡行：user 右对齐（不署名——就是本用户），其余左对齐 */
+.ta-bubble-row{display:flex;align-items:flex-end;gap:7px;min-width:0;max-width:min(78%,760px)}
+.ta-bubble-row-self{align-self:flex-end;flex-direction:row-reverse}
+.ta-bubble-author{flex:none;padding-bottom:6px;display:flex;flex-direction:column;gap:3px;max-width:130px}
+.ta-bubble-author-name{font-size:10.5px;line-height:1.3;color:var(--dsw-alias-label-secondary);
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ta-bubble-lead-badge{display:inline-flex;align-items:center;padding:1px 7px;border-radius:999px;
+  border:1px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-layer-1);
+  font-size:10px;line-height:1.3;font-weight:600;color:var(--dsw-alias-label-secondary);white-space:nowrap}
+/* 气泡体 */
+.ta-bubble{min-width:0;max-width:100%;padding:7px 11px;border-radius:12px;
+  border:1px solid var(--dsw-alias-border-l1);background:var(--dsw-alias-bg-layer-1);
+  word-break:break-word}
+.ta-bubble-user{border-color:transparent;background:var(--dsw-alias-brand-primary);
+  color:var(--dsw-alias-bg-base);border-bottom-right-radius:4px}
+.ta-bubble-lead{border-bottom-left-radius:4px}
+.ta-bubble-member{border-bottom-left-radius:4px}
+.ta-bubble-member[data-color="blue"]{border-color:var(--dsw-static-blue-500, #4c8bf5)}
+.ta-bubble-member[data-color="violet"]{border-color:var(--dsw-static-violet-400, #8b5cf6)}
+.ta-bubble-member[data-color="green"]{border-color:var(--dsw-static-green-500, #22a06b)}
+.ta-bubble-member[data-color="amber"]{border-color:var(--dsw-static-amber-500, #c98a3d)}
+.ta-bubble-member[data-color="red"]{border-color:var(--dsw-static-red-500, #e5484d)}
+.ta-bubble-member[data-color="deepseek"]{border-color:var(--dsw-static-deepseek-500, #4d6bfe)}
+.ta-bubble-system{align-self:center;flex:none;max-width:86%;padding:3px 12px;border:none;
+  border-radius:999px;background:transparent;color:var(--dsw-alias-label-secondary);
+  font-size:11px;line-height:1.45;text-align:center;word-break:break-word}
+/* meta 小标：to_role 箭头 + mentions chip（纯展示，M5 才有交互） */
+.ta-bubble-meta{display:flex;align-items:center;gap:5px;flex-wrap:wrap;margin-top:5px}
+.ta-meta-to{display:inline-flex;padding:1px 7px;border-radius:999px;
+  border:1px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-base);
+  font-size:10px;line-height:1.35;color:var(--dsw-alias-label-secondary);white-space:nowrap}
+.ta-meta-mention{display:inline-flex;padding:1px 7px;border-radius:999px;
+  border:1px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-base);
+  font-size:10px;line-height:1.35;color:var(--dsw-alias-brand-primary);white-space:nowrap}
+.ta-bubble-user .ta-meta-mention,.ta-bubble-user .ta-meta-to{border-color:color-mix(in srgb, var(--dsw-alias-bg-base) 45%, transparent);color:var(--dsw-alias-bg-base)}
+
+/* ---- M2-3 最小 markdown（代码块等宽 + 行内代码/粗体/链接） ---- */
+.ta-md{display:flex;flex-direction:column;gap:6px;min-width:0}
+.ta-md-para{margin:0;white-space:pre-wrap}
+.ta-md-code{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:.92em;
+  padding:1px 5px;border-radius:5px;background:color-mix(in srgb, var(--dsw-alias-label-primary) 9%, transparent)}
+.ta-bubble-user .ta-md-code{background:color-mix(in srgb, var(--dsw-alias-bg-base) 22%, transparent)}
+.ta-md-fence{position:relative;margin:0;padding:9px 11px;border-radius:8px;overflow-x:auto;
+  border:1px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-base);
+  font-family:ui-monospace,Menlo,Consolas,monospace;font-size:11.5px;line-height:1.5;
+  color:var(--dsw-alias-label-primary)}
+.ta-md-fence code{font-family:inherit;white-space:pre}
+.ta-md-lang{position:sticky;top:0;float:right;margin-left:12px;font-size:9.5px;
+  letter-spacing:.04em;color:var(--dsw-alias-label-secondary);text-transform:lowercase}
+.ta-md-link{color:var(--dsw-alias-brand-primary);text-decoration:underline;text-underline-offset:2px}
+.ta-bubble-user .ta-md-link{color:var(--dsw-alias-bg-base)}
 `;
 
 /** 把插件样式作为 <style> 元素渲染；随组件卸载一起移除。 */

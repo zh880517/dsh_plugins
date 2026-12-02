@@ -115,6 +115,26 @@ var ZH = {
 	"teams.delete.cancel": "取消",
 	"teams.delete.confirm": "删除",
 	"teams.deleted": "已删除「{name}」",
+	"hero.option.label": "角色群组",
+	"hero.probing": "读取房间状态…",
+	"hero.probeRetry": "重试",
+	"hero.chip.enabled": "已启用：{name}",
+	"hero.chip.manual": "已启用：手选 {count} 名角色",
+	"hero.chip.reselect": "改选",
+	"hero.chip.disable": "取消",
+	"hero.picker.title": "选择角色群组",
+	"hero.picker.subtitle": "选一个预分组，把这个会话升级成角色群聊；也可以手动挑选角色。",
+	"hero.picker.empty.title": "还没有预分组",
+	"hero.picker.empty.hint": "预分组在 TeamAgents 配置页创建：把常用角色编成阵容，新建会话时一键开启群聊。",
+	"hero.picker.manual": "手动选角色",
+	"hero.picker.noRolesTitle": "还没有可选角色",
+	"hero.picker.noRoles": "还没有可选角色：先在 TeamAgents 配置页的「角色」视图里创建。",
+	"hero.picker.back": "返回分组列表",
+	"hero.picker.submit": "开启群聊",
+	"chat.tab.label": "群聊",
+	"chat.loading": "读取群消息…",
+	"chat.empty.title": "房间已开启，还没有群消息",
+	"chat.empty.hint": "在下方输入框发第一条消息；用户与 Lead 的双向消息都会出现在这里。",
 	"form.name": "名称",
 	"form.name.hint": "群里 @ 提及用的名字：不能含空格、全角空格、Tab、换行等空白字符。",
 	"form.description": "身份描述",
@@ -197,6 +217,26 @@ var EN = {
 	"teams.delete.cancel": "Cancel",
 	"teams.delete.confirm": "Delete",
 	"teams.deleted": "Deleted “{name}”",
+	"hero.option.label": "Role group",
+	"hero.probing": "Checking room…",
+	"hero.probeRetry": "Retry",
+	"hero.chip.enabled": "Enabled: {name}",
+	"hero.chip.manual": "Enabled: {count} hand-picked role(s)",
+	"hero.chip.reselect": "Change",
+	"hero.chip.disable": "Turn off",
+	"hero.picker.title": "Choose a role group",
+	"hero.picker.subtitle": "Pick a prebuilt team to turn this conversation into a role group chat, or hand-pick roles.",
+	"hero.picker.empty.title": "No teams yet",
+	"hero.picker.empty.hint": "Create teams on the TeamAgents config page: compose your usual roles into a line-up and start a group chat with one click.",
+	"hero.picker.manual": "Pick roles manually",
+	"hero.picker.noRolesTitle": "No roles available yet",
+	"hero.picker.noRoles": "No roles available yet: create one in the “Roles” view of the TeamAgents config page first.",
+	"hero.picker.back": "Back to teams",
+	"hero.picker.submit": "Start group chat",
+	"chat.tab.label": "Team Chat",
+	"chat.loading": "Loading team messages…",
+	"chat.empty.title": "Room enabled, no messages yet",
+	"chat.empty.hint": "Send the first message in the input below; both user and Lead messages appear here.",
 	"form.name": "Name",
 	"form.name.hint": "The name used to @-mention in group chat: no spaces, full-width spaces, tabs or line breaks.",
 	"form.description": "Identity description",
@@ -473,6 +513,115 @@ var css = `
   color:var(--dsw-alias-label-secondary);word-break:break-word;text-align:left}
 .ta-phase-error{display:flex;flex-direction:column;align-items:flex-start;gap:10px;
   flex:none;padding-top:14px}
+
+/* ---- M2-3 hero 分组选择（conversation.hero.options：紧凑行内控件 + fixed 浮层） ---- */
+.ta-hero{display:flex;align-items:center;gap:5px;min-width:0;flex-wrap:wrap}
+.ta-hero-loading{font-size:10.5px;color:var(--dsw-alias-label-secondary);white-space:nowrap}
+.ta-hero-entry{gap:4px}
+.ta-hero-chip{display:inline-flex;align-items:center;gap:5px;min-width:0;flex:none;
+  padding:2px 4px 2px 9px;border:1px solid var(--dsw-alias-border-l2);border-radius:999px;
+  background:var(--dsw-alias-bg-layer-1)}
+.ta-hero-chip[data-phase="locked"]{opacity:.75}
+.ta-hero-chip-text{font-size:10.5px;line-height:1.3;color:var(--dsw-alias-label-primary);
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:220px}
+.ta-hero-error{flex:1 1 100%;min-width:0;max-width:420px;margin-top:4px}
+
+/* hero 浮层（fixed 遮罩——宿主 composerHero 特意不用 transform，fixed 后代按视口定位） */
+.ta-hero-dialog{max-height:min(80vh,620px)}
+.ta-hero-dialog-sub{margin:-4px 0 0;font-size:11px;line-height:1.5;
+  color:var(--dsw-alias-label-secondary);word-break:break-word}
+.ta-hero-dialog-body{display:flex;flex-direction:column;gap:6px;min-height:120px;min-width:0;
+  overflow-y:auto;padding-right:2px}
+.ta-hero-dialog-note{margin:0;font-size:10.5px;color:var(--dsw-alias-label-secondary)}
+.ta-hero-teams{display:flex;flex-direction:column;gap:6px;min-width:0}
+.ta-hero-team{display:flex;flex-direction:column;gap:4px;min-width:0;text-align:left;
+  padding:8px 11px;border:1px solid var(--dsw-alias-border-l1);border-radius:9px;
+  background:var(--dsw-alias-bg-base);cursor:pointer;font-family:inherit}
+.ta-hero-team:hover:not(:disabled){border-color:var(--dsw-alias-brand-primary)}
+.ta-hero-team:disabled{opacity:.55;cursor:default}
+.ta-hero-team-main{display:flex;align-items:center;gap:8px;min-width:0;flex-wrap:wrap}
+.ta-hero-team-name{font-size:12.5px;font-weight:600;line-height:1.35;word-break:break-word}
+.ta-hero-team-count{font-size:10.5px;color:var(--dsw-alias-label-secondary);white-space:nowrap}
+.ta-hero-team-desc{font-size:11px;line-height:1.45;color:var(--dsw-alias-label-secondary);
+  word-break:break-word}
+.ta-hero-manual-entry{display:flex;align-items:center;justify-content:center;gap:6px;
+  padding:7px 11px;border:1px dashed var(--dsw-alias-border-l2);border-radius:9px;
+  background:transparent;color:var(--dsw-alias-label-secondary);font-family:inherit;
+  font-size:12px;cursor:pointer}
+.ta-hero-manual-entry:hover:not(:disabled){border-color:var(--dsw-alias-brand-primary);color:var(--dsw-alias-label-primary)}
+.ta-hero-roles{display:flex;flex-direction:column;gap:5px;min-width:0}
+.ta-hero-role{display:flex;align-items:center;gap:7px;min-width:0;cursor:pointer;
+  padding:5px 9px;border:1px solid var(--dsw-alias-border-l1);border-radius:7px;
+  background:var(--dsw-alias-bg-base)}
+.ta-hero-role:hover{border-color:var(--dsw-alias-brand-primary)}
+.ta-hero-role input{accent-color:var(--dsw-alias-brand-primary);flex:none}
+.ta-hero-role-name{flex:none;font-size:12px;line-height:1.35;word-break:break-word}
+.ta-hero-role-desc{flex:1;min-width:0;font-size:10.5px;line-height:1.4;
+  color:var(--dsw-alias-label-secondary);word-break:break-word;text-align:right}
+.ta-hero-empty{min-height:120px;padding:20px 14px}
+
+/* ---- M2-3 群聊页签（conversation.view：消息流主区 + M3 右侧成员栏预留位） ---- */
+.ta-chat{display:flex;flex-direction:column;height:100%;min-height:0;width:100%;box-sizing:border-box;
+  padding:10px 0 0;font-family:inherit;font-size:13px;line-height:1.5;
+  background:var(--dsw-alias-bg-base);color:var(--dsw-alias-label-primary)}
+/* 右侧成员栏（M3）追加为 .ta-chat 里的 aside；当前只有主区 */
+.ta-chat-error{flex:none;padding:0 16px 10px;max-width:560px}
+.ta-chat-stream{flex:1;min-height:0;display:flex;overflow:hidden}
+.ta-chat-list{flex:1;min-width:0;display:flex;flex-direction:column;gap:10px;
+  overflow-y:auto;padding:2px 16px 14px;scrollbar-gutter:stable}
+.ta-chat-empty{min-height:200px}
+
+/* 气泡行：user 右对齐（不署名——就是本用户），其余左对齐 */
+.ta-bubble-row{display:flex;align-items:flex-end;gap:7px;min-width:0;max-width:min(78%,760px)}
+.ta-bubble-row-self{align-self:flex-end;flex-direction:row-reverse}
+.ta-bubble-author{flex:none;padding-bottom:6px;display:flex;flex-direction:column;gap:3px;max-width:130px}
+.ta-bubble-author-name{font-size:10.5px;line-height:1.3;color:var(--dsw-alias-label-secondary);
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ta-bubble-lead-badge{display:inline-flex;align-items:center;padding:1px 7px;border-radius:999px;
+  border:1px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-layer-1);
+  font-size:10px;line-height:1.3;font-weight:600;color:var(--dsw-alias-label-secondary);white-space:nowrap}
+/* 气泡体 */
+.ta-bubble{min-width:0;max-width:100%;padding:7px 11px;border-radius:12px;
+  border:1px solid var(--dsw-alias-border-l1);background:var(--dsw-alias-bg-layer-1);
+  word-break:break-word}
+.ta-bubble-user{border-color:transparent;background:var(--dsw-alias-brand-primary);
+  color:var(--dsw-alias-bg-base);border-bottom-right-radius:4px}
+.ta-bubble-lead{border-bottom-left-radius:4px}
+.ta-bubble-member{border-bottom-left-radius:4px}
+.ta-bubble-member[data-color="blue"]{border-color:var(--dsw-static-blue-500, #4c8bf5)}
+.ta-bubble-member[data-color="violet"]{border-color:var(--dsw-static-violet-400, #8b5cf6)}
+.ta-bubble-member[data-color="green"]{border-color:var(--dsw-static-green-500, #22a06b)}
+.ta-bubble-member[data-color="amber"]{border-color:var(--dsw-static-amber-500, #c98a3d)}
+.ta-bubble-member[data-color="red"]{border-color:var(--dsw-static-red-500, #e5484d)}
+.ta-bubble-member[data-color="deepseek"]{border-color:var(--dsw-static-deepseek-500, #4d6bfe)}
+.ta-bubble-system{align-self:center;flex:none;max-width:86%;padding:3px 12px;border:none;
+  border-radius:999px;background:transparent;color:var(--dsw-alias-label-secondary);
+  font-size:11px;line-height:1.45;text-align:center;word-break:break-word}
+/* meta 小标：to_role 箭头 + mentions chip（纯展示，M5 才有交互） */
+.ta-bubble-meta{display:flex;align-items:center;gap:5px;flex-wrap:wrap;margin-top:5px}
+.ta-meta-to{display:inline-flex;padding:1px 7px;border-radius:999px;
+  border:1px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-base);
+  font-size:10px;line-height:1.35;color:var(--dsw-alias-label-secondary);white-space:nowrap}
+.ta-meta-mention{display:inline-flex;padding:1px 7px;border-radius:999px;
+  border:1px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-base);
+  font-size:10px;line-height:1.35;color:var(--dsw-alias-brand-primary);white-space:nowrap}
+.ta-bubble-user .ta-meta-mention,.ta-bubble-user .ta-meta-to{border-color:color-mix(in srgb, var(--dsw-alias-bg-base) 45%, transparent);color:var(--dsw-alias-bg-base)}
+
+/* ---- M2-3 最小 markdown（代码块等宽 + 行内代码/粗体/链接） ---- */
+.ta-md{display:flex;flex-direction:column;gap:6px;min-width:0}
+.ta-md-para{margin:0;white-space:pre-wrap}
+.ta-md-code{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:.92em;
+  padding:1px 5px;border-radius:5px;background:color-mix(in srgb, var(--dsw-alias-label-primary) 9%, transparent)}
+.ta-bubble-user .ta-md-code{background:color-mix(in srgb, var(--dsw-alias-bg-base) 22%, transparent)}
+.ta-md-fence{position:relative;margin:0;padding:9px 11px;border-radius:8px;overflow-x:auto;
+  border:1px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-base);
+  font-family:ui-monospace,Menlo,Consolas,monospace;font-size:11.5px;line-height:1.5;
+  color:var(--dsw-alias-label-primary)}
+.ta-md-fence code{font-family:inherit;white-space:pre}
+.ta-md-lang{position:sticky;top:0;float:right;margin-left:12px;font-size:9.5px;
+  letter-spacing:.04em;color:var(--dsw-alias-label-secondary);text-transform:lowercase}
+.ta-md-link{color:var(--dsw-alias-brand-primary);text-decoration:underline;text-underline-offset:2px}
+.ta-bubble-user .ta-md-link{color:var(--dsw-alias-bg-base)}
 `;
 /** 把插件样式作为 <style> 元素渲染；随组件卸载一起移除。 */
 function Styles() {
@@ -1462,6 +1611,986 @@ function TeamAgentsConfigPage(props) {
 }
 //#endregion
 //#region
+/** 状态响应 → hero 摘要（roster 长度即 memberCount） */
+function heroSummaryOf(state) {
+	return state.enabled ? {
+		enabled: true,
+		teamName: state.teamName,
+		memberCount: state.roster.length,
+		locked: state.locked
+	} : {
+		enabled: false,
+		teamName: null,
+		memberCount: 0,
+		locked: false
+	};
+}
+/** enable 成功响应 → hero 摘要（chip 立即显示，不等下一轮状态探测） */
+function heroSummaryOfEnabled(room) {
+	return {
+		enabled: true,
+		teamName: room.teamName,
+		memberCount: room.memberCount,
+		locked: false
+	};
+}
+/** 摘要 → 相位（null = 还在探测） */
+function heroPhaseOf(summary) {
+	if (summary === null) return "loading";
+	if (!summary.enabled) return "off";
+	return summary.locked ? "locked" : "on";
+}
+/** chip 文案：分组名直出；teamName=null（手选）→「手选 N 名角色」fallback */
+function heroChipText(summary, t) {
+	return summary.teamName === null ? t("hero.chip.manual", { count: summary.memberCount }) : t("hero.chip.enabled", { name: summary.teamName });
+}
+/** 手选提交序：按角色列表显示序（服务端已按 sort 排序）取勾中的 id */
+function orderedRoleIds(roles, selected) {
+	return roles.filter((role) => selected.has(role.id)).map((role) => role.id);
+}
+/**
+* 提交选组：未开启直接 enable；已开启（改选）先 disable 再 enable——两次调用一个动作
+* （Host 的 enable 对已开启房间返回 400 already-enabled，所以改选必须先撤销）。
+* 失败原样抛出（组件层分类成三段式横幅）；成功返回 enable 响应。
+*/
+async function submitRoomSelection(api, sessionId, body, reselect) {
+	if (reselect) await api.disable(sessionId);
+	return api.enable(sessionId, body);
+}
+//#endregion
+//#region
+var MESSAGE_KINDS = /* @__PURE__ */ new Set([
+	"user",
+	"lead",
+	"member",
+	"system"
+]);
+function isObject(value) {
+	return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+function readString(value) {
+	return typeof value === "string" ? value : null;
+}
+function parseRoomMessage(raw) {
+	if (!isObject(raw)) return null;
+	if (typeof raw.seq !== "number" || !Number.isSafeInteger(raw.seq) || raw.seq < 0) return null;
+	if (typeof raw.kind !== "string" || !MESSAGE_KINDS.has(raw.kind)) return null;
+	const authorName = readString(raw.authorName);
+	if (authorName === null) return null;
+	const content = readString(raw.content);
+	if (content === null) return null;
+	const ts = readString(raw.ts);
+	if (ts === null) return null;
+	const authorColor = typeof raw.authorColor === "string" ? raw.authorColor : null;
+	const meta = readMeta(raw.meta);
+	if (meta === void 0) return null;
+	return {
+		seq: raw.seq,
+		kind: raw.kind,
+		authorName,
+		authorColor,
+		content,
+		ts,
+		meta
+	};
+}
+/**
+* meta 列的严格读取：undefined = 出现但形状不合法（mentions 非字符串数组 / to_role 非字符串，
+* 上层据此拒绝整条消息）；null = 没有 meta；对象 = 合法 meta。
+*/
+function readMeta(raw) {
+	if (raw === null || raw === void 0) return null;
+	if (!isObject(raw)) return void 0;
+	let mentions;
+	if (raw.mentions !== void 0) {
+		if (!Array.isArray(raw.mentions)) return void 0;
+		const names = [];
+		for (const item of raw.mentions) {
+			if (typeof item !== "string") return void 0;
+			names.push(item);
+		}
+		mentions = names;
+	}
+	let toRole;
+	if (raw.to_role !== void 0) {
+		if (typeof raw.to_role !== "string") return void 0;
+		toRole = raw.to_role;
+	}
+	return mentions === void 0 && toRole === void 0 ? {} : {
+		...mentions === void 0 ? {} : { mentions },
+		...toRole === void 0 ? {} : { to_role: toRole }
+	};
+}
+function parseRosterEntry(raw) {
+	if (!isObject(raw)) return null;
+	const roleId = readString(raw.roleId);
+	if (roleId === null) return null;
+	const name = readString(raw.name);
+	if (name === null) return null;
+	const description = readString(raw.description);
+	if (description === null) return null;
+	const color = readString(raw.color);
+	if (color === null) return null;
+	const memberStatus = readString(raw.memberStatus);
+	if (memberStatus === null) return null;
+	return {
+		roleId,
+		name,
+		description,
+		color,
+		memberStatus
+	};
+}
+/** GET /sessions/:id 响应体 → RoomState；非契约形状（含非对象/缺字段/类型不对）→ null */
+function parseRoomState(body) {
+	if (!isObject(body)) return null;
+	if (body.enabled === false) return { enabled: false };
+	if (body.enabled !== true) return null;
+	if (!Object.hasOwn(body, "teamName")) return null;
+	if (body.teamName !== null && typeof body.teamName !== "string") return null;
+	const teamName = body.teamName;
+	if (!Array.isArray(body.roster)) return null;
+	const roster = [];
+	for (const entry of body.roster) {
+		const parsed = parseRosterEntry(entry);
+		if (parsed === null) return null;
+		roster.push(parsed);
+	}
+	if (typeof body.locked !== "boolean") return null;
+	const counts = body.counts;
+	if (!isObject(counts) || typeof counts.messages !== "number") return null;
+	return {
+		enabled: true,
+		teamName,
+		roster,
+		locked: body.locked,
+		counts: { messages: counts.messages }
+	};
+}
+/** GET /sessions/:id/messages 响应体 → MessagesPage（dropped `?? 0`）；非契约形状 → null */
+function parseMessagesPage(body) {
+	if (!isObject(body)) return null;
+	if (!Array.isArray(body.messages)) return null;
+	const messages = [];
+	for (const raw of body.messages) {
+		const parsed = parseRoomMessage(raw);
+		if (parsed === null) return null;
+		messages.push(parsed);
+	}
+	if (typeof body.lastSeq !== "number" || !Number.isSafeInteger(body.lastSeq) || body.lastSeq < 0) return null;
+	const dropped = body.dropped === void 0 ? 0 : body.dropped;
+	if (typeof dropped !== "number" || !Number.isSafeInteger(dropped) || dropped < 0) return null;
+	return {
+		messages,
+		lastSeq: body.lastSeq,
+		dropped
+	};
+}
+/** enable 成功响应 → EnableResult；非契约形状 → null */
+function parseEnableResult(body) {
+	if (!isObject(body) || !isObject(body.room)) return null;
+	const sessionId = readString(body.room.sessionId);
+	if (sessionId === null) return null;
+	if (!Object.hasOwn(body.room, "teamName")) return null;
+	if (body.room.teamName !== null && typeof body.room.teamName !== "string") return null;
+	const teamName = body.room.teamName;
+	if (typeof body.room.memberCount !== "number") return null;
+	return { room: {
+		sessionId,
+		teamName,
+		memberCount: body.room.memberCount
+	} };
+}
+/** 页签打开且会话可见 */
+var POLL_OPEN_MS = 2e3;
+/** 页签未选（房间仍开启）或状态探测（房间未开启） */
+var POLL_CLOSED_MS = 6e3;
+/**
+* 节奏决策：窗口隐藏或没有会话 → paused（不发请求）；房间未开启 → closed（6s 状态探测）；
+* 房间开启 + 页签打开 → open（2s 消息轮询）；房间开启 + 页签未选 → closed（6s 保持游标新鲜）。
+*/
+function pollRhythm(inputs) {
+	if (inputs.hidden || !inputs.hasSession) return "paused";
+	if (!inputs.enabled) return "closed";
+	return inputs.viewOpen ? "open" : "closed";
+}
+/** 节奏 → 定时间长（paused 返回 null：清掉定时器，靠驱动事件唤醒） */
+function pollDelayOf(rhythm) {
+	if (rhythm === "open") return POLL_OPEN_MS;
+	if (rhythm === "closed") return POLL_CLOSED_MS;
+	return null;
+}
+/** 连续失败是否已到展示阈值（失败计数 ≥ POLL_FAILURE_THRESHOLD） */
+function pollErrorVisible(failureCount) {
+	return failureCount >= 3;
+}
+/**
+* 合并一轮增量：按 seq 去重（服务端重放/游标回退自愈路径下不重复渲染）、升序排序；
+* 超过 MESSAGE_BUFFER_LIMIT 丢最旧。返回新数组；没有新增时返回原引用（避免无谓重渲染）。
+*/
+function mergeMessages(existing, incoming) {
+	if (incoming.length === 0) return existing;
+	const bySeq = /* @__PURE__ */ new Map();
+	for (const message of existing) bySeq.set(message.seq, message);
+	for (const message of incoming) bySeq.set(message.seq, message);
+	const merged = [...bySeq.values()].sort((left, right) => left.seq - right.seq);
+	const capped = merged.length > 500 ? merged.slice(merged.length - 500) : merged;
+	if (capped.length === existing.length && capped.every((message, index) => message === existing[index])) return existing;
+	return capped;
+}
+//#endregion
+//#region
+/** 群组入口的紧凑图标（描边 currentColor，跟主题） */
+function HeroGroupGlyph() {
+	return /* @__PURE__ */ react.createElement("svg", {
+		width: "13",
+		height: "13",
+		viewBox: "0 0 24 24",
+		fill: "none",
+		stroke: "currentColor",
+		strokeWidth: "1.8",
+		strokeLinecap: "round",
+		strokeLinejoin: "round",
+		"aria-hidden": "true",
+		style: { display: "block" }
+	}, /* @__PURE__ */ react.createElement("circle", {
+		cx: "9",
+		cy: "8.4",
+		r: "2.6"
+	}), /* @__PURE__ */ react.createElement("path", { d: "M4.6 16.9c.6-2.7 2.4-4.1 4.4-4.1s3.7 1.4 4.4 4.1" }), /* @__PURE__ */ react.createElement("circle", {
+		cx: "16.6",
+		cy: "9.6",
+		r: "2.2",
+		opacity: "0.55"
+	}), /* @__PURE__ */ react.createElement("path", {
+		d: "M15.5 17c.4-2.2 1.7-3.4 3.3-3.4 1 0 2 .5 2.6 1.5",
+		opacity: "0.55"
+	}));
+}
+/**
+* hero 选项区条目。props 由槽位运行时下发（session 作用域标准 props 含 sessionId）。
+* @param props.t - locale 座位（translateOf 包过兜底）
+* @param props.sessionId - 当前会话（空白相位新建会话的 id）
+* @param props.api - REST IO（默认实现 room-api.ts；测试注入假件）
+* @param props.onRoomChanged - enable/disable 成功后的回调（client.tsx 接 RoomTracker.refresh）
+*/
+function HeroOption(props) {
+	const { t, sessionId, api } = props;
+	const [summary, setSummary] = react.useState(null);
+	const [loadError, setLoadError] = react.useState(null);
+	const [actionError, setActionError] = react.useState(null);
+	const [pickerOpen, setPickerOpen] = react.useState(false);
+	const [busy, setBusy] = react.useState(false);
+	const load = react.useCallback(async () => {
+		setLoadError(null);
+		try {
+			const state = parseRoomState(await api.fetchState(sessionId));
+			if (state === null) throw new Error("无法识别的房间状态响应");
+			setSummary(heroSummaryOf(state));
+		} catch (error) {
+			setSummary(null);
+			setLoadError(error);
+		}
+	}, [api, sessionId]);
+	react.useEffect(() => {
+		setSummary(null);
+		setActionError(null);
+		setPickerOpen(false);
+		load();
+	}, [load]);
+	const phase = heroPhaseOf(summary);
+	/** 提交选组：off 直接 enable；on（改选）先 disable 再 enable。 */
+	const submit = async (body) => {
+		setBusy(true);
+		setActionError(null);
+		try {
+			const result = parseEnableResult(await submitRoomSelection(api, sessionId, body, phase === "on"));
+			if (result === null) throw new Error("无法识别的开启响应");
+			setSummary(heroSummaryOfEnabled(result.room));
+			setPickerOpen(false);
+			props.onRoomChanged();
+		} catch (error) {
+			setActionError(error);
+		} finally {
+			setBusy(false);
+		}
+	};
+	/** 取消开启（未锁定时）：chip 上的「取消」。 */
+	const cancelRoom = async () => {
+		setBusy(true);
+		setActionError(null);
+		try {
+			await api.disable(sessionId);
+			setSummary({
+				enabled: false,
+				teamName: null,
+				memberCount: 0,
+				locked: false
+			});
+			props.onRoomChanged();
+		} catch (error) {
+			setActionError(error);
+		} finally {
+			setBusy(false);
+		}
+	};
+	return /* @__PURE__ */ react.createElement(HeroOptionView, {
+		t,
+		phase,
+		summary,
+		busy,
+		loadError,
+		actionError,
+		pickerOpen,
+		api,
+		onRetry: () => void load(),
+		onOpenPicker: () => setPickerOpen(true),
+		onCancelRoom: () => void cancelRoom(),
+		onSubmit: (body) => void submit(body),
+		onClosePicker: () => setPickerOpen(false)
+	});
+}
+/**
+* hero 选项区的展示层（三态：off 选组入口 / on chip+改选+取消 / locked 只读 chip；
+* loading 探测中 / 探测失败重试 / enable·disable 失败三段式横幅）。容器 HeroOption
+* 做数据与动作编排；本组件纯展示（含 pickerOpen 时渲染选择浮层），静态渲染测试直测三态与浮层。
+*/
+function HeroOptionView(props) {
+	const { t, phase, summary } = props;
+	return /* @__PURE__ */ react.createElement("div", { className: "ta-hero" }, /* @__PURE__ */ react.createElement(Styles, null), phase === "loading" && props.loadError === null && /* @__PURE__ */ react.createElement("span", { className: "ta-hero-loading" }, t("hero.probing")), props.loadError !== null && /* @__PURE__ */ react.createElement("button", {
+		type: "button",
+		className: "ta-btn ta-btn-mini",
+		onClick: props.onRetry
+	}, t("hero.probeRetry")), props.loadError === null && phase === "off" && /* @__PURE__ */ react.createElement("button", {
+		type: "button",
+		className: "ta-btn ta-btn-mini ta-hero-entry",
+		onClick: props.onOpenPicker
+	}, /* @__PURE__ */ react.createElement(HeroGroupGlyph, null), /* @__PURE__ */ react.createElement("span", null, t("hero.option.label"))), props.loadError === null && summary !== null && summary.enabled && /* @__PURE__ */ react.createElement("span", {
+		className: "ta-hero-chip",
+		"data-phase": phase
+	}, /* @__PURE__ */ react.createElement("span", { className: "ta-hero-chip-text" }, heroChipText(summary, t)), phase === "on" && /* @__PURE__ */ react.createElement(react.Fragment, null, /* @__PURE__ */ react.createElement("button", {
+		type: "button",
+		className: "ta-btn ta-btn-mini",
+		disabled: props.busy,
+		onClick: props.onOpenPicker
+	}, t("hero.chip.reselect")), /* @__PURE__ */ react.createElement("button", {
+		type: "button",
+		className: "ta-btn ta-btn-mini",
+		disabled: props.busy,
+		onClick: props.onCancelRoom
+	}, t("hero.chip.disable")))), props.actionError !== null && !props.pickerOpen && /* @__PURE__ */ react.createElement("div", { className: "ta-hero-error" }, /* @__PURE__ */ react.createElement(ErrorBanner, {
+		view: classifyTaError(props.actionError),
+		t
+	})), props.pickerOpen && /* @__PURE__ */ react.createElement(HeroPickerDialog, {
+		t,
+		api: props.api,
+		busy: props.busy,
+		actionError: props.actionError,
+		onSubmit: props.onSubmit,
+		onCancel: props.onClosePicker
+	}));
+}
+/** 分组列表分支（纯展示；容器 HeroPickerDialog 在数据就绪后渲染） */
+function HeroTeamsList(props) {
+	const { t, teams, roles } = props;
+	return /* @__PURE__ */ react.createElement("div", { className: "ta-hero-teams" }, teams.length === 0 && /* @__PURE__ */ react.createElement("div", { className: "ta-empty ta-hero-empty" }, /* @__PURE__ */ react.createElement("p", { className: "ta-empty-title" }, t("hero.picker.empty.title")), /* @__PURE__ */ react.createElement("p", { className: "ta-empty-hint" }, t("hero.picker.empty.hint"))), teams.map((team) => /* @__PURE__ */ react.createElement("button", {
+		type: "button",
+		key: team.id,
+		className: "ta-hero-team",
+		disabled: props.busy,
+		onClick: () => props.onPick(team.id)
+	}, /* @__PURE__ */ react.createElement("span", { className: "ta-hero-team-main" }, /* @__PURE__ */ react.createElement("span", { className: "ta-hero-team-name" }, team.name), /* @__PURE__ */ react.createElement("span", { className: "ta-team-dots" }, team.roles.map((entry) => /* @__PURE__ */ react.createElement(ColorDot, {
+		key: entry.roleId,
+		color: entry.color,
+		title: entry.name
+	}))), /* @__PURE__ */ react.createElement("span", { className: "ta-hero-team-count" }, t("teams.members", { count: team.roles.length }))), team.description !== "" && /* @__PURE__ */ react.createElement("span", { className: "ta-hero-team-desc" }, team.description))), roles.length > 0 && /* @__PURE__ */ react.createElement("button", {
+		type: "button",
+		className: "ta-hero-manual-entry",
+		disabled: props.busy,
+		onClick: props.onManual
+	}, t("hero.picker.manual")), roles.length === 0 && teams.length > 0 && /* @__PURE__ */ react.createElement("p", { className: "ta-hero-dialog-note" }, t("hero.picker.noRoles")));
+}
+/** 手选角色分支（纯展示；勾选态由容器持有，提交序按列表显示序） */
+function HeroManualList(props) {
+	const { t, roles } = props;
+	return /* @__PURE__ */ react.createElement("div", { className: "ta-hero-roles" }, roles.length === 0 && /* @__PURE__ */ react.createElement("div", { className: "ta-empty ta-hero-empty" }, /* @__PURE__ */ react.createElement("p", { className: "ta-empty-title" }, t("hero.picker.noRolesTitle")), /* @__PURE__ */ react.createElement("p", { className: "ta-empty-hint" }, t("hero.picker.noRoles"))), roles.map((role) => /* @__PURE__ */ react.createElement("label", {
+		key: role.id,
+		className: "ta-hero-role"
+	}, /* @__PURE__ */ react.createElement("input", {
+		type: "checkbox",
+		checked: props.selected.has(role.id),
+		onChange: () => props.onToggle(role.id),
+		disabled: props.busy
+	}), /* @__PURE__ */ react.createElement(ColorDot, {
+		color: role.color,
+		title: role.name
+	}), /* @__PURE__ */ react.createElement("span", { className: "ta-hero-role-name" }, role.name), role.description !== "" && /* @__PURE__ */ react.createElement("span", { className: "ta-hero-role-desc" }, role.description))), /* @__PURE__ */ react.createElement("div", { className: "ta-dialog-actions" }, /* @__PURE__ */ react.createElement("button", {
+		type: "button",
+		className: "ta-btn",
+		disabled: props.busy,
+		onClick: props.onBack
+	}, t("hero.picker.back")), /* @__PURE__ */ react.createElement("button", {
+		type: "button",
+		className: "ta-btn ta-btn-primary",
+		disabled: props.busy || props.selected.size === 0,
+		onClick: props.onSubmit
+	}, t("hero.picker.submit"))));
+}
+/**
+* 预分组选择浮层：分组列表（名称+描述+成员色点序列；空库给引导文案）+ 底部「手动选角色」
+* （复选 M1 的角色列表，按显示序有序提交）+ 取消。数据在浮层打开时拉取（teams+roles 并发）；
+* enable 失败的三段式横幅在浮层内展示（用户可以直接换一个再试）。
+*/
+function HeroPickerDialog(props) {
+	const { t, api } = props;
+	const [teams, setTeams] = react.useState(null);
+	const [roles, setRoles] = react.useState(null);
+	const [loadError, setLoadError] = react.useState(null);
+	const [manual, setManual] = react.useState(false);
+	const [selected, setSelected] = react.useState(/* @__PURE__ */ new Set());
+	const load = react.useCallback(async () => {
+		setLoadError(null);
+		const [teamsRes, rolesRes] = await Promise.allSettled([api.fetchTeams(), api.fetchRoles()]);
+		if (teamsRes.status === "rejected") {
+			setLoadError(teamsRes.reason);
+			return;
+		}
+		if (rolesRes.status === "rejected") {
+			setLoadError(rolesRes.reason);
+			return;
+		}
+		setTeams(Array.isArray(teamsRes.value?.teams) ? teamsRes.value.teams : []);
+		setRoles(Array.isArray(rolesRes.value?.roles) ? rolesRes.value.roles : []);
+	}, [api]);
+	react.useEffect(() => {
+		load();
+	}, [load]);
+	const toggleRole = (roleId) => {
+		setSelected((current) => {
+			const next = new Set(current);
+			if (next.has(roleId)) next.delete(roleId);
+			else next.add(roleId);
+			return next;
+		});
+	};
+	const submitManual = () => {
+		if (roles === null) return;
+		props.onSubmit({ roleIds: orderedRoleIds(roles, selected) });
+	};
+	return /* @__PURE__ */ react.createElement("div", {
+		className: "ta-dialog-mask",
+		onClick: props.busy ? void 0 : props.onCancel
+	}, /* @__PURE__ */ react.createElement("div", {
+		className: "ta-dialog ta-hero-dialog",
+		role: "dialog",
+		"aria-modal": "true",
+		"aria-label": t("hero.picker.title"),
+		onClick: (event) => {
+			event.stopPropagation();
+		}
+	}, /* @__PURE__ */ react.createElement("h3", { className: "ta-dialog-title" }, t("hero.picker.title")), /* @__PURE__ */ react.createElement("p", { className: "ta-hero-dialog-sub" }, t("hero.picker.subtitle")), /* @__PURE__ */ react.createElement("div", { className: "ta-hero-dialog-body" }, props.actionError !== null && /* @__PURE__ */ react.createElement("div", { className: "ta-phase-error" }, /* @__PURE__ */ react.createElement(ErrorBanner, {
+		view: classifyTaError(props.actionError),
+		t
+	})), loadError !== null && /* @__PURE__ */ react.createElement("div", { className: "ta-phase-error" }, /* @__PURE__ */ react.createElement(ErrorBanner, {
+		view: classifyTaError(loadError),
+		t
+	}), /* @__PURE__ */ react.createElement("button", {
+		type: "button",
+		className: "ta-btn",
+		onClick: () => void load()
+	}, t("page.retry"))), loadError === null && teams === null && /* @__PURE__ */ react.createElement("span", { className: "ta-hero-loading" }, t("page.loading")), loadError === null && teams !== null && !manual && roles !== null && /* @__PURE__ */ react.createElement(HeroTeamsList, {
+		t,
+		teams,
+		roles,
+		busy: props.busy,
+		onPick: (teamId) => props.onSubmit({ teamId }),
+		onManual: () => setManual(true)
+	}), loadError === null && manual && roles !== null && /* @__PURE__ */ react.createElement(HeroManualList, {
+		t,
+		roles,
+		selected,
+		busy: props.busy,
+		onToggle: toggleRole,
+		onBack: () => setManual(false),
+		onSubmit: submitManual
+	})), /* @__PURE__ */ react.createElement("div", { className: "ta-dialog-actions" }, /* @__PURE__ */ react.createElement("button", {
+		type: "button",
+		className: "ta-btn",
+		disabled: props.busy,
+		onClick: props.onCancel
+	}, t("form.cancel")))));
+}
+//#endregion
+//#region
+var FENCE_OPEN = /^```[ \t]*([^\n`]*)[ \t]*$/;
+var FENCE_CLOSE = /^```[ \t]*$/;
+/**
+* 正文 → 块序列：``` 围栏内的原文整块进 code（未闭合的围栏把余文全部当代码，对齐
+* 「写一半的代码块」容错）；其余按空行分段，段内换行保留（渲染层 pre-wrap）。
+*/
+function splitMarkdownBlocks(text) {
+	const blocks = [];
+	const lines = text.split("\n");
+	let index = 0;
+	while (index < lines.length) {
+		const open = FENCE_OPEN.exec(lines[index]);
+		if (open === null) {
+			const start = index;
+			let end = index;
+			while (end < lines.length && FENCE_OPEN.exec(lines[end]) === null) end += 1;
+			const para = lines.slice(start, end).join("\n");
+			if (para.trim() !== "") blocks.push({
+				kind: "para",
+				text: para
+			});
+			index = end;
+			continue;
+		}
+		let close = index + 1;
+		while (close < lines.length && FENCE_CLOSE.exec(lines[close]) === null) close += 1;
+		const closed = close < lines.length;
+		const code = lines.slice(index + 1, closed ? close : lines.length).join("\n");
+		blocks.push({
+			kind: "code",
+			lang: open[1]?.trim() ?? "",
+			code
+		});
+		index = closed ? close + 1 : lines.length;
+	}
+	return blocks;
+}
+var INLINE_TOKEN = /(`([^`\n]+)`)|(\*\*([^*\n]+)\*\*)|(\[([^\]\n]+)\]\((https?:\/\/[^)\s]+)\))|(https?:\/\/[^\s)]+)/;
+/** 尾部句读（含全角闭符）：不算 URL 的一部分，剥离后回填为纯文本 */
+var TRAILING_PUNCTUATION = /[.,;:!?'")\]）」』】》〉〕，。；：！？、…]+$/u;
+/** 链接 href 只放行 http(s)（渲染 <a> 前的协议白名单） */
+function safeHref(href) {
+	if (!/^https?:\/\//i.test(href)) return null;
+	return href;
+}
+/**
+* 一段（无围栏）文本 → 行内段序列：从左到右取最早出现的标记，未命中部分作纯文本。
+* 不做嵌套（粗体里套链接等）——最小集语义，安全且可预测。
+*/
+function parseMarkdownInline(text) {
+	const segments = [];
+	let rest = text;
+	while (rest !== "") {
+		const match = INLINE_TOKEN.exec(rest);
+		if (match === null) {
+			segments.push({
+				kind: "text",
+				text: rest
+			});
+			break;
+		}
+		const before = rest.slice(0, match.index);
+		if (before !== "") segments.push({
+			kind: "text",
+			text: before
+		});
+		const [whole, , codeText, , boldText, , linkText, linkHref, autoHref] = match;
+		if (codeText !== void 0) segments.push({
+			kind: "code",
+			text: codeText
+		});
+		else if (boldText !== void 0) segments.push({
+			kind: "bold",
+			text: boldText
+		});
+		else if (linkText !== void 0 && linkHref !== void 0) {
+			const href = safeHref(linkHref);
+			segments.push(href === null ? {
+				kind: "text",
+				text: whole
+			} : {
+				kind: "link",
+				text: linkText,
+				href
+			});
+		} else if (autoHref !== void 0) {
+			const href = safeHref(autoHref);
+			const trimmed = href === null ? null : href.replace(TRAILING_PUNCTUATION, "");
+			if (trimmed === null || trimmed === "") segments.push({
+				kind: "text",
+				text: whole
+			});
+			else {
+				segments.push({
+					kind: "link",
+					text: trimmed,
+					href: trimmed
+				});
+				const tail = href.slice(trimmed.length);
+				if (tail !== "") segments.push({
+					kind: "text",
+					text: tail
+				});
+			}
+		} else segments.push({
+			kind: "text",
+			text: whole
+		});
+		rest = rest.slice(match.index + whole.length);
+	}
+	return segments;
+}
+//#endregion
+//#region
+/** 行内段渲染（结构化解析即安全：React 文本节点转义，无 dangerouslySetInnerHTML） */
+function InlineSegments({ segments }) {
+	return /* @__PURE__ */ react.createElement(react.Fragment, null, segments.map((segment, index) => {
+		if (segment.kind === "code") return /* @__PURE__ */ react.createElement("code", {
+			key: index,
+			className: "ta-md-code"
+		}, segment.text);
+		if (segment.kind === "bold") return /* @__PURE__ */ react.createElement("strong", { key: index }, segment.text);
+		if (segment.kind === "link") return /* @__PURE__ */ react.createElement("a", {
+			key: index,
+			className: "ta-md-link",
+			href: segment.href,
+			target: "_blank",
+			rel: "noreferrer noopener"
+		}, segment.text);
+		return /* @__PURE__ */ react.createElement(react.Fragment, { key: index }, segment.text);
+	}));
+}
+/** 正文渲染：围栏代码块（等宽 + 语言标签）+ 段落（pre-wrap 保留换行） */
+function MessageContent({ content }) {
+	const blocks = react.useMemo(() => splitMarkdownBlocks(content), [content]);
+	return /* @__PURE__ */ react.createElement("div", { className: "ta-md" }, blocks.map((block, index) => {
+		if (block.kind === "code") return /* @__PURE__ */ react.createElement("pre", {
+			key: index,
+			className: "ta-md-fence"
+		}, block.lang !== "" && /* @__PURE__ */ react.createElement("span", { className: "ta-md-lang" }, block.lang), /* @__PURE__ */ react.createElement("code", null, block.code));
+		const segments = parseMarkdownInline(block.text);
+		return /* @__PURE__ */ react.createElement("p", {
+			key: index,
+			className: "ta-md-para"
+		}, /* @__PURE__ */ react.createElement(InlineSegments, { segments }));
+	}));
+}
+/** meta.to_role 的「→ @名」小标 + meta.mentions 的 @小 chip（纯展示，M5 才有交互） */
+function MessageMetaChips({ message }) {
+	const meta = message.meta;
+	if (meta === null) return null;
+	const toRole = typeof meta.to_role === "string" && meta.to_role !== "" ? meta.to_role : null;
+	const mentions = Array.isArray(meta.mentions) ? meta.mentions.filter((name) => name !== "") : [];
+	if (toRole === null && mentions.length === 0) return null;
+	return /* @__PURE__ */ react.createElement("span", { className: "ta-bubble-meta" }, toRole !== null && /* @__PURE__ */ react.createElement("span", { className: "ta-meta-to" }, "→ @", toRole), mentions.map((name) => /* @__PURE__ */ react.createElement("span", {
+		key: name,
+		className: "ta-meta-mention"
+	}, "@", name)));
+}
+/**
+* 一条群消息的气泡。四 kind 布局（设计 §11.3）：user 右侧主色（不署名——就是本用户）；
+* lead 左侧带 Lead 徽标；member 左侧带角色色边（角色色走 CSS 变量映射）；system 居中灰字。
+*/
+function MessageBubble({ message }) {
+	if (message.kind === "system") return /* @__PURE__ */ react.createElement("div", {
+		className: "ta-bubble ta-bubble-system",
+		"data-seq": message.seq
+	}, message.content);
+	const isUser = message.kind === "user";
+	return /* @__PURE__ */ react.createElement("div", {
+		className: `ta-bubble-row${isUser ? " ta-bubble-row-self" : ""}`,
+		"data-seq": message.seq
+	}, !isUser && /* @__PURE__ */ react.createElement("span", {
+		className: "ta-bubble-author",
+		"data-color": message.kind === "member" ? message.authorColor : void 0
+	}, message.kind === "lead" ? /* @__PURE__ */ react.createElement("span", { className: "ta-bubble-lead-badge" }, "Lead") : /* @__PURE__ */ react.createElement("span", { className: "ta-bubble-author-name" }, message.authorName)), /* @__PURE__ */ react.createElement("div", {
+		className: `ta-bubble ta-bubble-${message.kind}`,
+		"data-color": message.kind === "member" ? message.authorColor : void 0
+	}, /* @__PURE__ */ react.createElement(MessageContent, { content: message.content }), /* @__PURE__ */ react.createElement(MessageMetaChips, { message })));
+}
+/**
+* 群聊页签根组件（conversation.view 槽位渲染）。
+* @param props.t - locale 座位（translateOf 包过兜底）
+* @param props.sessionId - 槽位下发的当前会话（挂载效应按它对齐页签打开状态）
+* @param props.tracker - RoomTracker（client.tsx 建的实例）
+*/
+function TeamChatView(props) {
+	const { t, tracker } = props;
+	const snapshot = react.useSyncExternalStore(tracker.subscribe, tracker.getSnapshot, tracker.getSnapshot);
+	const listRef = react.useRef(null);
+	react.useEffect(() => {
+		if (props.sessionId === void 0) return;
+		tracker.setViewOpen(true);
+		return () => {
+			tracker.setViewOpen(false);
+		};
+	}, [tracker, props.sessionId]);
+	react.useEffect(() => {
+		const element = listRef.current;
+		if (element !== null) element.scrollTop = element.scrollHeight;
+	}, [snapshot.messages]);
+	return /* @__PURE__ */ react.createElement("div", { className: "ta-chat" }, /* @__PURE__ */ react.createElement(Styles, null), pollErrorVisible(snapshot.failureCount) && /* @__PURE__ */ react.createElement("div", { className: "ta-chat-error" }, /* @__PURE__ */ react.createElement(ErrorBanner, {
+		view: classifyTaError(snapshot.lastError),
+		t
+	})), /* @__PURE__ */ react.createElement("section", {
+		className: "ta-chat-stream",
+		"data-conversation-region": "teamagents-chat"
+	}, /* @__PURE__ */ react.createElement("div", {
+		className: "ta-chat-list",
+		ref: listRef
+	}, !snapshot.initialLoaded && snapshot.messages.length === 0 && /* @__PURE__ */ react.createElement(LoadingState, { text: t("chat.loading") }), snapshot.initialLoaded && snapshot.messages.length === 0 && /* @__PURE__ */ react.createElement("div", { className: "ta-empty ta-chat-empty" }, /* @__PURE__ */ react.createElement("p", { className: "ta-empty-title" }, t("chat.empty.title")), /* @__PURE__ */ react.createElement("p", { className: "ta-empty-hint" }, t("chat.empty.hint"))), snapshot.messages.map((message) => /* @__PURE__ */ react.createElement(MessageBubble, {
+		key: message.seq,
+		message
+	})))));
+}
+//#endregion
+//#region
+function sessionPath(sessionId, suffix) {
+	return `/sessions/${encodeURIComponent(sessionId)}${suffix}`;
+}
+/** 房间轮询 IO（RoomTracker 用；返回原始体，tracker 防御解析） */
+function createTaRoomApi() {
+	return {
+		fetchState: (sessionId) => taJson(sessionPath(sessionId, "")),
+		fetchMessages: (sessionId, after) => taJson(`${sessionPath(sessionId, "/messages")}?after=${after}`)
+	};
+}
+function createTaHeroApi() {
+	return {
+		fetchState: (sessionId) => taJson(sessionPath(sessionId, "")),
+		fetchTeams: () => taJson("/teams"),
+		fetchRoles: () => taJson("/roles"),
+		enable: (sessionId, body) => taJson(sessionPath(sessionId, "/enable"), {
+			method: "POST",
+			body
+		}),
+		disable: (sessionId) => taJson(sessionPath(sessionId, "/disable"), { method: "POST" })
+	};
+}
+//#endregion
+//#region
+/**
+* dropped 追赶的连续立即轮上限（防御：服务端异常时「每轮都声称有积压」不应造成紧循环；
+* 200 条/页 → 万条积压才触顶，触顶后回正常节奏继续推进）。
+*/
+var CATCHUP_MAX_ROUNDS = 50;
+/**
+* 建一个追踪器。轮询随第一个订阅者启动、最后一个退订即停（aiworkflow 同款）；
+* dispose 永久停止并摘除 visibilitychange 监听。
+*/
+function createRoomTracker(options) {
+	const { api } = options;
+	const hidden = options.hidden ?? (() => typeof document === "undefined" ? false : document.visibilityState === "hidden");
+	let state = {
+		sessionId: null,
+		enabled: false,
+		teamName: null,
+		memberCount: 0,
+		locked: false,
+		messages: [],
+		lastSeq: 0,
+		initialLoaded: false,
+		failureCount: 0,
+		lastError: null
+	};
+	const listeners = /* @__PURE__ */ new Set();
+	let timer = null;
+	let disposed = false;
+	let polling = false;
+	let viewOpen = false;
+	let inFlight = false;
+	let wake = false;
+	let catchUp = false;
+	let catchUpRounds = 0;
+	let forceState = false;
+	const publish = (patch) => {
+		state = {
+			...state,
+			...patch
+		};
+		for (const listener of [...listeners]) listener();
+	};
+	const clearTimer = () => {
+		if (timer !== null) {
+			clearTimeout(timer);
+			timer = null;
+		}
+	};
+	const schedule = () => {
+		clearTimer();
+		if (disposed || !polling) return;
+		const delay = pollDelayOf(pollRhythm({
+			hasSession: state.sessionId !== null,
+			enabled: state.enabled,
+			viewOpen,
+			hidden: hidden()
+		}));
+		if (delay === null) return;
+		timer = setTimeout(() => {
+			timer = null;
+			tick();
+		}, delay);
+	};
+	const applyRoomState = (sessionId, parsed) => {
+		if (state.sessionId !== sessionId) return;
+		if (parsed.enabled) {
+			const rosterCount = parsed.roster.length;
+			if (!state.enabled) {
+				publish({
+					enabled: true,
+					teamName: parsed.teamName,
+					memberCount: rosterCount,
+					locked: parsed.locked,
+					messages: [],
+					lastSeq: 0,
+					initialLoaded: false,
+					failureCount: 0,
+					lastError: null
+				});
+				wake = true;
+			} else publish({
+				teamName: parsed.teamName,
+				memberCount: rosterCount,
+				locked: parsed.locked
+			});
+		} else if (state.enabled) publish({
+			enabled: false,
+			teamName: null,
+			memberCount: 0,
+			locked: false,
+			messages: [],
+			lastSeq: 0,
+			initialLoaded: false
+		});
+	};
+	const probeState = async (sessionId) => {
+		const parsed = parseRoomState(await api.fetchState(sessionId));
+		if (parsed === null) throw new Error("无法识别的房间状态响应");
+		applyRoomState(sessionId, parsed);
+	};
+	const fetchMessages = async (sessionId, after) => {
+		const page = parseMessagesPage(await api.fetchMessages(sessionId, after));
+		if (page === null) throw new Error("无法识别的群消息响应");
+		if (state.sessionId !== sessionId) return;
+		const merged = mergeMessages(state.messages, page.messages);
+		publish({
+			messages: merged,
+			lastSeq: page.lastSeq,
+			initialLoaded: true,
+			failureCount: 0,
+			lastError: null
+		});
+		if (page.dropped > 0) catchUp = true;
+	};
+	const runOnce = async () => {
+		catchUp = false;
+		const sessionId = state.sessionId;
+		if (sessionId === null || hidden()) return;
+		try {
+			if (!state.enabled || forceState) {
+				forceState = false;
+				await probeState(sessionId);
+				return;
+			}
+			await fetchMessages(sessionId, state.lastSeq);
+		} catch (error) {
+			if (state.sessionId !== sessionId) return;
+			if (error instanceof TaHttpError && error.status === 404) {
+				publish({
+					enabled: false,
+					teamName: null,
+					memberCount: 0,
+					locked: false,
+					messages: [],
+					lastSeq: 0,
+					initialLoaded: false
+				});
+				return;
+			}
+			publish({
+				failureCount: state.failureCount + 1,
+				lastError: error
+			});
+		}
+	};
+	const tick = async () => {
+		if (disposed || !polling) return;
+		if (inFlight) {
+			wake = true;
+			return;
+		}
+		inFlight = true;
+		try {
+			await runOnce();
+		} finally {
+			inFlight = false;
+			const catchUpNow = catchUp;
+			catchUpRounds = catchUpNow ? catchUpRounds + 1 : 0;
+			const immediate = wake || catchUpNow && catchUpRounds <= CATCHUP_MAX_ROUNDS;
+			wake = false;
+			if (immediate) tick();
+			else schedule();
+		}
+	};
+	const start = () => {
+		if (polling) return;
+		polling = true;
+		tick();
+	};
+	const stop = () => {
+		polling = false;
+		clearTimer();
+	};
+	const onVisibility = () => {
+		if (!disposed && polling && !hidden()) tick();
+	};
+	if (typeof document !== "undefined") document.addEventListener("visibilitychange", onVisibility);
+	return {
+		subscribe(listener) {
+			listeners.add(listener);
+			if (listeners.size === 1) start();
+			return () => {
+				listeners.delete(listener);
+				if (listeners.size === 0) stop();
+			};
+		},
+		getSnapshot() {
+			return state;
+		},
+		setSession(sessionId) {
+			const next = sessionId === null || sessionId === "" ? null : sessionId;
+			if (state.sessionId === next) return;
+			clearTimer();
+			publish({
+				sessionId: next,
+				enabled: false,
+				teamName: null,
+				memberCount: 0,
+				locked: false,
+				messages: [],
+				lastSeq: 0,
+				initialLoaded: false,
+				failureCount: 0,
+				lastError: null
+			});
+			tick();
+		},
+		setViewOpen(open) {
+			if (viewOpen === open) return;
+			viewOpen = open;
+			clearTimer();
+			if (open) tick();
+			else schedule();
+		},
+		refresh() {
+			forceState = true;
+			clearTimer();
+			tick();
+		},
+		dispose() {
+			disposed = true;
+			stop();
+			if (typeof document !== "undefined") document.removeEventListener("visibilitychange", onVisibility);
+			listeners.clear();
+		}
+	};
+}
+//#endregion
+//#region
 /** 需要的 Client 服务；缺任一服务时插件根不激活（DSH 约定）。 */
 var inject = ["slots", "locale"];
 /** 左侧主导航的面板图标列表槽位。 */
@@ -1472,16 +2601,99 @@ var MAIN_SLOT = "main";
 var PANEL_ID = "teamagents";
 /** 导航行在 Plugins（5）/ stock-push 之后、aiworkflow（40）之后的顺序位。 */
 var PANEL_ORDER = 45;
+/** 会话标题栏右侧 utilities 槽（捕获当前 sessionId；kinemesh/aiworkflow 同款）。 */
+var HEADER_UTILITIES_SLOT = "conversation.session.header.utilities";
+/** 空白相位新建会话行右侧的紧凑选项区槽（session 作用域 list；宿主无占用者）。 */
+var HERO_OPTIONS_SLOT = "conversation.hero.options";
+/** 会话页顶部页签槽（条件注册的群聊页签）。 */
+var CONVERSATION_VIEW_SLOT = "conversation.view";
+/** 会话捕获条目 id（utilities 槽内不渲染可见节点，顺序位随意——照 kinemesh 取 45）。 */
+var SESSION_CAPTURE_ID = "teamagents-session";
+/** hero 选项条目 id（`ta-` 之外条目级命名仍带 teamagents 前缀防撞）。 */
+var HERO_ENTRY_ID = "teamagents-hero";
+/** 群聊页签条目 id（conversation.view 的 ViewTab 身份，进 per-session 页签偏好存储）。 */
+var CHAT_TAB_ID = "teamagents-chat";
 /**
-* 插件入口：注册字典、左侧导航行与主区域面板。
-* @param ctx - Client 上下文（依赖的服务已注入）。
+* 页签顺序位：排在原生对话页签（chat=0）与 trajectory（10）之后、aiworkflow 运行图（20）
+* 之前（宿主注册位实测：dsh-client-ui-chat apply.ts / dsh-client-ui-trajectory index.ts）。
 */
-function apply(ctx) {
+var CHAT_TAB_ORDER = 15;
+/** hero 选项条目在 options 列表里的顺序位（列表当前无其它占用者，取常规 10）。 */
+var HERO_ENTRY_ORDER = 10;
+/** 隐形捕获组件：把槽位下发的 sessionId 喂给 tracker（渲染 null，不占布局）。 */
+function SessionCapture(props) {
+	react.useEffect(() => {
+		props.tracker.setSession(props.sessionId);
+	}, [props.sessionId, props.tracker]);
+	return null;
+}
+/**
+* 插件入口：注册字典、左侧导航行、主区域面板、会话捕获、hero 分组选择与（条件的）群聊页签。
+* @param ctx - Client 上下文（依赖的服务已注入）。
+* @param deps - 可选依赖注入（测试驱动 tracker；生产缺省自建）。
+*/
+function apply(ctx, deps) {
 	const disposeTexts = registerTexts(ctx);
 	const t = bindTranslate(ctx);
+	const tracker = deps?.tracker ?? createRoomTracker({ api: createTaRoomApi() });
+	const heroApi = deps?.heroApi ?? createTaHeroApi();
 	ctx.effect(() => () => {
+		tracker.dispose();
 		disposeTexts();
 	});
+	let chatTabDispose = null;
+	const syncChatTab = () => {
+		const enabled = tracker.getSnapshot().enabled;
+		try {
+			if (enabled && chatTabDispose === null) chatTabDispose = ctx.slots.inject(CONVERSATION_VIEW_SLOT, () => ctx.slots.register({
+				name: CONVERSATION_VIEW_SLOT,
+				id: CHAT_TAB_ID,
+				order: CHAT_TAB_ORDER,
+				label: () => t("chat.tab.label"),
+				locale: NS
+			}, (props) => /* @__PURE__ */ react.createElement(TeamChatView, {
+				t: translateOf(props),
+				sessionId: typeof props.sessionId === "string" ? props.sessionId : void 0,
+				tracker
+			})));
+			else if (!enabled && chatTabDispose !== null) {
+				const dispose = chatTabDispose;
+				chatTabDispose = null;
+				dispose();
+			}
+		} catch {}
+	};
+	ctx.effect(() => {
+		const off = tracker.subscribe(syncChatTab);
+		syncChatTab();
+		return () => {
+			off();
+			if (chatTabDispose !== null) {
+				const dispose = chatTabDispose;
+				chatTabDispose = null;
+				dispose();
+			}
+		};
+	});
+	ctx.effect(() => ctx.slots.inject(HEADER_UTILITIES_SLOT, () => ctx.slots.register({
+		name: HEADER_UTILITIES_SLOT,
+		id: SESSION_CAPTURE_ID,
+		order: 45
+	}, (props) => /* @__PURE__ */ react.createElement(SessionCapture, {
+		sessionId: typeof props.sessionId === "string" ? props.sessionId : null,
+		tracker
+	}))));
+	ctx.effect(() => ctx.slots.inject(HERO_OPTIONS_SLOT, () => ctx.slots.register({
+		name: HERO_OPTIONS_SLOT,
+		id: HERO_ENTRY_ID,
+		order: HERO_ENTRY_ORDER,
+		locale: NS
+	}, (props) => /* @__PURE__ */ react.createElement(HeroOption, {
+		t: translateOf(props),
+		sessionId: typeof props.sessionId === "string" ? props.sessionId : "",
+		api: heroApi,
+		onRoomChanged: () => tracker.refresh()
+	}))));
 	ctx.effect(() => ctx.slots.inject(SIDEBAR_LIST_SLOT, () => ctx.slots.register({
 		name: SIDEBAR_LIST_SLOT,
 		id: PANEL_ID,

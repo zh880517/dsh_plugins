@@ -68,6 +68,30 @@ const ZH: Record<string, string> = {
   'teams.delete.confirm': '删除',
   'teams.deleted': '已删除「{name}」',
 
+  // —— hero 分组选择（M2-3：conversation.hero.options）——
+  'hero.option.label': '角色群组',
+  'hero.probing': '读取房间状态…',
+  'hero.probeRetry': '重试',
+  'hero.chip.enabled': '已启用：{name}',
+  'hero.chip.manual': '已启用：手选 {count} 名角色',
+  'hero.chip.reselect': '改选',
+  'hero.chip.disable': '取消',
+  'hero.picker.title': '选择角色群组',
+  'hero.picker.subtitle': '选一个预分组，把这个会话升级成角色群聊；也可以手动挑选角色。',
+  'hero.picker.empty.title': '还没有预分组',
+  'hero.picker.empty.hint': '预分组在 TeamAgents 配置页创建：把常用角色编成阵容，新建会话时一键开启群聊。',
+  'hero.picker.manual': '手动选角色',
+  'hero.picker.noRolesTitle': '还没有可选角色',
+  'hero.picker.noRoles': '还没有可选角色：先在 TeamAgents 配置页的「角色」视图里创建。',
+  'hero.picker.back': '返回分组列表',
+  'hero.picker.submit': '开启群聊',
+
+  // —— 群聊页签（M2-3：conversation.view 条件注册）——
+  'chat.tab.label': '群聊',
+  'chat.loading': '读取群消息…',
+  'chat.empty.title': '房间已开启，还没有群消息',
+  'chat.empty.hint': '在下方输入框发第一条消息；用户与 Lead 的双向消息都会出现在这里。',
+
   // —— 表单公共 ——
   'form.name': '名称',
   'form.name.hint': '群里 @ 提及用的名字：不能含空格、全角空格、Tab、换行等空白字符。',
@@ -166,6 +190,31 @@ const EN: Record<string, string> = {
   'teams.delete.cancel': 'Cancel',
   'teams.delete.confirm': 'Delete',
   'teams.deleted': 'Deleted “{name}”',
+
+  // —— hero group picker (M2-3: conversation.hero.options) ——
+  'hero.option.label': 'Role group',
+  'hero.probing': 'Checking room…',
+  'hero.probeRetry': 'Retry',
+  'hero.chip.enabled': 'Enabled: {name}',
+  'hero.chip.manual': 'Enabled: {count} hand-picked role(s)',
+  'hero.chip.reselect': 'Change',
+  'hero.chip.disable': 'Turn off',
+  'hero.picker.title': 'Choose a role group',
+  'hero.picker.subtitle': 'Pick a prebuilt team to turn this conversation into a role group chat, or hand-pick roles.',
+  'hero.picker.empty.title': 'No teams yet',
+  'hero.picker.empty.hint':
+    'Create teams on the TeamAgents config page: compose your usual roles into a line-up and start a group chat with one click.',
+  'hero.picker.manual': 'Pick roles manually',
+  'hero.picker.noRolesTitle': 'No roles available yet',
+  'hero.picker.noRoles': 'No roles available yet: create one in the “Roles” view of the TeamAgents config page first.',
+  'hero.picker.back': 'Back to teams',
+  'hero.picker.submit': 'Start group chat',
+
+  // —— team chat tab (M2-3: conditionally registered conversation.view) ——
+  'chat.tab.label': 'Team Chat',
+  'chat.loading': 'Loading team messages…',
+  'chat.empty.title': 'Room enabled, no messages yet',
+  'chat.empty.hint': 'Send the first message in the input below; both user and Lead messages appear here.',
 
   // —— shared form copy ——
   'form.name': 'Name',

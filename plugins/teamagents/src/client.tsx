@@ -1,16 +1,26 @@
-// Client 半入口（M1-2）：TeamAgents 配置页 —— `sidebar.panellist` 出导航行（id `teamagents`，
-// stock-push 同款机制），`main` 槽按同一 id key 注册独立整页面板（root 作用域、无会话）。
+// Client 半入口：TeamAgents 的四个 Client 面 ——
+// 1. M1-2 配置页：`sidebar.panellist` 出导航行（id `teamagents`）+ `main` 槽同 id 整页面板；
+// 2. M2-3 会话捕获：`conversation.session.header.utilities` 渲染空组件，把当前 sessionId
+//    喂给 RoomTracker（kinemesh SessionCapture / aiworkflow 胶囊同款机制）；
+// 3. M2-3 hero 分组选择：`conversation.hero.options`（空白相位新建会话行右侧的紧凑选项区，
+//    session 作用域 list 槽；无宿主占用者，本插件是第一个）——选分组开启房间；
+// 4. M2-3 群聊页签：`conversation.view` 条件注册（房间 enabled 才注册，aiworkflow
+//    syncRunTab / kinemesh syncPreviewTab 同款动态注册范式）。
 //
 // - React 只从宿主拿（`import * as React from 'react'`），禁止 `react/jsx-runtime`
 //   （构建已 alias 到 shim；tsx 全部走 React.createElement 经典转换）；
-// - 面板内容在 ui/config-page.tsx（页面壳）、ui/roles-view.tsx / ui/teams-view.tsx（两视图）；
-// - 文案在 ui/i18n.ts（en/zh + zh-CN/zh-Hans 别名），REST 走 ui/ta-fetch.ts（ta-fetch 封装）；
-// - `main` 是 keyed 槽：try/catch 注册（与 stock-push/kinemesh 同款，冲突不影响其余插槽）。
+// - RoomTracker 是全局单例（当前会话的房间状态 + 消息轮询，2s/6s/暂停三档节奏）；
+// - 文案在 ui/i18n.ts，REST 走 ui/ta-fetch.ts（ta-fetch 封装）+ ui/room-api.ts；
+// - keyed/list 槽用 try/catch 注册（冲突不影响其余插槽，stock-push/kinemesh 同款）。
 import * as React from 'react';
 
 import { TeamAgentsGlyph } from './ui/glyph.js';
 import { NS, bindTranslate, registerTexts, translateOf } from './ui/i18n.js';
 import { TeamAgentsConfigPage } from './ui/config-page.js';
+import { HeroOption } from './ui/hero-option.js';
+import { TeamChatView } from './ui/chat-view.js';
+import { createTaHeroApi, createTaRoomApi, type HeroRoomApi } from './ui/room-api.js';
+import { createRoomTracker, type RoomTracker } from './ui/room-store.js';
 
 /** 需要的 Client 服务；缺任一服务时插件根不激活（DSH 约定）。 */
 export const inject = ['slots', 'locale'];
@@ -27,17 +37,132 @@ const PANEL_ID = 'teamagents';
 /** 导航行在 Plugins（5）/ stock-push 之后、aiworkflow（40）之后的顺序位。 */
 const PANEL_ORDER = 45;
 
+/** 会话标题栏右侧 utilities 槽（捕获当前 sessionId；kinemesh/aiworkflow 同款）。 */
+const HEADER_UTILITIES_SLOT = 'conversation.session.header.utilities';
+
+/** 空白相位新建会话行右侧的紧凑选项区槽（session 作用域 list；宿主无占用者）。 */
+const HERO_OPTIONS_SLOT = 'conversation.hero.options';
+
+/** 会话页顶部页签槽（条件注册的群聊页签）。 */
+const CONVERSATION_VIEW_SLOT = 'conversation.view';
+
+/** 会话捕获条目 id（utilities 槽内不渲染可见节点，顺序位随意——照 kinemesh 取 45）。 */
+const SESSION_CAPTURE_ID = 'teamagents-session';
+
+/** hero 选项条目 id（`ta-` 之外条目级命名仍带 teamagents 前缀防撞）。 */
+const HERO_ENTRY_ID = 'teamagents-hero';
+
+/** 群聊页签条目 id（conversation.view 的 ViewTab 身份，进 per-session 页签偏好存储）。 */
+const CHAT_TAB_ID = 'teamagents-chat';
+
 /**
- * 插件入口：注册字典、左侧导航行与主区域面板。
- * @param ctx - Client 上下文（依赖的服务已注入）。
+ * 页签顺序位：排在原生对话页签（chat=0）与 trajectory（10）之后、aiworkflow 运行图（20）
+ * 之前（宿主注册位实测：dsh-client-ui-chat apply.ts / dsh-client-ui-trajectory index.ts）。
  */
-export function apply(ctx: any): void {
+const CHAT_TAB_ORDER = 15;
+
+/** hero 选项条目在 options 列表里的顺序位（列表当前无其它占用者，取常规 10）。 */
+const HERO_ENTRY_ORDER = 10;
+
+/** 隐形捕获组件：把槽位下发的 sessionId 喂给 tracker（渲染 null，不占布局）。 */
+function SessionCapture(props: { sessionId: string | null; tracker: RoomTracker }): null {
+  React.useEffect(() => {
+    props.tracker.setSession(props.sessionId);
+  }, [props.sessionId, props.tracker]);
+  return null;
+}
+
+/**
+ * 插件入口：注册字典、左侧导航行、主区域面板、会话捕获、hero 分组选择与（条件的）群聊页签。
+ * @param ctx - Client 上下文（依赖的服务已注入）。
+ * @param deps - 可选依赖注入（测试驱动 tracker；生产缺省自建）。
+ */
+export function apply(ctx: any, deps?: { tracker?: RoomTracker; heroApi?: HeroRoomApi }): void {
   // 先注册字典再 bind：切语言时槽位重渲染，thunk 会重新读。
   const disposeTexts = registerTexts(ctx);
   const t = bindTranslate(ctx);
+
+  // 当前会话的房间追踪器（状态 + 消息轮询）；hero 动作成功后 refresh() 驱动页签重注册。
+  const tracker = deps?.tracker ?? createRoomTracker({ api: createTaRoomApi() });
+  const heroApi = deps?.heroApi ?? createTaHeroApi();
+
   ctx.effect(() => () => {
+    tracker.dispose();
     disposeTexts();
   });
+
+  // ———— 群聊页签：房间 enabled 才注册（aiworkflow syncRunTab 同款动态注册范式） ————
+  // enabled 由状态探测/enable 动作/会话切换驱动（tracker 快照变更即 re-check）；未开启注销。
+  let chatTabDispose: (() => void) | null = null;
+  const syncChatTab = (): void => {
+    const enabled = tracker.getSnapshot().enabled;
+    try {
+      if (enabled && chatTabDispose === null) {
+        chatTabDispose = ctx.slots.inject(CONVERSATION_VIEW_SLOT, () =>
+          ctx.slots.register(
+            {
+              name: CONVERSATION_VIEW_SLOT,
+              id: CHAT_TAB_ID,
+              order: CHAT_TAB_ORDER,
+              label: () => t('chat.tab.label'),
+              locale: NS,
+            },
+            (props: Record<string, unknown>) => (
+              <TeamChatView
+                t={translateOf(props)}
+                sessionId={typeof props.sessionId === 'string' ? props.sessionId : undefined}
+                tracker={tracker}
+              />
+            ),
+          ),
+        );
+      } else if (!enabled && chatTabDispose !== null) {
+        const dispose = chatTabDispose;
+        chatTabDispose = null;
+        dispose();
+      }
+    } catch {
+      // 页签注册失败不阻塞其余插槽
+    }
+  };
+  ctx.effect(() => {
+    const off = tracker.subscribe(syncChatTab);
+    syncChatTab();
+    return () => {
+      off();
+      if (chatTabDispose !== null) {
+        const dispose = chatTabDispose;
+        chatTabDispose = null;
+        dispose();
+      }
+    };
+  });
+
+  // ———— 会话捕获：utilities 槽常驻（有会话就渲染），切会话驱动 tracker 复位与重探测 ————
+  ctx.effect(() =>
+    ctx.slots.inject(HEADER_UTILITIES_SLOT, () =>
+      ctx.slots.register({ name: HEADER_UTILITIES_SLOT, id: SESSION_CAPTURE_ID, order: 45 }, (props: Record<string, unknown>) => (
+        <SessionCapture sessionId={typeof props.sessionId === 'string' ? props.sessionId : null} tracker={tracker} />
+      )),
+    ),
+  );
+
+  // ———— hero 分组选择：空白相位新建会话行右侧（会话有内容即整区消失，锁定天然对齐） ————
+  ctx.effect(() =>
+    ctx.slots.inject(HERO_OPTIONS_SLOT, () =>
+      ctx.slots.register(
+        { name: HERO_OPTIONS_SLOT, id: HERO_ENTRY_ID, order: HERO_ENTRY_ORDER, locale: NS },
+        (props: Record<string, unknown>) => (
+          <HeroOption
+            t={translateOf(props)}
+            sessionId={typeof props.sessionId === 'string' ? props.sessionId : ''}
+            api={heroApi}
+            onRoomChanged={() => tracker.refresh()}
+          />
+        ),
+      ),
+    ),
+  );
 
   // 左侧主导航行：id 即面板 id；行的点击由宿主 sidebar 自己 selectPanel(id)，插件不调 ctx.layout。
   ctx.effect(() =>

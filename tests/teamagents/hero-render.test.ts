@@ -1,0 +1,254 @@
+// hero 分组选择的展示层结构回归（M2-3，panel-render.test.ts 同款手法）：
+// renderToStaticMarkup + 真字典 t，不引入 jsdom、不跑 fetch。覆盖：三态渲染断言
+// （off 选组入口 / on chip+改选+取消 / locked 只读 chip）、探测失败重试、enable·disable
+// 失败三段式横幅（内联与浮层内两个位置）、pickerOpen 时选择浮层真的渲染（此前缺失的接线
+// 回归）、分组列表/空库引导/无角色提示、手选角色复选列表（提交按钮的禁用逻辑）。
+// 注意：vitest 只收 *.test.ts（不收 .tsx），JSX 一律用 React.createElement（handoff 同款）。
+import * as React from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { describe, expect, it } from 'vitest';
+
+import type { Role, Team } from '../../plugins/teamagents/src/db.js';
+import { TEXTS, interpolate, type Translate } from '../../plugins/teamagents/src/ui/i18n.js';
+import { HeroManualList, HeroOptionView, HeroTeamsList } from '../../plugins/teamagents/src/ui/hero-option.js';
+import { TaHttpError } from '../../plugins/teamagents/src/ui/ta-fetch.js';
+import type { HeroRoomApi } from '../../plugins/teamagents/src/ui/room-api.js';
+import type { HeroSummary } from '../../plugins/teamagents/src/ui/hero-logic.js';
+
+function tr(locale: 'zh' | 'en' = 'zh'): Translate {
+  return (key, params) => interpolate(TEXTS[locale][key] ?? key, params);
+}
+
+function role(overrides: Partial<Role> = {}): Role {
+  return {
+    id: 'role-a',
+    name: 'Reviewer',
+    description: '只读代码审查',
+    prompt: '职责章程',
+    provider: 'deepseek',
+    model: 'glm-5',
+    reasoningEffort: 'high',
+    color: 'blue',
+    sort: 10,
+    enabled: true,
+    createdAt: '2026-12-01T00:00:00.000Z',
+    updatedAt: '2026-12-01T00:00:00.000Z',
+    ...overrides,
+  };
+}
+
+function team(overrides: Partial<Team> = {}): Team {
+  return {
+    id: 'team-1',
+    name: '评审组',
+    description: '代码评审阵容',
+    roles: [
+      { roleId: 'role-a', name: 'Reviewer', description: '', color: 'blue', sort: 0 },
+      { roleId: 'role-b', name: 'Dev', description: '', color: 'green', sort: 1 },
+    ],
+    ...overrides,
+  };
+}
+
+const stubApi: HeroRoomApi = {
+  fetchState: async () => ({ enabled: false }),
+  fetchTeams: async () => ({ teams: [] }),
+  fetchRoles: async () => ({ roles: [] }),
+  enable: async () => ({ room: { sessionId: 's1', teamName: 'x', memberCount: 1 } }),
+  disable: async () => ({ ok: true }),
+};
+
+const SUMMARY_OFF: HeroSummary = { enabled: false, teamName: null, memberCount: 0, locked: false };
+const SUMMARY_ON: HeroSummary = { enabled: true, teamName: '评审组', memberCount: 2, locked: false };
+const SUMMARY_LOCKED: HeroSummary = { enabled: true, teamName: null, memberCount: 3, locked: true };
+
+function renderHeroView(overrides: Partial<Parameters<typeof HeroOptionView>[0]> = {}): string {
+  const props: Parameters<typeof HeroOptionView>[0] = {
+    t: tr(),
+    phase: 'off',
+    summary: SUMMARY_OFF,
+    busy: false,
+    loadError: null,
+    actionError: null,
+    pickerOpen: false,
+    api: stubApi,
+    onRetry: () => undefined,
+    onOpenPicker: () => undefined,
+    onCancelRoom: () => undefined,
+    onSubmit: () => undefined,
+    onClosePicker: () => undefined,
+    ...overrides,
+  };
+  return renderToStaticMarkup(React.createElement(HeroOptionView, props));
+}
+
+const TRIPLE_ERROR = new TaHttpError(400, {
+  summary: '该会话已有用户消息，不能开启房间',
+  hint: '开启窗口只在新会话的空白阶段；请新建会话后选择分组。',
+  state: '请求未被处理，数据未改动。',
+});
+
+describe('hero 三态渲染', () => {
+  it('off：紧凑选组入口（图标 + 文案），无 chip 无浮层', () => {
+    const html = renderHeroView({ phase: 'off', summary: SUMMARY_OFF });
+    expect(html).toContain('ta-hero-entry"');
+    expect(html).toContain('角色群组');
+    expect(html).toContain('<svg');
+    expect(html).not.toContain('class="ta-hero-chip"');
+    expect(html).not.toContain('class="ta-dialog-mask"');
+  });
+
+  it('on：chip「已启用：分组名」+ 改选 + 取消（busy 时禁用）', () => {
+    const html = renderHeroView({ phase: 'on', summary: SUMMARY_ON });
+    expect(html).toContain('class="ta-hero-chip"');
+    expect(html).toContain('data-phase="on"');
+    expect(html).toContain('已启用：评审组');
+    expect(html).toContain('改选');
+    expect(html).toContain('取消');
+    const busy = renderHeroView({ phase: 'on', summary: SUMMARY_ON, busy: true });
+    expect(busy).toContain('disabled');
+  });
+
+  it('locked：chip 手选 fallback 文案，只读（无改选/取消按钮）', () => {
+    const html = renderHeroView({ phase: 'locked', summary: SUMMARY_LOCKED });
+    expect(html).toContain('data-phase="locked"');
+    expect(html).toContain('已启用：手选 3 名角色');
+    expect(html).not.toContain('改选');
+    // 元素形态的 mini 按钮不再出现（CSS 里的 .ta-btn-mini 选择器不算）
+    expect(html).not.toContain('ta-btn-mini"');
+  });
+
+  it('loading：探测中文案；探测失败：重试按钮（无选组入口）', () => {
+    expect(renderHeroView({ phase: 'loading', summary: null })).toContain('读取房间状态');
+    const failed = renderHeroView({ phase: 'loading', summary: null, loadError: TRIPLE_ERROR });
+    expect(failed).toContain('重试');
+    expect(failed).not.toContain('角色群组');
+  });
+
+  it('actionError（浮层未开）：三段式横幅渲染在 hero 行内', () => {
+    const html = renderHeroView({ phase: 'off', summary: SUMMARY_OFF, actionError: TRIPLE_ERROR });
+    expect(html).toContain('class="ta-error"');
+    expect(html).toContain('该会话已有用户消息，不能开启房间');
+    expect(html).toContain('开启窗口只在新会话的空白阶段');
+    expect(html).toContain('请求未被处理，数据未改动');
+  });
+});
+
+describe('hero 选择浮层（pickerOpen 接线回归 + 内容）', () => {
+  it('pickerOpen：浮层真的渲染（标题/副标题/取消 + 加载态壳）——接线缺失会直接红', () => {
+    const html = renderHeroView({ phase: 'off', summary: SUMMARY_OFF, pickerOpen: true });
+    expect(html).toContain('class="ta-dialog-mask"');
+    expect(html).toContain('role="dialog"');
+    expect(html).toContain('aria-modal="true"');
+    expect(html).toContain('选择角色群组');
+    expect(html).toContain('选一个预分组');
+    expect(html).toContain('读取中');
+    expect(html).toContain('取消');
+  });
+
+  it('浮层开着时 actionError 进浮层内展示（不重复渲染行内横幅）', () => {
+    const html = renderHeroView({ phase: 'off', summary: SUMMARY_OFF, pickerOpen: true, actionError: TRIPLE_ERROR });
+    expect(html).toContain('ta-hero-dialog');
+    expect(html).toContain('该会话已有用户消息，不能开启房间');
+    expect((html.match(/class="ta-error"/g) ?? []).length).toBe(1);
+  });
+});
+
+describe('HeroTeamsList（分组列表分支）', () => {
+  it('分组卡：名称 + 成员色点序列 + 成员数 + 描述 + 手动选角色入口', () => {
+    const html = renderToStaticMarkup(
+      React.createElement(HeroTeamsList, {
+        t: tr(),
+        teams: [team()],
+        roles: [role()],
+        busy: false,
+        onPick: () => undefined,
+        onManual: () => undefined,
+      }),
+    );
+    expect(html).toContain('class="ta-hero-team"');
+    expect(html).toContain('评审组');
+    expect(html).toContain('代码评审阵容');
+    expect(html).toContain('class="ta-dot" data-color="blue"');
+    expect(html).toContain('class="ta-dot" data-color="green"');
+    expect(html).toContain('2 名成员');
+    expect(html).toContain('手动选角色');
+  });
+
+  it('空库：引导文案（去配置页建预分组）', () => {
+    const html = renderToStaticMarkup(
+      React.createElement(HeroTeamsList, { t: tr(), teams: [], roles: [], busy: false, onPick: () => undefined, onManual: () => undefined }),
+    );
+    expect(html).toContain('还没有预分组');
+    expect(html).toContain('TeamAgents 配置页创建');
+    expect(html).not.toContain('手动选角色');
+  });
+
+  it('有分组但无角色：提示先建角色（无手动入口）', () => {
+    const html = renderToStaticMarkup(
+      React.createElement(HeroTeamsList, { t: tr(), teams: [team()], roles: [], busy: false, onPick: () => undefined, onManual: () => undefined }),
+    );
+    expect(html).toContain('还没有可选角色');
+    expect(html).not.toContain('手动选角色');
+  });
+
+  it('busy：分组卡与手动入口禁用（提交在飞防双击）', () => {
+    const html = renderToStaticMarkup(
+      React.createElement(HeroTeamsList, { t: tr(), teams: [team()], roles: [role()], busy: true, onPick: () => undefined, onManual: () => undefined }),
+    );
+    expect(html).toContain('disabled');
+  });
+});
+
+describe('HeroManualList（手选角色分支）', () => {
+  const roles = [
+    role(),
+    role({ id: 'role-b', name: 'Dev', description: '实现', color: 'green', sort: 20 }),
+  ];
+
+  it('复选列表：色点 + 名称 + 描述；未勾选时提交禁用', () => {
+    const html = renderToStaticMarkup(
+      React.createElement(HeroManualList, {
+        t: tr(),
+        roles,
+        selected: new Set<string>(),
+        busy: false,
+        onToggle: () => undefined,
+        onBack: () => undefined,
+        onSubmit: () => undefined,
+      }),
+    );
+    expect(html.match(/<input type="checkbox"/g)?.length).toBe(2);
+    expect(html).toContain('Reviewer');
+    expect(html).toContain('只读代码审查');
+    expect(html).toContain('Dev');
+    expect(html).toContain('开启群聊');
+    expect(html).toContain('disabled');
+    expect(html).toContain('返回分组列表');
+  });
+
+  it('勾选后提交可用；勾选态带进 input', () => {
+    const html = renderToStaticMarkup(
+      React.createElement(HeroManualList, {
+        t: tr(),
+        roles,
+        selected: new Set(['role-b']),
+        busy: false,
+        onToggle: () => undefined,
+        onBack: () => undefined,
+        onSubmit: () => undefined,
+      }),
+    );
+    expect(html).toContain('checked');
+    expect(html).not.toContain('disabled');
+  });
+
+  it('无角色：空态引导（去配置页建角色）', () => {
+    const html = renderToStaticMarkup(
+      React.createElement(HeroManualList, {
+        t: tr(), roles: [], selected: new Set<string>(), busy: false, onToggle: () => undefined, onBack: () => undefined, onSubmit: () => undefined,
+      }),
+    );
+    expect(html).toContain('还没有可选角色');
+  });
+});

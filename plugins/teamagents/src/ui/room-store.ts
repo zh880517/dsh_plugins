@@ -1,0 +1,316 @@
+// 房间追踪器（M2-3 群聊页签的数据源）：跟踪「当前会话」的房间状态与群消息流，
+// 驱动 conversation.view 页签的条件注册（enabled 才注册）与消息轮询。
+//
+// 节奏（设计 §8.4，aiworkflow store.ts 同款实现策略）：
+// - 房间开启 + 页签打开：2000ms 消息轮询；页签未选：6000ms（游标保持新鲜，切页签即满屏）；
+// - 房间未开启：6000ms 状态探测（外部 enable 也能被发现）；
+// - 窗口隐藏 / 无会话：暂停（清定时器，visibilitychange / 会话切换 / 动作通知唤醒）。
+// - 游标 = 响应 lastSeq（空批时服务端回房内 MAX，无条件采纳——房间重建后 seq 重排可自愈）；
+//   dropped > 0 立即再拉一轮（积压追赶，天然有界：每轮至少推进一页）；
+// - 连续失败 3 轮（parse 失败按失败计）才向视图暴露 ErrorBanner，成功即复位；
+//   messages 404 不算失败——按「房间已被外部 disable」对齐状态（重探测）。
+// 会话身份：sessionId 由 header utilities 槽的捕获组件写入（kinemesh SessionCapture 同款）。
+import {
+  mergeMessages,
+  parseMessagesPage,
+  parseRoomState,
+  pollDelayOf,
+  pollRhythm,
+  type MessagesPage,
+  type RoomMessage,
+  type RoomState,
+} from './room-logic.js';
+import { TaHttpError } from './ta-fetch.js';
+
+/**
+ * dropped 追赶的连续立即轮上限（防御：服务端异常时「每轮都声称有积压」不应造成紧循环；
+ * 200 条/页 → 万条积压才触顶，触顶后回正常节奏继续推进）。
+ */
+const CATCHUP_MAX_ROUNDS = 50;
+
+/** 轮询用最小 IO 面（默认实现见 room-api.ts；测试注入假件） */
+export interface RoomApi {
+  fetchState(sessionId: string): Promise<unknown>;
+  fetchMessages(sessionId: string, after: number): Promise<unknown>;
+}
+
+/** 视图消费的快照（不可变；publish 时换新引用） */export interface RoomTrackerSnapshot {
+  sessionId: string | null;
+  /** 房间状态：最后一次成功状态探测的结果（false = 未开启/未知） */
+  enabled: boolean;
+  teamName: string | null;
+  memberCount: number;
+  locked: boolean;
+  /** 累积群消息（客户端缓冲上限见 room-logic.MESSAGE_BUFFER_LIMIT） */
+  messages: readonly RoomMessage[];
+  /** 轮询游标 */
+  lastSeq: number;
+  /** 本会话房间首轮消息拉取已完成（空态 vs 加载态的依据） */
+  initialLoaded: boolean;
+  /** 连续失败轮数 */
+  failureCount: number;
+  /** 最近一次失败（视图层 classifyTaError 分类展示） */
+  lastError: unknown;
+}
+
+export interface RoomTrackerOptions {
+  api: RoomApi;
+  /** true = 窗口隐藏；缺省读 document.visibilityState（无 document 的环境恒 visible） */
+  hidden?: () => boolean;
+}
+
+export interface RoomTracker {
+  subscribe(listener: () => void): () => void;
+  getSnapshot(): RoomTrackerSnapshot;
+  /** 当前会话切换（header 捕获组件驱动）：重置房间面并立即探测 */
+  setSession(sessionId: string | null): void;
+  /** 群聊页签挂载/卸载（= 页签选中/离开）：true 立即拉一轮 */
+  setViewOpen(open: boolean): void;
+  /** 立即做一次状态探测（enable/disable 动作成功后由 hero 通知） */
+  refresh(): void;
+  dispose(): void;
+}
+
+/**
+ * 建一个追踪器。轮询随第一个订阅者启动、最后一个退订即停（aiworkflow 同款）；
+ * dispose 永久停止并摘除 visibilitychange 监听。
+ */
+export function createRoomTracker(options: RoomTrackerOptions): RoomTracker {
+  const { api } = options;
+  const hidden = options.hidden ?? (() => (typeof document === 'undefined' ? false : document.visibilityState === 'hidden'));
+
+  let state: RoomTrackerSnapshot = {
+    sessionId: null,
+    enabled: false,
+    teamName: null,
+    memberCount: 0,
+    locked: false,
+    messages: [],
+    lastSeq: 0,
+    initialLoaded: false,
+    failureCount: 0,
+    lastError: null,
+  };
+  const listeners = new Set<() => void>();
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  let disposed = false;
+  let polling = false;
+  let viewOpen = false;
+  let inFlight = false;
+  let wake = false;
+  let catchUp = false;
+  let catchUpRounds = 0;
+  let forceState = false;
+
+  const publish = (patch: Partial<RoomTrackerSnapshot>): void => {
+    state = { ...state, ...patch };
+    for (const listener of [...listeners]) listener();
+  };
+
+  const clearTimer = (): void => {
+    if (timer !== null) {
+      clearTimeout(timer);
+      timer = null;
+    }
+  };
+
+  const schedule = (): void => {
+    clearTimer();
+    if (disposed || !polling) return;
+    const rhythm = pollRhythm({
+      hasSession: state.sessionId !== null,
+      enabled: state.enabled,
+      viewOpen,
+      hidden: hidden(),
+    });
+    const delay = pollDelayOf(rhythm);
+    if (delay === null) return; // paused：清掉定时器，靠驱动事件唤醒
+    timer = setTimeout(() => {
+      timer = null;
+      void tick();
+    }, delay);
+  };
+
+  // ———— 状态探测 ————
+
+  const applyRoomState = (sessionId: string, parsed: RoomState): void => {
+    if (state.sessionId !== sessionId) return; // 迟到响应：会话已切走，丢弃
+    if (parsed.enabled) {
+      const rosterCount = parsed.roster.length;
+      if (!state.enabled) {
+        // 新开启（或本会话首次看到开启）：游标归零重拉全量；并补一轮立即消息拉取
+        // （wake 置位——本探测轮结束后马上跟进，不用等下一档节奏）
+        publish({
+          enabled: true,
+          teamName: parsed.teamName,
+          memberCount: rosterCount,
+          locked: parsed.locked,
+          messages: [],
+          lastSeq: 0,
+          initialLoaded: false,
+          failureCount: 0,
+          lastError: null,
+        });
+        wake = true;
+      } else {
+        publish({ teamName: parsed.teamName, memberCount: rosterCount, locked: parsed.locked });
+      }
+    } else if (state.enabled) {
+      // 外部 disable（另一窗口等）：房间面整体复位
+      publish({
+        enabled: false,
+        teamName: null,
+        memberCount: 0,
+        locked: false,
+        messages: [],
+        lastSeq: 0,
+        initialLoaded: false,
+      });
+    }
+  };
+
+  const probeState = async (sessionId: string): Promise<void> => {
+    const body = await api.fetchState(sessionId);
+    const parsed = parseRoomState(body);
+    if (parsed === null) throw new Error('无法识别的房间状态响应');
+    applyRoomState(sessionId, parsed);
+  };
+
+  // ———— 消息拉取 ————
+
+  const fetchMessages = async (sessionId: string, after: number): Promise<void> => {
+    const body = await api.fetchMessages(sessionId, after);
+    const page: MessagesPage | null = parseMessagesPage(body);
+    if (page === null) throw new Error('无法识别的群消息响应');
+    if (state.sessionId !== sessionId) return; // 迟到响应：会话已切走，丢弃
+    const merged = mergeMessages(state.messages, page.messages);
+    publish({
+      messages: merged,
+      lastSeq: page.lastSeq,
+      initialLoaded: true, // 成功一轮即算装载完成（空批也是答案）
+      failureCount: 0,
+      lastError: null,
+    });
+    if (page.dropped > 0) catchUp = true; // 积压追赶：下一轮立即
+  };
+
+  // ———— 主循环 ————
+
+  const runOnce = async (): Promise<void> => {
+    catchUp = false; // 本轮消费追赶标记；本轮若再发现 dropped 会重新置位
+    const sessionId = state.sessionId;
+    if (sessionId === null || hidden()) return;
+    try {
+      if (!state.enabled || forceState) {
+        forceState = false;
+        await probeState(sessionId);
+        return;
+      }
+      await fetchMessages(sessionId, state.lastSeq);
+    } catch (error) {
+      if (state.sessionId !== sessionId) return;
+      if (error instanceof TaHttpError && error.status === 404) {
+        // messages 在房间未开启时 404：不是失败，是「房间已被外部删掉」的信号——复位并对齐状态
+        publish({
+          enabled: false,
+          teamName: null,
+          memberCount: 0,
+          locked: false,
+          messages: [],
+          lastSeq: 0,
+          initialLoaded: false,
+        });
+        return;
+      }
+      publish({ failureCount: state.failureCount + 1, lastError: error });
+    }
+  };
+
+  const tick = async (): Promise<void> => {
+    if (disposed || !polling) return;
+    if (inFlight) {
+      wake = true; // 一轮在飞：跑完立刻补一轮（refresh/切页签不丢即时性）
+      return;
+    }
+    inFlight = true;
+    try {
+      await runOnce();
+    } finally {
+      inFlight = false;
+      const catchUpNow = catchUp;
+      catchUpRounds = catchUpNow ? catchUpRounds + 1 : 0;
+      const immediate = wake || (catchUpNow && catchUpRounds <= CATCHUP_MAX_ROUNDS);
+      wake = false;
+      if (immediate) void tick(); // 即时补一轮（dropped 追赶或驱动事件）
+      else schedule();
+    }
+  };
+
+  const start = (): void => {
+    if (polling) return;
+    polling = true;
+    void tick();
+  };
+
+  const stop = (): void => {
+    polling = false;
+    clearTimer();
+  };
+
+  const onVisibility = (): void => {
+    if (!disposed && polling && !hidden()) void tick();
+  };
+  if (typeof document !== 'undefined') document.addEventListener('visibilitychange', onVisibility);
+
+  return {
+    subscribe(listener: () => void): () => void {
+      listeners.add(listener);
+      if (listeners.size === 1) start();
+      return () => {
+        listeners.delete(listener);
+        if (listeners.size === 0) stop();
+      };
+    },
+    getSnapshot(): RoomTrackerSnapshot {
+      return state;
+    },
+    setSession(sessionId: string | null): void {
+      const next = sessionId === null || sessionId === '' ? null : sessionId;
+      if (state.sessionId === next) return;
+      // 先复位再探测：切会话绝不把上一个房间的消息/页签状态带给下一个；
+      // 清掉旧节奏定时器，探测走立即轮（不等旧定时器到点）。
+      clearTimer();
+      publish({
+        sessionId: next,
+        enabled: false,
+        teamName: null,
+        memberCount: 0,
+        locked: false,
+        messages: [],
+        lastSeq: 0,
+        initialLoaded: false,
+        failureCount: 0,
+        lastError: null,
+      });
+      void tick();
+    },
+    setViewOpen(open: boolean): void {
+      if (viewOpen === open) return;
+      viewOpen = open;
+      clearTimer(); // 旧节奏的定时器作废，按新状态重排
+      if (open) void tick(); // 切进页签立即拉一轮
+      else schedule(); // 离开页签降回 6s 节奏
+    },
+    refresh(): void {
+      forceState = true;
+      clearTimer();
+      void tick();
+    },
+    dispose(): void {
+      disposed = true;
+      stop();
+      if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', onVisibility);
+      listeners.clear();
+    },
+  };
+}
