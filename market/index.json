@@ -38,11 +38,11 @@
       "versions": [
         {
           "version": "0.1.5",
-          "publishTimestamp": 1796217242,
+          "publishTimestamp": 1796232723,
           "source": {
             "type": "git",
             "url": "https://github.com/zh880517/dsh_plugins",
-            "commit": "2ce72f700e6fff87b4a7c415df7d5590bf12c236",
+            "commit": "64cf9b4f7e122ae517cb707d4e6347021da1ea3b",
             "path": "plugins/aiworkflow"
           }
         },
@@ -87,11 +87,11 @@
       "versions": [
         {
           "version": "0.1.2",
-          "publishTimestamp": 1796217242,
+          "publishTimestamp": 1796232723,
           "source": {
             "type": "git",
             "url": "https://github.com/zh880517/dsh_plugins",
-            "commit": "2ce72f700e6fff87b4a7c415df7d5590bf12c236",
+            "commit": "64cf9b4f7e122ae517cb707d4e6347021da1ea3b",
             "path": "plugins/handoff"
           }
         },
@@ -151,11 +151,11 @@
       "versions": [
         {
           "version": "0.10.5",
-          "publishTimestamp": 1796217242,
+          "publishTimestamp": 1796232723,
           "source": {
             "type": "git",
             "url": "https://github.com/zh880517/dsh_plugins",
-            "commit": "2ce72f700e6fff87b4a7c415df7d5590bf12c236",
+            "commit": "64cf9b4f7e122ae517cb707d4e6347021da1ea3b",
             "path": "plugins/kinemesh"
           }
         },
@@ -251,11 +251,11 @@
       "versions": [
         {
           "version": "0.3.5",
-          "publishTimestamp": 1796217242,
+          "publishTimestamp": 1796232723,
           "source": {
             "type": "git",
             "url": "https://github.com/zh880517/dsh_plugins",
-            "commit": "2ce72f700e6fff87b4a7c415df7d5590bf12c236",
+            "commit": "64cf9b4f7e122ae517cb707d4e6347021da1ea3b",
             "path": "plugins/stock-push"
           }
         },
@@ -338,8 +338,8 @@
         "zh": "TeamAgents"
       },
       "description": {
-        "en": "Role-based multi-agent group chat: define roles and pre-grouped teams, turn a new session into an IM room where the Lead dispatches tasks to real subagent members. Roles can be resident members or one-shot task members (fresh context per task, retires when done), pick one of eight built-in cartoon human-head avatars tinted by the role color (or auto-assign by name), bind a DSH Agent preset to give a role its own tools and skills (visible only to that role), and each room gets its own scratch directory under .teamagents/<session-id>/. @mentions route messages to specific members, the member bar shows live status with a stop button, and members can @-hand off to each other. The chat view highlights mentions, opens member cards and copies file paths and produced artifacts with one click. Agents can also create and edit roles and teams directly through tools, without opening the config page.",
-        "zh": "角色化多 Agent 群聊协作：预定义角色与预分组，把新建会话变成 IM 群聊房间，Lead 派发任务给真实子代理成员；角色可设为常驻成员或一次性任务成员（每次任务新开上下文、完成即退场），可选用 8 个内置卡通人头像（线稿）并按角色颜色染色（或按名字自动分配），可绑定 DSH Agent preset 获得角色专属工具与技能（只有该角色可见），每个房间自动拥有 .teamagents/<会话 id>/ 会话临时目录。@成员 定向路由、成员栏实时状态与停止、成员间 @ 交接，群聊视图支持 @高亮、成员卡片、一键复制文件路径与产物。AI 可直接管理角色与分组（配置工具），不用打开配置页。"
+        "en": "Role-based multi-agent group chat: define roles and pre-grouped teams, turn a new session into an IM room where the Lead dispatches tasks to real subagent members. Roles can be resident members or one-shot task members (fresh context per task, retires when done), pick one of eight built-in cartoon human-head avatars tinted by the role color (or auto-assign by name), bind a DSH Agent preset to give a role its own tools and skills (visible only to that role), and each room gets its own scratch directory under .teamagents/<session-id>/. @mentions route messages to specific members, the member bar shows live status with a stop button, and members can @-hand off to each other. The chat view highlights mentions, opens member cards and copies file paths and produced artifacts with one click. Agents can also create and edit roles and teams directly through tools, without opening the config page. Development pipeline (v1.6.0): hand the Lead a task list and the room runs it in order through dev/review/test/... stages with a PIPELINE_VERDICT gate protocol and automatic retries, fresh sessions for one-shot roles and sticky sessions for resident roles, rebuild for a fresh session and reset_team between batches, plus a progress bar with pause/skip/retry/rebuild controls.",
+        "zh": "角色化多 Agent 群聊协作：预定义角色与预分组，把新建会话变成 IM 群聊房间，Lead 派发任务给真实子代理成员；角色可设为常驻成员或一次性任务成员（每次任务新开上下文、完成即退场），可选用 8 个内置卡通人头像（线稿）并按角色颜色染色（或按名字自动分配），可绑定 DSH Agent preset 获得角色专属工具与技能（只有该角色可见），每个房间自动拥有 .teamagents/<会话 id>/ 会话临时目录。@成员 定向路由、成员栏实时状态与停止、成员间 @ 交接，群聊视图支持 @高亮、成员卡片、一键复制文件路径与产物。AI 可直接管理角色与分组（配置工具），不用打开配置页。开发流水线（v1.6.0）：把任务列表交给 Lead，房间按序自动推进 dev/review/test 等阶段（PIPELINE_VERDICT 判定协议 + 失败自动回退），一次性角色每阶段新会话、常驻角色粘滞复用，支持 rebuild 换新会话与 reset_team 团队重置，群聊页签有进度条与暂停/跳过/重试/重建控制。"
       },
       "icon": "../plugins/teamagents/icon.svg",
       "author": "zh880517",
@@ -361,6 +361,16 @@
         ]
       },
       "versions": [
+        {
+          "version": "1.6.0",
+          "publishTimestamp": 1796232723,
+          "source": {
+            "type": "git",
+            "url": "https://github.com/zh880517/dsh_plugins",
+            "commit": "64cf9b4f7e122ae517cb707d4e6347021da1ea3b",
+            "path": "plugins/teamagents"
+          }
+        },
         {
           "version": "1.5.0",
           "publishTimestamp": 1796217242,
