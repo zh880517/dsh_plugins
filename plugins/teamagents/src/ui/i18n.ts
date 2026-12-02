@@ -76,7 +76,7 @@ const ZH: Record<string, string> = {
   'hero.chip.enabled': '已启用：{name}',
   'hero.chip.manual': '已启用：手选 {count} 名角色',
   'hero.chip.reselect': '改选',
-  'hero.chip.disable': '取消',
+  'hero.chip.disable': '关闭群聊',
   'hero.picker.title': '选择角色群组',
   'hero.picker.subtitle': '选一个预分组，把这个会话升级成角色群聊；也可以手动挑选角色。',
   'hero.picker.empty.title': '还没有预分组',
@@ -87,9 +87,12 @@ const ZH: Record<string, string> = {
   'hero.picker.noEnabledRoles': '角色都处于停用状态：先在 TeamAgents 配置页的「角色」视图里启用至少一个，再手选。',
   'hero.picker.back': '返回分组列表',
   'hero.picker.submit': '开启群聊',
-  // M5-2 P2：取消群聊会删房间与群聊记录——动作前确认
-  'hero.cancel.title': '取消角色群组？',
-  'hero.cancel.body': '取消后会删除该会话的房间与群聊记录（仅首条用户消息前可取消）。',
+  // M5-2 P2：关闭群聊会删房间与群聊记录——动作前确认
+  // M7-2：动作名不再叫「取消」（此前与对话框取消键同字，红色确认键读起来像放弃对话框），
+  // 统一「关闭群聊」；确认按钮用独立键，不复用动作键。
+  'hero.cancel.title': '关闭本会话的群聊？',
+  'hero.cancel.body': '关闭后会删除该会话的房间与群聊记录。仅首条用户消息发出前可关闭；之后名册锁定。',
+  'hero.cancel.confirm': '关闭群聊',
 
   // —— 群聊页签（M2-3：conversation.view 条件注册）——
   'chat.tab.label': '群聊',
@@ -287,8 +290,12 @@ const EN: Record<string, string> = {
   'hero.picker.back': 'Back to teams',
   'hero.picker.submit': 'Start group chat',
   // M5-2 P2: turning the role group off deletes the room and its group chat history
-  'hero.cancel.title': 'Turn off the role group?',
-  'hero.cancel.body': 'Turning it off deletes this conversation’s room and its group chat history (only possible before the first user message).',
+  // M7-2: the action is "turn off" rather than "cancel" (it used to share the dialog's
+  // cancel label); the confirm button now has its own key.
+  'hero.cancel.title': 'Turn off the group chat for this conversation?',
+  'hero.cancel.body':
+    'Turning it off deletes this conversation’s room and its group chat history. You can only turn it off before the first user message is sent; after that the roster is locked.',
+  'hero.cancel.confirm': 'Turn off',
 
   // —— team chat tab (M2-3: conditionally registered conversation.view) ——
   'chat.tab.label': 'Team Chat',

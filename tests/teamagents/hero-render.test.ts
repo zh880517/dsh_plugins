@@ -1,8 +1,9 @@
 // hero 分组选择的展示层结构回归（M2-3，panel-render.test.ts 同款手法）：
 // renderToStaticMarkup + 真字典 t，不引入 jsdom、不跑 fetch。覆盖：三态渲染断言
-// （off 选组入口 / on chip+改选+取消 / locked 只读 chip）、探测失败重试、enable·disable
+// （off 选组入口 / on chip+改选+关闭群聊 / locked 只读 chip）、探测失败重试、enable·disable
 // 失败三段式横幅（内联与浮层内两个位置）、pickerOpen 时选择浮层真的渲染（此前缺失的接线
 // 回归）、分组列表/空库引导/无角色提示、手选角色复选列表（提交按钮的禁用逻辑）。
+// M7-2：关闭群聊确认框两键语义分明（确认「关闭群聊」/ 取消「取消」，中英各一组断言）。
 // 注意：vitest 只收 *.test.ts（不收 .tsx），JSX 一律用 React.createElement（handoff 同款）。
 import * as React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
@@ -85,6 +86,15 @@ function renderHeroView(overrides: Partial<Parameters<typeof HeroOptionView>[0]>
   return renderToStaticMarkup(React.createElement(HeroOptionView, props));
 }
 
+/**
+ * alertdialog 动作区两个按钮的文案（顺序：取消、确认）。确认框结构由 widgets.tsx ConfirmDialog
+ * 固定；用正则取而不是快照，避免 CSS 类名顺序变化造成假红。
+ */
+function dialogActionLabels(html: string): string[] {
+  const actions = /<div class="ta-dialog-actions">([\s\S]*?)<\/div>/.exec(html)?.[1] ?? '';
+  return [...actions.matchAll(/<button[^>]*>([^<]*)<\/button>/g)].map((match) => match[1] ?? '');
+}
+
 const TRIPLE_ERROR = new TaHttpError(400, {
   summary: '该会话已有用户消息，不能开启房间',
   hint: '开启窗口只在新会话的空白阶段；请新建会话后选择分组。',
@@ -103,13 +113,15 @@ describe('hero 三态渲染', () => {
     expect(busy).toContain('disabled');
   });
 
-  it('on：chip「已启用：分组名」+ 改选 + 取消（busy 时禁用）', () => {
+  it('on：chip「已启用：分组名」+ 改选 + 关闭群聊（busy 时禁用）', () => {
     const html = renderHeroView({ phase: 'on', summary: SUMMARY_ON });
     expect(html).toContain('class="ta-hero-chip"');
     expect(html).toContain('data-phase="on"');
     expect(html).toContain('已启用：评审组');
     expect(html).toContain('改选');
-    expect(html).toContain('取消');
+    // M7-2：入口动作不再叫「取消」（与对话框取消键同字是用户报告的 bug）
+    expect(html).toContain('关闭群聊');
+    expect(html).not.toContain('>取消<');
     const busy = renderHeroView({ phase: 'on', summary: SUMMARY_ON, busy: true });
     expect(busy).toContain('disabled');
   });
@@ -168,19 +180,48 @@ describe('hero 选择浮层（pickerOpen 接线回归 + 内容）', () => {
     expect((html.match(/class="ta-error"/g) ?? []).length).toBe(1);
   });
 
-  it('P2：取消群聊先确认——alertdialog 文案说明会删房间与群聊记录，确认/取消按钮齐备', () => {
+  it('P2：关闭群聊先确认——alertdialog 文案说明会删房间与群聊记录，确认/取消按钮齐备', () => {
     const html = renderHeroView({ phase: 'on', summary: SUMMARY_ON, cancelConfirmOpen: true });
     expect(html).toContain('role="alertdialog"');
-    expect(html).toContain('取消角色群组？');
+    expect(html).toContain('关闭本会话的群聊？');
     expect(html).toContain('房间与群聊记录');
-    expect(html).toContain('取消'); // 确认按钮文案（hero.chip.disable）
     expect(html).toContain('ta-dialog-actions');
   });
 
-  it('取消确认关闭时不出对话框（chip 只显示「取消」入口）', () => {
+  it('P2 修复：确认框两键不再同字——确认「关闭群聊」/ 取消「取消」，红色键是破坏性动作', () => {
+    const html = renderHeroView({ phase: 'on', summary: SUMMARY_ON, cancelConfirmOpen: true });
+    const labels = dialogActionLabels(html);
+    expect(labels).toHaveLength(2);
+    const [cancelLabel, confirmLabel] = labels as [string, string];
+    expect(cancelLabel).toBe('取消');
+    expect(confirmLabel).toBe('关闭群聊');
+    expect(confirmLabel).not.toBe(cancelLabel);
+    expect(confirmLabel).toContain('关闭');
+    // 确认（删房间）仍是破坏性红色按钮；时间窗与后果写清楚
+    expect(html).toContain('ta-btn-danger');
+    expect(html).toContain('仅首条用户消息发出前可关闭');
+    expect(html).toContain('之后名册锁定');
+    // chip 入口与确认键同名（减少歧义），但都与取消键不同字
+    expect(html).toContain('关闭群聊');
+  });
+
+  it('P2 修复（英文）：确认「Turn off」/ 取消「Cancel」两键不同字', () => {
+    const html = renderHeroView({ t: tr('en'), phase: 'on', summary: SUMMARY_ON, cancelConfirmOpen: true });
+    const labels = dialogActionLabels(html);
+    expect(labels).toHaveLength(2);
+    const [cancelLabel, confirmLabel] = labels as [string, string];
+    expect(cancelLabel).toBe('Cancel');
+    expect(confirmLabel).toBe('Turn off');
+    expect(confirmLabel).not.toBe(cancelLabel);
+    expect(html).toContain('Turn off the group chat for this conversation?');
+    expect(html).toContain('after that the roster is locked');
+  });
+
+  it('关闭确认关闭时不出对话框（chip 只显示「关闭群聊」入口）', () => {
     const html = renderHeroView({ phase: 'on', summary: SUMMARY_ON, cancelConfirmOpen: false });
     expect(html).not.toContain('role="alertdialog"');
     expect(html).toContain('ta-hero-chip');
+    expect(html).toContain('关闭群聊');
   });
 });
 

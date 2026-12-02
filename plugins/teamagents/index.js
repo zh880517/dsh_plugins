@@ -1029,9 +1029,21 @@ var ROLE_VIEW_SCHEMA = {
 		color: { type: "string" },
 		sort: { type: "integer" },
 		enabled: { type: "boolean" },
+		provider: {
+			type: "string",
+			description: "provider 原始值；空串 = 跟随 Lead"
+		},
+		modelId: {
+			type: "string",
+			description: "模型 id 原始值（不含 provider）；空串 = 跟随 Lead"
+		},
+		reasoningEffort: {
+			type: "string",
+			description: "推理强度原始值；空串 = 跟随 Lead"
+		},
 		model: {
 			type: "string",
-			description: "provider/model 合成串；空串 = 跟随 Lead"
+			description: "仅展示用的 provider/model 合成串：provider 与 modelId 都非空时才有值，半配置或空 = 空串（跟随 Lead）"
 		},
 		prompt: {
 			type: "string",
@@ -1045,6 +1057,9 @@ var ROLE_VIEW_SCHEMA = {
 		"color",
 		"sort",
 		"enabled",
+		"provider",
+		"modelId",
+		"reasoningEffort",
 		"model"
 	],
 	additionalProperties: false
@@ -1088,7 +1103,7 @@ var TEAM_VIEW_SCHEMA = {
 };
 /**
 * 注册配置管理两件工具（teamagents_role / teamagents_team），返回一次性释放句柄。
-* 全局注册 + `when` 条件可见（D22）：非房间成员子代理可见。
+* 全局注册 + `when` 条件可见（D26）：非房间成员子代理可见。
 */
 function registerConfigTools(ctx, deps) {
 	const when = ({ agent }) => !isRoomMemberAgent(deps, agent?.id);
@@ -1099,7 +1114,7 @@ function registerConfigTools(ctx, deps) {
 		} catch {}
 	};
 }
-/** 房间成员子代理判定（D22）：库不可用时按「不是成员」→ 工具可见（不静默隐藏） */
+/** 房间成员子代理判定（D26）：库不可用时按「不是成员」→ 工具可见（不静默隐藏） */
 function isRoomMemberAgent(deps, agentId) {
 	if (typeof agentId !== "string" || agentId === "") return false;
 	try {
@@ -1107,6 +1122,18 @@ function isRoomMemberAgent(deps, agentId) {
 	} catch {
 		return false;
 	}
+}
+/**
+* execute 阶段的调用者二次兜底（D26）：`when` 已挡住房间成员，但存在「子代理刚被拉起、
+* `room_members.child_session_id` 尚未落库」的窗口（dispatch.ts:338 先 await startActivation、
+* :358 才写库）——窗口内 `when` 判不出来，成员照样会拿到工具。这里再查一次（同 mention.ts
+* 的二次校验纪律），命中即三段式拒绝且不读写任何配置。
+*/
+function rejectRoomMemberCaller(deps, exec) {
+	const agentId = exec.agent?.id;
+	if (typeof agentId !== "string" || agentId === "") return;
+	if (!isRoomMemberAgent(deps, agentId)) return;
+	toolError$1("房间成员（子代理）不能管理全局角色/预分组配置。", "这两件工具只对非房间成员可见：请让房间 Lead 或用户来改配置；你只需完成本轮被派发的成员任务。", `调用者「${agentId}」是某个 TeamAgents 房间的成员；本次调用没有读写任何配置。`);
 }
 function textResult$1(value) {
 	return [{
@@ -1210,12 +1237,12 @@ function rejectTeamDelete(deps, db, id) {
 	const members = team.roles.length === 0 ? "该分组当前没有成员" : `该分组当前有 ${team.roles.length} 名成员（${team.roles.map((role) => role.name).join("、")}）`;
 	toolError$1(`删除预分组「${team.name}」（${id}）需要显式确认：请带 confirm: true。`, "本次调用没有删除任何东西。确认要删除才传 confirm: true；只删分组定义，不影响角色库。", `${members}。`);
 }
-/** 角色的模型标签：provider/model 合成串；两者都空 = 跟随 Lead（空串） */
+/**
+* 角色的模型标签：`provider/model` 合成串；与名册口径（rooms.ts `modelBadgeOf`）一致——
+* **两侧都非空才合成**，半配置/空 = 空串（跟随 Lead）。原始值在 provider / modelId 字段另给。
+*/
 function modelLabel(role) {
-	if (role.provider === "" && role.model === "") return "";
-	if (role.provider === "") return role.model;
-	if (role.model === "") return role.provider;
-	return `${role.provider}/${role.model}`;
+	return role.provider !== "" && role.model !== "" ? `${role.provider}/${role.model}` : "";
 }
 /** 角色视图（withPrompt=false 时省掉 prompt 全文——列表默认不灌上下文） */
 function roleView(role, withPrompt) {
@@ -1226,6 +1253,9 @@ function roleView(role, withPrompt) {
 		color: role.color,
 		sort: role.sort,
 		enabled: role.enabled,
+		provider: role.provider,
+		modelId: role.model,
+		reasoningEffort: role.reasoningEffort,
 		model: modelLabel(role)
 	};
 	if (withPrompt) view.prompt = role.prompt;
@@ -1290,7 +1320,7 @@ function roleTool(deps) {
 				},
 				model: {
 					type: "string",
-					description: "默认模型 id；空串 = 跟随 Lead"
+					description: "默认模型 id（不含 provider）；空串 = 跟随 Lead。注意返回的 model 是展示用合成串，不要塞回来"
 				},
 				reasoningEffort: {
 					type: "string",
@@ -1343,7 +1373,8 @@ function roleTool(deps) {
 			},
 			render: (_args, value) => textResult$1(value)
 		},
-		async execute(args, _exec) {
+		async execute(args, exec) {
+			rejectRoomMemberCaller(deps, exec);
 			const input = argsOf(args);
 			const action = actionOf(deps, input);
 			const id = requiredIdOf(deps, input, action, "role");
@@ -1436,7 +1467,8 @@ function teamTool(deps) {
 			},
 			render: (_args, value) => textResult$1(value)
 		},
-		async execute(args, _exec) {
+		async execute(args, exec) {
+			rejectRoomMemberCaller(deps, exec);
 			const input = argsOf(args);
 			const action = actionOf(deps, input);
 			const id = requiredIdOf(deps, input, action, "team");

@@ -1,14 +1,15 @@
 // 配置管理工具（M7-1，设计 §10）：teamagents_role / teamagents_team —— 让 Agent 在任意
 // 会话里直接增删改查角色库与预分组（用户说「帮我建一个测试工程师角色」即可，不必去配置页点）。
 //
-// 裁定 D21：**直接复用服务层**（db.ts 的 CRUD，内部走 validation.ts 的字段校验），与
+// 裁定 D25：**直接复用服务层**（db.ts 的 CRUD，内部走 validation.ts 的字段校验），与
 // REST /teamagents/roles|teams 完全同口径；不经过 HTTP 自调用（避免端口/鉴权/序列化绕圈）。
 //
-// 裁定 D22 可见性：`when` = **不是房间成员的子代理**（普通会话、房间 Lead 可见；叶子工人
+// 裁定 D26 可见性：`when` = **不是房间成员的子代理**（普通会话、房间 Lead 可见；叶子工人
 // 不该改全局配置）。库不可用时「是不是成员」判定按 false 处理 → 工具仍可见：用户至少能看到
-// 工具存在，调用时三段式说明库故障，不静默隐藏。
+// 工具存在，调用时三段式说明库故障，不静默隐藏。execute 开头另有一次性兜底：闭合
+// 「子代理刚被拉起、child_session_id 尚未落库」的窗口（此时 `when` 判不出来）。
 //
-// 裁定 D23 删除门槛：必须显式 `confirm: true`（模型误判的保险）；删角色返回级联影响的
+// 裁定 D27 删除门槛：必须显式 `confirm: true`（模型误判的保险）；删角色返回级联影响的
 // 预分组**名**（内部 id 对用户/模型都不好读）。
 //
 // 纪律与 tools.ts 一致：三段式自愈（summary/hint/state 换行拼接，宿主把 Error message 原样
@@ -42,7 +43,7 @@ export interface ConfigToolsDeps {
   gen: IdGen;
 }
 
-/** 工具执行上下文的最小形状（可见性由 `when` 判定，execute 不再校验身份） */
+/** 工具执行上下文的最小形状（可见性由 `when` 判定，execute 只做一次兜底复核——D26） */
 interface ToolExec {
   readonly agent?: { readonly id?: unknown };
 }
@@ -93,10 +94,16 @@ const ROLE_VIEW_SCHEMA = {
     color: { type: 'string' },
     sort: { type: 'integer' },
     enabled: { type: 'boolean' },
-    model: { type: 'string', description: 'provider/model 合成串；空串 = 跟随 Lead' },
+    provider: { type: 'string', description: 'provider 原始值；空串 = 跟随 Lead' },
+    modelId: { type: 'string', description: '模型 id 原始值（不含 provider）；空串 = 跟随 Lead' },
+    reasoningEffort: { type: 'string', description: '推理强度原始值；空串 = 跟随 Lead' },
+    model: {
+      type: 'string',
+      description: '仅展示用的 provider/model 合成串：provider 与 modelId 都非空时才有值，半配置或空 = 空串（跟随 Lead）',
+    },
     prompt: { type: 'string', description: '职责提示词全文（仅 includePrompt 或写回执时返回）' },
   },
-  required: ['id', 'name', 'description', 'color', 'sort', 'enabled', 'model'],
+  required: ['id', 'name', 'description', 'color', 'sort', 'enabled', 'provider', 'modelId', 'reasoningEffort', 'model'],
   additionalProperties: false,
 } as const;
 
@@ -129,7 +136,7 @@ const TEAM_VIEW_SCHEMA = {
 
 /**
  * 注册配置管理两件工具（teamagents_role / teamagents_team），返回一次性释放句柄。
- * 全局注册 + `when` 条件可见（D22）：非房间成员子代理可见。
+ * 全局注册 + `when` 条件可见（D26）：非房间成员子代理可见。
  */
 export function registerConfigTools(
   ctx: {
@@ -155,7 +162,7 @@ export function registerConfigTools(
   };
 }
 
-/** 房间成员子代理判定（D22）：库不可用时按「不是成员」→ 工具可见（不静默隐藏） */
+/** 房间成员子代理判定（D26）：库不可用时按「不是成员」→ 工具可见（不静默隐藏） */
 function isRoomMemberAgent(deps: ConfigToolsDeps, agentId: unknown): boolean {
   if (typeof agentId !== 'string' || agentId === '') return false;
   try {
@@ -163,6 +170,23 @@ function isRoomMemberAgent(deps: ConfigToolsDeps, agentId: unknown): boolean {
   } catch {
     return false;
   }
+}
+
+/**
+ * execute 阶段的调用者二次兜底（D26）：`when` 已挡住房间成员，但存在「子代理刚被拉起、
+ * `room_members.child_session_id` 尚未落库」的窗口（dispatch.ts:338 先 await startActivation、
+ * :358 才写库）——窗口内 `when` 判不出来，成员照样会拿到工具。这里再查一次（同 mention.ts
+ * 的二次校验纪律），命中即三段式拒绝且不读写任何配置。
+ */
+function rejectRoomMemberCaller(deps: ConfigToolsDeps, exec: ToolExec): void {
+  const agentId = exec.agent?.id;
+  if (typeof agentId !== 'string' || agentId === '') return; // 无身份：按非成员处理（与 when 同口径）
+  if (!isRoomMemberAgent(deps, agentId)) return;
+  toolError(
+    '房间成员（子代理）不能管理全局角色/预分组配置。',
+    '这两件工具只对非房间成员可见：请让房间 Lead 或用户来改配置；你只需完成本轮被派发的成员任务。',
+    `调用者「${agentId}」是某个 TeamAgents 房间的成员；本次调用没有读写任何配置。`,
+  );
 }
 
 function textResult(value: unknown): Array<{ type: 'text'; text: string }> {
@@ -326,12 +350,12 @@ function rejectTeamDelete(deps: ConfigToolsDeps, db: SqlWriter, id: string): nev
   );
 }
 
-/** 角色的模型标签：provider/model 合成串；两者都空 = 跟随 Lead（空串） */
+/**
+ * 角色的模型标签：`provider/model` 合成串；与名册口径（rooms.ts `modelBadgeOf`）一致——
+ * **两侧都非空才合成**，半配置/空 = 空串（跟随 Lead）。原始值在 provider / modelId 字段另给。
+ */
 function modelLabel(role: Role): string {
-  if (role.provider === '' && role.model === '') return '';
-  if (role.provider === '') return role.model;
-  if (role.model === '') return role.provider;
-  return `${role.provider}/${role.model}`;
+  return role.provider !== '' && role.model !== '' ? `${role.provider}/${role.model}` : '';
 }
 
 /** 角色视图（withPrompt=false 时省掉 prompt 全文——列表默认不灌上下文） */
@@ -343,6 +367,9 @@ function roleView(role: Role, withPrompt: boolean): Record<string, unknown> {
     color: role.color,
     sort: role.sort,
     enabled: role.enabled,
+    provider: role.provider,
+    modelId: role.model,
+    reasoningEffort: role.reasoningEffort,
     model: modelLabel(role),
   };
   if (withPrompt) view.prompt = role.prompt;
@@ -391,7 +418,7 @@ function roleTool(deps: ConfigToolsDeps): ConfigToolDefinition {
           type: 'string',
           description: '默认模型 provider；空串 = 跟随 Lead。与 model 分开传，不要把返回的 model 合成串塞回来',
         },
-        model: { type: 'string', description: '默认模型 id；空串 = 跟随 Lead' },
+        model: { type: 'string', description: '默认模型 id（不含 provider）；空串 = 跟随 Lead。注意返回的 model 是展示用合成串，不要塞回来' },
         reasoningEffort: { type: 'string', description: '默认推理强度 id；空串 = 跟随 Lead' },
         color: { type: 'string', enum: [...ROLE_COLORS], description: '头像/气泡颜色 token（省略用缺省 blue）' },
         sort: { type: 'integer', description: '列表排序值（小的在前，缺省 0）' },
@@ -417,7 +444,8 @@ function roleTool(deps: ConfigToolsDeps): ConfigToolDefinition {
       },
       render: (_args, value) => textResult(value),
     },
-    async execute(args, _exec) {
+    async execute(args, exec) {
+      rejectRoomMemberCaller(deps, exec); // D26：when 窗口期兜底
       const input = argsOf(args);
       const action = actionOf(deps, input);
       const id = requiredIdOf(deps, input, action, 'role');
@@ -483,7 +511,8 @@ function teamTool(deps: ConfigToolsDeps): ConfigToolDefinition {
       },
       render: (_args, value) => textResult(value),
     },
-    async execute(args, _exec) {
+    async execute(args, exec) {
+      rejectRoomMemberCaller(deps, exec); // D26：when 窗口期兜底
       const input = argsOf(args);
       const action = actionOf(deps, input);
       const id = requiredIdOf(deps, input, action, 'team');

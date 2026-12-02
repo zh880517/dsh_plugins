@@ -9,8 +9,8 @@
 （零新窗口、零自定义发送通路）。**
 
 这是本仓库的第五个 DSH 插件，包目录 [`plugins/teamagents/`](../../../plugins/teamagents/)。
-**v1.0.0 已完成 M1–M6（v1.0.1 为总审修复波）**：角色/预分组配置页、新建会话开群、群聊页签与成员栏、@按钮与 @定向路由、
-成员间 @、Lead 派发与停止全部可用（见下文「当前版本能做什么」）。
+**v1.1.0 已完成 M1–M7**（v1.0.1 为总审修复波；v1.1.0 新增 AI 配置管理工具与关闭群聊文案修复）：角色/预分组配置页、新建会话开群、
+群聊页签与成员栏、@按钮与 @定向路由、成员间 @、Lead 派发与停止、让 Agent 直接管理配置全部可用（见下文「当前版本能做什么」）。
 
 ---
 
@@ -36,7 +36,7 @@ git+https://github.com/zh880517/dsh_plugins.git#main&path:/plugins/teamagents
 
 ---
 
-## 当前版本能做什么（v1.0.1）
+## 当前版本能做什么（v1.1.0）
 
 ### 配置页（左侧导航「TeamAgents」图标 → 整页面板，页内左导航切两个视图）
 
@@ -47,10 +47,19 @@ git+https://github.com/zh880517/dsh_plugins.git#main&path:/plugins/teamagents
 - **角色「启用」真生效**：选择器只列启用角色；按分组开启时跳过停用角色（卡片计数同口径并标注）；
   已开启房间按 enable 时快照继续运行。
 
+### AI 配置管理（在任意会话里直接说）
+
+- **说人话就能改配置**：在任意普通会话（或房间 Lead）里让 Agent 直接增删改查角色与预分组——
+  `teamagents_role` / `teamagents_team` 两件工具（对房间成员子代理不可见，叶子工人不该改全局配置）。
+  示例说法：「**帮我建一个测试工程师角色，职责是写测试，然后编进评审组**」——Agent 会自己 list/create/update。
+- **删除要显式确认**：工具要求 `confirm: true` 才删（缺省拒绝并列出影响面，不静默删除）；删角色会返回它被移出的预分组名。
+- **与配置页同口径**：工具与 REST 路由**共用同一服务层**（同一份字段校验、同一套三段式错误），两种入口行为一致。
+
 ### 会话内（全部长在宿主原生 UI 上）
 
 - **新建会话开房**：新建会话行右侧「角色群组」按钮 → 选预分组（或手选角色）→ 该会话成为 TeamAgents 房间；
-  首条用户消息前可改选/取消（取消有确认）。
+  首条用户消息前可改选/关闭群聊。关闭动作叫「关闭群聊」，确认框两键为「关闭群聊 / 取消」
+  （红色的是关闭：会删房间与群聊记录；取消只放弃对话框）。
 - **群聊页签**（条件注册，房间会话才出现）：IM 气泡按作者区分样式与署名；`@名` 高亮、点击成员 chip 看成员卡片
   （实时状态/描述/模型）；正文里的文件路径可点击**复制路径**（toast 提示）；贴底才跟随新消息，上翻时出
   「有新消息 ↓」。
@@ -65,8 +74,9 @@ git+https://github.com/zh880517/dsh_plugins.git#main&path:/plugins/teamagents
   同向连续 @ 有防 ping-pong 保护。
 - **Lead 派发**：Lead 用 `teamagents_dispatch` 派任务；成员首次被派发/@ 时惰性拉起（一次调用入群开工），
   完成后原生 settlement 通知 Lead 继续编排；成员执行中可在成员栏点「停止」中断。
-- **Agent 工具 ×5**：Lead 侧 `teamagents_dispatch` / `teamagents_post` / `teamagents_roster` /
-  `teamagents_room_context`，成员侧 `teamagents_mention`（都按调用者身份条件可见）。
+- **Agent 工具 ×7**（都按调用者身份条件可见）：Lead 侧 `teamagents_dispatch` / `teamagents_post` /
+  `teamagents_roster` / `teamagents_room_context`，成员侧 `teamagents_mention`，任意非房间成员会话侧
+  `teamagents_role` / `teamagents_team`（AI 配置管理）。
 - **Host REST**（与宿主同源 `/teamagents` 前缀）：`state`（诊断）、`models`、角色 CRUD、预分组 CRUD、
   `sessions/:id`（房间状态）、`sessions/:id/enable|disable`、`sessions/:id/messages`（增量轮询）、
   `sessions/:id/interrupt`（停止成员）。
@@ -79,7 +89,7 @@ git+https://github.com/zh880517/dsh_plugins.git#main&path:/plugins/teamagents
 
 1. **建角色 → 建分组**：左侧「TeamAgents」→「角色」新建（如 Dev / Reviewer，名字别带空格）→「预分组」
    把角色编入一个组。
-2. **新建会话开房**：新建会话行点「角色群组」→ 选分组（首条消息前还能换/取消）。
+2. **新建会话开房**：新建会话行点「角色群组」→ 选分组（首条消息前还能换/关闭群聊）。
 3. **开工**：在原生输入框发任务；要定向就让某人处理——点 **@按钮** 选人，或直接打 `@Dev 帮我看下…`；
    群聊页签看各角色产出，成员栏可快捷 @ 或停止成员。
 
@@ -87,8 +97,9 @@ git+https://github.com/zh880517/dsh_plugins.git#main&path:/plugins/teamagents
 
 ## 路线
 
-**v1.0.0（M1–M6）已完成**：配置页 → 开房/章程/投影 → 派发/成员/状态机 → @路由/mention/停止 →
-UX 打磨（@高亮、文件链接、快捷 @、可访问性）→ 发版与安装验证。完整出口标准见 [design.md](./design.md) §15。
+**v1.1.0（M1–M7）已完成**：配置页 → 开房/章程/投影 → 派发/成员/状态机 → @路由/mention/停止 →
+UX 打磨（@高亮、文件链接、快捷 @、可访问性）→ AI 配置管理工具（`teamagents_role` / `teamagents_team`）与
+关闭群聊文案修复 → 发版与安装验证。完整出口标准见 [design.md](./design.md) §15。
 
 P2 展望（未排期）：
 
@@ -110,7 +121,7 @@ P2 展望（未排期）：
 5. **角色配置确定性注入** — 成员提示词、模型、强度由 Host 从角色快照直接组装，不经 Lead 转述。
 6. **降噪投影** — 工具调用、reasoning、settlement 通知不进群消息流；群里只有用户/Lead/成员发言与少量系统事件。
 
-完整架构、数据流、24 条决策记录（D1–D24）与已知局限见 [design.md](./design.md)。
+完整架构、数据流、27 条决策记录（D1–D27）与已知局限见 [design.md](./design.md)。
 
 ---
 

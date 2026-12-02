@@ -1,10 +1,11 @@
-// 配置管理工具守门（M7-1，设计 §10 + 裁定 D21/D22/D23）：teamagents_role / teamagents_team
+// 配置管理工具守门（M7-1/M7-2，设计 §10 + 裁定 D25/D26/D27）：teamagents_role / teamagents_team
 // 的两工具契约（参数/返回/三段式错误）、action 矩阵（角色/预分组的 list/create/update/delete
-// happy path、部分更新、roleIds 全量替换与顺序、enabled 切换、provider/model 空串=跟随）、
+// happy path、部分更新、roleIds 全量替换与顺序、enabled 切换、provider/model 空串=跟随、
+// model 合成串与名册同口径的半配置空洞、reasoningEffort 可查）、
 // 校验错误矩阵（空白名/重名 NOCASE/非法 color/缺 name/缺 id/未知 action/重复或无效 roleIds）、
 // delete 门槛（无 confirm 拒绝且未删除；confirm 后删角色返回级联预分组名）、id 不存在、
-// 可见性（普通会话/Lead 可见、房间成员不可见、库故障仍可见——D22）与库故障三段式、list 摘要
-// 默认不含 prompt。纯逻辑直测：内存 sqlite（node:sqlite）+ fake openDb/IdGen。
+// 可见性（普通会话/Lead 可见、房间成员不可见、库故障仍可见——D26）与 execute 二次兜底、
+// 库故障三段式、list 摘要默认不含 prompt。纯逻辑直测：内存 sqlite（node:sqlite）+ fake openDb/IdGen。
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { registerConfigTools, type ConfigToolsDeps } from '../../plugins/teamagents/src/config-tools.js';
 import {
@@ -144,6 +145,9 @@ interface RoleView {
   color: string;
   sort: number;
   enabled: boolean;
+  provider: string;
+  modelId: string;
+  reasoningEffort: string;
   model: string;
   prompt?: string;
 }
@@ -178,7 +182,7 @@ describe('工具注册形状', () => {
   });
 });
 
-describe('可见性 when（D22：非房间成员可见，库故障仍可见）', () => {
+describe('可见性 when（D26：非房间成员可见，库故障仍可见）', () => {
   it('普通会话 / 房间 Lead / 无身份 可见；房间成员子代理（child_session_id）不可见', async () => {
     const { lead, member } = await seedRoom();
     for (const tool of tools) {
@@ -190,7 +194,7 @@ describe('可见性 when（D22：非房间成员可见，库故障仍可见）',
     }
   });
 
-  it('库不可用：判定失败按「不是成员」→ 两件工具仍可见且已注册（D22 不静默隐藏）', () => {
+  it('库不可用：判定失败按「不是成员」→ 两件工具仍可见且已注册（D26 不静默隐藏）', () => {
     const broken = mount({
       openDb: () => {
         throw new Error('db down');
@@ -208,9 +212,34 @@ describe('可见性 when（D22：非房间成员可见，库故障仍可见）',
   });
 });
 
+describe('execute 调用者兜底（D26：when 窗口期，成员拿到工具也不许改配置）', () => {
+  it('房间成员直接调用（child_session_id 已落库）→ 两工具都三段式拒绝，且不读写任何配置', async () => {
+    const { lead, member } = await seedRoom();
+    const rolesBefore = listRoles(db).length;
+    for (const name of ['teamagents_role', 'teamagents_team']) {
+      const error = await expectToolError(toolOf(name).execute({ action: 'create', name: 'Ghost' }, { agent: { id: member } }), '房间成员', '没有读写任何配置');
+      expect(errorLines(error)).toHaveLength(3);
+    }
+    // 写操作被挡住：库无变化
+    expect(listRoles(db)).toHaveLength(rolesBefore);
+    // Lead 与普通会话照常：兜底只针对成员
+    const leadList = (await toolOf('teamagents_role').execute({ action: 'list' }, { agent: { id: lead } })) as { ok: boolean };
+    expect(leadList.ok).toBe(true);
+    const stranger = (await toolOf('teamagents_role').execute({ action: 'list' }, { agent: { id: 'session-stranger' } })) as { ok: boolean };
+    expect(stranger.ok).toBe(true);
+  });
+
+  it('无身份 / 空 id 的调用不被兜底误伤（与 when 同口径：按非成员放行）', async () => {
+    for (const exec of [{}, { agent: undefined }, { agent: { id: '' } }, { agent: { id: 42 } }]) {
+      const result = (await toolOf('teamagents_role').execute({ action: 'list' }, exec)) as { ok: boolean };
+      expect(result.ok).toBe(true);
+    }
+  });
+});
+
 describe('teamagents_role：list 摘要', () => {
   it('默认不返回 prompt；includePrompt:true 才返回；model 是 provider/model 合成串（空串=跟随 Lead）', async () => {
-    const architect = seedRole('Architect', { description: '把关', prompt: '你是架构师。', provider: 'deepseek', model: 'chat' });
+    const architect = seedRole('Architect', { description: '把关', prompt: '你是架构师。', provider: 'deepseek', model: 'chat', reasoningEffort: 'high' });
     const dev = seedRole('Dev', { description: '写代码' });
 
     const summary = (await toolOf('teamagents_role').execute({ action: 'list' }, exec)) as { ok: boolean; roles: RoleView[] };
@@ -224,6 +253,9 @@ describe('teamagents_role：list 摘要', () => {
       color: 'blue',
       sort: 0,
       enabled: true,
+      provider: 'deepseek',
+      modelId: 'chat',
+      reasoningEffort: 'high',
       model: 'deepseek/chat',
     });
     expect(archView.prompt).toBeUndefined();
@@ -232,6 +264,32 @@ describe('teamagents_role：list 摘要', () => {
     const full = (await toolOf('teamagents_role').execute({ action: 'list', includePrompt: true }, exec)) as { roles: RoleView[] };
     expect(full.roles.find((role) => role.id === architect.id)?.prompt).toBe('你是架构师。');
     expect(full.roles.find((role) => role.id === dev.id)?.prompt).toBe('');
+  });
+
+  it('model 半配置对齐名册口径：只设 provider / 只设 model 都是空串，两侧都有才合成', async () => {
+    const onlyProvider = seedRole('OnlyProvider', { provider: 'deepseek' });
+    const onlyModel = seedRole('OnlyModel', { model: 'chat' });
+    const both = seedRole('Both', { provider: 'deepseek', model: 'chat' });
+    const list = (await toolOf('teamagents_role').execute({ action: 'list' }, exec)) as { roles: RoleView[] };
+    const viewOf = (id: string): RoleView => list.roles.find((role) => role.id === id)!;
+
+    // 合成串 = 空洞（与 rooms.ts modelBadgeOf 同口径：半配置不拆成单值）
+    expect(viewOf(onlyProvider.id).model).toBe('');
+    expect(viewOf(onlyModel.id).model).toBe('');
+    expect(viewOf(both.id).model).toBe('deepseek/chat');
+    // 原始值仍完整可读（半配置不丢信息）
+    expect(viewOf(onlyProvider.id)).toMatchObject({ provider: 'deepseek', modelId: '', reasoningEffort: '' });
+    expect(viewOf(onlyModel.id)).toMatchObject({ provider: '', modelId: 'chat' });
+  });
+
+  it('reasoningEffort 在角色视图里可查（空串=跟随），写回执同样带', async () => {
+    const low = seedRole('LowEffort', { reasoningEffort: 'low' });
+    const list = (await toolOf('teamagents_role').execute({ action: 'list' }, exec)) as { roles: RoleView[] };
+    expect(list.roles.find((role) => role.id === low.id)?.reasoningEffort).toBe('low');
+    const created = (await toolOf('teamagents_role').execute({ action: 'create', name: 'HighEffort', reasoningEffort: 'high' }, exec)) as {
+      role: RoleView;
+    };
+    expect(created.role.reasoningEffort).toBe('high');
   });
 });
 
@@ -263,7 +321,19 @@ describe('teamagents_role：create / update', () => {
       model: 'deepseek/chat',
     });
     expect(result.role.id.startsWith('role-')).toBe(true);
-    expect(Object.keys(result.role).sort()).toEqual(['color', 'description', 'enabled', 'id', 'model', 'name', 'prompt', 'sort']);
+    expect(Object.keys(result.role).sort()).toEqual([
+      'color',
+      'description',
+      'enabled',
+      'id',
+      'model',
+      'modelId',
+      'name',
+      'prompt',
+      'provider',
+      'reasoningEffort',
+      'sort',
+    ]);
     const stored = getRole(db, result.role.id)!;
     expect(stored).toMatchObject({ name: 'Tester', reasoningEffort: 'high', provider: 'deepseek', model: 'chat', enabled: false });
   });
@@ -309,7 +379,7 @@ describe('teamagents_role：create / update', () => {
   });
 });
 
-describe('teamagents_role：delete 门槛（D23）', () => {
+describe('teamagents_role：delete 门槛（D27）', () => {
   it('无 confirm：拒绝且未删除（角色仍在、预分组引用仍在），state 段列出受影响的预分组名', async () => {
     const dev = seedRole('Dev');
     const teamA = seedTeam('前端组', [dev.id]);
@@ -500,7 +570,7 @@ describe('id 不存在', () => {
   });
 });
 
-describe('库故障（D22：工具仍注册，调用时三段式）', () => {
+describe('库故障（D26：工具仍注册，调用时三段式）', () => {
   it('openDb 抛错 → role/team 的 list 都返回三段式（含 teamagents.db 权限/占用提示），不是裸异常', async () => {
     const broken = mount({
       openDb: () => {

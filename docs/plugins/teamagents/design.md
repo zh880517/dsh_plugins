@@ -1,7 +1,7 @@
 # TeamAgents — 角色化多 Agent 群聊协作插件 · 设计文档
 
 日期：2026-12-01（v2：按用户交互修订重写——房间=开启功能的普通会话；独立页面仅配置；群聊/成员列表/@按钮挂会话页槽位）
-状态：已实施 M1–M6（v1.0.0 完成；v1.0.1 为总审修复波——CORS 按 Origin 分层、代码 span 路由同边界、重放对齐兜底）
+状态：已实施 M1–M7（v1.1.0；v1.0.1 为总审修复波——CORS 按 Origin 分层、代码 span 路由同边界、重放对齐兜底；v1.1.0 新增 AI 配置管理工具，M7-2 修正关闭群聊文案）
 适用范围：`plugins/teamagents/`
 图示：关键流程用 Mermaid 内嵌（GitHub / VS Code 直接渲染）。
 
@@ -132,7 +132,7 @@ flowchart LR
 | `room_messages` | 见 §4.4 |
 
 - **快照语义**：enable 即复制角色配置；此后角色库编辑不影响该房间（群内人格稳定）。房间内「同步最新角色配置」P2。
-- **锁定规则**：enable 后、**首条用户消息前**，用户可在新建会话入口改选/取消分组（重新快照）；首条用户消息后名册锁定。
+- **锁定规则**：enable 后、**首条用户消息前**，用户可在新建会话入口改选/关闭群聊（重新快照）；首条用户消息后名册锁定。
 - **归档**：跟随原生会话归档（侧栏列表语义天然一致）；插件不自建 archive API；`status` 仅作记录。孤儿房间清理（对应会话已删除）P2 扫尾。
 
 `member_status` 状态机（同 v1）：
@@ -171,7 +171,7 @@ sequenceDiagram
   Note over H: 全局 agent/created 监听器负责 resume/重启后的重挂（同函数，§6.1）
   H->>DB: system 消息「群聊已开启，共 N 名成员」
   H-->>HERO: { ok, room } → 前端刷新：群聊页签出现、@按钮出现、hero 显示已选分组 chip
-  Note over U: 首条用户消息发出前可改选/取消（disable → 删房间行 + dispose 章程）
+  Note over U: 首条用户消息发出前可改选/关闭群聊（disable → 删房间行 + dispose 章程）
 ```
 
 - enable 的前置校验：目标会话存在、**尚无用户消息**（空白）、未开启。不满足 → 三段式自愈。
@@ -245,14 +245,14 @@ function attachLeadScope(agent, room, deps): () => void {
 
 - **enable 时**：`ctx.agents.get(sessionId)` 拿 live agent 直接挂载（新建会话的 Agent 必 live）。
 - **agent/created 时**：按 `agent.id ∈ rooms` 过滤重挂。触发源覆盖 `SessionStartSource` 全集（`'startup'|'resume'|'clear'|'compact'`，runtime-types.ts:152）——宿主重启、会话休眠后打开、**上下文压缩/清空后重 announce** 都走这里。`attachLeadScope` 对同一 sessionId **幂等**（先 dispose 旧注册再挂新，防 agent 重建后旧 disposer 悬挂）。插件自身 effect 按 roomId 持有 disposer 双保险（practices.md:19）。
-- **disable 时**（空白期取消分组）：调 disposer + 删房间行。
+- **disable 时**（空白期关闭群聊）：调 disposer + 删房间行。
 - 段落在 agent scope 注册（per-agent shadow 全局段，dsh-system-prompt/src/index.ts:414-422）；不用 `complete:true`，宿主身份/工具/运行时上下文段全保留。
 
 Lead 章程要点（同 v1：名册 + 派发协议 + room_context/roster 补偿通道 + **「上下文被压缩后，先调 room_context 恢复现场再继续编排」** + 「你仍有全部原生能力」）。
 
 ### 6.2 工具挂载（全局注册 + `when`）
 
-`ctx.tools.register(def, { when: ({agent}) => isRoomLead(agent.id) })`（Lead 4 件）与 `when: isRoomMember(agent.id)`（mention 1 件，§10）。`when` 每 step 准备阶段解析——enable/disable 即时生效（对照 dsh-tool-agent-team 的 `when: isEnabled` 先例）；isRoomLead/isRoomMember 集合由房间表派生、enable/disable 时刷新。
+`ctx.tools.register(def, { when: ({agent}) => isRoomLead(agent.id) })`（Lead 4 件）、`when: isRoomMember(agent.id)`（mention 1 件，§10）与 `when: !isRoomMember(agent.id)`（配置管理 2 件，§10.1——任意非房间成员会话可见）。`when` 每 step 准备阶段解析——enable/disable 即时生效（对照 dsh-tool-agent-team 的 `when: isEnabled` 先例）；isRoomLead/isRoomMember 集合由房间表派生、enable/disable 时刷新。
 
 ### 6.3 名册时效（同 v1）
 
@@ -389,6 +389,34 @@ Lead 章程要点（同 v1：名册 + 派发协议 + room_context/roster 补偿�
 
 **入参上限（超限 → 三段式自愈，不截断）**：`teamagents_post.content` ≤ 8000 字符（`tools.ts` `POST_CONTENT_MAX_CHARS`）；`teamagents_dispatch.task` / `context` 各 ≤ 8000 字符（`DISPATCH_TASK_MAX_CHARS`）；`teamagents_mention.content` ≤ 8000 字符（`mention.ts` `MENTION_CONTENT_MAX_CHARS`）；`teamagents_room_context.limit` 1–200（缺省 20）。`teamagents_roster` 每人的「最近消息摘要」截断到 160 字符（`rooms.ts` `ROSTER_DIGEST_CHARS`，摘要语义、不搬全文）。
 
+### 10.1 配置管理工具（v1.1.0 新增）
+
+**任意非房间成员会话可见**（`when: !isRoomMember`，D26），两件工具：
+
+| 工具 | 签名 | 说明 |
+|---|---|---|
+| `teamagents_role` | `{ action, id?, name?, description?, prompt?, provider?, model?, reasoningEffort?, color?, sort?, enabled?, includePrompt?, confirm? }` | 角色库增删改查 |
+| `teamagents_team` | `{ action, id?, name?, description?, roleIds?, confirm? }` | 预分组增删改查（`roleIds` **有序**＝成员顺序，不排序） |
+
+定位：让 Agent 在任意会话里直接管理配置——用户说「帮我建一个测试工程师角色，并编进评审组」即可，不必去配置页点。工具由 `config-tools.ts` 实现，`host.ts` 全局注册。
+
+**action 语义**（两工具同一套四动作，`action` 必填且是 enum）：`list` 无其它必填；`create` 需 `name`；`update` 需 `id`（形如 `role-<uuid>` / `team-<uuid>`，先 list 取，name 不是 id）；`delete` 需 `id` + `confirm: true`（D27）。
+
+**返回形状**（全部过 `jsonSafe`）：
+
+- `teamagents_role`：`list` → `{ ok, roles: [<角色视图>] }`；`create` / `update` → `{ ok, role: <角色视图> }`；`delete` → `{ ok, deleted: true, removedFromTeams: [<预分组名>…] }`（`db.deleteRole` 返回 team id，工具层转成**名字**）。
+- 角色视图 = `{ id, name, description, color, sort, enabled, provider, modelId, reasoningEffort, model, prompt? }`：`provider` / `modelId` / `reasoningEffort` 是原始值（空串＝跟随 Lead，半配置也照原样给出）；`model` 是**唯一的展示合成串**——`provider` 与 `modelId` 两侧都非空才有值，半配置或空＝空串（与名册 `rooms.ts modelBadgeOf` 同口径）；`prompt` 仅 `includePrompt: true` 或写回执时返回（列表默认不灌上下文）。
+- `teamagents_team`：`list` → `{ ok, teams: [<预分组视图>] }`；`create` / `update` → `{ ok, team: <预分组视图> }`；`delete` → `{ ok, deleted: true }`。预分组视图 = `{ id, name, description, memberCount, members: [{ id, name, color, enabled }] }`；`members` 顺序＝`roleIds` 顺序，`enabled` 取自角色库。
+
+**门槛、容错与错误分类**：
+
+- `delete` 必须显式 `confirm: true`：缺省时在**任何写操作之前**拒绝（D27），state 段列出受影响对象——删角色列引用它的预分组名（不删分组），删分组列成员名单（不动角色库）。
+- `includePrompt` 缺省 `false`（prompt 通常很长，默认不灌上下文）。
+- 错误一律三段式（summary / hint / state 换行拼接，宿主把 message 原样回给模型），分类：未知/缺失 action、action 与参数不匹配（update/delete 缺 id）、字段校验失败（透传 `validation.ts` 的 summary/hint）、角色重名（NOCASE）、无效 `roleIds`、id 不存在、delete 缺 `confirm: true`、库不可用。state 段给「当前库清单（名字+id）」或「当前有效角色」——模型照着改就能过。
+- 可见性（D26）：普通会话与房间 Lead 可见，**房间成员子代理不可见**（叶子工人不该改全局配置）；库不可用时「是不是成员」判定按「不是成员」→ 工具仍可见（调用时三段式说明库故障，不静默隐藏）。`execute` 开头再做一次调用者校验，闭合「子代理刚被拉起、`child_session_id` 尚未落库」的窗口（`dispatch.ts:338` 先 await `startActivation`、`:358` 才写库）。
+
+**与 REST 的关系**：与 §13.2 的角色/预分组路由**共用同一服务层**（`db.ts` 的 CRUD，内部走 `validation.ts` 字段校验），不经 HTTP 自调用（D25）——同一份字段校验与错误分类，工具只是给模型的入口，不复制校验逻辑。
+
 ## 11. Client UI（v2 全重写）
 
 ### 11.1 独立配置页（`sidebar.panellist` + `main` key `teamagents`）
@@ -404,7 +432,8 @@ Lead 章程要点（同 v1：名册 + 派发协议 + room_context/roster 补偿�
 ### 11.2 新建会话入口（`conversation.hero.options`）
 
 - 新建会话行右侧选项区注册「角色群组」按钮（dsh 槽位语义：workspace/preset 控件之后的紧凑选项；仅会话存在时渲染——新建会话即满足）。
-- 点击弹预分组选择浮层（`GET /teamagents/teams`，含手选角色入口）；选中 → `POST /teamagents/sessions/:id/enable` → hero 显示「已启用：\<分组名>」chip（首条用户消息前可改选/取消；之后锁定）。props 已核实：hero.options 携带全套 session props（含 sessionId，slot-catalog.ts:1216-1236）。**hero 区只在空白相位渲染**（ConversationMainPanel.tsx:32-35：未选会话或完全空白时 hero；一旦有内容/运行/首次提问即消失）——「首条用户消息后锁定」与 hero 自然消失对齐，锁定后无需额外 UI 隐藏。
+- 点击弹预分组选择浮层（`GET /teamagents/teams`，含手选角色入口）；选中 → `POST /teamagents/sessions/:id/enable` → hero 显示「已启用：\<分组名>」chip（首条用户消息前可改选/关闭群聊；之后锁定）。props 已核实：hero.options 携带全套 session props（含 sessionId，slot-catalog.ts:1216-1236）。**hero 区只在空白相位渲染**（ConversationMainPanel.tsx:32-35：未选会话或完全空白时 hero；一旦有内容/运行/首次提问即消失）——「首条用户消息后锁定」与 hero 自然消失对齐，锁定后无需额外 UI 隐藏。
+- **文案口径（v1.1.0 修正）**：关闭动作统一叫「关闭群聊」（chip 入口与确认键同名），确认对话框两键为「**关闭群聊 / 取消**」——红色的是关闭（会删该会话的房间与群聊记录），取消只是放弃对话框。此前动作键复用「取消」与对话框取消键完全同字，红色确认键读起来像放弃对话框（用户报告），已拆成独立的 `hero.cancel.confirm` 键；标题/正文同时写明时间窗（仅首条用户消息发出前可关闭；之后名册锁定）与后果。
 - 该会话成为房间：群聊页签与 @按钮出现。
 
 ### 11.3 群聊页签（`conversation.view`，条件注册）
@@ -439,7 +468,7 @@ React 单实例/禁 jsx-runtime；不 require `@deepseek-ai/dsh-client-*`；`--d
 
 ### 13.1 包与激活（同 v1）
 
-`@teamagents/dsh-plugin` 1.0.1；`dsh.bundle.patch` + `dsh.client{platform:'web', immediately:true, inject:['@deepseek-ai/dsh-client-ui-conversation']}`；Host `inject = ['webServer','tools','agents','subagents']`（`llm` 与 `sessionQuery` 经 `ctx.get` 可选，缺席时预检/模型目录/重放对齐降级、enable 无法核验会话时 503 三段式）；命名前缀 `teamagents`/`ta-` 贯穿。
+`@teamagents/dsh-plugin` 1.1.0；`dsh.bundle.patch` + `dsh.client{platform:'web', immediately:true, inject:['@deepseek-ai/dsh-client-ui-conversation']}`；Host `inject = ['webServer','tools','agents','subagents']`（`llm` 与 `sessionQuery` 经 `ctx.get` 可选，缺席时预检/模型目录/重放对齐降级、enable 无法核验会话时 503 三段式）；命名前缀 `teamagents`/`ta-` 贯穿。
 
 ### 13.2 REST 路由一览（v2：按会话寻址，去掉消息 POST 与房间 CRUD）
 
@@ -448,7 +477,7 @@ React 单实例/禁 jsx-runtime；不 require `@deepseek-ai/dsh-client-*`；`--d
 | GET | `/teamagents/state` | 诊断（available 等）+ 计数 |
 | GET | `/teamagents/sessions/:sessionId` | 房间状态（enabled/名册/成员状态；未开启 → `{enabled:false}`；页签 sync 与成员栏数据源） |
 | POST | `/teamagents/sessions/:sessionId/enable` | `{ teamId \| roleIds }` 开启（仅空白会话） |
-| POST | `/teamagents/sessions/:sessionId/disable` | 取消（仅首条用户消息前） |
+| POST | `/teamagents/sessions/:sessionId/disable` | 关闭群聊（仅首条用户消息前；删房间与群聊记录） |
 | GET | `/teamagents/sessions/:sessionId/messages?after=` | 增量消息（群聊页签轮询） |
 | POST | `/teamagents/sessions/:sessionId/interrupt` | `{ roleId }` 停止成员 |
 | GET | `/teamagents/roles` | 角色列表 |
@@ -463,6 +492,8 @@ React 单实例/禁 jsx-runtime；不 require `@deepseek-ai/dsh-client-*`；`--d
 
 集合路由只有 GET/POST，`/:id` 只有 PUT/DELETE——**没有** `GET /teamagents/roles/:id`、`GET /teamagents/teams/:id`（单条读取走列表）。
 
+配置管理工具（§10.1）与上表的角色/预分组路由**共用同一服务层**（`db.ts` 的 CRUD + `validation.ts` 字段校验），行为一致：同一份字段校验、同一套三段式错误分类；工具不经 HTTP、不复制逻辑（D25）。
+
 ### 13.3 装载顺序
 
 ```mermaid
@@ -473,7 +504,7 @@ sequenceDiagram
 
   DSH->>H: 激活（inject: webServer, tools, agents, subagents）
   H->>DSH: webServer.register({kind:'prefix', path:'/teamagents'})
-  H->>DSH: tools.register × 5（Lead 4 件 + mention，when 条件）
+  H->>DSH: tools.register × 7（Lead 4 件 + mention 1 件 + 配置管理 2 件，when 条件）
   H->>DSH: ctx.on('agent/created' | 'session/event' |<br/>'subagent/start' | 'subagent/end')
   DSH->>C: 装载 client bundle（inject: slots, locale）
   C->>DSH: sidebar.panellist+main（配置页）、hero.options（分组选择）、<br/>conversation.view（群聊页签，条件注册）、composer.dock（@按钮）
@@ -496,6 +527,7 @@ sequenceDiagram
 | M4 ✅ 已完成 | @按钮 + pre-step 路由（解析/过滤/转投/幂等/防重入）+ 成员间 mention + interrupt | @定向闭环（用户/成员双向）；pre-step 边界测试过 |
 | M5 ✅ 已完成 | 打磨：@高亮、文件链接、快捷 @、UX review 修复 | UX review 通过 |
 | M6 ✅ 已完成（v1.0.0） | 门禁全绿 + release + 本机安装验证 + 文档定稿 | `npm run check` 绿；市场条目就位 |
+| M7 ✅ 已完成（v1.1.0） | AI 配置管理工具（`teamagents_role` / `teamagents_team`）+ 关闭群聊文案修复 + 文档与发版安装 | 两工具契约测试绿；`npm run check` 绿；1.1.0 已发版安装 |
 
 ## 16. v1 范围外（v2 更新）
 
@@ -529,7 +561,7 @@ sequenceDiagram
 17. **改选分组的短暂陈旧窗口**：改选分组 = disable+enable；若两者落在两次 state 探测之间，客户端在观察到 teamName/成员数变化前（≤ 一轮 state，2s）可能仍显示旧房间的「群聊已开启」system 行，随后 tracker 复位消息面并从新房间重拉（C3）。
 18. **服务端三段式文案只有中文**：Host 返回的 `error.{summary,hint,state}` 固定中文（`ui/i18n.ts` 顶部注释的仓库级约定：不做二次翻译），英文 UI 下错误信息仍是中文。
 
-## 18. 评审决策点（结论记录；D1–D13 = 2026-12-01 v2 评审，D14–D24 = 实现期决策 / v1.0.0 定稿）
+## 18. 评审决策点（结论记录；D1–D13 = 2026-12-01 v2 评审，D14–D24 = 实现期决策 / v1.0.0 定稿，D25–D27 = M7 配置管理 / v1.1.0）
 
 | # | 决策 | 结论 |
 |---|---|---|
@@ -557,3 +589,6 @@ sequenceDiagram
 | D22 | 名册容错 | 单条坏名册行按条跳过、未知/缺失 `memberStatus` 映射 `error`，不拖垮整包 state（否则页签/@按钮永不注册）；`roster` 非数组仍整包失败 |
 | D23 | 停止的乐观 ended | 只在轮询未对齐的窗口内投影 ended；对齐轮由 `pruneSettledEnded` 剪掉，重新拉起后如实显示 running（I1 复审结论） |
 | D24 | `dispatch_count` 语义 | = Lead 派发 + 用户 @ + 成员 @ 三条通道总投递次数（字段名沿用，注释与 roster 展示按此口径；不为此开迁移） |
+| D25 | 配置管理用工具而非 HTTP 自调用 | 配置 CRUD 做成 Agent 工具（`teamagents_role` / `teamagents_team`），直接复用 `db.ts` 服务层（内部走 `validation.ts`），与 REST 完全同口径；**不经 HTTP 自调用**——避免端口/鉴权/序列化绕圈，也避免插件自调自身路由形成循环依赖（§10.1、§13.2） |
+| D26 | 配置工具对房间成员不可见 + execute 二次兜底 | `when = !isRoomMemberSession`（普通会话、房间 Lead 可见；叶子工人不该改全局配置）；库不可用时按「不是成员」→ 可见（不静默隐藏）。`execute` 开头再查一次调用者：闭合「子代理刚拉起、`child_session_id` 尚未落库」的窗口（`dispatch.ts:338` await startActivation 后才 `:358` 写库），命中即三段式拒绝且不读写配置 |
+| D27 | delete 需 confirm + 返回级联分组名 | `delete` 必须显式 `confirm: true`，缺省在**任何写操作之前**拒绝并在 state 段列受影响对象；删角色回执带 `removedFromTeams`（预分组**名**——内部 id 对用户/模型都不好读），删分组不影响角色库 |

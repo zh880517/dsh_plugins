@@ -57,7 +57,7 @@ export function HeroOption(props: {
   const [loadError, setLoadError] = React.useState<unknown>(null);
   const [actionError, setActionError] = React.useState<unknown>(null);
   const [pickerOpen, setPickerOpen] = React.useState(false);
-  /** 取消群聊的确认（M5-2 P2：取消会删房间与群聊记录，此前直接执行） */
+  /** 关闭群聊的确认（M5-2 P2：关闭会删房间与群聊记录，此前直接执行；M7-2：文案「关闭群聊」） */
   const [cancelConfirmOpen, setCancelConfirmOpen] = React.useState(false);
   const [busy, setBusy] = React.useState(false);
 
@@ -112,13 +112,13 @@ export function HeroOption(props: {
     }
   };
 
-  /** 取消开启（未锁定时）：chip 上的「取消」。 */
+  /** 关闭群聊（未锁定时）：chip 上的「关闭群聊」。 */
   const cancelRoom = async (): Promise<void> => {
     setBusy(true);
     setActionError(null);
     try {
       const raw = await api.disable(sessionId);
-      if (!parseDisableResult(raw)) throw new Error('无法识别的取消响应');
+      if (!parseDisableResult(raw)) throw new Error('无法识别的关闭群聊响应');
       setSummary({ enabled: false, teamName: null, memberCount: 0, locked: false });
       props.onRoomChanged();
     } catch (error) {
@@ -157,7 +157,7 @@ export function HeroOption(props: {
 }
 
 /**
- * hero 选项区的展示层（三态：off 选组入口 / on chip+改选+取消 / locked 只读 chip；
+ * hero 选项区的展示层（三态：off 选组入口 / on chip+改选+关闭群聊 / locked 只读 chip；
  * loading 探测中 / 探测失败重试 / enable·disable 失败三段式横幅）。容器 HeroOption
  * 做数据与动作编排；本组件纯展示（含 pickerOpen 时渲染选择浮层），静态渲染测试直测三态与浮层。
  */
@@ -176,7 +176,7 @@ export function HeroOptionView(props: {
   onCancelRoom: () => void;
   onSubmit: (body: RoomEnableBody) => void;
   onClosePicker: () => void;
-  /** 取消群聊的确认对话框是否打开（M5-2 P2：取消 = 删房间 + 群聊记录，需要复核） */
+  /** 关闭群聊的确认对话框是否打开（M5-2 P2：关闭 = 删房间 + 群聊记录，需要复核） */
   cancelConfirmOpen: boolean;
   onConfirmCancelRoom: () => void;
   onDismissCancelRoom: () => void;
@@ -236,7 +236,7 @@ export function HeroOptionView(props: {
         <ConfirmDialog
           title={t('hero.cancel.title')}
           body={t('hero.cancel.body')}
-          confirmLabel={t('hero.chip.disable')}
+          confirmLabel={t('hero.cancel.confirm')}
           cancelLabel={t('form.cancel')}
           busy={props.busy}
           onConfirm={props.onConfirmCancelRoom}

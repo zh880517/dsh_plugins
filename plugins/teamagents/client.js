@@ -124,7 +124,7 @@ var ZH = {
 	"hero.chip.enabled": "已启用：{name}",
 	"hero.chip.manual": "已启用：手选 {count} 名角色",
 	"hero.chip.reselect": "改选",
-	"hero.chip.disable": "取消",
+	"hero.chip.disable": "关闭群聊",
 	"hero.picker.title": "选择角色群组",
 	"hero.picker.subtitle": "选一个预分组，把这个会话升级成角色群聊；也可以手动挑选角色。",
 	"hero.picker.empty.title": "还没有预分组",
@@ -135,8 +135,9 @@ var ZH = {
 	"hero.picker.noEnabledRoles": "角色都处于停用状态：先在 TeamAgents 配置页的「角色」视图里启用至少一个，再手选。",
 	"hero.picker.back": "返回分组列表",
 	"hero.picker.submit": "开启群聊",
-	"hero.cancel.title": "取消角色群组？",
-	"hero.cancel.body": "取消后会删除该会话的房间与群聊记录（仅首条用户消息前可取消）。",
+	"hero.cancel.title": "关闭本会话的群聊？",
+	"hero.cancel.body": "关闭后会删除该会话的房间与群聊记录。仅首条用户消息发出前可关闭；之后名册锁定。",
+	"hero.cancel.confirm": "关闭群聊",
 	"chat.tab.label": "群聊",
 	"chat.loading": "读取群消息…",
 	"chat.empty.title": "群里还没有对话",
@@ -296,8 +297,9 @@ var EN = {
 	"hero.picker.noEnabledRoles": "All roles are disabled: enable at least one in the “Roles” view of the TeamAgents config page, then hand-pick.",
 	"hero.picker.back": "Back to teams",
 	"hero.picker.submit": "Start group chat",
-	"hero.cancel.title": "Turn off the role group?",
-	"hero.cancel.body": "Turning it off deletes this conversation’s room and its group chat history (only possible before the first user message).",
+	"hero.cancel.title": "Turn off the group chat for this conversation?",
+	"hero.cancel.body": "Turning it off deletes this conversation’s room and its group chat history. You can only turn it off before the first user message is sent; after that the roster is locked.",
+	"hero.cancel.confirm": "Turn off",
 	"chat.tab.label": "Team Chat",
 	"chat.loading": "Loading team messages…",
 	"chat.empty.title": "No messages in this group yet",
@@ -2720,7 +2722,7 @@ function HeroOption(props) {
 	const [loadError, setLoadError] = react.useState(null);
 	const [actionError, setActionError] = react.useState(null);
 	const [pickerOpen, setPickerOpen] = react.useState(false);
-	/** 取消群聊的确认（M5-2 P2：取消会删房间与群聊记录，此前直接执行） */
+	/** 关闭群聊的确认（M5-2 P2：关闭会删房间与群聊记录，此前直接执行；M7-2：文案「关闭群聊」） */
 	const [cancelConfirmOpen, setCancelConfirmOpen] = react.useState(false);
 	const [busy, setBusy] = react.useState(false);
 	const sessionRef = react.useRef(sessionId);
@@ -2762,12 +2764,12 @@ function HeroOption(props) {
 			setBusy(false);
 		}
 	};
-	/** 取消开启（未锁定时）：chip 上的「取消」。 */
+	/** 关闭群聊（未锁定时）：chip 上的「关闭群聊」。 */
 	const cancelRoom = async () => {
 		setBusy(true);
 		setActionError(null);
 		try {
-			if (!parseDisableResult(await api.disable(sessionId))) throw new Error("无法识别的取消响应");
+			if (!parseDisableResult(await api.disable(sessionId))) throw new Error("无法识别的关闭群聊响应");
 			setSummary({
 				enabled: false,
 				teamName: null,
@@ -2806,7 +2808,7 @@ function HeroOption(props) {
 	});
 }
 /**
-* hero 选项区的展示层（三态：off 选组入口 / on chip+改选+取消 / locked 只读 chip；
+* hero 选项区的展示层（三态：off 选组入口 / on chip+改选+关闭群聊 / locked 只读 chip；
 * loading 探测中 / 探测失败重试 / enable·disable 失败三段式横幅）。容器 HeroOption
 * 做数据与动作编排；本组件纯展示（含 pickerOpen 时渲染选择浮层），静态渲染测试直测三态与浮层。
 */
@@ -2853,7 +2855,7 @@ function HeroOptionView(props) {
 	}), props.cancelConfirmOpen && /* @__PURE__ */ react.createElement(ConfirmDialog, {
 		title: t("hero.cancel.title"),
 		body: t("hero.cancel.body"),
-		confirmLabel: t("hero.chip.disable"),
+		confirmLabel: t("hero.cancel.confirm"),
 		cancelLabel: t("form.cancel"),
 		busy: props.busy,
 		onConfirm: props.onConfirmCancelRoom,
