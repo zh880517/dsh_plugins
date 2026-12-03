@@ -413,7 +413,7 @@ Lead 章程要点（同 v1：名册 + 派发协议 + room_context/roster 补偿�
 | 工具 | 签名 | 说明 |
 |---|---|---|
 | `teamagents_role` | `{ action, id?, name?, description?, prompt?, provider?, model?, reasoningEffort?, color?, sort?, enabled?, includePrompt?, confirm? }` | 角色库增删改查 |
-| `teamagents_team` | `{ action, id?, name?, description?, roleIds?, members?, confirm? }` | 预分组增删改查（`roleIds` 或 `members` 二选一、**有序**＝成员顺序，不排序；`members[].lifecycle` 逐成员覆盖会话策略） |
+| `teamagents_team` | `{ action, id?, name?, description?, prompt?, roleIds?, members?, includePrompt?, confirm? }` | 预分组增删改查（`roleIds` 或 `members` 二选一、**有序**＝成员顺序，不排序；`members[].lifecycle` 逐成员覆盖会话策略；`prompt` = 团队约定（M16，≤4000，开房时快照注入 Lead 与成员章程）；`includePrompt` 仅 list 用：默认不给全文，传 true 才带） |
 
 定位：让 Agent 在任意会话里直接管理配置——用户说「帮我建一个测试工程师角色，并编进评审组」即可，不必去配置页点。工具由 `config-tools.ts` 实现，`host.ts` 全局注册。
 
@@ -423,9 +423,9 @@ Lead 章程要点（同 v1：名册 + 派发协议 + room_context/roster 补偿�
 
 - `teamagents_role`：`list` → `{ ok, roles: [<角色视图>] }`；`create` → `{ ok, role: <角色视图> }`；`update` → `{ ok, role: <角色视图>, changed: [<字段名>…] }`；`delete` → `{ ok, deleted: true, role: { id, name }, removedFromTeams: [<预分组名>…] }`（`db.deleteRole` 返回 team id，工具层转成**名字**；删除回执的 `role` 是 `{ id, name }` 身份投影，`ok` / `deleted` 保留兼容——D27/D28）。
 - 角色视图 = `{ id, name, description, color, sort, enabled, provider, modelId, reasoningEffort, model, teams, prompt? }`：`provider` / `modelId` / `reasoningEffort` 是原始值（空串＝跟随 Lead，半配置也照原样给出）；`model` 是**唯一的展示合成串**——`provider` 与 `modelId` 两侧都非空才有值，半配置或空＝空串（与名册 `rooms.ts modelBadgeOf` 同口径）；`teams` 是该角色所在的**预分组名**（按预分组创建顺序；空数组＝不在任何预分组；由一次 `team_members JOIN teams` 查询生成，`list` 不做 N+1——D28）；`prompt` 仅 `includePrompt: true` 或写回执时返回（列表默认不灌上下文）。
-- `teamagents_team`：`list` → `{ ok, teams: [<预分组视图>] }`；`create` → `{ ok, team: <预分组视图> }`；`update` → `{ ok, team: <预分组视图>, changed: [<字段名>…] }`；`delete` → `{ ok, deleted: true, team: { id, name } }`（删除回执的 `team` 是 `{ id, name }` 身份投影——D28）。预分组视图 = `{ id, name, description, memberCount, members: [{ id, name, color, enabled, lifecycle, lifecycleOverride }] }`（M13 补两字段，§23）：`lifecycle` 是**生效值**（覆盖 ?? 角色默认）、`lifecycleOverride` 是**覆盖值**（`''` = 跟随角色库）；`members` 顺序＝成员顺序，`enabled` 取自角色库。
+- `teamagents_team`：`list` → `{ ok, teams: [<预分组视图>] }`；`create` → `{ ok, team: <预分组视图> }`；`update` → `{ ok, team: <预分组视图>, changed: [<字段名>…] }`；`delete` → `{ ok, deleted: true, team: { id, name } }`（删除回执的 `team` 是 `{ id, name }` 身份投影——D28）。预分组视图 = `{ id, name, description, memberCount, hasPrompt, prompt?, members: [{ id, name, color, enabled, lifecycle, lifecycleOverride }] }`（M13 补两字段 §23；M16 补 `hasPrompt` 恒在、`prompt` 仅在 `includePrompt: true` 或 create/update/duplicate 单体回执时出现，**list 默认不带全文**以避免上下文膨胀）：`lifecycle` 是**生效值**（覆盖 ?? 角色默认）、`lifecycleOverride` 是**覆盖值**（`''` = 跟随角色库）；`members` 顺序＝成员顺序，`enabled` 取自角色库。
 - **两条成员写路径（M13 / D60，二选一，同时给 → 三段式拒绝）**：`members?: [{ roleId, lifecycle? }]` 显式逐成员覆盖（`lifecycle` 省略 = `''` = 跟随角色库；出现即**全量替换**成员与覆盖）；`roleIds?: string[]` 是旧入口，**只做选择/排序、保留既有覆盖**（按 roleId 沿用；被移除角色的覆盖随之丢弃），新增成员覆盖为 `''`。只改名/改描述（两者都不出现）时成员顺序与覆盖全保留。
-- `changed`（仅 `update`，D28 + M13 / D61）= 补丁里**实际改了**的字段名，按输入字段定义顺序给出（角色：`name` / `description` / `prompt` / `provider` / `model` / `reasoningEffort` / `color` / `sort` / `enabled`；预分组：`name` / `description` / `roleIds` / `members`）；补丁里出现的字段值与库中原值相同则不计入，全部相同＝空数组（此时 `updatedAt` 仍会刷新，但配置语义上无改动）。`roleIds` 按**有序数组**比较，顺序变化也算改动。**成员差异补报 `members` 的口径（D61）**：`members` 路径按**有序**逐位比较（仅重排顺序也报 `members`，因为 `sort` 真变了）；`roleIds` 路径按**集合**比较（重排已由 `roleIds` 字段自身表达、不重复补报；成员增删或覆盖值变化才补报 `members`）。
+- `changed`（仅 `update`，D28 + M13 / D61）= 补丁里**实际改了**的字段名，按输入字段定义顺序给出（角色：`name` / `description` / `prompt` / `provider` / `model` / `reasoningEffort` / `color` / `sort` / `enabled`；预分组：`name` / `description` / `prompt` / `roleIds` / `members`——M16 补预分组的 `prompt`）；补丁里出现的字段值与库中原值相同则不计入，全部相同＝空数组（此时 `updatedAt` 仍会刷新，但配置语义上无改动）。`roleIds` 按**有序数组**比较，顺序变化也算改动。**成员差异补报 `members` 的口径（D61）**：`members` 路径按**有序**逐位比较（仅重排顺序也报 `members`，因为 `sort` 真变了）；`roleIds` 路径按**集合**比较（重排已由 `roleIds` 字段自身表达、不重复补报；成员增删或覆盖值变化才补报 `members`）。
 
 **门槛、容错与错误分类**：
 
@@ -566,7 +566,8 @@ sequenceDiagram
 | M12 ✅ 已完成（v1.6.0） | 开发流水线：任务队列 + 按序自动推进 + 阶段判定协议 + 失败策略 + 混合会话策略（fresh/sticky，D57）+ rebuild（D58）+ reset_team（D59）+ 群聊上下文隔离方案（§22，D43–D59） | 单测 **56 文件 / 1266 例全绿**（含 v6→v7 真库迁移、生产挂点 e2e、并发结算守卫、sticky/fresh 混合链）；`npm run check` 四门绿（typecheck / vitest / check:plugin / check:docs）；1.6.0 已发版并刷新市场索引。**真机点验待用户**：本机真实库迁移 v7、混合流水线全程跑通、压缩 → 同行建议句 → rebuild、teardown → reset_team 阶段边界、Lead 关闭重开后 pending 阶段自动续跑（§22.14 真机清单 / §22.16） |
 | M13 ✅ 已完成（v1.7.0） | 分组级成员会话策略 override：`team_members.lifecycle`（迁移 v8）三态、生效值 = 覆盖 ?? 角色默认、enable 快照固化生效值、`members` / `roleIds` 两条写路径与 `changed` 矩阵、`teamagents_team` 与 REST 面、配置页三态选择器/徽标/aria（§23，D60–D61） | 单测 **60 文件 / 1347 例全绿**（含 v7→v8 升级与旧分组默认 `''`、三态往返、roleIds 保留覆盖、同一角色两组相反覆盖各自 enable、分组覆盖 → enable → 流水线 `fresh` 端到端）；`npm run check` 四门绿（typecheck / vitest / check:plugin / check:docs）；1.7.0 已发版并刷新市场索引。**真机点验待用户**：真实库迁移 v8、配置相反策略 → 开房 → 成员栏徽标、建流水线看 fresh/sticky 是否跟随、旧分组 round-trip（§23.8） |
 | M14 ✅ 已完成（v1.8.0） | 借鉴宿主 Agent Teams 三件能力（§24，D62–D68）：**活性对账**（`teamagents_reconcile` + 派发前自动，只认 `activity='inactive'`，流水线阶段只 pause 不猜 verdict）、**任务板容量上限**（`ROOM_TASK_LIMIT=200`，严格 `existing+incoming`、整批回滚、不裁剪）、**`writeScopes` 建议性写域重叠提示**（迁移 v9、四通道刷新、只提示不阻止）；另把结算降级（档案落盘失败）显式化进 `pipeline_status`（`degraded`/`degradedReason`/`degradedHint` + Client 一行提示） | 单测 **66 文件 / 1445 例全绿**；整分支总审 1 P0 + 4 P1：P0 = 宿主 service 方法解构丢 `this` 导致活性对账在生产静默失效（已修，并补「依赖 `this` 的假件」——改回解构 23/37 红），连带修 4 处同模式既有缺陷（成员 @Lead 原生通道、流水线 retry/rebuild 解卡、`reset_team` 中断、REST rebuild）；`npm run check` 四门绿；1.8.0 已发版并刷新市场索引。**真机点验待用户**：真实库迁移 v9、`teamagents_reconcile` 在杀子会话/重启后返回 `ok:true` 并纠正、宿主 `activity` 时序、四角色并行 `writeScopes` 提示（§24.11） |
-| M15 ✅ 已完成（v1.9.0） | 角色 / 预分组的「复制」（§25，D69–D70）：服务层 `duplicateRole`/`duplicateTeam`（除 id/name/创建时间逐字段复制；分组复制成员顺序 + 三态策略覆盖）、REST `POST /teamagents/roles|teams/duplicate`、工具 `action: 'duplicate'`（**立即创建**）、配置页角色卡/分组卡「复制」按钮（**预填新建表单、保存才创建、打开与取消零请求**）；自动名 `<原名>-副本` + `-副本2` 递增；角色显式重名拒绝、分组显式重名允许（与 create 对齐）；**无新迁移** | 单测 **68 文件 / 1504 例全绿**（新增 `duplicate.test.ts` 28 例 + `duplicate-ui.test.ts` 31 例）；整分支审查见 §25 收口记录；`npm run check` 四门绿；1.9.0 已发版并刷新市场索引。**真机点验待用户**：配置页点复制 → 改名字/提示词 → 保存 → 列表出现新角色；复制分组 → 改策略 → 开房验证顺序与策略跟随（§25.5） |
+| M15 ✅ 已完成（v1.9.0） | 角色 / 预分组的「复制」（§25，D69–D70）：服务层 `duplicateRole`/`duplicateTeam`（除 id/name/创建时间逐字段复制；分组复制成员顺序 + 三态策略覆盖）、REST `POST /teamagents/roles|teams/duplicate`、工具 `action: 'duplicate'`（**立即创建**）、配置页角色卡/分组卡「复制」按钮（**预填新建表单、保存才创建、打开与取消零请求**）；自动名 `<原名>-副本` + `-副本2` 递增；角色显式重名拒绝、分组显式重名允许（与 create 对齐）；**无新迁移** | 单测 **68 文件 / 1525 例全绿**（`duplicate.test.ts` 36 例 + `duplicate-ui.test.ts` 44 例，含修复轮）；整分支审查见 §25 收口记录；`npm run check` 四门绿；1.9.0 已发版并刷新市场索引。**真机点验待用户**：配置页点复制 → 改名字/提示词 → 保存 → 列表出现新角色；复制分组 → 改策略 → 开房验证顺序与策略跟随（§25.5） |
+| M16 ✅ 已完成（v1.10.0） | 分组级团队约定 `teams.prompt`（§26，D71–D72）：迁移 v10（`teams.prompt` + `rooms.team_prompt`）、enable 快照（手选 `roleIds` 为 `''`）、Lead 章程与每个成员章程各注入一段（**空串零注入**）、`duplicateTeam` 复制、`teamagents_team` 的 `prompt` / `includePrompt`（list 默认只给 `hasPrompt`）与 `changed`、REST body/返回、配置页多行框（字符计数与校验同为 `trim` 口径）+ 卡片「含团队约定」 | 单测 **71 文件 / 1599 例全绿**（含 v9→v10 迁移、快照语义、空约定的**字符串级零变化**、D72 两条边界守卫、list 两分支真实 schema 校验）；整分支审查 Critical 0 / Important 0 / Minor 6 全修；`npm run check` 四门绿；1.10.0 已发版并刷新市场索引。**真机点验待用户**：给分组写约定 → 开房 → Lead 与成员都看到；改分组后已开房间不变；空约定行为与升级前一致（§26.6） |
 
 ## 16. v1 范围外（v2 更新）
 
@@ -1474,6 +1475,54 @@ ALTER TABLE room_members ADD COLUMN write_scopes TEXT NOT NULL DEFAULT '[]';
 | D10 | 「重启丢 end + 宿主也查不到 child」仍可能卡 running | 极端组合无证据、状态不动，兜底仍手动 retry/rebuild（局限 41） |
 | D11 | 降级提示文案较长 | 注意力成本；已去掉「不需要按失败重试」的误导措辞 |
 
+## 26. 分组级团队约定（`teams.prompt`）（M16 / v1.10.0，待实施）
+
+### 26.1 动机
+
+用户问题原话：「是不是缺少了群组默认提示词（比如多Agent开发过程中每轮的角色职责，还是说在角色Agent的描述中体现）」。
+
+**现状（M15 及以前）**：注入层次是「角色 `description` → 名册一行；角色 `prompt` → 仅该成员被派发时的首条 prompt；Lead 章程 → 房间开启时的系统提示段；流水线阶段简报 → 该阶段」；而**分组 `description` 是纯元数据，不进任何上下文**。因此「整条流程的公共约定」（每轮流程、交接规矩、产物落点、术语与门禁口径）**没有统一注入点**——只能逐个角色重复写，改流程要改 N 个角色，且必然漂移。
+
+**M16** 补这个缺口：分组级一段可选的**团队约定**，开房时快照进房间，注入 Lead 与**每个成员**的章程。
+
+### 26.2 数据与快照
+
+- 迁移 **v10**（只追加）：`ALTER TABLE teams ADD COLUMN prompt TEXT NOT NULL DEFAULT ''` + `ALTER TABLE rooms ADD COLUMN team_prompt TEXT NOT NULL DEFAULT ''`。
+- **enable 快照**（D3 语义）：按 `teamId` 开启 → `rooms.team_prompt = teams.prompt`；手选 `roleIds` 开启 → `''`。
+- 改分组 `prompt` **不影响已开启房间**（要生效需重开房间）；旧库 `''` 无回填。
+- `duplicateTeam`（M15）**一并复制** `prompt`。
+
+### 26.3 注入面
+
+| 位置 | 行为 |
+|---|---|
+| Lead 章程 | `team_prompt` 非空时追加一段「团队约定（分组级 · Host 注入）」+ 正文；空则**一字不加**（旧房间/旧分组零变化） |
+| 成员章程 | 同一段（放在「职责章程」之后、「工作方式」之前）；空则零变化 |
+| 流水线阶段简报 | **不重复注入**（成员章程已含，避免每阶段重复占 token） |
+| 分组 `description` | 维持元数据语义，**仍不进上下文** |
+
+上限 **4000 字符**（配置端校验：**按 `trim()` 后长度**计，落库也取 `trim` 后文本；超限三段式拒绝）；换行按原文保留。Client 的**字符计数与校验同为 `trim` 口径**（首尾空白不计数、内部换行照常计）——避免「计数显示超限却不报错」的误导（M16 rev F1 裁决）。
+
+### 26.4 契约变更
+
+| 面 | 变更 |
+|---|---|
+| REST | `POST/PUT /teamagents/teams` body 新增 `prompt?`（`null`/省略语义按既有字段口径：create 缺省 `''`，update 省略 = 不改、`null` = 置空）；`GET /teamagents/teams` 返回 `prompt` 全文（配置页要回填） |
+| 工具 | `teamagents_team` 的 create/update 参数新增 `prompt`（input/output schema 同步声明；单体返回带 `prompt`）；**`list` 默认不返回全文**，只给 `hasPrompt: boolean`，需要全文时传 `includePrompt: true`（照抄 `teamagents_role` 既有先例，避免 6 分组 × 4000 字符的固定上下文开销）；`changed` 矩阵新增 `prompt` |
+| Client | 分组表单新增「团队约定（可选）」多行文本框（字符计数、上限 4000）；分组卡片给出「含团队约定」提示；i18n 中英两语 |
+
+**不进**：房间快照不进 Client 房间视图（`GET /sessions/:id` 不带 `team_prompt`，避免无谓 payload）；成员/Lead 都不新增工具。
+
+### 26.5 兼容性
+
+旧库 v9→v10 只加两列、无回填；旧分组 `prompt=''` → 章程、工具、Client 全部零变化；旧 Client 连新 Host：缺字段归一 `''`（不发 `prompt` 即不改）；新 Client 连旧 Host：字段被忽略（不报错，但保存不会写入——与既有字段口径一致）。
+
+### 26.6 验收标准（M16）
+
+- 单测：v9→v10 迁移幂等与无回填；enable 快照（分组→房间、手选→`''`、改分组不影响已开房间）；Lead 章程与成员章程在「有约定 / 无约定」两态逐段断言（无约定时字符串**完全一致**）；4000 边界与超限三段式；REST/工具 round-trip 与 `changed` 含 `prompt`；`duplicateTeam` 复制约定；旧数据缺字段归一不崩。
+- 静态面：typecheck / 全量测试 / build / `check:plugin` / `check:docs`。
+- 真机点验（用户）：配置页给「DSH插件开发组」写一段团队约定 → 开房 → Lead 与成员都看到；改分组约定后已开房间不变；空约定时行为与升级前一致。
+
 ## 18. 评审决策点（结论记录；D1–D13 = 2026-12-01 v2 评审，D14–D24 = 实现期决策 / v1.0.0 定稿，D25–D28 = M7 配置管理 / v1.1.x，D29–D34 = M8 一次性成员 / v1.2.0，D35–D38 = M9 角色 Preset / v1.3.0，D39–D42 = M10 数据根 / M11 头像 / v1.4–v1.5，D43–D59 = M12 开发流水线 / v1.6.0 已实施，其中 D57/D58 为修订轮 2、D59 为修订轮 3 按用户反馈新增，D60–D61 = M13 分组级成员会话策略 / v1.7.0 已实施）
 
 | # | 决策 | 结论 |
@@ -1548,6 +1597,8 @@ ALTER TABLE room_members ADD COLUMN write_scopes TEXT NOT NULL DEFAULT '[]';
 | D68 | 不搬 CAS revision（记录触发条件） | **Lead 已拍板（2026-12-03）、已实施 v1.8.0，最终验收由用户确认**：宿主每次任务修改带 `expectedRevision`。本插件流水线是 **Host 单写者 + inflight 窗口**，成员不写 `room_tasks`，CAS 无对手方，v1.8.0 不做；**触发条件**：一旦让成员自己认领/回写 `room_tasks`（协作式任务板形态），必须补 CAS，否则并发覆盖不可检测（§24.2） |
 | D69 | 角色 / 预分组的复制语义 | **Lead 已拍板（2026-12-03）、已实施 v1.9.0，最终验收由用户确认（用户需求原话「按一个角色Agent复制编辑和群组复制编辑的功能，方便快速复制修改」）**：**faithful copy**——角色除 `id`/`name`/创建时间外逐字段复制（含 provider/model/reasoningEffort/color/avatar/sort/enabled/lifecycle/agentPreset）；分组复制 `description` + 成员顺序 + 逐成员 `lifecycle` 覆盖。**不改任何既有引用**（分组/房间名册快照零变化，D3）。名字省略时 `<原名>-副本`，被占用则 `-副本2/-副本3`（角色名禁空白 → 后缀用连字符，validation.ts:96-114；分组名虽允许重名但同样递增，避免同名卡片分不清）；显式 `name`：角色重名 → 三段式拒绝（`roles.name` NOCASE UNIQUE）、分组重名 → **允许**（与 create 对齐，D69 补充裁决）；两侧都**不静默改名**。无新表、无迁移（§25.1/§25.2） |
 | D70 | 复制的触发面（三面同源） | **Lead 已拍板（2026-12-03）、已实施 v1.9.0，最终验收由用户确认**：REST `POST /teamagents/roles/duplicate` / `/teams/duplicate`（`{sourceId, name?}`，**立即创建**，单事务）+ 工具 `teamagents_role`/`teamagents_team` 的 `action: 'duplicate'`（立即创建，与 REST 共用服务层实现，不经 HTTP 自调用，M7 纪律）+ Client 角色卡/分组卡「复制」按钮（**预填新建表单、保存才创建**，取消零副作用）。刻意不对称的理由：人侧误点不该产生脏行，Agent 侧没有表单；两者落点仍是同一 create 服务，不新增写路径（§25.3） |
+| D71 | 分组级团队约定 `teams.prompt` | **Lead 已拍板（2026-12-03）、M16 待实施、最终验收由用户确认（用户反馈「是不是缺少了群组默认提示词」）**：迁移 v10 加 `teams.prompt`（≤4000 字符，缺省 `''`）+ `rooms.team_prompt`（enable 快照，D3）；注入 Lead 章程与**每个成员**章程各一段；空串 = **零注入**（旧房间/旧分组章程一字不变）；改分组不影响已开启房间；`duplicateTeam` 一并复制；分组 `description` 维持纯元数据语义（仍不入上下文）。REST/工具 `prompt` 字段 + `changed` 矩阵同步，Client 分组表单多行文本框 + 「含团队约定」提示（§26） |
+| D72 | 团队约定的注入位置与边界 | **Lead 已拍板（2026-12-03）、M16 待实施、最终验收由用户确认**：只拼接进**章程文本**（Lead 章程在派发协议前、成员章程在职责章程后），**不**新增独立 system 段位——章程本身是快照文本、已按 room 渲染，另开段位只会让 system 前缀随分组变化而丢缓存；**不**在流水线阶段简报里重复注入（成员章程已含，每阶段重复占 token）；**不**进 `GET /sessions/:id` 房间视图（避免无谓 payload），成员/Lead 也不新增工具（§26.3） |
 
 
 
