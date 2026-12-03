@@ -6,6 +6,7 @@
 // 返回过 jsonSafe；拒绝与失败走三段式自愈（summary/hint/state 一句话串成 Error message——
 // 宿主把工具抛错原文回给模型）。dispatch 的矩阵与拉起/复用逻辑在 dispatch.ts，
 // mention 的交接/防乒乓在 mention.ts（纯逻辑，subagents/llm 由本层 deps 注入）。
+// M14 / D63：追加 teamagents_reconcile（房间级活性对账，数据面与证据口径在 reconcile.ts）。
 import { UnknownRoleIdsError, type IdGen, type SqlWriter } from './db.js';
 import {
   DispatchError,
@@ -16,6 +17,7 @@ import {
   type SubagentsService,
 } from './dispatch.js';
 import { describeMentionError, MentionError, mentionInRoom } from './mention.js';
+import { reconcileRoom, type ReconcileResult } from './reconcile.js';
 import {
   PipelineApiError,
   buildPipelineStatusPayload,
@@ -26,7 +28,8 @@ import {
   resetTeam,
 } from './pipeline-api.js';
 import type { PipelineDeps } from './pipeline.js';
-import { PipelineDataError } from './pipeline-tasks.js';
+import { PipelineDataError, ROOM_TASK_LIMIT } from './pipeline-tasks.js';
+import { WRITE_SCOPE_LIMIT, WRITE_SCOPE_MAX_CHARS } from './scopes.js';
 import {
   isRoomMemberSession,
   RoomError,
@@ -83,7 +86,7 @@ interface LeadToolDefinition {
   execute(args: unknown, exec: ToolExec): Promise<unknown>;
 }
 
-/** 注册 Lead 四件 + 成员 mention 一件工具（全局 + when），返回一次性释放句柄 */
+/** 注册 Lead/成员工具（配置工具在 config-tools.ts；全局注册 + `when` 条件可见；mention 只对成员子会话可见），返回一次性释放句柄 */
 export function registerLeadTools(ctx: { tools: { register(definition: LeadToolDefinition, options: { when: (context: { agent?: { id?: unknown } }) => boolean }): () => void } }, deps: LeadToolsDeps): () => void {
   const when = ({ agent }: { agent?: { id?: unknown } }): boolean => isRoomLead(deps, agent?.id);
   const whenMember = ({ agent }: { agent?: { id?: unknown } }): boolean => isRoomMember(deps, agent?.id);
@@ -97,6 +100,7 @@ export function registerLeadTools(ctx: { tools: { register(definition: LeadToolD
     pipelineStatusTool(deps),
     pipelineControlTool(deps),
     resetTeamTool(deps),
+    reconcileTool(deps),
   ].map((definition) =>
     ctx.tools.register(definition, { when: definition.name === 'teamagents_mention' ? whenMember : when }),
   );
@@ -273,6 +277,12 @@ function rosterTool(deps: LeadToolsDeps): LeadToolDefinition {
                 // M9/D36：绑定的 Agent preset id（enable 快照固化）；空串 = 继承 Lead 的 Agent 组合
                 agentPreset: { type: 'string', description: '绑定的 Agent preset id；空串 = 继承 Lead 的 Agent 组合' },
                 dispatchCount: { type: 'integer' },
+                // M14/D65：running 成员最近一次派发声明的工作区相对写域（无声明/非 running 省略该键）
+                writeScopes: {
+                  type: 'array',
+                  items: { type: 'string' },
+                  description: 'running 成员最近一次派发声明的写域（工作区相对路径）；省略 = 未声明或已不在运行',
+                },
                 lastMessage: {
                   oneOf: [
                     {
@@ -386,13 +396,20 @@ function dispatchTool(deps: LeadToolsDeps): LeadToolDefinition {
   return {
     name: 'teamagents_dispatch',
     description:
-      '把任务派发给群成员（首次派发会拉起该成员入群并收到章程+任务；常驻成员空闲/出错时复用其会话追加任务，一次性任务成员每次派发都是新的子会话、完成即退场）。用法：role 传名册角色名，task 传任务正文，context 可选补充上下文。',
+      '把任务派发给群成员（首次派发会拉起该成员入群并收到章程+任务；常驻成员空闲/出错时复用其会话追加任务，一次性任务成员每次派发都是新的子会话、完成即退场）。用法：role 传名册角色名，task 传任务正文，context 可选补充上下文，writeScopes 可选声明本次会改的工作区相对写域（与其它 running 成员重叠时会给一行建议性提示，只提示不阻止）。',
     parameters: {
       type: 'object',
       properties: {
         role: { type: 'string', description: '名册里的角色名（不区分大小写，teamagents_roster 可查）' },
         task: { type: 'string', description: '派发的任务正文（拼进成员章程的任务段）' },
         context: { type: 'string', description: '可选补充上下文（拼进成员 prompt 的补充上下文段）' },
+        writeScopes: {
+          type: 'array',
+          items: { type: 'string' },
+          // 审查 M1：从 scopes.ts 的常量插值，避免「上限双真源」漂移
+          maxItems: WRITE_SCOPE_LIMIT,
+          description: `可选：本次派发声明的工作区相对写域（如 ["plugins/teamagents/src/tools.ts"]，≤${WRITE_SCOPE_LIMIT} 条、每条 ≤${WRITE_SCOPE_MAX_CHARS} 字符；拒绝绝对路径与 ..）。只用于与其它 running 成员的重叠建议性提示，不约束实际写入；省略 = 覆盖为空（不参与比较）。`,
+        },
       },
       required: ['role', 'task'],
       additionalProperties: false,
@@ -413,6 +430,10 @@ function dispatchTool(deps: LeadToolsDeps): LeadToolDefinition {
             additionalProperties: false,
           },
           seq: { type: 'integer' },
+          writeScopeNotice: {
+            type: 'string',
+            description: '可选：与其它 running 成员写域重叠时的建议性提示（只提示不阻止；无重叠/未声明时不带该键）',
+          },
         },
         required: ['ok', 'member', 'seq'],
         additionalProperties: false,
@@ -421,10 +442,12 @@ function dispatchTool(deps: LeadToolsDeps): LeadToolDefinition {
     },
     async execute(args, exec) {
       const sessionId = leadSessionIdOf(exec);
-      const input = (args as { role?: unknown; task?: unknown; context?: unknown } | undefined) ?? {};
+      const input = (args as { role?: unknown; task?: unknown; context?: unknown; writeScopes?: unknown } | undefined) ?? {};
       const role = input.role;
       const task = input.task;
       const context = input.context;
+      // M14 / D65：写域是可选数组，校验/规范化在服务层（直调方共用同一防线），这里原样透传。
+      const writeScopes = input.writeScopes;
       if (typeof role !== 'string' || role.trim() === '') {
         toolError('role 必须是非空字符串。', 'role 传名册里的角色名（不区分大小写），例如 {"role":"Dev","task":"…"}；teamagents_roster 查看名册。', '请求未被处理，数据未改动。');
       }
@@ -451,11 +474,24 @@ function dispatchTool(deps: LeadToolsDeps): LeadToolDefinition {
       try {
         const result = await dispatchToMember(
           openOrExplain(deps),
-          { sessionId, role, task, ...(context === undefined ? {} : { context }), parent: exec.agent, signal: exec.signal },
+          {
+            sessionId,
+            role,
+            task,
+            ...(context === undefined ? {} : { context }),
+            // 未声明不传键（服务层归一成 []）——保留「省略」语义，便于服务层复用同一防线
+            ...(writeScopes === undefined ? {} : { writeScopes: writeScopes as readonly string[] }),
+            parent: exec.agent,
+            signal: exec.signal,
+          },
           dispatchDepsOf(deps),
         );
         return jsonSafe(result);
       } catch (error) {
+        // M14 / D65：写域校验走 FieldValidationError（summary/hint 已含，state 在这里补）
+        if (error instanceof FieldValidationError) {
+          toolError(error.issue.summary, error.issue.hint, '请求未被处理，数据未改动。');
+        }
         adaptError(error);
       }
     },
@@ -651,8 +687,12 @@ const PIPELINE_TASK_VIEW_SCHEMA = {
     status: { type: 'string', enum: ['queued', 'active', 'passed', 'failed', 'cancelled'] },
     artifactCount: { type: 'integer' },
     handoffFirstLine: { type: 'string', description: '最近阶段结论首个非空行（≤80 字符；空= ""）' },
+    degraded: { type: 'boolean', description: '结算降级：有结论摘要但档案没落盘（结论全文只在群聊可见）' },
+    degradedReason: { type: 'string', enum: ['handoff-archive-failed'], description: '仅 degraded=true 时出现：降级原因' },
   },
-  required: ['taskId', 'seq', 'title', 'stage', 'stageStatus', 'attempts', 'status', 'artifactCount', 'handoffFirstLine'],
+  // M14-3 修复轮 2：degraded 是每条任务行都有的字段（恒在）→ 进 required；
+  // degradedReason 仅 degraded=true 时出现，保持可选。
+  required: ['taskId', 'seq', 'title', 'stage', 'stageStatus', 'attempts', 'status', 'artifactCount', 'handoffFirstLine', 'degraded'],
   additionalProperties: false,
 } as const;
 
@@ -742,6 +782,66 @@ function pipelineCreateTool(deps: LeadToolsDeps): LeadToolDefinition {
   };
 }
 
+/**
+ * teamagents_pipeline_status 的「已声明流水线」形状（M14-3 修复轮 2）：`taskCount` / `taskLimit` /
+ * `tasks[].degraded` 是每条已声明结果都有的字段 → 收进 required（`degradedReason`/`degradedHint`
+ * 仍可选）。未声明流水线只有 `{enabled:false}`（M12 契约），故外面套 oneOf 两个互斥分支：
+ * 静态 required 无法表达「仅 enabled=true 时这些键恒在」，oneOf 是宿主支持子集内的正解。
+ */
+const PIPELINE_STATUS_PAYLOAD_SCHEMA = {
+  type: 'object',
+  properties: {
+    enabled: { type: 'boolean', description: '本房间是否已声明流水线（false 时只有这一个键）' },
+    pipeline: {
+      type: 'object',
+      properties: {
+        stages: { type: 'array', items: PIPELINE_STAGE_VIEW_SCHEMA },
+        autoAdvance: { type: 'boolean' },
+        maxAttempts: { type: 'integer' },
+      },
+      required: ['stages', 'autoAdvance', 'maxAttempts'],
+      additionalProperties: false,
+    },
+    pipelineStatus: { type: 'string', enum: ['running', 'paused'] },
+    progress: {
+      type: 'object',
+      properties: {
+        total: { type: 'integer' },
+        done: { type: 'integer' },
+        activeSeq: { oneOf: [{ type: 'integer' }, { type: 'null' }] },
+      },
+      required: ['total', 'done', 'activeSeq'],
+      additionalProperties: false,
+    },
+    tasks: { type: 'array', items: PIPELINE_TASK_VIEW_SCHEMA },
+    activeHandoff: { type: 'string', description: 'active 任务的交接摘要（handoff 前 ≤10 行；无 active = ""）' },
+    taskCount: { type: 'integer', description: '任务板实际行数（含已完成/已取消的历史行；不自动裁剪）' },
+    taskLimit: {
+      type: 'integer',
+      // 审查 M1：从 pipeline-tasks 的 ROOM_TASK_LIMIT 插值，避免「上限双真源」漂移
+      description: `任务板行数上限（当前 ${ROOM_TASK_LIMIT}；超限时 pipeline_create 三段式拒绝）`,
+    },
+    degradedHint: { type: 'string', description: '仅当存在 degraded 任务时出现的一行提示：结论只在群聊可见、档案缺失' },
+  },
+  required: ['enabled', 'taskCount', 'taskLimit'],
+  additionalProperties: false,
+} as const;
+
+/** teamagents_pipeline_status 的 output schema：未声明（单键）与已声明（完整形状）两个互斥分支 */
+const PIPELINE_STATUS_OUTPUT_SCHEMA = {
+  oneOf: [
+    {
+      type: 'object',
+      properties: {
+        enabled: { type: 'boolean', enum: [false], description: '本房间未声明流水线（false 时只有这一个键）' },
+      },
+      required: ['enabled'],
+      additionalProperties: false,
+    },
+    PIPELINE_STATUS_PAYLOAD_SCHEMA,
+  ],
+} as const;
+
 function pipelineStatusTool(deps: LeadToolsDeps): LeadToolDefinition {
   return {
     name: 'teamagents_pipeline_status',
@@ -749,37 +849,7 @@ function pipelineStatusTool(deps: LeadToolsDeps): LeadToolDefinition {
       '查看开发流水线台账：阶段定义 + 闸门状态 + 任务表（阶段/状态/轮次/产物数）+ active 任务交接摘要。用法：无参数。',
     parameters: { type: 'object', properties: {}, additionalProperties: false },
     output: {
-      schema: {
-        type: 'object',
-        properties: {
-          enabled: { type: 'boolean', description: '本房间是否已声明流水线（false 时只有这一个键）' },
-          pipeline: {
-            type: 'object',
-            properties: {
-              stages: { type: 'array', items: PIPELINE_STAGE_VIEW_SCHEMA },
-              autoAdvance: { type: 'boolean' },
-              maxAttempts: { type: 'integer' },
-            },
-            required: ['stages', 'autoAdvance', 'maxAttempts'],
-            additionalProperties: false,
-          },
-          pipelineStatus: { type: 'string', enum: ['running', 'paused'] },
-          progress: {
-            type: 'object',
-            properties: {
-              total: { type: 'integer' },
-              done: { type: 'integer' },
-              activeSeq: { oneOf: [{ type: 'integer' }, { type: 'null' }] },
-            },
-            required: ['total', 'done', 'activeSeq'],
-            additionalProperties: false,
-          },
-          tasks: { type: 'array', items: PIPELINE_TASK_VIEW_SCHEMA },
-          activeHandoff: { type: 'string', description: 'active 任务的交接摘要（handoff 前 ≤10 行；无 active = ""）' },
-        },
-        required: ['enabled'],
-        additionalProperties: false,
-      },
+      schema: PIPELINE_STATUS_OUTPUT_SCHEMA,
       render: (_args, value) => textResult(value),
     },
     async execute(_args, exec) {
@@ -901,6 +971,85 @@ function resetTeamTool(deps: LeadToolsDeps): LeadToolDefinition {
         return jsonSafe(resetTeam(pipelineDepsOf(deps), sessionId));
       } catch (error) {
         adaptPipelineError(error);
+      }
+    },
+  };
+}
+
+/**
+ * 对账工具的一段人话结论（M14 / D63）：ok 说清纠正了什么 / 没有可纠正的；unavailable
+ * 说清为什么 + 状态保持原样（不假装成功、也不把不可用升级成工具错误）。
+ */
+function reconcileNotice(result: ReconcileResult): string {
+  if (result.status === 'unavailable') {
+    return `对账暂不可用：${result.reason}；成员与流水线状态按旧记录保持原样（未做任何改动）。`;
+  }
+  if (result.correctedMembers === 0 && result.correctedStages === 0) {
+    return '对账完成：没有发现卡在运行态但实际已结束的成员或流水线阶段。';
+  }
+  const parts: string[] = [];
+  if (result.correctedMembers > 0) {
+    parts.push(`把 ${result.correctedMembers} 名成员（${result.correctedMemberNames.join('、')}）按结束处理`);
+  }
+  if (result.correctedStages > 0) {
+    parts.push('暂停了 1 条卡在运行态的流水线阶段（只暂停、未判定通过/失败）');
+  }
+  return `对账完成：${parts.join('；')}。可继续派发；流水线阶段用 teamagents_pipeline_control 的 retry / skip 推进。`;
+}
+
+function reconcileTool(deps: LeadToolsDeps): LeadToolDefinition {
+  return {
+    name: 'teamagents_reconcile',
+    description:
+      '活性对账（怀疑卡死时主动调）：用宿主子会话目录核对成员与流水线阶段是否真的还在运行——漏结束事件卡在「执行任务中」的成员会按结束处理（一次性成员退场、常驻成员回空闲）并播报；卡住的流水线阶段只暂停、不猜通过/失败。用法：无参数。ok=false 表示对账未跑通（状态未变）。',
+    parameters: { type: 'object', properties: {}, additionalProperties: false },
+    output: {
+      schema: {
+        type: 'object',
+        properties: {
+          ok: { type: 'boolean', description: 'true=对账已跑通；false=对账未跑通（unavailable，成员与流水线状态未变）' },
+          status: { type: 'string', enum: ['ok', 'unavailable'], description: 'ok=对账已执行；unavailable=列举不可用（服务缺失/超时/抛错），本次零写入' },
+          correctedMembers: { type: 'integer', description: '被纠正的成员行数（一次性成员→已退场；常驻成员→空闲）' },
+          correctedStages: { type: 'integer', description: '被暂停的流水线阶段数（只暂停，不判定通过/失败）' },
+          unavailable: { type: 'boolean', description: 'true=对账不可用，成员与流水线状态保持原样（未做任何改动）' },
+          notice: { type: 'string', description: '人话结论：纠正了什么或为什么不可用；不可用时状态仍按旧记录' },
+        },
+        required: ['ok', 'status', 'correctedMembers', 'correctedStages', 'unavailable', 'notice'],
+        additionalProperties: false,
+      },
+      render: (_args, value) => textResult(value),
+    },
+    async execute(_args, exec) {
+      const sessionId = leadSessionIdOf(exec);
+      // 库不可用由 openOrExplain 直接给出可自愈三段式；其余失败走 adaptError
+      const db = openOrExplain(deps);
+      try {
+        // execute 二次校验调用者（§10 纪律）：对账对未开启会话没有意义，必须三段式而不是空结果
+        if (!roomExists(db, sessionId)) {
+          throw new RoomError(
+            'room-not-enabled',
+            sessionId,
+            `会话 ${sessionId} 未开启 TeamAgents 群聊`,
+            `只有已开启 TeamAgents 群聊的房间才有成员可对账；GET /teamagents/sessions/${sessionId} 确认状态，或先 enable 房间。`,
+          );
+        }
+        const result = await reconcileRoom(
+          { openDb: () => db, gen: deps.gen, subagents: deps.subagents },
+          sessionId,
+          { ...(exec.signal === undefined ? {} : { signal: exec.signal }) },
+        );
+        return jsonSafe({
+          // ok 是模型的首要信号（M6 裁决）：对账不可用 = 未跑通 → false，配合 unavailable/notice
+          // 说明「状态未变」。宁可保守，避免模型把 ok:true 当成功而忽略 notice。
+          ok: result.status === 'ok',
+          status: result.status,
+          correctedMembers: result.correctedMembers,
+          correctedStages: result.correctedStages,
+          unavailable: result.status === 'unavailable',
+          notice: reconcileNotice(result),
+        });
+      } catch (error) {
+        adaptError(error);
       }
     },
   };

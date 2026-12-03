@@ -140,6 +140,13 @@ export function PipelineBarView(props: {
           {model.failure}
         </p>
       )}
+      {/* M14 / §24.7 / D66：结算降级提示（有结论但档案未落盘，结论全文只在群聊）。
+          只加一行提示，复用既有 notice 样式，不弹窗、不改布局骨架。 */}
+      {model.degraded !== null && (
+        <p className="ta-pipeline-notice" data-degraded="true" role="status">
+          {t('pipeline.bar.degraded', { seq: model.degraded.seq })}
+        </p>
+      )}
       {error !== null && (
         <p className="ta-pipeline-error" role="alert" title={error}>
           {error}

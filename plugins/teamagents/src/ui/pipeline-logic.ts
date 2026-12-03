@@ -61,6 +61,11 @@ export interface PipelineTask {
   artifactCount: number;
   /** handoff 首个非空行（服务端已截 80 字符；空 = ""，不用 null） */
   handoffFirstLine: string;
+  /**
+   * 结算降级（M14 / §24.7 / D66）：有结论摘要但档案没落盘——结论全文只在群聊可见。
+   * 新字段缺失按 false 归一（旧 Host 不下发该键；与既有「新字段可缺省」口径一致）。
+   */
+  degraded: boolean;
 }
 
 /** 队列进度 */
@@ -204,6 +209,8 @@ function parseTask(raw: unknown): PipelineTask | null {
     status: toTaskStatus(raw.status),
     artifactCount: readInt(raw.artifactCount, 0) ?? 0,
     handoffFirstLine: readString(raw.handoffFirstLine) ?? '',
+    // 降级是展示增强字段（M14）：缺失/非 true 一律按 false（旧 Host 不崩，不多弹提示）
+    degraded: raw.degraded === true,
   };
 }
 
@@ -464,6 +471,12 @@ export interface PipelineBarModel {
   stages: PipelineStageNode[];
   /** 失败/error/aborted 的红色摘要（handoffFirstLine，服务端已截 80）；null = 不显示 */
   failure: string | null;
+  /**
+   * 结算降级提示（M14 / §24.7 / D66）：最近一条 degraded 任务（有结论但档案缺失，
+   * 结论全文只在群聊可见）。null = 不显示。只加一行提示，不弹窗、不改布局骨架。
+   * 审查 M3：只留渲染真正消费的 `seq`（taskId 无消费方，去掉保持模型干净）。
+   */
+  degraded: { seq: number } | null;
   canPause: boolean;
   canResume: boolean;
   canSkip: boolean;
@@ -524,6 +537,8 @@ export function buildPipelineBar(snapshot: PipelineSnapshot | null | undefined):
   });
   const failureState = focus !== null && (FAILURE_STAGE_STATUSES.has(focus.stageStatus) || focus.status === 'failed');
   const failure = failureState && focus.handoffFirstLine !== '' ? focus.handoffFirstLine : null;
+  // 降级提示取最近一条（seq 最大）degraded 任务：焦点是 active 时也能看见「上一条结论只剩群聊」。
+  const degradedTask = [...tasks].reverse().find((task) => task.degraded) ?? null;
   const currentStage = currentIndex >= 0 ? pipeline.stages[currentIndex]! : null;
   return {
     total: progress.total,
@@ -536,6 +551,7 @@ export function buildPipelineBar(snapshot: PipelineSnapshot | null | undefined):
     paused: pipelineStatus === 'paused',
     stages,
     failure,
+    degraded: degradedTask === null ? null : { seq: degradedTask.seq },
     canPause: pipelineStatus === 'running',
     canResume: pipelineStatus === 'paused',
     canSkip: focus !== null && focus.status !== 'passed' && focus.status !== 'cancelled',

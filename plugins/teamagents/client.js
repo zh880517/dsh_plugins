@@ -227,6 +227,7 @@ var ZH = {
 	"pipeline.bar.paused": "已暂停",
 	"pipeline.bar.stale": "上次刷新失败，显示的是稍早的数据",
 	"pipeline.stage.stickyTitle": "粘滞：常驻角色，全程同一会话",
+	"pipeline.bar.degraded": "任务 {seq} 的结论只在群聊可见（档案未能落盘），需要全文请读群消息",
 	"pipeline.control.pause": "暂停",
 	"pipeline.control.resume": "继续",
 	"pipeline.control.skip": "跳过",
@@ -475,6 +476,7 @@ var EN = {
 	"pipeline.bar.paused": "Paused",
 	"pipeline.bar.stale": "Last refresh failed; showing slightly stale data",
 	"pipeline.stage.stickyTitle": "Sticky: resident role, one session for the whole pipeline",
+	"pipeline.bar.degraded": "Task {seq}: conclusion lives only in chat (archive missing); read the group messages for the full text",
 	"pipeline.control.pause": "Pause",
 	"pipeline.control.resume": "Resume",
 	"pipeline.control.skip": "Skip",
@@ -3333,7 +3335,8 @@ function parseTask(raw) {
 		attempts: readInt(raw.attempts, 0) ?? 0,
 		status: toTaskStatus(raw.status),
 		artifactCount: readInt(raw.artifactCount, 0) ?? 0,
-		handoffFirstLine: readString$1(raw.handoffFirstLine) ?? ""
+		handoffFirstLine: readString$1(raw.handoffFirstLine) ?? "",
+		degraded: raw.degraded === true
 	};
 }
 /**
@@ -3590,6 +3593,7 @@ function buildPipelineBar(snapshot) {
 	});
 	const failureState = focus !== null && (FAILURE_STAGE_STATUSES.has(focus.stageStatus) || focus.status === "failed");
 	const failure = failureState && focus.handoffFirstLine !== "" ? focus.handoffFirstLine : null;
+	const degradedTask = [...tasks].reverse().find((task) => task.degraded) ?? null;
 	const currentStage = currentIndex >= 0 ? pipeline.stages[currentIndex] : null;
 	return {
 		total: progress.total,
@@ -3602,6 +3606,7 @@ function buildPipelineBar(snapshot) {
 		paused: pipelineStatus === "paused",
 		stages,
 		failure,
+		degraded: degradedTask === null ? null : { seq: degradedTask.seq },
 		canPause: pipelineStatus === "running",
 		canResume: pipelineStatus === "paused",
 		canSkip: focus !== null && focus.status !== "passed" && focus.status !== "cancelled",
@@ -4565,7 +4570,11 @@ function PipelineBarView(props) {
 		className: "ta-pipeline-failure",
 		role: "alert",
 		title: model.failure
-	}, model.failure), error !== null && /* @__PURE__ */ react.createElement("p", {
+	}, model.failure), model.degraded !== null && /* @__PURE__ */ react.createElement("p", {
+		className: "ta-pipeline-notice",
+		"data-degraded": "true",
+		role: "status"
+	}, t("pipeline.bar.degraded", { seq: model.degraded.seq })), error !== null && /* @__PURE__ */ react.createElement("p", {
 		className: "ta-pipeline-error",
 		role: "alert",
 		title: error

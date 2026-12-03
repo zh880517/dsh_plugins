@@ -51,6 +51,7 @@ import {
   firstWorkStage,
   getActiveRoomTask,
   getRoomTask,
+  handoffDegraded,
   isTerminalRoomTaskStatus,
   listRoomTasks,
   loadPipeline,
@@ -63,9 +64,9 @@ import {
   type RoomTaskStageStatus,
 } from './pipeline-tasks.js';
 import {
-  insertRoomMessage,
   loadDispatchRoom,
   postLeadMessage,
+  postPipelineSystemMessage,
   type DispatchMember,
   type DispatchRoom,
 } from './rooms.js';
@@ -654,35 +655,9 @@ export function buildStageBriefing(
 }
 
 // ---- 群聊播报（meta.pipeline；T4 消费） --------------------------------------------
-
-/** 播报 meta（契约 §5：`{ pipeline: { taskId, seq, stage, round } }`） */
-export interface PipelineBroadcastMeta {
-  readonly taskId: string;
-  readonly seq: number;
-  readonly stage: string;
-  readonly round: number;
-}
-
-/** 插一条流水线 system 播报（meta.pipeline 供客户端渲染徽标 chip） */
-function insertPipelineSystemMessage(
-  db: SqlWriter,
-  roomId: string,
-  content: string,
-  meta: PipelineBroadcastMeta,
-  ts: string,
-): number {
-  return insertRoomMessage(db, {
-    roomId,
-    kind: 'system',
-    authorRoleId: null,
-    authorName: 'TeamAgents',
-    content,
-    ts,
-    sourceSession: null,
-    sourceSeq: null,
-    meta: JSON.stringify({ pipeline: meta }),
-  });
-}
+// M14 / D63 修复轮：播报落库助手与 meta 类型已下沉到 rooms.ts 的 postPipelineSystemMessage
+// （活性对账 reconcile.ts 复用同一形状，不必 import 本文件——依赖方向保持 pipeline → rooms）。
+export type { PipelineBroadcastMeta } from './rooms.js';
 
 /** 派发定向气泡的 meta（snake_case，与既有 to_role 同层；D54 原文口径） */
 interface DispatchBubbleMeta {
@@ -761,13 +736,12 @@ function markStageError(
       });
       if (!updated) return;
       setPipelineStatus(db, roomId, 'paused');
-      insertPipelineSystemMessage(
-        db,
+      postPipelineSystemMessage(db, {
         roomId,
-        `流水线 · 任务 #${task.seq}「${task.title}」：${stageId} 阶段派发失败（${input.reason}），队列已暂停；修复配置/容量后 pipeline_control retry 重跑该阶段。`,
-        { taskId: task.taskId, seq: task.seq, stage: stageId, round },
-        now,
-      );
+        content: `流水线 · 任务 #${task.seq}「${task.title}」：${stageId} 阶段派发失败（${input.reason}），队列已暂停；修复配置/容量后 pipeline_control retry 重跑该阶段。`,
+        meta: { taskId: task.taskId, seq: task.seq, stage: stageId, round },
+        ts: now,
+      });
     })();
   } catch (error) {
     // 状态机纪律：落库失败只记诊断，绝不把异常抛回宿主监听器/工具层
@@ -783,13 +757,12 @@ function broadcastDispatchLimited(
   const round = Math.max(input.task.attempts, 1);
   try {
     db.transaction(() => {
-      insertPipelineSystemMessage(
-        db,
-        input.roomId,
-        `流水线 · 任务 #${input.task.seq}「${input.task.title}」：${input.stageId} 阶段派发失败（并发子代理容量已满），${LIMIT_BROADCAST_HINT}`,
-        { taskId: input.task.taskId, seq: input.task.seq, stage: input.stageId, round },
-        input.deps.gen.now(),
-      );
+      postPipelineSystemMessage(db, {
+        roomId: input.roomId,
+        content: `流水线 · 任务 #${input.task.seq}「${input.task.title}」：${input.stageId} 阶段派发失败（并发子代理容量已满），${LIMIT_BROADCAST_HINT}`,
+        meta: { taskId: input.task.taskId, seq: input.task.seq, stage: input.stageId, round },
+        ts: input.deps.gen.now(),
+      });
     })();
   } catch (error) {
     warn(input.deps, `房间 ${input.roomId} 的容量满播报未能落库`, error);
@@ -956,13 +929,12 @@ async function dispatchStageUnchecked(input: DispatchStageInput, deps: PipelineD
             return null;
           }
           updateApplied = true;
-          insertPipelineSystemMessage(
-            writer,
+          postPipelineSystemMessage(writer, {
             roomId,
-            `流水线 · 任务 #${task.seq}「${task.title}」：${stage.id} 阶段开始（第 ${round} 轮 / 上限 ${definition.maxAttempts} 轮，派发给 ${member.name}）`,
-            { taskId: task.taskId, seq: task.seq, stage: stage.id, round },
-            now,
-          );
+            content: `流水线 · 任务 #${task.seq}「${task.title}」：${stage.id} 阶段开始（第 ${round} 轮 / 上限 ${definition.maxAttempts} 轮，派发给 ${member.name}）`,
+            meta: { taskId: task.taskId, seq: task.seq, stage: stage.id, round },
+            ts: now,
+          });
           const bubbleMeta: DispatchBubbleMeta = {
             to_role: member.name,
             task_id: task.taskId,
@@ -1138,7 +1110,9 @@ function planSettlement(input: {
           maxAttempts: definition.maxAttempts,
         });
   const handoff = truncateHandoff(lastAssistantMessage, archivePath);
-  const degraded = lastAssistantMessage.trim() !== '' && archivePath === null;
+  // 审查 M2：降级判定收敛到 pipeline-tasks.handoffDegraded（全仓唯一真源，status 投影用同一个函数）。
+  // 等价于「有最终回复内容 且 落盘失败」：无内容时 truncateHandoff 返回 ''，路径可读时 path 非 NULL。
+  const degraded = handoffDegraded({ handoff, handoffPath: archivePath }) !== null;
 
   const withDegradedHint = (content: string): string =>
     degraded
@@ -1377,25 +1351,23 @@ export async function pipelineOnSettlement(
       }
       if (plan.pause) setPipelineStatus(db, roomId, 'paused');
       for (const content of plan.broadcasts) {
-        insertPipelineSystemMessage(
-          db,
+        postPipelineSystemMessage(db, {
           roomId,
           content,
-          { taskId, seq: task.seq, stage: task.stage, round: plan.round },
-          now,
-        );
+          meta: { taskId, seq: task.seq, stage: task.stage, round: plan.round },
+          ts: now,
+        });
       }
       // 末段通过：同一结算事务里激活下一条（队列不变式：一房最多一个 active）
       if (plan.finish === 'passed') {
         const activated = activateNextRoomTask(db, { roomId, now });
         if (activated !== undefined) {
-          insertPipelineSystemMessage(
-            db,
+          postPipelineSystemMessage(db, {
             roomId,
-            `流水线 · 任务 #${activated.seq}「${activated.title}」：开始（${activated.stage} 阶段，第 1 轮 / 上限 ${definition.maxAttempts} 轮）`,
-            { taskId: activated.taskId, seq: activated.seq, stage: activated.stage, round: 1 },
-            now,
-          );
+            content: `流水线 · 任务 #${activated.seq}「${activated.title}」：开始（${activated.stage} 阶段，第 1 轮 / 上限 ${definition.maxAttempts} 轮）`,
+            meta: { taskId: activated.taskId, seq: activated.seq, stage: activated.stage, round: 1 },
+            ts: now,
+          });
         }
       }
     })();
@@ -1438,13 +1410,12 @@ export async function pipelineOnSettlement(
         }
         db.transaction(() => {
           setPipelineStatus(db, noticeRoomId, 'paused');
-          insertPipelineSystemMessage(
-            db,
-            noticeRoomId,
-            '流水线 · 本次阶段结算处理失败（内部错误），队列已暂停；台账保持结算前状态，请检查诊断日志后用 pipeline_control retry 重跑当前阶段。',
-            { taskId: noticeTaskId ?? '', seq: noticeSeq, stage: noticeStage, round: noticeRound },
-            deps.gen.now(),
-          );
+          postPipelineSystemMessage(db, {
+            roomId: noticeRoomId,
+            content: '流水线 · 本次阶段结算处理失败（内部错误），队列已暂停；台账保持结算前状态，请检查诊断日志后用 pipeline_control retry 重跑当前阶段。',
+            meta: { taskId: noticeTaskId ?? '', seq: noticeSeq, stage: noticeStage, round: noticeRound },
+            ts: deps.gen.now(),
+          });
         })();
       }
     } catch (noticeError) {

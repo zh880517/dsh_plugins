@@ -9,17 +9,20 @@
 import type { SqlDatabase, SqlWriter } from './db.js';
 import {
   PipelineDataError,
+  ROOM_TASK_LIMIT,
   activateNextRoomTask,
   cancelRoomTask,
   createPipeline,
   getActiveRoomTask,
   getPipelineStatus,
   getRoomTask,
+  handoffDegraded,
   listRoomTasks,
   loadPipeline,
   reopenFailedRoomTask,
   setPipelineStatus,
   teardownPipeline,
+  type HandoffDegradedReason,
   type PipelineStatus,
   type RoomTask,
   type RoomTaskStageStatus,
@@ -65,8 +68,8 @@ export function describePipelineApiError(error: PipelineApiError): { summary: st
 
 /**
  * T1 数据层受控失败 → 三段式提示（数据层只给 message=错在哪；正确姿势按 code 补齐）。
- * create 走事务回滚、control 的 reopen 也是单事务，故 state 统一「数据未改动」（create 场景
- * 调用方可覆盖为「流水线未创建」——这里给通用值，工具层对 create 用 create 专属 state）。
+ * create 走事务回滚、control 的 reopen 也是单事务，故 state 统一「数据未改动」；唯一例外是
+ * 任务板满（§24.5 / D64）——create 场景的当前状态更值得说清「流水线未创建、任务板行数保持原样」。
  */
 export function describePipelineDataError(error: PipelineDataError): { summary: string; hint: string; state: string } {
   const hint = (() => {
@@ -86,9 +89,17 @@ export function describePipelineDataError(error: PipelineDataError): { summary: 
         return 'tasks 至少传 1 条任务；任务更多时拆成多批（teardown 后重建）。';
       case 'task-conflict':
         return '任务 id 或房内序号冲突（整批已回滚）：重试一次；持续冲突则 teardown 后重建流水线。';
+      case 'room-task-limit':
+        // M14 / D64 三段式的「正确姿势」：历史行不自动裁剪，只能用户显式 teardown 或换房。
+        // 修复轮 1（Lead 拍板严格上限）：容量 = 当前行数 + 本次新建条数，拒绝时 summary 已给准确数字。
+        return `先 teamagents_pipeline_control({action:"teardown"}) 清空本房历史任务行（群聊历史保留），或换一个新会话重新 enable + 声明流水线；任务板上限 ${ROOM_TASK_LIMIT} 行（按「当前行数 + 本次新建条数」计），历史终态行也计入，插件不会自动删除它们。`;
     }
   })();
-  return { summary: error.message, hint, state: '请求未被处理，数据未改动。' };
+  const state =
+    error.code === 'room-task-limit'
+      ? '请求未被处理：流水线未创建，任务板行数保持原样（不自动裁剪）。'
+      : '请求未被处理，数据未改动。';
+  return { summary: error.message, hint, state };
 }
 
 /** 房间未开启的三段式（与 rooms 既有口径一致，工具/REST 共用） */
@@ -112,6 +123,13 @@ export interface PipelineStageView {
   failTo: string | null;
 }
 
+/**
+ * 任务级结算降级原因（M14 / §24.7 / D66）。目前只有一种：`handoff` 有结论摘要但
+ * `handoff_path` 为 NULL——档案没落盘（会话临时目录不可用/写入失败，或本次结算显式清过路径）。
+ * 判定真源是 `pipeline-tasks.ts` 的 `handoffDegraded`（审查 M2 收敛，避免与 pipeline.ts 各写一份）。
+ */
+export type PipelineTaskDegradedReason = HandoffDegradedReason;
+
 /** 任务行（契约 §1.2：全部任务都返回，按 seq 升序） */
 export interface PipelineTaskView {
   taskId: string;
@@ -124,6 +142,10 @@ export interface PipelineTaskView {
   artifactCount: number;
   /** handoff 首个非空行截断 80 字符；空 → ""（不用 null） */
   handoffFirstLine: string;
+  /** 结算降级：有结论摘要但档案缺失（§24.7）。缺省归一为 false（旧 Host 不下发该键时客户端按 false） */
+  degraded: boolean;
+  /** 仅 degraded=true 时出现：降级原因 */
+  degradedReason?: PipelineTaskDegradedReason;
 }
 
 /** 队列进度（契约 §1.2：total=任务总数、done=passed 数、activeSeq=active 任务 seq 或 null） */
@@ -142,10 +164,18 @@ export interface PipelineSnapshotEnabledPayload {
   pipelineStatus: PipelineStatus;
   progress: PipelineProgressView;
   tasks: PipelineTaskView[];
+  /** 任务板实际行数（含终态历史行；= tasks.length，独立暴露给调用方做上限判断） */
+  taskCount: number;
+  /** 任务板行数上限（= pipeline-tasks 的 ROOM_TASK_LIMIT；不自动裁剪） */
+  taskLimit: number;
 }
 
-/** teamagents_pipeline_status = GET 同构子集 + active 任务 handoff（≤10 行） */
-export type PipelineStatusPayload = { enabled: false } | (PipelineSnapshotEnabledPayload & { activeHandoff: string });
+/**
+ * teamagents_pipeline_status = GET 同构子集 + active 任务 handoff（≤10 行）。
+ * `degradedHint`：仅在存在 degraded 任务时出现的一行提示（结论只在群聊可见、档案缺失），
+ * 三段式风格（错在哪 / 正确姿势 / 当前状态），无 degraded 时不带该键。
+ */
+export type PipelineStatusPayload = { enabled: false } | (PipelineSnapshotEnabledPayload & { activeHandoff: string; degradedHint?: string });
 
 /** 任务 handoff 首个非空行（去首尾空白后截断 80 字符） */
 function handoffFirstLine(handoff: string): string {
@@ -177,6 +207,18 @@ function stageViews(definition: PipelineDefinition, room: DispatchRoom | undefin
   }));
 }
 
+/**
+ * 结算降级判定（M14 / §24.7 / D66）：**只由 room_tasks 两列派生**，条件本身复用
+ * `pipeline-tasks.handoffDegraded`（全仓唯一真源，pipeline.ts 结算判定用同一个函数）——
+ * `handoff` 非空 = 有结论摘要，而 `handoff_path` 为 NULL = 档案没落盘（pipeline.ts 的
+ * degraded 分支在落盘失败时显式把 handoff_path 清 NULL，M2 口径；本次结算清过路径的
+ * 场景同样落成「handoff 有值 + path NULL」）。handoff 为空（无结论）不算降级。
+ */
+function taskDegradedOf(task: RoomTask): { degraded: boolean; degradedReason?: PipelineTaskDegradedReason } {
+  const reason = handoffDegraded({ handoff: task.handoff, handoffPath: task.handoffPath });
+  return reason === null ? { degraded: false } : { degraded: true, degradedReason: reason };
+}
+
 /** 任务行投影 */
 function taskView(task: RoomTask): PipelineTaskView {
   return {
@@ -189,6 +231,7 @@ function taskView(task: RoomTask): PipelineTaskView {
     status: task.status,
     artifactCount: task.artifacts.length,
     handoffFirstLine: handoffFirstLine(task.handoff),
+    ...taskDegradedOf(task),
   };
 }
 
@@ -240,7 +283,26 @@ export function buildPipelineSnapshot(db: SqlDatabase, roomId: string): Pipeline
     pipelineStatus: snapshot.status,
     progress: progressOf(tasks),
     tasks: tasks.map(taskView),
+    // M14 / D64：任务板真实行数（= 全部历史行）与上限，**不裁剪**任何行；
+    // 超额时 pipeline_create 在三段式拒绝里给出「当前 N 行 / 上限 200」。
+    taskCount: tasks.length,
+    taskLimit: ROOM_TASK_LIMIT,
   };
+}
+
+/** 降级任务提示里最多列出的任务序号数（防 200 行全降级时把提示行拉爆） */
+const DEGRADED_HINT_MAX_SEQS = 10;
+
+/**
+ * 有 degraded 任务时的一行提示（M14 / §24.7 / D66；三段式：错在哪 / 正确姿势 / 当前状态）。
+ * 无 degraded 任务 → undefined（调用方不带该键，避免空串噪声）。
+ */
+function degradedHintOf(tasks: readonly PipelineTaskView[]): string | undefined {
+  const degraded = tasks.filter((task) => task.degraded);
+  if (degraded.length === 0) return undefined;
+  const seqs = degraded.slice(0, DEGRADED_HINT_MAX_SEQS).map((task) => `#${task.seq}`);
+  const seqText = degraded.length > DEGRADED_HINT_MAX_SEQS ? `${seqs.join('、')} 等 ${degraded.length} 个` : seqs.join('、');
+  return `有 ${degraded.length} 个任务的结论档案未能落盘（${seqText}）：这些任务的结论全文只在群聊消息里，需要时直接读群消息；台账状态未受影响（降级只影响交接档案能否读全文，不改变本轮通过/失败判定；该失败时仍按失败策略处理）。`;
 }
 
 /** 组装 teamagents_pipeline_status 的响应（GET 同构 + activeHandoff ≤10 行；无 active → ""） */
@@ -248,7 +310,12 @@ export function buildPipelineStatusPayload(db: SqlDatabase, roomId: string): Pip
   const snapshot = buildPipelineSnapshot(db, roomId);
   if (!snapshot.enabled) return { enabled: false };
   const active = getActiveRoomTask(db, roomId);
-  return { ...snapshot, activeHandoff: active === undefined ? '' : firstLines(active.handoff, 10) };
+  const degradedHint = degradedHintOf(snapshot.tasks);
+  return {
+    ...snapshot,
+    activeHandoff: active === undefined ? '' : firstLines(active.handoff, 10),
+    ...(degradedHint === undefined ? {} : { degradedHint }),
+  };
 }
 
 // ---- create（仅 Lead 工具；REST 创建 P2） --------------------------------------------
@@ -431,8 +498,10 @@ interface StageStopPlan {
  */
 function interruptMemberSession(deps: PipelineDeps, member: DispatchMember, label: string): void {
   if (member.childSessionId === null) return;
-  const interrupt = deps.subagents.interrupt;
-  if (typeof interrupt !== 'function') {
+  // P0 纪律（修复轮 3）：保留服务对象、方法调用（宿主 subagents.interrupt 实现读 this.manager，
+  // 解构后裸调用会在生产炸成「中断失败」）。存在性判断保留原三段式。
+  const subagents = deps.subagents;
+  if (typeof subagents.interrupt !== 'function') {
     throw new PipelineApiError(
       'interrupt-unavailable',
       `停止${label}的执行失败：宿主 subagents 中断通道不可用`,
@@ -441,7 +510,7 @@ function interruptMemberSession(deps: PipelineDeps, member: DispatchMember, labe
     );
   }
   try {
-    interrupt(member.childSessionId, { kind: 'user' });
+    subagents.interrupt(member.childSessionId, { kind: 'user' });
   } catch (error) {
     throw new PipelineApiError(
       'interrupt-failed',
@@ -829,8 +898,9 @@ export function resetTeam(deps: PipelineDeps, roomId: string): ResetTeamResult {
   }
   const taskMembers = room.members.filter((member) => member.lifecycle === 'task');
   const running = taskMembers.filter((member) => member.memberStatus === 'running' && member.childSessionId !== null);
-  const interrupt = deps.subagents?.interrupt;
-  if (running.length > 0 && typeof interrupt !== 'function') {
+  // P0：服务对象 + 方法调用（宿主 interrupt 实现读 this.manager；见 interruptMemberSession 注释）
+  const subagents = deps.subagents;
+  if (running.length > 0 && typeof subagents.interrupt !== 'function') {
     throw new PipelineApiError(
       'interrupt-unavailable',
       '重置团队失败：宿主 subagents 中断通道不可用',
@@ -841,7 +911,8 @@ export function resetTeam(deps: PipelineDeps, roomId: string): ResetTeamResult {
   let interrupted = 0;
   for (const member of running) {
     try {
-      interrupt!(member.childSessionId!, { kind: 'user' });
+      // 非空断言只是去掉 TS 的窄化丢失（调用形式仍是方法调用 → 宿主 this 绑定不变）
+      subagents.interrupt!(member.childSessionId!, { kind: 'user' });
       interrupted += 1;
     } catch (error) {
       throw new PipelineApiError(
@@ -858,7 +929,8 @@ export function resetTeam(deps: PipelineDeps, roomId: string): ResetTeamResult {
         markMemberEnded(db, { roomId, roleId: member.roleId, childSessionId: member.childSessionId });
       }
       db.prepare(
-        "UPDATE room_members SET child_session_id = NULL, child_name = NULL, member_status = 'not_started', dispatch_count = 0 WHERE room_id = ? AND role_id = ?",
+        // M14 / D65：写域声明随簿记一起清空——重拉成员后若保留旧声明会复活上一轮提示。
+        "UPDATE room_members SET child_session_id = NULL, child_name = NULL, member_status = 'not_started', dispatch_count = 0, write_scopes = '[]' WHERE room_id = ? AND role_id = ?",
       ).run(roomId, member.roleId);
     }
     return postSystemMessage(
@@ -914,8 +986,9 @@ export function rebuildMember(deps: PipelineDeps, input: { roomId: string; roleI
     return { ok: true, roleId: member.roleId, childSessionId: null, memberStatus: 'not_started' };
   }
   if (member.memberStatus === 'running' && member.childSessionId !== null) {
-    const interrupt = deps.subagents?.interrupt;
-    if (typeof interrupt !== 'function') {
+    // P0：服务对象 + 方法调用（宿主 interrupt 实现读 this.manager；见 interruptMemberSession 注释）
+    const subagents = deps.subagents;
+    if (typeof subagents.interrupt !== 'function') {
       throw new PipelineApiError(
         'interrupt-unavailable',
         `重建成员 ${member.name} 失败：宿主 subagents 中断通道不可用`,
@@ -924,7 +997,7 @@ export function rebuildMember(deps: PipelineDeps, input: { roomId: string; roleI
       );
     }
     try {
-      interrupt(member.childSessionId, { kind: 'user' });
+      subagents.interrupt(member.childSessionId, { kind: 'user' });
     } catch (error) {
       throw new PipelineApiError(
         'interrupt-failed',

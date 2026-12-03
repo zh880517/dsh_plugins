@@ -31,16 +31,20 @@
 import { renderChatHead, renderMemberCharter } from './charter.js';
 import { extractArtifacts } from './artifacts.js';
 import type { IdGen, SqlWriter } from './db.js';
+import { reconcileRoom } from './reconcile.js';
 import {
   insertRoomMessage,
+  listRunningMemberWriteScopes,
   loadDispatchRoom,
   postLeadMessage,
   recordDispatchReuse,
   recordDispatchSpawn,
   RoomError,
+  setMemberWriteScopes,
   type DispatchMember,
   type DispatchRoom,
 } from './rooms.js';
+import { findScopeConflicts, formatWriteScopeNotice, normalizeWriteScopes } from './scopes.js';
 
 /** 拉起子代理的模型覆盖（宿主 AgentOptions 的插件侧子集；空=继承 Lead 当前路由） */
 export interface AgentOptionsLike {
@@ -102,6 +106,13 @@ export interface SubagentsService {
    * dsh-subagent/src/index.ts:392-394；authority `{kind:'user'}` 是可信用户操作）。
    */
   interrupt?(targetSessionId: string, authority: { kind: 'user' }): void;
+  /**
+   * 子会话活性列举（M14 / D63 活性对账的**唯一**证据源）：宿主
+   * `listDescendants(rootSessionId, signal?)` 返回 `SubagentDescendantListEntry[]`，本插件
+   * 只窄化 `kind/id/activity` 三键（reconcile.ts 负责）。声明为**可选成员**（测试假件可
+   * 省略）：缺失时对账按 `unavailable` 处理、零写入，派发沿用 v1.7.0 的旧矩阵。
+   */
+  listDescendants?(rootSessionId: string, signal?: AbortSignal): Promise<readonly unknown[]>;
 }
 
 /**
@@ -134,6 +145,13 @@ export interface MemberDelivery {
    * 「阶段开始」播报已含成员名。缺省/undefined = 现有行为（落「已入群」）。
    */
   readonly quiet?: boolean;
+  /**
+   * 本次投递声明的工作区相对写域（M14 / D65，设计 §24.6）；省略（含路由/mention/流水线
+   * 通道）= `[]`。**所有投递通道都刷新** `room_members.write_scopes`（契约：每次派发覆盖为
+   * 本次声明，省略 = 覆盖 `[]`）——所以不传本字段的通道也会把上一轮声明清空，避免跨成员
+   * 假阳性提示与 roster 陈旧展示。只用于重叠提示——本字段不约束任何实际写入。
+   */
+  readonly writeScopes?: readonly string[];
 }
 
 /** 本次投递实际走的通道（appendBubble 的第二参数） */
@@ -187,6 +205,11 @@ export interface DispatchInput {
   readonly role: string;
   readonly task: string;
   readonly context?: string;
+  /**
+   * 建议性写域（M14 / D65，设计 §24.6）：工作区相对路径数组（≤20 条、每条 ≤200 字符）。
+   * 服务层会再校验/规范化一次（直调方与工具层共用同一防线）；**只提示不阻止**。
+   */
+  readonly writeScopes?: readonly string[];
   /** Lead 的 live Agent（startActivation 的 parent；宿主校验精确 live） */
   readonly parent: unknown;
   readonly signal?: AbortSignal;
@@ -197,6 +220,11 @@ export interface DispatchResult {
   ok: true;
   member: { name: string; status: string; childSessionId: string };
   seq: number;
+  /**
+   * 与其它 running 成员写域重叠时的**建议性**提示（M14 / D65，设计 §24.6）：一行文案，
+   * 列对方成员与重叠路径；不写群消息、不阻塞派发。无重叠/未声明时**不带该键**。
+   */
+  writeScopeNotice?: string;
 }
 
 /** dispatch 的外部能力注入 */
@@ -216,8 +244,8 @@ export interface DispatchDeps {
  * （room-not-enabled，路由/工具层已有映射）；成员名不区分大小写解析名册快照名。
  */
 export async function dispatchToMember(db: SqlWriter, input: DispatchInput, deps: DispatchDeps): Promise<DispatchResult> {
-  const room = loadDispatchRoom(db, input.sessionId);
-  if (room === undefined) {
+  const loaded = loadDispatchRoom(db, input.sessionId);
+  if (loaded === undefined) {
     throw new RoomError(
       'room-not-enabled',
       input.sessionId,
@@ -225,6 +253,7 @@ export async function dispatchToMember(db: SqlWriter, input: DispatchInput, deps
       '只有房间的 Lead 能派发任务；先在该会话上开启群聊。',
     );
   }
+  let room: DispatchRoom = loaded;
   // 服务层参数防线（直调方与工具层共用，同 M2-1 roleIds 服务层校验纪律）
   if (typeof input.task !== 'string' || input.task.trim() === '') {
     throw new DispatchError(
@@ -244,9 +273,12 @@ export async function dispatchToMember(db: SqlWriter, input: DispatchInput, deps
       '请求未被处理，数据未改动。',
     );
   }
+  // 建议性写域（M14 / D65）：服务层校验/规范化（FieldValidationError 三段式由工具层补 state）。
+  // 只提示不阻止——本值只参与重叠比较与落库声明，不拦任何派发/写入。
+  const writeScopes = normalizeWriteScopes(input.writeScopes);
 
-  const member = room.members.find((entry) => entry.name.toLowerCase() === input.role.toLowerCase());
-  if (member === undefined) {
+  const found = room.members.find((entry) => entry.name.toLowerCase() === input.role.toLowerCase());
+  if (found === undefined) {
     throw new DispatchError(
       'member-not-found',
       input.sessionId,
@@ -255,19 +287,36 @@ export async function dispatchToMember(db: SqlWriter, input: DispatchInput, deps
       rosterState(room),
     );
   }
+  let member: DispatchMember = found;
   if (member.memberStatus === 'running') {
-    // M8 / D30：一次性任务成员每个 run 都是独立任务——拒绝文案要说明「等它退场」而不是
-    // 「等状态回空闲」（task 完成后是 ended 退场，不会回 idle）。
-    const oneShot = member.lifecycle === 'task';
-    throw new DispatchError(
-      'member-running',
-      input.sessionId,
-      oneShot ? `成员 ${member.name} 正在执行上一个一次性任务` : `成员 ${member.name} 当前正在执行任务`,
-      oneShot
-        ? '等它退场（完成通知会发到群里）后再派，或先派发其他成员；一次性成员每次派发都是新的子会话，不要重复派同一个任务。'
-        : '等待它的完成通知（任务结束后状态回空闲并在群里提示）或稍后重试；期间可先派发其他成员或自己推进。',
-      rosterState(room),
-    );
+    // M14 / D63 修复轮：卡 running 最常被触发的场景就是「Lead 重派同一成员」——先做一次
+    // 活性对账（与 deliverToMember 共用同一助手，≤1 次 listDescendants）。行被强证据纠正
+    // 后按**新行**继续派发（真 running / 对账不可用时仍抛与 v1.7.0 逐字相同的三段式，
+    // code/summary/hint/rosterState 都不改）。
+    const refreshed = await refreshRunningMember(db, input.sessionId, member, deliveryDepsOf(deps), input.signal);
+    if (refreshed.memberStatus === 'running') {
+      // M8 / D30：一次性任务成员每个 run 都是独立任务——拒绝文案要说明「等它退场」而不是
+      // 「等状态回空闲」（task 完成后是 ended 退场，不会回 idle）。
+      const oneShot = member.lifecycle === 'task';
+      throw new DispatchError(
+        'member-running',
+        input.sessionId,
+        oneShot ? `成员 ${member.name} 正在执行上一个一次性任务` : `成员 ${member.name} 当前正在执行任务`,
+        oneShot
+          ? '等它退场（完成通知会发到群里）后再派，或先派发其他成员；一次性成员每次派发都是新的子会话，不要重复派同一个任务。'
+          : '等待它的完成通知（任务结束后状态回空闲并在群里提示）或稍后重试；期间可先派发其他成员或自己推进。',
+        rosterState(room),
+      );
+    }
+    // 已按证据纠正：先换行（绝不带着 running 行继续），再尽量重读房间同步快照——保证
+    // 后续判定与投递拿到同一份新状态，不出现「判定用新行、投递用旧行」。
+    member = refreshed;
+    const reloaded = loadDispatchRoom(db, input.sessionId);
+    if (reloaded !== undefined) {
+      room = reloaded;
+      const replacement = room.members.find((entry) => entry.roleId === member.roleId);
+      if (replacement !== undefined) member = replacement;
+    }
   }
 
   const signal = input.signal ?? new AbortController().signal;
@@ -275,6 +324,14 @@ export async function dispatchToMember(db: SqlWriter, input: DispatchInput, deps
   // 定向气泡顺带带出 task/context 里的产物路径（§19.3 / D34）：Lead 派下游时常把上游产物
   // 路径写进 task/context，群里气泡应能直接看到 chip；仅非空时并入，不改变 to_role 语义。
   const bubbleArtifacts = extractArtifacts(`${input.task}\n${context ?? ''}`, room.scratchDir, room.sessionId);
+  // 写域重叠提示（M14 / D65，设计 §24.6）：投递**前**与「其它 running 且声明非空」的成员比较
+  // （排除目标成员自身：同一成员自身的多次派发不告警）。命中只附一行建议性提示——
+  // **不写群消息、不阻塞派发**；空声明/无重叠零额外成本（单条小表查询都不发）。
+  const scopeConflicts =
+    writeScopes.length === 0
+      ? []
+      : findScopeConflicts(writeScopes, listRunningMemberWriteScopes(db, room.sessionId, member.roleId));
+  const writeScopeNotice = scopeConflicts.length === 0 ? undefined : formatWriteScopeNotice(scopeConflicts);
   const receipt = await deliverToMember(
     db,
     {
@@ -286,6 +343,8 @@ export async function dispatchToMember(db: SqlWriter, input: DispatchInput, deps
       promptText: renderChatHead(room, 'Lead', input.task) + (context === undefined ? '' : `\n\n[补充上下文]\n${context}`),
       parent: input.parent,
       signal,
+      // 本次声明（含省略 = []）覆盖成员行写域；与成员行落库同事务（见 deliverToMember）
+      writeScopes,
       // 定向气泡与成员行落库同事务（M3-1 口径）；appendBubble 恒提供，seq 必非 null
       appendBubble: (writer) =>
         postLeadMessage(
@@ -302,6 +361,7 @@ export async function dispatchToMember(db: SqlWriter, input: DispatchInput, deps
     ok: true,
     member: { name: member.name, status: 'running', childSessionId: receipt.childSessionId },
     seq: receipt.seq ?? 0,
+    ...(writeScopeNotice === undefined ? {} : { writeScopeNotice }),
   };
 }
 
@@ -329,17 +389,22 @@ export type MemberDeliveryDeps = Pick<DispatchDeps, 'subagents' | 'gen' | 'reque
  * - task（一次性任务成员）：**只有 running 复用** prompt（同一 run 内追加）；其余任何状态
  *   （not_started / ended / error / 残留 idle）都 `startActivation` 新开子会话——上下文不跨
  *   任务，`ended` 是对外可见的「已退场」终态，再投递即下一轮任务。
- * dispatch 工具在调用本函数前先拦 running（三段式：等完成通知或稍后重试）——那是「派任务」
- * 的编排语义；用户 @ 与成员 @ 走同一矩阵的 queue 语义（设计 §9.2「忙碌排队下一回合」）。
+ * dispatch 工具在调用本函数前先拦 running（M14 / D63 起先对账再拦：真 running 才三段式
+ * 「等完成通知或稍后重试」）——那是「派任务」的编排语义；用户 @ 与成员 @ 走同一矩阵的 queue
+ * 语义（设计 §9.2「忙碌排队下一回合」）。
  * 成员行落库与 caller 追加的房内消息（appendBubble）在同一事务里提交；失败映射三段式
  * DispatchError（调用方按场景转 system 消息或直接抛给模型）。
+ *
+ * M14 / D63：进入复用判定前，若目标成员行是 running，先对账一次房间活性（设计 §24.4
+ * 触发点①，reconcile.ts）再按纠正后的状态走原矩阵；对账不可用/异常时沿用旧矩阵。
  */
 export async function deliverToMember(
   db: SqlWriter,
   delivery: MemberDelivery,
   deps: MemberDeliveryDeps,
 ): Promise<MemberDeliveryReceipt> {
-  const { room, member, signal } = delivery;
+  const { room, signal } = delivery;
+  const member = await refreshRunningMember(db, room.sessionId, delivery.member, deps, signal);
   const reusable =
     member.lifecycle === 'task'
       ? member.memberStatus === 'running' && member.childSessionId !== null
@@ -361,6 +426,8 @@ export async function deliverToMember(
     }
     const seq = db.transaction(() => {
       recordDispatchReuse(db, { roomId: room.sessionId, roleId: member.roleId });
+      // M14 / D65：**所有投递通道**都刷新写域（未声明 = 覆盖 []，见 MemberDelivery.writeScopes）。
+      setMemberWriteScopes(db, { roomId: room.sessionId, roleId: member.roleId, scopes: delivery.writeScopes ?? [] });
       return delivery.appendBubble?.(db, { mode: 'prompt', childSessionId }) ?? null;
     })();
     return { mode: 'prompt', childSessionId, seq };
@@ -413,6 +480,9 @@ export async function deliverToMember(
         childName: activation.name,
         ts,
       });
+      // M14 / D65：拉起/复用两条通道、以及所有调用方（dispatch/流水线/@/mention）都在同一
+      // 事务里刷新写域——未声明 = 覆盖 []，不留上一轮声明。
+      setMemberWriteScopes(db, { roomId: room.sessionId, roleId: member.roleId, scopes: delivery.writeScopes ?? [] });
       // M12 / D55：pipeline 派发静默入群（「阶段开始」播报已含成员名，避免长队列刷屏）；
       // 普通 dispatch / @ 路由不传 quiet，行为一字不变。
       if (delivery.quiet !== true) {
@@ -431,6 +501,41 @@ export async function deliverToMember(
       return delivery.appendBubble?.(db, { mode: 'spawn', childSessionId: activation.childId }) ?? null;
     })();
     return { mode: 'spawn', childSessionId: activation.childId, seq };
+  }
+}
+
+/**
+ * running 行的活性对账助手（M14 / D63，设计 §24.4 触发点①②）：**只在目标成员行 running
+ * 时**触发一次房间对账（内部 ≤1 次 `listDescendants`，5s 超时），把「漏 subagent/end →
+ * 卡 running」的行按强证据纠正后重新读该成员行；调用方按返回行继续判定/投递
+ * （resident 回 idle → 复用 prompt；task 回 ended → 拉起新子会话）。
+ *
+ * 两个调用方共用这一份实现：`deliverToMember`（@ 路由 / 成员 mention 的复用判定前）与
+ * `dispatchToMember`（Lead 重派前的 running 拦截）。成本与保守边界：非 running 行零开销
+ * （不列举）；对账 `unavailable`（服务缺失 / 超时 / 列举抛错 / 调用取消）或对账自身异常 →
+ * 返回原行，沿用 v1.7.0 行为一字不变。对账是兜底增强、不是投递的一部分——绝不把它的失败
+ * 升级成投递失败。
+ */
+async function refreshRunningMember(
+  db: SqlWriter,
+  sessionId: string,
+  member: DispatchMember,
+  deps: MemberDeliveryDeps,
+  signal?: AbortSignal,
+): Promise<DispatchMember> {
+  if (member.memberStatus !== 'running') return member;
+  try {
+    const reconciled = await reconcileRoom(
+      { openDb: () => db, gen: deps.gen, subagents: deps.subagents },
+      sessionId,
+      signal === undefined ? {} : { signal },
+    );
+    if (reconciled.status !== 'ok') return member;
+    const refreshed = loadDispatchRoom(db, sessionId)?.members.find((entry) => entry.roleId === member.roleId);
+    return refreshed ?? member;
+  } catch {
+    // 对账是兜底增强、不是投递的一部分：任何异常都退回旧矩阵（调用方按原状态走）。
+    return member;
   }
 }
 

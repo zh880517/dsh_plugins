@@ -286,6 +286,14 @@ export const MIGRATIONS: readonly string[] = [
   -- 回填空串——未覆盖，行为与升级前完全一致（分组快照取角色默认）。
   ALTER TABLE team_members ADD COLUMN lifecycle TEXT NOT NULL DEFAULT '';
   `,
+  `
+  -- v9（M14 / D65）：建议性写域声明（设计 §24.6 / §24.8）。只追加、不改历史迁移。
+  -- room_members.write_scopes：该成员最近一次 teamagents_dispatch 声明的工作区相对写域
+  -- （JSON 字符串数组，已规范化）；缺省 '[]' = 未声明/不参与重叠比较。旧库升级后既有成员
+  -- 行由 DEFAULT 回填 '[]'——行为与 v1.7.0 完全一致，无需回填。**只提示不阻止**：本列只用于
+  -- 「与其它 running 成员重叠时在工具结果附一行建议」，不约束任何实际写入。
+  ALTER TABLE room_members ADD COLUMN write_scopes TEXT NOT NULL DEFAULT '[]';
+  `,
 ];
 
 /**

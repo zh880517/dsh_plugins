@@ -208,6 +208,8 @@ const ZH: Record<string, string> = {
   'pipeline.bar.stale': '上次刷新失败，显示的是稍早的数据',
   // D57：sticky 阶段点（◇/◆）的 title——常驻角色全程同一会话
   'pipeline.stage.stickyTitle': '粘滞：常驻角色，全程同一会话',
+  // M14 / §24.7 / D66：结算降级提示（有结论摘要但档案没落盘，结论全文只在群聊）
+  'pipeline.bar.degraded': '任务 {seq} 的结论只在群聊可见（档案未能落盘），需要全文请读群消息',
   'pipeline.control.pause': '暂停',
   'pipeline.control.resume': '继续',
   'pipeline.control.skip': '跳过',
@@ -520,6 +522,7 @@ const EN: Record<string, string> = {
   'pipeline.bar.paused': 'Paused',
   'pipeline.bar.stale': 'Last refresh failed; showing slightly stale data',
   'pipeline.stage.stickyTitle': 'Sticky: resident role, one session for the whole pipeline',
+  'pipeline.bar.degraded': 'Task {seq}: conclusion lives only in chat (archive missing); read the group messages for the full text',
   'pipeline.control.pause': 'Pause',
   'pipeline.control.resume': 'Resume',
   'pipeline.control.skip': 'Skip',

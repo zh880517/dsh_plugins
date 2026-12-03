@@ -144,6 +144,8 @@ interface RoomMemberRow {
   joined_at: string | null;
   last_active_at: string | null;
   dispatch_count: number;
+  /** M14 / D65：最近一次派发声明的工作区相对写域（JSON 字符串数组；缺省 '[]'） */
+  write_scopes: string;
 }
 
 interface RoomMessageRow {
@@ -207,6 +209,21 @@ export function parseMemberSnapshot(row: { snapshot: string }): RoomMemberSnapsh
   };
 }
 
+/**
+ * `room_members.write_scopes`（M14 / D65）→ 字符串数组：坏 JSON / 非数组 / 含非字符串项一律
+ * 退回 `[]`（与 parseMemberSnapshot 同口径：历史脏数据不让读路径崩溃）。
+ */
+export function parseWriteScopes(raw: string): string[] {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return [];
+  }
+  if (!Array.isArray(parsed)) return [];
+  return parsed.filter((entry): entry is string => typeof entry === 'string');
+}
+
 function getRoomRow(db: SqlDatabase, sessionId: string): RoomRow | undefined {
   return db
     .prepare('SELECT id, team_id, team_name, status, enabled_at, last_activity, scratch_dir, pipeline FROM rooms WHERE id = ?')
@@ -215,7 +232,7 @@ function getRoomRow(db: SqlDatabase, sessionId: string): RoomRow | undefined {
 
 function listRoomMemberRows(db: SqlDatabase, roomId: string): RoomMemberRow[] {
   return db
-    .prepare('SELECT room_id, role_id, snapshot, child_session_id, child_name, member_status, joined_at, last_active_at, dispatch_count FROM room_members WHERE room_id = ? ORDER BY role_id ASC')
+    .prepare('SELECT room_id, role_id, snapshot, child_session_id, child_name, member_status, joined_at, last_active_at, dispatch_count, write_scopes FROM room_members WHERE room_id = ? ORDER BY role_id ASC')
     .all(roomId) as RoomMemberRow[];
 }
 
@@ -544,6 +561,46 @@ export function recordDispatchReuse(db: SqlWriter, input: { roomId: string; role
   ).run(input.roomId, input.roleId);
 }
 
+/**
+ * 覆盖成员行的工作区相对写域声明（M14 / D65，设计 §24.6）：**所有投递通道都刷新本列**
+ * （`teamagents_dispatch` 传声明、流水线阶段 / 用户 @ 路由 / 成员 mention 未声明 = `[]`），
+ * 语义是「每次派发覆盖为本次声明，省略 = 覆盖 `[]`」——不清空上一轮声明会留下跨成员假阳性
+ * 提示与 roster 陈旧展示。由 dispatch.ts 在投递成功的同一事务里调用（成员行状态/计数与写域
+ * 要么一起落、要么都不落）。
+ */
+export function setMemberWriteScopes(db: SqlWriter, input: { roomId: string; roleId: string; scopes: readonly string[] }): void {
+  db.prepare('UPDATE room_members SET write_scopes = ? WHERE room_id = ? AND role_id = ?').run(
+    JSON.stringify(input.scopes),
+    input.roomId,
+    input.roleId,
+  );
+}
+
+/** 写域重叠比较的只读输入：一个其它 running 成员的声明 */
+export interface RunningWriteScopeHolder {
+  roleId: string;
+  name: string;
+  scopes: string[];
+}
+
+/**
+ * 读「其它 running 且声明了写域」的成员（M14 / D65 重叠比较的唯一输入面，设计 §24.6）：
+ * 只读一次小表查询；排除目标成员自身（同一成员自身多次派发不告警），`write_scopes='[]'`
+ * 的行不参与（旧房间/未声明 = 行为与 v1.7.0 一致）。稳定按 role_id 升序（提示文案稳定）。
+ */
+export function listRunningMemberWriteScopes(db: SqlDatabase, roomId: string, excludeRoleId: string): RunningWriteScopeHolder[] {
+  const rows = db
+    .prepare(
+      "SELECT role_id, snapshot, write_scopes FROM room_members WHERE room_id = ? AND member_status = 'running' AND role_id <> ? ORDER BY role_id ASC",
+    )
+    .all(roomId, excludeRoleId) as Array<{ role_id: string; snapshot: string; write_scopes: string }>;
+  return rows.flatMap((row) => {
+    const scopes = parseWriteScopes(row.write_scopes);
+    if (scopes.length === 0) return [];
+    return [{ roleId: row.role_id, name: parseMemberSnapshot({ snapshot: row.snapshot }).name, scopes }];
+  });
+}
+
 /** 房间消息总数（state 路由的 counts.messages） */
 export function countRoomMessages(db: SqlDatabase, sessionId: string): number {
   const row = db.prepare('SELECT COUNT(*) AS n FROM room_messages WHERE room_id = ?').get(sessionId) as { n: number };
@@ -647,6 +704,40 @@ export function postSystemMessage(db: SqlWriter, roomId: string, content: string
 }
 
 /**
+ * 流水线播报 meta（契约 §5：`{ pipeline: { taskId, seq, stage, round } }`）。
+ * M14 / D63 修复轮：从 pipeline.ts 下沉到本层，让活性对账（reconcile.ts）也能落带徽标的
+ * 流水线播报而**不 import pipeline.ts**（依赖方向保持 reconcile → rooms、pipeline → rooms）。
+ */
+export interface PipelineBroadcastMeta {
+  readonly taskId: string;
+  readonly seq: number;
+  readonly stage: string;
+  readonly round: number;
+}
+
+/**
+ * 插一条流水线 system 播报（meta.pipeline 供客户端渲染徽标 chip；M12 的 6 个播报点与
+ * M14 对账暂停播报共用本函数，meta 形状一字不差）。ts 由调用方注入时钟（既有调用点
+ * 复用结算时刻的 `now`，不另取时钟）；返回房内 seq。
+ */
+export function postPipelineSystemMessage(
+  db: SqlWriter,
+  input: { roomId: string; content: string; meta: PipelineBroadcastMeta; ts: string },
+): number {
+  return insertRoomMessage(db, {
+    roomId: input.roomId,
+    kind: 'system',
+    authorRoleId: null,
+    authorName: 'TeamAgents',
+    content: input.content,
+    ts: input.ts,
+    sourceSession: null,
+    sourceSeq: null,
+    meta: JSON.stringify({ pipeline: input.meta }),
+  });
+}
+
+/**
  * 成员行状态直接迁移到 ended（M4 用户主动中断）：带 child_session_id 守卫——
  * 成员重拉后旧 child 的迟到事件/旧请求不覆盖新行。
  * @returns 是否命中并迁移（未命中=false）
@@ -660,6 +751,32 @@ export function markMemberEnded(
       "UPDATE room_members SET member_status = 'ended' WHERE room_id = ? AND role_id = ? AND child_session_id = ?",
     )
     .run(input.roomId, input.roleId, input.childSessionId);
+  return Number(result.changes) > 0;
+}
+
+/**
+ * 活性对账的成员行收口（M14 / D63，设计 §24.4）：把「running 但其实已不在运行」的行按
+ * **未知结束原因**迁移到该生命周期的正常收口态——task 成员置 `ended`（退场，再派即下一轮
+ * 新子会话；与 member-status.ts 的 completed+task 口径一致），resident 成员置 `idle`
+ * （子会话可继续复用；与 completed+resident 口径一致）。
+ *
+ * 与 {@link markMemberEnded} 的差别：那是用户主动中断（一律 ended）且无生命周期分叉；
+ * 对账不是用户动作，常驻成员必须回到可复用态。
+ *
+ * 守卫口径：`child_session_id` + `member_status='running'` 双条件——成员重拉后旧 child 的
+ * 迟到事件/并发状态变化不会覆盖新行；对账可重复调用（第二次 changes=0）。
+ * @returns 是否命中并迁移（未命中=false）
+ */
+export function markMemberInactive(
+  db: SqlWriter,
+  input: { roomId: string; roleId: string; childSessionId: string; lifecycle: RoleLifecycle },
+): boolean {
+  const target = input.lifecycle === 'task' ? 'ended' : 'idle';
+  const result = db
+    .prepare(
+      "UPDATE room_members SET member_status = ? WHERE room_id = ? AND role_id = ? AND child_session_id = ? AND member_status = 'running'",
+    )
+    .run(target, input.roomId, input.roleId, input.childSessionId);
   return Number(result.changes) > 0;
 }
 
@@ -864,6 +981,11 @@ export function postLeadMessage(db: SqlWriter, sessionId: string, content: strin
 export interface RosterSummaryEntry extends RoomRosterEntry {
   dispatchCount: number;
   lastMessage: { seq: number; kind: string; ts: string; content: string } | null;
+  /**
+   * 该成员最近一次派发声明的工作区相对写域（M14 / D65，设计 §24.6）：只在 running 且非空时
+   * 带出（Lead 想确认谁占着哪块写域时看得到）；未声明/已结束的成员省略该键。
+   */
+  writeScopes?: string[];
 }
 
 /**
@@ -907,6 +1029,7 @@ export function rosterSummary(db: SqlDatabase, sessionId: string): {
     roster: members.map((member) => {
       const snapshot = parseMemberSnapshot(member);
       const last = lastByRole.get(member.role_id);
+      const writeScopes = member.member_status === 'running' ? parseWriteScopes(member.write_scopes) : [];
       return {
         roleId: member.role_id,
         name: snapshot.name,
@@ -917,6 +1040,8 @@ export function rosterSummary(db: SqlDatabase, sessionId: string): {
         lifecycle: snapshot.lifecycle,
         agentPreset: snapshot.agentPreset,
         dispatchCount: member.dispatch_count,
+        // 只在 running 且声明非空时带出（M14 / D65）：省略键 = 没占用写域，名册不因此变吵
+        ...(writeScopes.length === 0 ? {} : { writeScopes }),
         lastMessage:
           last === undefined
             ? null

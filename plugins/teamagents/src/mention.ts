@@ -235,8 +235,11 @@ async function mentionLead(
       '请求未被处理，数据未改动。',
     );
   }
-  const sendMessage = deps.delivery.subagents.sendMessage;
-  if (typeof sendMessage !== 'function') {
+  // P0 纪律（修复轮 3）：不要解构 `sendMessage` 裸调用——宿主 `subagents.sendMessage` 实现
+  // 内部读 `this.requireManager()`，只有服务对象的方法调用才绑定 `this`。保留服务对象、
+  // 只做存在性判断，然后以方法调用消费。
+  const subagents = deps.delivery.subagents;
+  if (typeof subagents.sendMessage !== 'function') {
     throw new MentionError(
       'lead-unavailable',
       '当前宿主组合不支持成员 → Lead 的原生消息通道（subagents.sendMessage 缺失）。',
@@ -245,7 +248,7 @@ async function mentionLead(
     );
   }
   try {
-    await sendMessage(
+    await subagents.sendMessage(
       input.caller,
       room.sessionId,
       [{ type: 'text', text: renderChatHead(room, callerMember.name, content, 'Lead') }],

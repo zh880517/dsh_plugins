@@ -30,6 +30,14 @@ export type PipelineStatus = 'running' | 'paused';
 /** 终态集合：进入后 stage/stage_status 冻结，任何更新被拒绝（设计 §22.3 终态冻结） */
 export const TERMINAL_ROOM_TASK_STATUSES: readonly RoomTaskStatus[] = ['passed', 'failed', 'cancelled'];
 
+/**
+ * 房间任务板上限（M14 / 设计 §24.5 / D64）：
+ * **计数口径 = `room_tasks` 全部行**（含 passed/failed/cancelled 终态；teardown 才清空）；
+ * `createPipeline` 按「当前行数 + 本次新建条数」做**严格上限**判定，超限明确失败（三段式拒绝），
+ * **不自动裁剪任何行**——用户数据不静默删除。上限是部署值（对齐宿主「上限是部署值、明确失败」口径）。
+ */
+export const ROOM_TASK_LIMIT = 200;
+
 const ROOM_TASK_STATUSES: readonly RoomTaskStatus[] = ['queued', 'active', 'passed', 'failed', 'cancelled'];
 const STAGE_STATUSES: readonly RoomTaskStageStatus[] = ['pending', 'running', 'passed', 'failed', 'error', 'aborted'];
 
@@ -42,7 +50,8 @@ export type PipelineDataErrorCode =
   | 'active-task-exists'
   | 'empty-task-list'
   | 'task-conflict'
-  | 'invalid-work-stage';
+  | 'invalid-work-stage'
+  | 'room-task-limit';
 
 /** 流水线数据层拒绝：可预期、不崩；message 即「错在哪」 */
 export class PipelineDataError extends Error {
@@ -180,6 +189,24 @@ function rowToTask(row: RoomTaskRow): RoomTask {
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
+}
+
+/** 交接档案缺失导致的结算降级原因（M14 / §24.7 / D66） */
+export type HandoffDegradedReason = 'handoff-archive-failed';
+
+/**
+ * 结算降级判定——**全仓唯一真源**（审查 M2 收敛）：`handoff` 非空（有结论摘要）而
+ * `handoff_path` 为 NULL（档案没落盘）→ `'handoff-archive-failed'`；否则 null
+ * （`handoff` 空 = 无结论，不算降级；路径有值 = 档案可读全文）。
+ *
+ * 两个消费方：
+ * - `pipeline.ts` 结算时判定落盘是否失败（失败要清旧路径，M2 口径）；
+ * - `pipeline-api.ts` 的 status 投影（由 room_tasks 两列派生 `tasks[].degraded`）。
+ * 两边共用同一条件，避免枚举/判断各写一份后漂移。
+ */
+export function handoffDegraded(input: { handoff: string; handoffPath: string | null }): HandoffDegradedReason | null {
+  if (input.handoff.trim() === '' || input.handoffPath !== null) return null;
+  return 'handoff-archive-failed';
 }
 
 /** 流水线定义 + 闸门状态（rooms 行的两列投影） */
@@ -360,7 +387,9 @@ export interface CreatePipelineInput {
 
 /**
  * 声明流水线并建任务（原子）：已声明流水线的房间拒绝（D44「一房一流水线」，先 teardown），
- * 随后写 rooms.pipeline + rooms.pipeline_status='running' 并批量建任务（首条激活）。
+ * 任务板容量不足拒绝（§24.5 / D64：计数 = 全部历史行含终态 + 本次新建条数，**严格上限**，
+ * 拒绝时给准确数字），随后写 rooms.pipeline + rooms.pipeline_status='running' 并批量建任务
+ * （首条激活）。
  */
 export function createPipeline(db: SqlWriter, input: CreatePipelineInput): RoomTask[] {
   return db.transaction(() => {
@@ -370,6 +399,17 @@ export function createPipeline(db: SqlWriter, input: CreatePipelineInput): RoomT
     }
     if (snapshot.definition !== null) {
       throw new PipelineDataError('pipeline-already-declared', `会话 ${input.roomId} 已声明流水线（先 teardown 再重建）`);
+    }
+    // M14 / D64（修复轮 1 拍板：严格上限）：容量按「当前行数 + 本次新建条数」判定，
+    // 否则软上限会允许 199 + 50 = 249 行、上限形同虚设。**不裁剪、不静默丢历史**：超了就
+    // 明确失败，由调用方决定 teardown 清历史还是换新会话。countRoomTasks 是既有读接口。
+    const existing = countRoomTasks(db, input.roomId);
+    const incoming = input.tasks.length;
+    if (existing + incoming > ROOM_TASK_LIMIT) {
+      throw new PipelineDataError(
+        'room-task-limit',
+        `会话 ${input.roomId} 的任务板容量不足（当前 ${existing} 行 + 本次 ${incoming} 条 / 上限 ${ROOM_TASK_LIMIT} 行，含已完成/已取消的历史任务）`,
+      );
     }
     writePipelineDefinition(db, input.roomId, input.definition);
     setPipelineStatus(db, input.roomId, 'running');
