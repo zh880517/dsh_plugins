@@ -1541,17 +1541,57 @@ function splitEnabledMembers(members, enabledIds) {
 		disabledCount: members.length - enabled.length
 	};
 }
-/** 去掉指定 id 的项（editingId 为空 = 原样复制数组，绝不改入参） */
-function excludeEditingId(items, editingId) {
-	return editingId === null || editingId === void 0 ? [...items] : items.filter((item) => item.id !== editingId);
+/** 角色侧插槽（编辑→被编辑角色原位；复制→源角色之后；新建→置顶；列表态→null） */
+function roleFormSlot(roles, editing) {
+	if (editing === null || editing === void 0) return null;
+	if (editing.role !== null) {
+		const index = roles.findIndex((role) => role.id === editing.role?.id);
+		return index === -1 ? {
+			index: 0,
+			replace: false
+		} : {
+			index,
+			replace: true
+		};
+	}
+	const sourceId = editing.copyOf?.id;
+	if (sourceId !== void 0) {
+		const index = roles.findIndex((role) => role.id === sourceId);
+		if (index !== -1) return {
+			index: index + 1,
+			replace: false
+		};
+	}
+	return {
+		index: 0,
+		replace: false
+	};
 }
-/** 角色列表在编辑态下应显示的卡片（复制态/新建态/列表态 = 全部；编辑态排除被编辑角色） */
-function visibleRolesWhileEditing(roles, editing) {
-	return excludeEditingId(roles, editing?.role?.id);
-}
-/** 预分组列表在编辑态下应显示的卡片（复制态/新建态/列表态 = 全部；编辑态排除被编辑分组） */
-function visibleTeamsWhileEditing(teams, editing) {
-	return excludeEditingId(teams, editing?.team?.id);
+/** 预分组侧插槽（与角色侧完全同构：编辑→原位替换；复制→源分组之后；新建→置顶；列表态→null） */
+function teamFormSlot(teams, editing) {
+	if (editing === null || editing === void 0) return null;
+	if (editing.team !== null) {
+		const index = teams.findIndex((team) => team.id === editing.team?.id);
+		return index === -1 ? {
+			index: 0,
+			replace: false
+		} : {
+			index,
+			replace: true
+		};
+	}
+	const sourceId = editing.copyOf?.id;
+	if (sourceId !== void 0) {
+		const index = teams.findIndex((team) => team.id === sourceId);
+		if (index !== -1) return {
+			index: index + 1,
+			replace: false
+		};
+	}
+	return {
+		index: 0,
+		replace: false
+	};
 }
 /** 目录为空（llm 服务不在/枚举失败）：provider/model/effort 三项降级为自由文本输入 */
 function catalogEmpty(models) {
@@ -2770,14 +2810,16 @@ function RoleForm(props) {
 	}, busy ? t("form.saving") : t("form.save"))));
 }
 /**
-* 卡片列表区（空态判定 + 卡片渲染）：抽成无 hook 的渲染函数，视图与测试共用同一段标记。
+* 卡片列表区（空态判定 + 卡片 / 内联表单编排）：抽成无 hook 的渲染函数，视图与测试共用同一段标记。
 *
-* v1.10.1（用户需求「编辑角色和组的时候对应的角色和组就不用显示在列表中了吧」）：
-* - **编辑态**隐藏被编辑的角色（表单已内联展示它，列表不再重复）；其余卡片保持原顺序；
-* - **复制态**（`role: null` + `copyOf`）与**新建态**（`role: null`）照常显示全部——复制操作的是
-*   新实体，源角色是模板；
-* - 空态条件保持原样（`props.roles.length === 0 && editing === null`）：若只是可视列表被清空
-*   （例如全库只有一个角色且正在编辑它），**不**渲染「还没有角色」，列表区留空。
+* v1.10.2（用户澄清的手风琴式，取代 v1.10.1 的「隐藏被编辑卡片」）：表单与卡片在**同一条**
+* `<ul class="ta-cards">` 里，表单放 `<li>` 中并按角色位置插槽（`logic.roleFormSlot`）：
+* - 编辑第 N 项 → 表单**替换**第 N 项卡片（前 1..N-1 在上、后 N+1.. 在下）；
+* - 新建 → 表单置顶（所有卡片之前，观感与升级前一致）；
+* - 复制 → 表单插在**源角色之后**（源卡片保留）；源不在列表 → 退回置顶；
+* - 列表态（editing 为 null）→ 不渲染表单。
+* 空态条件保持原样（`props.roles.length === 0 && editing === null`）；列表非空或正在新建/复制时
+* 不再出现空态文案。取消/保存后视图把 editing 置 null，表单随之消失、卡片回到原位。
 */
 function renderRoleCards(props) {
 	const { t } = props;
@@ -2787,9 +2829,16 @@ function renderRoleCards(props) {
 		actionLabel: t("roles.new"),
 		onAction: props.onNew
 	});
-	return /* @__PURE__ */ react.createElement("ul", { className: "ta-cards" }, visibleRolesWhileEditing(props.roles, props.editing).map((role) => {
+	const slot = props.form === void 0 || props.form === null ? null : roleFormSlot(props.roles, props.editing);
+	const items = [];
+	const formItem = /* @__PURE__ */ react.createElement("li", { key: "inline-form" }, props.form);
+	props.roles.forEach((role, index) => {
+		if (slot !== null && slot.index === index) {
+			items.push(formItem);
+			if (slot.replace) return;
+		}
 		const presetBadge = typeof role.agentPreset === "string" && role.agentPreset !== "" ? agentPresetBadge(role.agentPreset, props.presetCatalog) : null;
-		return /* @__PURE__ */ react.createElement("li", {
+		items.push(/* @__PURE__ */ react.createElement("li", {
 			key: role.id,
 			className: "ta-card",
 			"data-enabled": role.enabled ? "true" : "false"
@@ -2822,8 +2871,10 @@ function renderRoleCards(props) {
 			type: "button",
 			className: "ta-btn ta-btn-ghost-danger",
 			onClick: () => props.onDelete(role)
-		}, t("roles.delete")))), role.description !== "" && /* @__PURE__ */ react.createElement("p", { className: "ta-card-desc" }, role.description), /* @__PURE__ */ react.createElement("p", { className: "ta-card-model" }, roleModelBadgeText(role, t)));
-	}));
+		}, t("roles.delete")))), role.description !== "" && /* @__PURE__ */ react.createElement("p", { className: "ta-card-desc" }, role.description), /* @__PURE__ */ react.createElement("p", { className: "ta-card-model" }, roleModelBadgeText(role, t))));
+	});
+	if (slot !== null && !slot.replace && slot.index >= props.roles.length) items.push(formItem);
+	return /* @__PURE__ */ react.createElement("ul", { className: "ta-cards" }, items);
 }
 /** 角色视图（列卡片 + 表单 + 删除确认） */
 function RolesView(props) {
@@ -2932,17 +2983,7 @@ function RolesView(props) {
 	}, t("roles.new"))), error !== null && /* @__PURE__ */ react.createElement(ErrorBanner, {
 		view: classifyTaError(error),
 		t
-	}), notice !== null && /* @__PURE__ */ react.createElement(NoticeLine, { text: notice }), editing !== null && /* @__PURE__ */ react.createElement(RoleForm, {
-		key: editing.role?.id ?? (editing.copyOf !== void 0 ? `copy-${editing.copyOf.id}` : "new"),
-		t,
-		models: props.models,
-		presetCatalog,
-		initial: editing.initial ?? editing.role,
-		copyOf: editing.copyOf?.name,
-		onSubmit: submitRole,
-		onCancel: closeForm,
-		onDirtyChange
-	}), pendingEdit !== null && /* @__PURE__ */ react.createElement(ConfirmDialog, {
+	}), notice !== null && /* @__PURE__ */ react.createElement(NoticeLine, { text: notice }), pendingEdit !== null && /* @__PURE__ */ react.createElement(ConfirmDialog, {
 		title: t("form.discard.title"),
 		body: t("form.discard.body"),
 		confirmLabel: t("form.discard.confirm"),
@@ -2961,6 +3002,17 @@ function RolesView(props) {
 		roles: props.roles,
 		editing,
 		presetCatalog,
+		form: editing === null ? null : /* @__PURE__ */ react.createElement(RoleForm, {
+			key: editing.role?.id ?? (editing.copyOf !== void 0 ? `copy-${editing.copyOf.id}` : "new"),
+			t,
+			models: props.models,
+			presetCatalog,
+			initial: editing.initial ?? editing.role,
+			copyOf: editing.copyOf?.name,
+			onSubmit: submitRole,
+			onCancel: closeForm,
+			onDirtyChange
+		}),
 		onNew: () => requestEdit({ role: null }),
 		onEdit: (role) => requestEdit({ role }),
 		onCopy: requestCopy,
@@ -3190,14 +3242,18 @@ function TeamForm(props) {
 	}, busy ? t("form.saving") : t("form.save"))));
 }
 /**
-* 卡片列表区（空态判定 + 卡片渲染）：抽成无 hook 的渲染函数，视图与测试共用同一段标记。
+* 卡片列表区（空态判定 + 卡片 / 内联表单编排）：抽成无 hook 的渲染函数，视图与测试共用同一段标记。
 *
-* v1.10.1（用户需求「编辑角色和组的时候对应的角色和组就不用显示在列表中了吧」）：
-* - **编辑态**隐藏被编辑的分组（表单已内联展示它，列表不再重复）；其余卡片保持原顺序；
-* - **复制态**（`team: null` + `copyOf`）与**新建态**（`team: null`）照常显示全部——复制操作的是
-*   新实体，源分组是模板；
-* - 空态条件保持原样（`props.teams.length === 0 && editing === null`）：若只是可视列表被清空
-*   （例如全库只有一个分组且正在编辑它），**不**渲染「还没有预分组」，列表区留空。
+* v1.10.2（用户澄清的手风琴式，与角色视图**完全同构**）：表单与卡片在**同一条**
+* `<ul class="ta-cards">` 里，表单放 `<li>` 中并按分组位置插槽（`logic.teamFormSlot`）：
+* - 编辑第 N 项 → 表单**替换**第 N 项卡片（前 1..N-1 在上、后 N+1.. 在下）；
+* - 新建 → 表单置顶（所有卡片之前）；
+* - 复制 → 表单插在**源分组之后**（源卡片保留）；源不在列表 → 退回置顶；
+* - 列表态（editing 为 null）→ 不渲染表单。
+* 表单里成员编排区较大，但插在原有卡片之间不会额外改布局骨架：`.ta-cards` 仍是 flex 列 +
+* 既有 8px 间距，表单 `<li>` 不加额外 class / 间距，列表不会跳动。
+* 空态条件保持原样（`props.teams.length === 0 && editing === null`）；列表非空或正在新建/复制时
+* 不再出现空态文案。取消/保存后视图把 editing 置 null，表单随之消失、卡片回到原位。
 */
 function renderTeamCards(props) {
 	const { t } = props;
@@ -3207,11 +3263,18 @@ function renderTeamCards(props) {
 		actionLabel: t("teams.new"),
 		onAction: props.onNew
 	});
+	const slot = props.form === void 0 || props.form === null ? null : teamFormSlot(props.teams, props.editing);
 	const enabledIds = new Set(props.roles.filter((role) => role.enabled).map((role) => role.id));
-	return /* @__PURE__ */ react.createElement("ul", { className: "ta-cards" }, visibleTeamsWhileEditing(props.teams, props.editing).map((team) => {
+	const items = [];
+	const formItem = /* @__PURE__ */ react.createElement("li", { key: "inline-form" }, props.form);
+	props.teams.forEach((team, index) => {
+		if (slot !== null && slot.index === index) {
+			items.push(formItem);
+			if (slot.replace) return;
+		}
 		const { enabled, disabledCount } = splitEnabledMembers(team.roles, enabledIds);
 		const overriddenCount = enabled.filter((entry) => memberLifecycleOverride(entry) !== "").length;
-		return /* @__PURE__ */ react.createElement("li", {
+		items.push(/* @__PURE__ */ react.createElement("li", {
 			key: team.id,
 			className: "ta-card"
 		}, /* @__PURE__ */ react.createElement("div", { className: "ta-card-head" }, /* @__PURE__ */ react.createElement("span", { className: "ta-card-name" }, team.name), teamPromptOf(team) !== "" && /* @__PURE__ */ react.createElement("span", {
@@ -3239,8 +3302,10 @@ function renderTeamCards(props) {
 		}))), /* @__PURE__ */ react.createElement("span", { className: "ta-team-count" }, t("teams.members", { count: enabled.length })), disabledCount > 0 && /* @__PURE__ */ react.createElement("span", { className: "ta-team-count" }, t("teams.members.disabled", { count: disabledCount })), overriddenCount > 0 && /* @__PURE__ */ react.createElement("span", { className: "ta-team-count" }, t("teams.members.lifecycleOverridden", { count: overriddenCount })), enabled.length > 0 && /* @__PURE__ */ react.createElement("span", {
 			className: "ta-team-names",
 			title: enabled.map((entry) => entry.name).join(", ")
-		}, enabled.map((entry) => entry.name).join(", ")))));
-	}));
+		}, enabled.map((entry) => entry.name).join(", "))))));
+	});
+	if (slot !== null && !slot.replace && slot.index >= props.teams.length) items.push(formItem);
+	return /* @__PURE__ */ react.createElement("ul", { className: "ta-cards" }, items);
 }
 /** 预分组视图（列表 + 表单 + 删除确认） */
 function TeamsView(props) {
@@ -3323,17 +3388,7 @@ function TeamsView(props) {
 	}, t("teams.new"))), error !== null && /* @__PURE__ */ react.createElement(ErrorBanner, {
 		view: classifyTaError(error),
 		t
-	}), notice !== null && /* @__PURE__ */ react.createElement(NoticeLine, { text: notice }), editing !== null && /* @__PURE__ */ react.createElement(TeamForm, {
-		key: editing.team?.id ?? (editing.copyOf !== void 0 ? `copy-${editing.copyOf.id}` : "new"),
-		t,
-		roles: props.roles,
-		initial: editing.team,
-		initialValues: editing.initialValues,
-		copyOf: editing.copyOf?.name,
-		onSubmit: submitTeam,
-		onCancel: closeForm,
-		onDirtyChange
-	}), pendingEdit !== null && /* @__PURE__ */ react.createElement(ConfirmDialog, {
+	}), notice !== null && /* @__PURE__ */ react.createElement(NoticeLine, { text: notice }), pendingEdit !== null && /* @__PURE__ */ react.createElement(ConfirmDialog, {
 		title: t("form.discard.title"),
 		body: t("form.discard.body"),
 		confirmLabel: t("form.discard.confirm"),
@@ -3352,6 +3407,17 @@ function TeamsView(props) {
 		teams: props.teams,
 		roles: props.roles,
 		editing,
+		form: editing === null ? null : /* @__PURE__ */ react.createElement(TeamForm, {
+			key: editing.team?.id ?? (editing.copyOf !== void 0 ? `copy-${editing.copyOf.id}` : "new"),
+			t,
+			roles: props.roles,
+			initial: editing.team,
+			initialValues: editing.initialValues,
+			copyOf: editing.copyOf?.name,
+			onSubmit: submitTeam,
+			onCancel: closeForm,
+			onDirtyChange
+		}),
 		onNew: () => requestEdit({ team: null }),
 		onEdit: (team) => requestEdit({ team }),
 		onCopy: requestCopy,

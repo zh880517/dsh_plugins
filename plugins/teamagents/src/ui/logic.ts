@@ -228,34 +228,62 @@ export function splitEnabledMembers<T extends { roleId: string }>(
   return { enabled, disabledCount: members.length - enabled.length };
 }
 
-// ———————— 编辑态列表过滤（v1.10.1：内联表单已展示被编辑实体，列表不再重复显示） ————————
+// ———————— 内联表单在卡片列表中的插槽（v1.10.2 手风琴式；v1.10.1 曾是「隐藏被编辑项」） ————————
 //
-// 配置页的编辑表单内联渲染在卡片列表上方；同一实体同时出现在「表单」和「列表」里会看着重复。
-// 口径（用户需求原话「编辑角色和组的时候对应的角色和组就不用显示在列表中了吧」）：
-// - 编辑态（命中 `editing.role/team.id`）→ 排除该实体，其余保持原顺序；
-// - 复制态（`role/team` 为 null，`copyOf` 有值）→ **不排除**：操作的是新实体，源实体是模板；
-// - 新建态（null）→ 全部照常显示。
-// 抽成纯函数便于单测与复用；视图只把它喂给卡片渲染函数。
+// 配置页的编辑/新建/复制表单与卡片列表现在是同一条 `<ul class="ta-cards">`：表单放在 `<li>` 里，
+// 插到对应条目的位置（用户澄清：编辑第 N 项时表单就出现在第 N 项原位，而不是置顶或隐藏）。
+// 口径：
+// - **编辑**（`role/team` 非 null 且在列表命中）→ 表单**替换**该项卡片（`replace: true`），
+//   前 1..N-1 在上、后 N+1.. 在下；
+// - **新建**（`role/team` 为 null 且无 `copyOf`）→ 表单置顶（`index: 0`，不替换）；
+// - **复制**（`role/team` 为 null 且有 `copyOf`）→ 表单插到**源条目之后**（`index: 源下标+1`，
+//   源卡片保留）；源不在列表 → 退回置顶；
+// - 列表态（editing 为 null/undefined）→ 无插槽（`null`，不渲染表单）。
+// 抽成纯函数便于单测与复用；两个视图共用同一套「插槽 + splice」编排（渲染函数只负责摆放）。
 
-/** 去掉指定 id 的项（editingId 为空 = 原样复制数组，绝不改入参） */
-function excludeEditingId<T extends { id: string }>(items: readonly T[], editingId: string | null | undefined): T[] {
-  return editingId === null || editingId === undefined ? [...items] : items.filter((item) => item.id !== editingId);
+/** 内联表单的插槽：`index` = 插到第几项之前（0..len；len = 追加到末尾） */
+export interface InlineFormSlot {
+  /** 插入位置下标（0..列表长度；等于长度表示追加到末尾） */
+  index: number;
+  /** true = 该位置的原卡片被表单**替换**（编辑态）；false = 卡片保留、表单插在它前面（新建/复制） */
+  replace: boolean;
 }
 
-/** 角色列表在编辑态下应显示的卡片（复制态/新建态/列表态 = 全部；编辑态排除被编辑角色） */
-export function visibleRolesWhileEditing(
+/** 角色侧插槽（编辑→被编辑角色原位；复制→源角色之后；新建→置顶；列表态→null） */
+export function roleFormSlot(
   roles: readonly Role[],
-  editing: { role: Role | null } | null | undefined,
-): Role[] {
-  return excludeEditingId(roles, editing?.role?.id);
+  editing: { role: Role | null; copyOf?: Role } | null | undefined,
+): InlineFormSlot | null {
+  if (editing === null || editing === undefined) return null;
+  if (editing.role !== null) {
+    const index = roles.findIndex((role) => role.id === editing.role?.id);
+    // 找不到（例如编辑期间列表被刷新掉）：退回置顶，不替换任何卡片
+    return index === -1 ? { index: 0, replace: false } : { index, replace: true };
+  }
+  const sourceId = editing.copyOf?.id;
+  if (sourceId !== undefined) {
+    const index = roles.findIndex((role) => role.id === sourceId);
+    if (index !== -1) return { index: index + 1, replace: false };
+  }
+  return { index: 0, replace: false };
 }
 
-/** 预分组列表在编辑态下应显示的卡片（复制态/新建态/列表态 = 全部；编辑态排除被编辑分组） */
-export function visibleTeamsWhileEditing(
+/** 预分组侧插槽（与角色侧完全同构：编辑→原位替换；复制→源分组之后；新建→置顶；列表态→null） */
+export function teamFormSlot(
   teams: readonly Team[],
-  editing: { team: Team | null } | null | undefined,
-): Team[] {
-  return excludeEditingId(teams, editing?.team?.id);
+  editing: { team: Team | null; copyOf?: Team } | null | undefined,
+): InlineFormSlot | null {
+  if (editing === null || editing === undefined) return null;
+  if (editing.team !== null) {
+    const index = teams.findIndex((team) => team.id === editing.team?.id);
+    return index === -1 ? { index: 0, replace: false } : { index, replace: true };
+  }
+  const sourceId = editing.copyOf?.id;
+  if (sourceId !== undefined) {
+    const index = teams.findIndex((team) => team.id === sourceId);
+    if (index !== -1) return { index: index + 1, replace: false };
+  }
+  return { index: 0, replace: false };
 }
 
 // ———————— 模型目录 → 表单下拉选项 ————————

@@ -26,6 +26,7 @@ import {
   submitTeamDraft,
   TEAM_PROMPT_MAX_LENGTH,
   teamDraftOf,
+  teamFormSlot,
   teamFormValues,
   teamLifecycleOverrideOptions,
   teamNameIssueText,
@@ -33,7 +34,6 @@ import {
   teamPromptOf,
   validateTeamName,
   validateTeamPrompt,
-  visibleTeamsWhileEditing,
   withMemberLifecycle,
   type ConfigApi,
   type IssueText,
@@ -402,23 +402,29 @@ interface TeamEditTarget {
 }
 
 /**
- * 卡片列表区（空态判定 + 卡片渲染）：抽成无 hook 的渲染函数，视图与测试共用同一段标记。
+ * 卡片列表区（空态判定 + 卡片 / 内联表单编排）：抽成无 hook 的渲染函数，视图与测试共用同一段标记。
  *
- * v1.10.1（用户需求「编辑角色和组的时候对应的角色和组就不用显示在列表中了吧」）：
- * - **编辑态**隐藏被编辑的分组（表单已内联展示它，列表不再重复）；其余卡片保持原顺序；
- * - **复制态**（`team: null` + `copyOf`）与**新建态**（`team: null`）照常显示全部——复制操作的是
- *   新实体，源分组是模板；
- * - 空态条件保持原样（`props.teams.length === 0 && editing === null`）：若只是可视列表被清空
- *   （例如全库只有一个分组且正在编辑它），**不**渲染「还没有预分组」，列表区留空。
+ * v1.10.2（用户澄清的手风琴式，与角色视图**完全同构**）：表单与卡片在**同一条**
+ * `<ul class="ta-cards">` 里，表单放 `<li>` 中并按分组位置插槽（`logic.teamFormSlot`）：
+ * - 编辑第 N 项 → 表单**替换**第 N 项卡片（前 1..N-1 在上、后 N+1.. 在下）；
+ * - 新建 → 表单置顶（所有卡片之前）；
+ * - 复制 → 表单插在**源分组之后**（源卡片保留）；源不在列表 → 退回置顶；
+ * - 列表态（editing 为 null）→ 不渲染表单。
+ * 表单里成员编排区较大，但插在原有卡片之间不会额外改布局骨架：`.ta-cards` 仍是 flex 列 +
+ * 既有 8px 间距，表单 `<li>` 不加额外 class / 间距，列表不会跳动。
+ * 空态条件保持原样（`props.teams.length === 0 && editing === null`）；列表非空或正在新建/复制时
+ * 不再出现空态文案。取消/保存后视图把 editing 置 null，表单随之消失、卡片回到原位。
  */
 export function renderTeamCards(props: {
   t: Translate;
-  /** 全部预分组成员表（过滤前）——空态判定用的是真实库，不是过滤后列表 */
+  /** 全部预分组（空态判定用真实库；编辑态下该分组的卡片位置让给表单） */
   teams: readonly Team[];
   /** 角色库（卡片成员色点/计数与 enable 实际编入同口径） */
   roles: readonly Role[];
-  /** 编辑态目标（null = 列表态；`{team:null}` = 新建/复制，不隐藏） */
-  editing: { team: Team | null } | null;
+  /** 编辑态目标（null = 列表态；`{team:null}` = 新建/复制，表单置顶 / 插在源后） */
+  editing: { team: Team | null; copyOf?: Team } | null;
+  /** 内联表单节点（视图构造好的 `<TeamForm .../>`；缺省/null = 不渲染表单） */
+  form?: React.ReactNode;
   onNew: () => void;
   onEdit: (team: Team) => void;
   onCopy: (team: Team) => void;
@@ -435,76 +441,84 @@ export function renderTeamCards(props: {
       />
     );
   }
+  // 没有表单节点就不做插槽（防御：卡片不会被替换成空位）
+  const slot = props.form === undefined || props.form === null ? null : teamFormSlot(props.teams, props.editing);
   // I2：卡片按「enable 实际会编入的成员」展示（停用成员会被 Host 跳过），与 hero 卡片同口径
   const enabledIds = new Set(props.roles.filter((role) => role.enabled).map((role) => role.id));
-  return (
-    <ul className="ta-cards">
-      {visibleTeamsWhileEditing(props.teams, props.editing).map((team) => {
-        const { enabled, disabledCount } = splitEnabledMembers(team.roles, enabledIds);
-        // M13：覆盖了会话策略的成员数（卡片上标出来源；0 时按缺省语义不占位）
-        const overriddenCount = enabled.filter((entry) => memberLifecycleOverride(entry) !== '').length;
-        return (
-          <li key={team.id} className="ta-card">
-            <div className="ta-card-head">
-              <span className="ta-card-name">{team.name}</span>
-              {/* M16（§26.4）：有团队约定给一个徽标——沿用卡片既有 ta-badge 基础样式，
-                  不新开布局、也不加 data-kind（避免引入没有 CSS 规则的新徽标种类） */}
-              {teamPromptOf(team) !== '' && (
-                <span className="ta-badge" title={t('teams.prompt.presentHint')}>
-                  {t('teams.prompt.present')}
+  const items: React.ReactNode[] = [];
+  const formItem = <li key="inline-form">{props.form}</li>;
+  props.teams.forEach((team, index) => {
+    if (slot !== null && slot.index === index) {
+      items.push(formItem);
+      // 编辑态：第 N 项卡片被表单替换，不再单独渲染；新建/复制态卡片保留
+      if (slot.replace) return;
+    }
+    const { enabled, disabledCount } = splitEnabledMembers(team.roles, enabledIds);
+    // M13：覆盖了会话策略的成员数（卡片上标出来源；0 时按缺省语义不占位）
+    const overriddenCount = enabled.filter((entry) => memberLifecycleOverride(entry) !== '').length;
+    items.push(
+      <li key={team.id} className="ta-card">
+        <div className="ta-card-head">
+          <span className="ta-card-name">{team.name}</span>
+          {/* M16（§26.4）：有团队约定给一个徽标——沿用卡片既有 ta-badge 基础样式，
+              不新开布局、也不加 data-kind（避免引入没有 CSS 规则的新徽标种类） */}
+          {teamPromptOf(team) !== '' && (
+            <span className="ta-badge" title={t('teams.prompt.presentHint')}>
+              {t('teams.prompt.present')}
+            </span>
+          )}
+          <span className="ta-card-actions">
+            <button type="button" className="ta-btn" onClick={() => props.onEdit(team)}>
+              {t('teams.edit')}
+            </button>
+            {/* M15：复制 = 打开预填的新建表单（保存才创建，取消零副作用） */}
+            <button type="button" className="ta-btn" onClick={() => props.onCopy(team)}>
+              {t('teams.copy')}
+            </button>
+            <button type="button" className="ta-btn ta-btn-ghost-danger" onClick={() => props.onDelete(team)}>
+              {t('teams.delete')}
+            </button>
+          </span>
+        </div>
+        {team.description !== '' && <p className="ta-card-desc">{team.description}</p>}
+        <div className="ta-team-members">
+          {team.roles.length === 0 ? (
+            <span className="ta-team-members-empty">{t('teams.noMembers')}</span>
+          ) : (
+            <>
+              <span className="ta-team-dots" aria-hidden="true">
+                {/* M13：色点 title 带「名字 · 生效策略」，卡片上也能确认每个成员的会话策略 */}
+                {enabled.map((entry) => (
+                  <ColorDot
+                    key={entry.roleId}
+                    color={entry.color}
+                    title={`${entry.name} · ${memberLifecycleLabel(memberEffectiveLifecycle(entry), t)}`}
+                  />
+                ))}
+              </span>
+              <span className="ta-team-count">{t('teams.members', { count: enabled.length })}</span>
+              {disabledCount > 0 && (
+                <span className="ta-team-count">{t('teams.members.disabled', { count: disabledCount })}</span>
+              )}
+              {overriddenCount > 0 && (
+                <span className="ta-team-count">{t('teams.members.lifecycleOverridden', { count: overriddenCount })}</span>
+              )}
+              {/* P1-9：色点之外给一行成员名（卡片上此前只有色点 + 计数，无法确认人选）；
+                  flex-basis:100% 让它独占下一行（计数留在第一行） */}
+              {enabled.length > 0 && (
+                <span className="ta-team-names" title={enabled.map((entry) => entry.name).join(', ')}>
+                  {enabled.map((entry) => entry.name).join(', ')}
                 </span>
               )}
-              <span className="ta-card-actions">
-                <button type="button" className="ta-btn" onClick={() => props.onEdit(team)}>
-                  {t('teams.edit')}
-                </button>
-                {/* M15：复制 = 打开预填的新建表单（保存才创建，取消零副作用） */}
-                <button type="button" className="ta-btn" onClick={() => props.onCopy(team)}>
-                  {t('teams.copy')}
-                </button>
-                <button type="button" className="ta-btn ta-btn-ghost-danger" onClick={() => props.onDelete(team)}>
-                  {t('teams.delete')}
-                </button>
-              </span>
-            </div>
-            {team.description !== '' && <p className="ta-card-desc">{team.description}</p>}
-            <div className="ta-team-members">
-              {team.roles.length === 0 ? (
-                <span className="ta-team-members-empty">{t('teams.noMembers')}</span>
-              ) : (
-                <>
-                  <span className="ta-team-dots" aria-hidden="true">
-                    {/* M13：色点 title 带「名字 · 生效策略」，卡片上也能确认每个成员的会话策略 */}
-                    {enabled.map((entry) => (
-                      <ColorDot
-                        key={entry.roleId}
-                        color={entry.color}
-                        title={`${entry.name} · ${memberLifecycleLabel(memberEffectiveLifecycle(entry), t)}`}
-                      />
-                    ))}
-                  </span>
-                  <span className="ta-team-count">{t('teams.members', { count: enabled.length })}</span>
-                  {disabledCount > 0 && (
-                    <span className="ta-team-count">{t('teams.members.disabled', { count: disabledCount })}</span>
-                  )}
-                  {overriddenCount > 0 && (
-                    <span className="ta-team-count">{t('teams.members.lifecycleOverridden', { count: overriddenCount })}</span>
-                  )}
-                  {/* P1-9：色点之外给一行成员名（卡片上此前只有色点 + 计数，无法确认人选）；
-                      flex-basis:100% 让它独占下一行（计数留在第一行） */}
-                  {enabled.length > 0 && (
-                    <span className="ta-team-names" title={enabled.map((entry) => entry.name).join(', ')}>
-                      {enabled.map((entry) => entry.name).join(', ')}
-                    </span>
-                  )}
-                </>
-              )}
-            </div>
-          </li>
-        );
-      })}
-    </ul>
-  );
+            </>
+          )}
+        </div>
+      </li>,
+    );
+  });
+  // 追加到末尾：复制的是最后一项、或空列表时新建
+  if (slot !== null && !slot.replace && slot.index >= props.teams.length) items.push(formItem);
+  return <ul className="ta-cards">{items}</ul>;
 }
 
 /** 预分组视图（列表 + 表单 + 删除确认） */
@@ -617,22 +631,6 @@ export function TeamsView(props: {
       {error !== null && <ErrorBanner view={classifyTaError(error)} t={t} />}
       {notice !== null && <NoticeLine text={notice} />}
 
-      {editing !== null && (
-        // key 按编辑对象切换：换编辑目标时表单整体重挂，useState 初值随之刷新（P1-7 脏检查在 requestEdit）
-        // M15：复制态 key 用源分组 id（换复制源也要重挂，否则预填值不刷新）；team 恒为 null。
-        <TeamForm
-          key={editing.team?.id ?? (editing.copyOf !== undefined ? `copy-${editing.copyOf.id}` : 'new')}
-          t={t}
-          roles={props.roles}
-          initial={editing.team}
-          initialValues={editing.initialValues}
-          copyOf={editing.copyOf?.name}
-          onSubmit={submitTeam}
-          onCancel={closeForm}
-          onDirtyChange={onDirtyChange}
-        />
-      )}
-
       {pendingEdit !== null && (
         <ConfirmDialog
           title={t('form.discard.title')}
@@ -656,6 +654,23 @@ export function TeamsView(props: {
         teams: props.teams,
         roles: props.roles,
         editing,
+        // v1.10.2：内联表单与卡片同一条列表，由 teamFormSlot 决定插在哪一项（编辑→原位替换、
+        // 新建→置顶、复制→源后）。key 按编辑对象切换：换目标（新建 ↔ 编辑 / 换复制源）时表单
+        // 整体重挂，useState 初值随之刷新；P1-7 的重挂前脏检查仍由 requestEdit 负责。
+        form:
+          editing === null ? null : (
+            <TeamForm
+              key={editing.team?.id ?? (editing.copyOf !== undefined ? `copy-${editing.copyOf.id}` : 'new')}
+              t={t}
+              roles={props.roles}
+              initial={editing.team}
+              initialValues={editing.initialValues}
+              copyOf={editing.copyOf?.name}
+              onSubmit={submitTeam}
+              onCancel={closeForm}
+              onDirtyChange={onDirtyChange}
+            />
+          ),
         onNew: () => requestEdit({ team: null }),
         onEdit: (team) => requestEdit({ team }),
         onCopy: requestCopy,

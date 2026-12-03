@@ -24,12 +24,12 @@ import {
   parseSortInput,
   providerOptions,
   roleDraftOf,
+  roleFormSlot,
   roleModelLine,
   roleNameIssueText,
   sortIssueText,
   submitRoleDraft,
   validateRoleName,
-  visibleRolesWhileEditing,
   type ConfigApi,
   type IssueText,
   type ModelCatalogEntry,
@@ -434,22 +434,26 @@ interface RoleEditTarget {
 }
 
 /**
- * 卡片列表区（空态判定 + 卡片渲染）：抽成无 hook 的渲染函数，视图与测试共用同一段标记。
+ * 卡片列表区（空态判定 + 卡片 / 内联表单编排）：抽成无 hook 的渲染函数，视图与测试共用同一段标记。
  *
- * v1.10.1（用户需求「编辑角色和组的时候对应的角色和组就不用显示在列表中了吧」）：
- * - **编辑态**隐藏被编辑的角色（表单已内联展示它，列表不再重复）；其余卡片保持原顺序；
- * - **复制态**（`role: null` + `copyOf`）与**新建态**（`role: null`）照常显示全部——复制操作的是
- *   新实体，源角色是模板；
- * - 空态条件保持原样（`props.roles.length === 0 && editing === null`）：若只是可视列表被清空
- *   （例如全库只有一个角色且正在编辑它），**不**渲染「还没有角色」，列表区留空。
+ * v1.10.2（用户澄清的手风琴式，取代 v1.10.1 的「隐藏被编辑卡片」）：表单与卡片在**同一条**
+ * `<ul class="ta-cards">` 里，表单放 `<li>` 中并按角色位置插槽（`logic.roleFormSlot`）：
+ * - 编辑第 N 项 → 表单**替换**第 N 项卡片（前 1..N-1 在上、后 N+1.. 在下）；
+ * - 新建 → 表单置顶（所有卡片之前，观感与升级前一致）；
+ * - 复制 → 表单插在**源角色之后**（源卡片保留）；源不在列表 → 退回置顶；
+ * - 列表态（editing 为 null）→ 不渲染表单。
+ * 空态条件保持原样（`props.roles.length === 0 && editing === null`）；列表非空或正在新建/复制时
+ * 不再出现空态文案。取消/保存后视图把 editing 置 null，表单随之消失、卡片回到原位。
  */
 export function renderRoleCards(props: {
   t: Translate;
-  /** 全部角色（过滤前）——空态判定用的是真实库，不是过滤后列表 */
+  /** 全部角色（空态判定用真实库；编辑态下该角色的卡片位置让给表单） */
   roles: readonly Role[];
-  /** 编辑态目标（null = 列表态；`{role:null}` = 新建/复制，不隐藏） */
-  editing: { role: Role | null } | null;
+  /** 编辑态目标（null = 列表态；`{role:null}` = 新建/复制，表单置顶 / 插在源后） */
+  editing: { role: Role | null; copyOf?: Role } | null;
   presetCatalog?: AgentPresetCatalog | null;
+  /** 内联表单节点（视图构造好的 `<RoleForm .../>`；缺省/null = 不渲染表单） */
+  form?: React.ReactNode;
   onNew: () => void;
   onEdit: (role: Role) => void;
   onCopy: (role: Role) => void;
@@ -466,62 +470,70 @@ export function renderRoleCards(props: {
       />
     );
   }
-  return (
-    <ul className="ta-cards">
-      {visibleRolesWhileEditing(props.roles, props.editing).map((role) => {
-        // M9：绑定了 Agent preset 的角色在卡片头给徽标（空串 = 继承 Lead，不占位）；
-        // catalog 未取到/不可用时退回 id 原文，卡片始终如实显示绑定。
-        const presetBadge =
-          typeof role.agentPreset === 'string' && role.agentPreset !== ''
-            ? agentPresetBadge(role.agentPreset, props.presetCatalog)
-            : null;
-        return (
-          <li key={role.id} className="ta-card" data-enabled={role.enabled ? 'true' : 'false'}>
-            <div className="ta-card-head">
-              {/* M11：色点换成「头像 × 颜色」的染色头像（颜色仍保留给气泡/预分组卡等其它用途） */}
-              <RoleAvatar avatar={role.avatar} name={role.name} color={role.color} title="" />
-              <span className="ta-card-name">{role.name}</span>
-              <span className="ta-badge" data-kind={role.enabled ? 'enabled' : 'disabled'}>
-                {role.enabled ? t('roles.badge.enabled') : t('roles.badge.disabled')}
-              </span>
-              {/* M8：一次性任务成员徽标（常驻成员不占位——缺省语义不额外标注） */}
-              {role.lifecycle === 'task' && (
-                <span className="ta-badge" data-kind="task" title={t('roles.lifecycle.task')}>
-                  {t('roles.task.badge')}
-                </span>
-              )}
-              {/* M9：Agent 组合徽标（title 给完整 id + 描述；该 preset 当前不可部署时标红） */}
-              {presetBadge !== null && (
-                <span
-                  className="ta-badge"
-                  data-kind="preset"
-                  data-broken={presetBadge.broken ? 'true' : undefined}
-                  title={presetBadge.title}
-                >
-                  {t('roles.preset.badge', { name: presetBadge.name })}
-                </span>
-              )}
-              <span className="ta-card-sort">{t('roles.sort', { sort: role.sort })}</span>
-              <span className="ta-card-actions">
-                <button type="button" className="ta-btn" onClick={() => props.onEdit(role)}>
-                  {t('roles.edit')}
-                </button>
-                {/* M15：复制 = 打开预填的新建表单（保存才创建，取消零副作用） */}
-                <button type="button" className="ta-btn" onClick={() => props.onCopy(role)}>
-                  {t('roles.copy')}
-                </button>
-                <button type="button" className="ta-btn ta-btn-ghost-danger" onClick={() => props.onDelete(role)}>
-                  {t('roles.delete')}
-                </button>
-              </span>
-            </div>
-            {role.description !== '' && <p className="ta-card-desc">{role.description}</p>}
-            <p className="ta-card-model">{roleModelBadgeText(role, t)}</p>
-          </li>
-        );
-      })}
-    </ul>
-  );
+  // 没有表单节点就不做插槽（防御：卡片不会被替换成空位）
+  const slot = props.form === undefined || props.form === null ? null : roleFormSlot(props.roles, props.editing);
+  const items: React.ReactNode[] = [];
+  const formItem = <li key="inline-form">{props.form}</li>;
+  props.roles.forEach((role, index) => {
+    if (slot !== null && slot.index === index) {
+      items.push(formItem);
+      // 编辑态：第 N 项卡片被表单替换，不再单独渲染；新建/复制态卡片保留
+      if (slot.replace) return;
+    }
+    // M9：绑定了 Agent preset 的角色在卡片头给徽标（空串 = 继承 Lead，不占位）；
+    // catalog 未取到/不可用时退回 id 原文，卡片始终如实显示绑定。
+    const presetBadge =
+      typeof role.agentPreset === 'string' && role.agentPreset !== ''
+        ? agentPresetBadge(role.agentPreset, props.presetCatalog)
+        : null;
+    items.push(
+      <li key={role.id} className="ta-card" data-enabled={role.enabled ? 'true' : 'false'}>
+        <div className="ta-card-head">
+          {/* M11：色点换成「头像 × 颜色」的染色头像（颜色仍保留给气泡/预分组卡等其它用途） */}
+          <RoleAvatar avatar={role.avatar} name={role.name} color={role.color} title="" />
+          <span className="ta-card-name">{role.name}</span>
+          <span className="ta-badge" data-kind={role.enabled ? 'enabled' : 'disabled'}>
+            {role.enabled ? t('roles.badge.enabled') : t('roles.badge.disabled')}
+          </span>
+          {/* M8：一次性任务成员徽标（常驻成员不占位——缺省语义不额外标注） */}
+          {role.lifecycle === 'task' && (
+            <span className="ta-badge" data-kind="task" title={t('roles.lifecycle.task')}>
+              {t('roles.task.badge')}
+            </span>
+          )}
+          {/* M9：Agent 组合徽标（title 给完整 id + 描述；该 preset 当前不可部署时标红） */}
+          {presetBadge !== null && (
+            <span
+              className="ta-badge"
+              data-kind="preset"
+              data-broken={presetBadge.broken ? 'true' : undefined}
+              title={presetBadge.title}
+            >
+              {t('roles.preset.badge', { name: presetBadge.name })}
+            </span>
+          )}
+          <span className="ta-card-sort">{t('roles.sort', { sort: role.sort })}</span>
+          <span className="ta-card-actions">
+            <button type="button" className="ta-btn" onClick={() => props.onEdit(role)}>
+              {t('roles.edit')}
+            </button>
+            {/* M15：复制 = 打开预填的新建表单（保存才创建，取消零副作用） */}
+            <button type="button" className="ta-btn" onClick={() => props.onCopy(role)}>
+              {t('roles.copy')}
+            </button>
+            <button type="button" className="ta-btn ta-btn-ghost-danger" onClick={() => props.onDelete(role)}>
+              {t('roles.delete')}
+            </button>
+          </span>
+        </div>
+        {role.description !== '' && <p className="ta-card-desc">{role.description}</p>}
+        <p className="ta-card-model">{roleModelBadgeText(role, t)}</p>
+      </li>,
+    );
+  });
+  // 追加到末尾：复制的是最后一项、或空列表时新建
+  if (slot !== null && !slot.replace && slot.index >= props.roles.length) items.push(formItem);
+  return <ul className="ta-cards">{items}</ul>;
 }
 
 /** 角色视图（列卡片 + 表单 + 删除确认） */
@@ -664,24 +676,6 @@ export function RolesView(props: {
       {error !== null && <ErrorBanner view={classifyTaError(error)} t={t} />}
       {notice !== null && <NoticeLine text={notice} />}
 
-      {editing !== null && (
-        // key 按编辑对象切换：换编辑目标（或新建 ↔ 编辑互切）时表单整体重挂，
-        // useState 初值随之刷新——否则旧字段值会残留并提交到新 id 上。
-        // M15：复制态 key 用源角色 id（换复制源也要重挂，否则预填值不刷新）；role 恒为 null。
-        // P1-7：重挂前由 requestEdit 做脏检查（有改动先确认，取消则维持原编辑对象）。
-        <RoleForm
-          key={editing.role?.id ?? (editing.copyOf !== undefined ? `copy-${editing.copyOf.id}` : 'new')}
-          t={t}
-          models={props.models}
-          presetCatalog={presetCatalog}
-          initial={editing.initial ?? editing.role}
-          copyOf={editing.copyOf?.name}
-          onSubmit={submitRole}
-          onCancel={closeForm}
-          onDirtyChange={onDirtyChange}
-        />
-      )}
-
       {pendingEdit !== null && (
         <ConfirmDialog
           title={t('form.discard.title')}
@@ -705,6 +699,23 @@ export function RolesView(props: {
         roles: props.roles,
         editing,
         presetCatalog,
+        // v1.10.2：内联表单与卡片同一条列表，由 roleFormSlot 决定插在哪一项（编辑→原位替换、
+        // 新建→置顶、复制→源后）。key 按编辑对象切换：换目标（新建 ↔ 编辑 / 换复制源）时表单
+        // 整体重挂，useState 初值随之刷新；P1-7 的重挂前脏检查仍由 requestEdit 负责。
+        form:
+          editing === null ? null : (
+            <RoleForm
+              key={editing.role?.id ?? (editing.copyOf !== undefined ? `copy-${editing.copyOf.id}` : 'new')}
+              t={t}
+              models={props.models}
+              presetCatalog={presetCatalog}
+              initial={editing.initial ?? editing.role}
+              copyOf={editing.copyOf?.name}
+              onSubmit={submitRole}
+              onCancel={closeForm}
+              onDirtyChange={onDirtyChange}
+            />
+          ),
         onNew: () => requestEdit({ role: null }),
         onEdit: (role) => requestEdit({ role }),
         onCopy: requestCopy,
