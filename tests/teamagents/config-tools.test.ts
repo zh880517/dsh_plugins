@@ -200,7 +200,7 @@ interface TeamView {
 }
 
 describe('工具注册形状', () => {
-  it('注册两件配置工具，描述短句化且带用法；action enum 覆盖四动作、每个参数有 description', () => {
+  it('注册两件配置工具，描述短句化且带用法；action enum 覆盖五动作（M15 增 duplicate）、每个参数有 description', () => {
     expect(tools.map((tool) => tool.name).sort()).toEqual(['teamagents_role', 'teamagents_team']);
     for (const tool of tools) {
       expect(tool.description).toContain('用法');
@@ -212,7 +212,7 @@ describe('工具注册形状', () => {
       };
       expect(parameters.type).toBe('object');
       expect(parameters.required).toEqual(['action']);
-      expect(parameters.properties.action?.enum).toEqual(['list', 'create', 'update', 'delete']);
+      expect(parameters.properties.action?.enum).toEqual(['list', 'create', 'update', 'delete', 'duplicate']);
       for (const [field, schema] of Object.entries(parameters.properties)) {
         expect(typeof schema.description, `${tool.name}.${field} 缺 description`).toBe('string');
       }
@@ -1088,8 +1088,8 @@ describe('校验错误矩阵（复用 validation.ts，三段式 + 当前库状�
     }
   });
 
-  it('update / delete 缺 id → 三段式（hint 提示先 action:list，name 不是 id）', async () => {
-    for (const action of ['update', 'delete']) {
+  it('update / delete / duplicate 缺 id → 三段式（hint 提示先 action:list，name 不是 id）', async () => {
+    for (const action of ['update', 'delete', 'duplicate']) {
       await expectToolError(toolOf('teamagents_role').execute({ action, name: 'Dev' }, exec), '必须传 id', 'action:list');
       await expectToolError(toolOf('teamagents_team').execute({ action }, exec), '必须传 id', 'action:list');
     }
