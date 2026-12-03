@@ -93,24 +93,24 @@ afterAll(() => {
 });
 
 describe('迁移 v8（M13：分组级成员生命周期覆盖，只追加）', () => {
-  it('MIGRATIONS 已追加到 9 段；新库 user_version=9、迁移记录 [1..9]；team_members.lifecycle NOT NULL DEFAULT 空串', () => {
-    expect(MIGRATIONS).toHaveLength(9);
+  it('MIGRATIONS 已追加到 10 段；新库 user_version=10、迁移记录 [1..10]；team_members.lifecycle NOT NULL DEFAULT 空串', () => {
+    expect(MIGRATIONS).toHaveLength(10);
     const db = openMemoryDb();
-    expect(db.userVersion()).toBe(9);
-    expect(migrationVersions(db)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9]);
+    expect(db.userVersion()).toBe(10);
+    expect(migrationVersions(db)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
     const columns = db.prepare('PRAGMA table_info(team_members)').all() as Array<{ name: string; notnull: number; dflt_value: string | null }>;
     expect(columns.find((column) => column.name === 'lifecycle')).toMatchObject({ notnull: 1, dflt_value: "''" });
     db.close();
   });
 
-  it('v7 库升级到 v9：既有分组/成员全保留，lifecycle 列由 DEFAULT 回填空串（未覆盖），生效值=角色默认', () => {
+  it('v7 库升级到 v10：既有分组/成员全保留，lifecycle 列由 DEFAULT 回填空串（未覆盖），生效值=角色默认', () => {
     const file = path.join(tmp, 'v7-upgrade.db');
     seedV7Database(file);
 
     const db = new NodeSqliteDb(file);
     migrateSchema(db);
-    expect(db.userVersion()).toBe(9);
-    expect(migrationVersions(db)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9]); // v8/v9 各只追加一条记录
+    expect(db.userVersion()).toBe(10);
+    expect(migrationVersions(db)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]); // v8/v9 各只追加一条记录
 
     // 旧成员行由 DEFAULT 回填 ''（不是 NULL、不是 resident/task 覆盖）
     const raw = db.prepare('SELECT role_id, lifecycle FROM team_members WHERE team_id = ? ORDER BY sort ASC').all('team-old') as Array<{
@@ -142,8 +142,8 @@ describe('迁移 v8（M13：分组级成员生命周期覆盖，只追加）', (
     // 重开幂等：再次 migrate 不重复追加迁移记录
     const reopened = new NodeSqliteDb(file);
     migrateSchema(reopened);
-    expect(reopened.userVersion()).toBe(9);
-    expect(migrationVersions(reopened)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9]);
+    expect(reopened.userVersion()).toBe(10);
+    expect(migrationVersions(reopened)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
     reopened.close();
   });
 

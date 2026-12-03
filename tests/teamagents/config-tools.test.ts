@@ -675,7 +675,7 @@ describe('teamagents_role：delete 门槛（D27）', () => {
     });
     expect([...result.removedFromTeams].sort()).toEqual(['前端组', '评审组'].sort());
     expect(getRole(db, dev.id)).toBeUndefined();
-    expect(getTeam(db, teamA.id)).toEqual({ id: teamA.id, name: '前端组', description: '', roles: [] });
+    expect(getTeam(db, teamA.id)).toEqual({ id: teamA.id, name: '前端组', description: '', prompt: '', roles: [] });
     expect(listTeams(db).map((team) => team.id)).toEqual([teamA.id, teamB.id]);
   });
 
@@ -704,6 +704,8 @@ describe('teamagents_team：list / create / update / delete', () => {
       id: team.id,
       name: '评审组',
       description: '',
+      // M16 / D71：list 默认不返回团队约定全文，只给 hasPrompt 布尔
+      hasPrompt: false,
       memberCount: 4,
       members: [
         { id: dev.id, name: 'Dev', color: 'blue', enabled: true, lifecycle: 'resident', lifecycleOverride: '' },
@@ -712,7 +714,7 @@ describe('teamagents_team：list / create / update / delete', () => {
         { id: oneShot.id, name: 'OneShot', color: 'blue', enabled: true, lifecycle: 'task', lifecycleOverride: '' },
       ],
     });
-    expect(Object.keys(view).sort()).toEqual(['description', 'id', 'memberCount', 'members', 'name']);
+    expect(Object.keys(view).sort()).toEqual(['description', 'hasPrompt', 'id', 'memberCount', 'members', 'name']);
   });
 
   it('create：name + 有序 roleIds；返回 {ok, team}', async () => {

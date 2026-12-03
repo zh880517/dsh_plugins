@@ -23,14 +23,15 @@ function issueOf(fn: () => unknown): ValidationIssue {
 }
 
 describe('readTeamInput / readTeamPatch：members（M13 / D60）', () => {
-  it('缺省 members = []（旧请求 body 不带成员）；description 缺省空串', () => {
-    expect(readTeamInput({ name: '组' })).toEqual({ name: '组', description: '', members: [] });
+  it('缺省 members = []（旧请求 body 不带成员）；description / prompt 缺省空串（M16）', () => {
+    expect(readTeamInput({ name: '组' })).toEqual({ name: '组', description: '', prompt: '', members: [] });
   });
 
   it('roleIds 旧入口归一成 members（lifecycle 一律 "" = 跟随角色），顺序保持', () => {
     expect(readTeamInput({ name: '组', roleIds: ['role-a', 'role-b'] })).toEqual({
       name: '组',
       description: '',
+      prompt: '',
       members: [
         { roleId: 'role-a', lifecycle: '' },
         { roleId: 'role-b', lifecycle: '' },

@@ -8,7 +8,7 @@
 // - REST（host.ts POST /teamagents/{roles,teams}/duplicate，独立临时 TEAMAGENTS_HOME + fake ctx）
 //   与配置工具（teamagents_role / teamagents_team 的 duplicate 动作，内存 sqlite）——
 //   两层对同一服务层同一实现（不绕 HTTP），共享错误类 → 同文案；工具输出对齐 output.schema。
-// 另断言迁移无关：MIGRATIONS 仍 9 段（M15 只增内容、无新迁移）。
+// 另断言迁移无关：MIGRATIONS 仍 10 段（M15 本身无新迁移；M16 的 v10 已存在）。
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -456,18 +456,18 @@ describe('复制不改引用：已开启房间名册快照与房间数据零变�
 // ————————————————————————— 迁移无关 —————————————————————————
 
 describe('迁移无关（§25.4：M15 只增内容、无新迁移）', () => {
-  it('MIGRATIONS 仍是 9 段；复制前后 user_version / ta_migrations 不变', () => {
+  it('MIGRATIONS 仍是 10 段；复制前后 user_version / ta_migrations 不变', () => {
     const db = openMemoryDb();
     const gen = makeIdGen();
     try {
-      expect(MIGRATIONS).toHaveLength(9);
-      expect(db.userVersion()).toBe(9);
+      expect(MIGRATIONS).toHaveLength(10);
+      expect(db.userVersion()).toBe(10);
       const source = createRole(db, { name: 'Dev' }, gen);
       duplicateRole(db, { sourceId: source.id }, gen);
       const team = createTeam(db, { name: '组', members: [{ roleId: source.id }] }, gen);
       duplicateTeam(db, { sourceId: team.id }, gen);
-      expect(db.userVersion()).toBe(9);
-      expect((db.prepare('SELECT COUNT(*) AS n FROM ta_migrations').get() as { n: number }).n).toBe(9);
+      expect(db.userVersion()).toBe(10);
+      expect((db.prepare('SELECT COUNT(*) AS n FROM ta_migrations').get() as { n: number }).n).toBe(10);
     } finally {
       db.close();
     }
@@ -1032,13 +1032,13 @@ describe('REST：POST /teamagents/{roles,teams}/duplicate', () => {
 
   it('state 计数随复制增长；db.version 仍 9（无新迁移）', async () => {
     const before = await call('GET', '/teamagents/state');
-    expect(before.json.db.version).toBe(9);
+    expect(before.json.db.version).toBe(10);
     const role = await seedRole({ name: 'RestStateRole' });
     await call('POST', '/teamagents/roles/duplicate', { sourceId: role.id });
     const team = (await call('POST', '/teamagents/teams', { name: 'RestStateTeam', members: [{ roleId: role.id }] })).json.team;
     await call('POST', '/teamagents/teams/duplicate', { sourceId: team.id });
     const after = await call('GET', '/teamagents/state');
     expect(after.json.counts).toEqual({ roles: before.json.counts.roles + 2, teams: before.json.counts.teams + 2 });
-    expect(after.json.db.version).toBe(9);
+    expect(after.json.db.version).toBe(10);
   });
 });

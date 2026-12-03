@@ -176,9 +176,10 @@ describe('teamFormValues：成员覆盖策略随初值带出（旧数据降级�
     expect(legacy.memberLifecycles).toEqual({ 'role-a': '' });
   });
 
-  it('新建表单：无成员、无覆盖值', () => {
-    expect(teamFormValues(null)).toEqual({ name: '', description: '', memberIds: [], memberLifecycles: {} });
-    expect(teamFormValues(undefined)).toEqual({ name: '', description: '', memberIds: [], memberLifecycles: {} });
+  it('新建表单：无成员、无覆盖值、无团队约定', () => {
+    // M16：prompt 是新增字段，缺省空串（'' = 不注入，§26.5）
+    expect(teamFormValues(null)).toEqual({ name: '', description: '', prompt: '', memberIds: [], memberLifecycles: {} });
+    expect(teamFormValues(undefined)).toEqual({ name: '', description: '', prompt: '', memberIds: [], memberLifecycles: {} });
   });
 });
 
@@ -224,35 +225,37 @@ describe('isTeamFormDirty：只改成员会话策略也算未保存修改', () =
 // ———————————————— ① 提交 payload 形状 ————————————————
 
 describe('teamDraftOf：保存 payload = members: [{roleId, lifecycle}]', () => {
-  it('逐成员输出 roleId + 覆盖值；顺序即成员顺序；不再发 roleIds', () => {
+  it('逐成员输出 roleId + 覆盖值；顺序即成员顺序；不再发 roleIds；M16 起带 prompt', () => {
     const draft = teamDraftOf({
       name: '评审组',
       description: '代码评审阵容',
+      prompt: '每轮先出简报再交接',
       memberIds: ['role-b', 'role-a'],
       memberLifecycles: { 'role-a': 'task', 'role-b': 'resident' },
     });
     expect(draft).toEqual({
       name: '评审组',
       description: '代码评审阵容',
+      prompt: '每轮先出简报再交接',
       members: [
         { roleId: 'role-b', lifecycle: 'resident' },
         { roleId: 'role-a', lifecycle: 'task' },
       ],
     });
     // 字段集合显式锁死（服务端只认 members 这一种写形状）
-    expect(Object.keys(draft).sort()).toEqual(['description', 'members', 'name']);
+    expect(Object.keys(draft).sort()).toEqual(['description', 'members', 'name', 'prompt']);
     expect(draft).not.toHaveProperty('roleIds');
     expect(Object.keys(draft.members[0]!).sort()).toEqual(['lifecycle', 'roleId']);
   });
 
   it('缺覆盖值的成员按「跟随角色」输出空串（不会漏字段/写 undefined）', () => {
-    const draft = teamDraftOf({ name: 't', description: '', memberIds: ['role-a'], memberLifecycles: {} });
+    const draft = teamDraftOf({ name: 't', description: '', prompt: '', memberIds: ['role-a'], memberLifecycles: {} });
     expect(draft.members).toEqual([{ roleId: 'role-a', lifecycle: '' }]);
   });
 
   it('上移/下移后的顺序原样进 payload（成员顺序不被三态控件破坏）', () => {
     const moved = moveMember(['role-a', 'role-b', 'role-c'], 0, 1);
-    const draft = teamDraftOf({ name: 't', description: '', memberIds: moved, memberLifecycles: {} });
+    const draft = teamDraftOf({ name: 't', description: '', prompt: '', memberIds: moved, memberLifecycles: {} });
     expect(draft.members.map((entry) => entry.roleId)).toEqual(['role-b', 'role-a', 'role-c']);
     // 同一成员不会重复（memberIds 由有序数组维护）
     expect(new Set(draft.members.map((entry) => entry.roleId)).size).toBe(draft.members.length);
@@ -311,7 +314,7 @@ describe('成员选择状态变更的纯函数路径（M1）', () => {
     // 1) 把 Reviewer 从跟随角色切成单任务（成员行 onChange 的语义）
     const switched = withMemberLifecycle(base, 'role-a', 'task');
     expect(
-      teamDraftOf({ name: 't', description: '', memberIds: switched.memberIds, memberLifecycles: switched.memberLifecycles }).members,
+      teamDraftOf({ name: 't', description: '', prompt: '', memberIds: switched.memberIds, memberLifecycles: switched.memberLifecycles }).members,
     ).toEqual([
       { roleId: 'role-a', lifecycle: 'task' },
       { roleId: 'role-b', lifecycle: 'resident' },
@@ -320,7 +323,7 @@ describe('成员选择状态变更的纯函数路径（M1）', () => {
     // 2) 新增成员默认跟随角色（空串），追加在末尾
     const added = addTeamMember(switched, 'role-c');
     expect(
-      teamDraftOf({ name: 't', description: '', memberIds: added.memberIds, memberLifecycles: added.memberLifecycles }).members,
+      teamDraftOf({ name: 't', description: '', prompt: '', memberIds: added.memberIds, memberLifecycles: added.memberLifecycles }).members,
     ).toEqual([
       { roleId: 'role-a', lifecycle: 'task' },
       { roleId: 'role-b', lifecycle: 'resident' },
@@ -330,7 +333,7 @@ describe('成员选择状态变更的纯函数路径（M1）', () => {
     // 3) 移除成员后既不出现在 payload，也不再带其覆盖值
     const removed = removeTeamMember(added, 'role-a');
     expect(
-      teamDraftOf({ name: 't', description: '', memberIds: removed.memberIds, memberLifecycles: removed.memberLifecycles }).members,
+      teamDraftOf({ name: 't', description: '', prompt: '', memberIds: removed.memberIds, memberLifecycles: removed.memberLifecycles }).members,
     ).toEqual([
       { roleId: 'role-b', lifecycle: 'resident' },
       { roleId: 'role-c', lifecycle: '' },
@@ -357,6 +360,8 @@ describe('F3：成员策略 select 的 onChange 接线（切换 → 状态 → p
     const values = {
       name: base.name,
       description: base.description,
+      // M16：团队约定同样进表单 values（副本/编辑态都带）
+      prompt: base.prompt,
       memberIds: next.memberIds,
       memberLifecycles: next.memberLifecycles,
     };
@@ -680,6 +685,8 @@ describe('TeamForm 提交端到端：onSubmit 收到的 payload（M13 字段接�
     expect(draft).toEqual({
       name: '评审组',
       description: '代码评审阵容',
+      // M16：编辑态也会带上团队约定（此处源分组没有约定 → 空串，不会写 undefined）
+      prompt: '',
       members: [
         { roleId: 'role-a', lifecycle: '' },
         { roleId: 'role-b', lifecycle: '' },

@@ -298,7 +298,7 @@ describe('state 与 OPTIONS', () => {
     expect(json).toEqual({
       available: true,
       counts: { roles: 0, teams: 0 },
-      db: { version: 9, home: dataHome, path: path.join(home, 'teamagents.db'), migratedFrom: false },
+      db: { version: 10, home: dataHome, path: path.join(home, 'teamagents.db'), migratedFrom: false },
       reason: null,
     });
   });
@@ -1639,7 +1639,7 @@ describe('state 的数据目录与旧库迁移（M10）', () => {
       expect(state.json.counts.roles).toBe(1); // 读的就是复制后的新库
       const target = path.join(dsh, 'teamagents', 'teamagents.db');
       expect(state.json.db).toEqual({
-        version: 9,
+        version: 10,
         home: displayPath(path.join(dsh, 'teamagents')),
         path: target,
         migratedFrom: true,
@@ -1672,7 +1672,7 @@ describe('state 的数据目录与旧库迁移（M10）', () => {
       expect(state.status).toBe(200);
       expect(state.json.available).toBe(true); // 回退旧库继续可用，不丢数据
       expect(state.json.counts.roles).toBe(1);
-      expect(state.json.db.version).toBe(9);
+      expect(state.json.db.version).toBe(10);
       expect(state.json.db.path).toBe(path.resolve(legacyFile));
       expect(state.json.db.home).toBe(displayPath(legacyDir));
       expect(state.json.db.migratedFrom).toBe(false);

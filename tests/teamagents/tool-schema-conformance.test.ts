@@ -9,10 +9,13 @@
 // 本文件对真跑一次的工具输出做**递归 schema 校验**（object properties/additionalProperties/
 // required、array items、enum、oneOf、基础类型），覆盖：
 // - `teamagents_pipeline_status`：正常态 + 有 degraded 任务态（optional 键出现时也不越界）；
-// - `teamagents_reconcile`（M14-1）：服务缺失时的 unavailable 结果也必须是合法输出。
+// - `teamagents_reconcile`（M14-1）：服务缺失时的 unavailable 结果也必须是合法输出；
+// - `teamagents_team`（M16 / D71）：写回执带 `prompt` 全文、list 默认只给 `hasPrompt`、
+//   list+includePrompt 带全文——三个分支都要过同一份严格校验（`prompt` 可选 / `hasPrompt` required）。
 //
 // 真行为直测：内存 node:sqlite + 真迁移 + 真实房间/流水线数据层；subagents 给假件（不真拉 Agent）。
 import { describe, expect, it } from 'vitest';
+import { registerConfigTools, type ConfigToolsDeps } from '../../plugins/teamagents/src/config-tools.js';
 import { createRole, migrateSchema, type IdGen } from '../../plugins/teamagents/src/db.js';
 import type {
   SubagentActivationLike,
@@ -191,6 +194,21 @@ function mountTools(deps: LeadToolsDeps): { tools: RegisteredTool[]; dispose: ()
   return { tools, dispose };
 }
 
+/** 配置工具（M7 / M16）挂载：`teamagents_team` 的 output.schema 守门需要它 */
+function mountConfigTools(deps: ConfigToolsDeps): RegisteredTool[] {
+  const tools: RegisteredTool[] = [];
+  const ctx = {
+    tools: {
+      register(definition: Omit<RegisteredTool, 'when'>, options: { when: RegisteredTool['when'] }) {
+        tools.push({ ...definition, when: options.when });
+        return () => {};
+      },
+    },
+  };
+  registerConfigTools(ctx as never, deps);
+  return tools;
+}
+
 const ROOM = 'session-lead';
 const EXEC = { agent: { id: ROOM, marker: 'live-lead' }, signal: new AbortController().signal };
 
@@ -345,6 +363,42 @@ describe('工具输出与 output.schema 一致（宿主严格校验的守门）'
       expectConformsToOutputSchema(rosterTool, value);
       const roster = (value as { roster: Array<Record<string, unknown>> }).roster;
       expect(roster.find((entry) => entry.name === 'Dev')?.writeScopes).toEqual(['src']);
+    } finally {
+      h.dispose();
+    }
+  });
+
+  it('teamagents_team（M16 / D71）：写回执 / list 默认（hasPrompt）/ list+includePrompt（全文）三分支都符合 schema', async () => {
+    const h = await setup();
+    try {
+      const configTools = mountConfigTools({ openDb: () => h.db, gen: h.gen });
+      const tool = configTools.find((entry) => entry.name === 'teamagents_team');
+      if (tool === undefined) throw new Error('teamagents_team 未注册');
+      const exec = { agent: { id: 'plain-config-session' } }; // 非房间成员：配置工具可见且可执行（D26）
+
+      // 分支 A：create 写回执——恒带 prompt 全文（单条，无膨胀风险）
+      const created = (await tool.execute({ action: 'create', name: '有约定组', prompt: '团队约定\n第二行' }, exec)) as Record<
+        string,
+        unknown
+      >;
+      expectConformsToOutputSchema(tool, created);
+      expect((created.team as Record<string, unknown>).prompt).toBe('团队约定\n第二行');
+      await tool.execute({ action: 'create', name: '空约定组' }, exec);
+
+      // 分支 B：list 默认——只有 hasPrompt（required），prompt 键必须缺席（可选键）
+      const plain = (await tool.execute({ action: 'list' }, exec)) as Record<string, unknown>;
+      expectConformsToOutputSchema(tool, plain);
+      const plainTeams = plain.teams as Array<Record<string, unknown>>;
+      for (const entry of plainTeams) {
+        expect('prompt' in entry).toBe(false);
+        expect(typeof entry.hasPrompt).toBe('boolean');
+      }
+
+      // 分支 C：list+includePrompt:true——prompt 全文出现，仍是合法输出
+      const full = (await tool.execute({ action: 'list', includePrompt: true }, exec)) as Record<string, unknown>;
+      expectConformsToOutputSchema(tool, full);
+      const fullTeams = full.teams as Array<Record<string, unknown>>;
+      expect(fullTeams.map((entry) => entry.prompt)).toEqual(['团队约定\n第二行', '']);
     } finally {
       h.dispose();
     }

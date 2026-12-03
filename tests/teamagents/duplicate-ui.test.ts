@@ -95,6 +95,7 @@ function team(overrides: Partial<Team> = {}): Team {
     id: 'team-1',
     name: '评审组',
     description: '代码评审阵容',
+    prompt: '',
     roles: [member('role-b', 'OneShot', 1, 'task', ''), member('role-a', 'Reviewer', 0, 'resident', ''), member('role-c', 'Dev', 2, 'resident', 'task')],
     ...overrides,
   };
@@ -324,6 +325,8 @@ describe('teamDraftFromTeam：源分组 → 副本草稿（顺序 + 逐成员会
     expect(teamDraftFromTeam(source, '评审组-副本')).toEqual({
       name: '评审组-副本',
       description: '代码评审阵容',
+      // M16：团队约定随复制带出（此处源分组无约定 → 空串）
+      prompt: '',
       members: [
         { roleId: 'role-a', lifecycle: '' }, // sort 0，跟随角色
         { roleId: 'role-b', lifecycle: '' }, // sort 1，跟随角色
@@ -362,7 +365,12 @@ describe('teamDraftFromTeam：源分组 → 副本草稿（顺序 + 逐成员会
   });
 
   it('空分组 → members []；形状不认识的条目跳过；不改入参顺序', () => {
-    expect(teamDraftFromTeam(team({ roles: [] }), '空组-副本')).toEqual({ name: '空组-副本', description: '代码评审阵容', members: [] });
+    expect(teamDraftFromTeam(team({ roles: [] }), '空组-副本')).toEqual({
+      name: '空组-副本',
+      description: '代码评审阵容',
+      prompt: '',
+      members: [],
+    });
     const messy = {
       id: 'team-messy',
       name: 'Messy',

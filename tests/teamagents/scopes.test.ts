@@ -12,7 +12,7 @@
 //   省略 = 覆盖为 []；
 // - 工具面：input/output schema 与返回值一致（宿主严格校验，未声明键 = 整次调用失败）、
 //   写域校验错误的三段式；
-// - 迁移 v9：v8 库升级到 v9（write_scopes DEFAULT 回填 []、旧数据零损失、重开幂等）。
+// - 迁移 v9：v8 库升级到 v10（write_scopes DEFAULT 回填 []、旧数据零损失、重开幂等）。
 // 纪律：v8 旧库用临时文件 + 手工 apply 前 8 段迁移；不碰 TEAMAGENTS_HOME，不碰宿主，不真拉 Agent。
 import fs from 'node:fs';
 import os from 'node:os';
@@ -777,18 +777,18 @@ describe('迁移 v9（M14 / D65：room_members.write_scopes，只追加）', () 
       dflt_value: string | null;
     }>;
     expect(columns.find((column) => column.name === 'write_scopes')).toMatchObject({ notnull: 1, dflt_value: "'[]'" });
-    expect(db.userVersion()).toBe(9);
+    expect(db.userVersion()).toBe(10);
     db.close();
   });
 
-  it('v8 库升级到 v9：旧数据零损失、write_scopes 由 DEFAULT 回填 []、重开幂等', () => {
+  it('v8 库升级到 v10：旧数据零损失、write_scopes 由 DEFAULT 回填 []、重开幂等', () => {
     const file = path.join(tmp, 'v8-upgrade.db');
     openRawV8Database(file);
 
     const db = new NodeSqliteDb(file);
     migrateSchema(db);
-    expect(db.userVersion()).toBe(9);
-    expect(migrationVersions(db)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9]);
+    expect(db.userVersion()).toBe(10);
+    expect(migrationVersions(db)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
     // 旧成员行逐字段零损失 + 新列回填 []（不参与重叠比较，行为与 v1.7.0 一致）
     const member = db
       .prepare(
@@ -818,8 +818,8 @@ describe('迁移 v9（M14 / D65：room_members.write_scopes，只追加）', () 
     // 重开幂等：不重复追加迁移记录、新列保持默认
     const reopened = new NodeSqliteDb(file);
     migrateSchema(reopened);
-    expect(reopened.userVersion()).toBe(9);
-    expect(migrationVersions(reopened)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9]);
+    expect(reopened.userVersion()).toBe(10);
+    expect(migrationVersions(reopened)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
     expect((reopened.prepare('SELECT write_scopes FROM room_members WHERE room_id = ?').get('s-old') as { write_scopes: string }).write_scopes).toBe(
       '[]',
     );
