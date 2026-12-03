@@ -33,6 +33,7 @@ import {
   teamPromptOf,
   validateTeamName,
   validateTeamPrompt,
+  visibleTeamsWhileEditing,
   withMemberLifecycle,
   type ConfigApi,
   type IssueText,
@@ -400,6 +401,112 @@ interface TeamEditTarget {
   initialValues?: TeamFormValues;
 }
 
+/**
+ * 卡片列表区（空态判定 + 卡片渲染）：抽成无 hook 的渲染函数，视图与测试共用同一段标记。
+ *
+ * v1.10.1（用户需求「编辑角色和组的时候对应的角色和组就不用显示在列表中了吧」）：
+ * - **编辑态**隐藏被编辑的分组（表单已内联展示它，列表不再重复）；其余卡片保持原顺序；
+ * - **复制态**（`team: null` + `copyOf`）与**新建态**（`team: null`）照常显示全部——复制操作的是
+ *   新实体，源分组是模板；
+ * - 空态条件保持原样（`props.teams.length === 0 && editing === null`）：若只是可视列表被清空
+ *   （例如全库只有一个分组且正在编辑它），**不**渲染「还没有预分组」，列表区留空。
+ */
+export function renderTeamCards(props: {
+  t: Translate;
+  /** 全部预分组成员表（过滤前）——空态判定用的是真实库，不是过滤后列表 */
+  teams: readonly Team[];
+  /** 角色库（卡片成员色点/计数与 enable 实际编入同口径） */
+  roles: readonly Role[];
+  /** 编辑态目标（null = 列表态；`{team:null}` = 新建/复制，不隐藏） */
+  editing: { team: Team | null } | null;
+  onNew: () => void;
+  onEdit: (team: Team) => void;
+  onCopy: (team: Team) => void;
+  onDelete: (team: Team) => void;
+}): React.ReactElement {
+  const { t } = props;
+  if (props.teams.length === 0 && props.editing === null) {
+    return (
+      <EmptyState
+        title={t('teams.empty.title')}
+        hint={t('teams.empty.hint')}
+        actionLabel={t('teams.new')}
+        onAction={props.onNew}
+      />
+    );
+  }
+  // I2：卡片按「enable 实际会编入的成员」展示（停用成员会被 Host 跳过），与 hero 卡片同口径
+  const enabledIds = new Set(props.roles.filter((role) => role.enabled).map((role) => role.id));
+  return (
+    <ul className="ta-cards">
+      {visibleTeamsWhileEditing(props.teams, props.editing).map((team) => {
+        const { enabled, disabledCount } = splitEnabledMembers(team.roles, enabledIds);
+        // M13：覆盖了会话策略的成员数（卡片上标出来源；0 时按缺省语义不占位）
+        const overriddenCount = enabled.filter((entry) => memberLifecycleOverride(entry) !== '').length;
+        return (
+          <li key={team.id} className="ta-card">
+            <div className="ta-card-head">
+              <span className="ta-card-name">{team.name}</span>
+              {/* M16（§26.4）：有团队约定给一个徽标——沿用卡片既有 ta-badge 基础样式，
+                  不新开布局、也不加 data-kind（避免引入没有 CSS 规则的新徽标种类） */}
+              {teamPromptOf(team) !== '' && (
+                <span className="ta-badge" title={t('teams.prompt.presentHint')}>
+                  {t('teams.prompt.present')}
+                </span>
+              )}
+              <span className="ta-card-actions">
+                <button type="button" className="ta-btn" onClick={() => props.onEdit(team)}>
+                  {t('teams.edit')}
+                </button>
+                {/* M15：复制 = 打开预填的新建表单（保存才创建，取消零副作用） */}
+                <button type="button" className="ta-btn" onClick={() => props.onCopy(team)}>
+                  {t('teams.copy')}
+                </button>
+                <button type="button" className="ta-btn ta-btn-ghost-danger" onClick={() => props.onDelete(team)}>
+                  {t('teams.delete')}
+                </button>
+              </span>
+            </div>
+            {team.description !== '' && <p className="ta-card-desc">{team.description}</p>}
+            <div className="ta-team-members">
+              {team.roles.length === 0 ? (
+                <span className="ta-team-members-empty">{t('teams.noMembers')}</span>
+              ) : (
+                <>
+                  <span className="ta-team-dots" aria-hidden="true">
+                    {/* M13：色点 title 带「名字 · 生效策略」，卡片上也能确认每个成员的会话策略 */}
+                    {enabled.map((entry) => (
+                      <ColorDot
+                        key={entry.roleId}
+                        color={entry.color}
+                        title={`${entry.name} · ${memberLifecycleLabel(memberEffectiveLifecycle(entry), t)}`}
+                      />
+                    ))}
+                  </span>
+                  <span className="ta-team-count">{t('teams.members', { count: enabled.length })}</span>
+                  {disabledCount > 0 && (
+                    <span className="ta-team-count">{t('teams.members.disabled', { count: disabledCount })}</span>
+                  )}
+                  {overriddenCount > 0 && (
+                    <span className="ta-team-count">{t('teams.members.lifecycleOverridden', { count: overriddenCount })}</span>
+                  )}
+                  {/* P1-9：色点之外给一行成员名（卡片上此前只有色点 + 计数，无法确认人选）；
+                      flex-basis:100% 让它独占下一行（计数留在第一行） */}
+                  {enabled.length > 0 && (
+                    <span className="ta-team-names" title={enabled.map((entry) => entry.name).join(', ')}>
+                      {enabled.map((entry) => entry.name).join(', ')}
+                    </span>
+                  )}
+                </>
+              )}
+            </div>
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
 /** 预分组视图（列表 + 表单 + 删除确认） */
 export function TeamsView(props: {
   t: Translate;
@@ -489,11 +596,8 @@ export function TeamsView(props: {
     setError(result.error);
   };
 
-  // I2：卡片按「enable 实际会编入的成员」展示（停用成员会被 Host 跳过），与 hero 卡片同口径
-  const enabledIds = React.useMemo(
-    () => new Set(props.roles.filter((role) => role.enabled).map((role) => role.id)),
-    [props.roles],
-  );
+  // v1.10.1：卡片列表（含「编辑态隐藏被编辑分组」与空态判定）统一走 renderTeamCards，
+  // 与角色视图同一口径；列表其余项保持原顺序，复制/新建态照常显示全部。
 
   return (
     <div className="ta-view">
@@ -547,81 +651,20 @@ export function TeamsView(props: {
         />
       )}
 
-      {props.teams.length === 0 && editing === null ? (
-        <EmptyState
-          title={t('teams.empty.title')}
-          hint={t('teams.empty.hint')}
-          actionLabel={t('teams.new')}
-          onAction={() => requestEdit({ team: null })}
-        />
-      ) : (
-        <ul className="ta-cards">
-          {props.teams.map((team) => {
-            const { enabled, disabledCount } = splitEnabledMembers(team.roles, enabledIds);
-            // M13：覆盖了会话策略的成员数（卡片上标出来源；0 时按缺省语义不占位）
-            const overriddenCount = enabled.filter((entry) => memberLifecycleOverride(entry) !== '').length;
-            return (
-              <li key={team.id} className="ta-card">
-                <div className="ta-card-head">
-                  <span className="ta-card-name">{team.name}</span>
-                  {/* M16（§26.4）：有团队约定给一个徽标——沿用卡片既有 ta-badge 基础样式，
-                      不新开布局、也不加 data-kind（避免引入没有 CSS 规则的新徽标种类） */}
-                  {teamPromptOf(team) !== '' && (
-                    <span className="ta-badge" title={t('teams.prompt.presentHint')}>
-                      {t('teams.prompt.present')}
-                    </span>
-                  )}
-                  <span className="ta-card-actions">
-                    <button type="button" className="ta-btn" onClick={() => requestEdit({ team })}>
-                      {t('teams.edit')}
-                    </button>
-                    {/* M15：复制 = 打开预填的新建表单（保存才创建，取消零副作用） */}
-                    <button type="button" className="ta-btn" onClick={() => requestCopy(team)}>
-                      {t('teams.copy')}
-                    </button>
-                    <button type="button" className="ta-btn ta-btn-ghost-danger" onClick={() => { setNotice(null); setError(null); setDeleting(team); }}>
-                      {t('teams.delete')}
-                    </button>
-                  </span>
-                </div>
-                {team.description !== '' && <p className="ta-card-desc">{team.description}</p>}
-                <div className="ta-team-members">
-                  {team.roles.length === 0 ? (
-                    <span className="ta-team-members-empty">{t('teams.noMembers')}</span>
-                  ) : (
-                    <>
-                      <span className="ta-team-dots" aria-hidden="true">
-                        {/* M13：色点 title 带「名字 · 生效策略」，卡片上也能确认每个成员的会话策略 */}
-                        {enabled.map((entry) => (
-                          <ColorDot
-                            key={entry.roleId}
-                            color={entry.color}
-                            title={`${entry.name} · ${memberLifecycleLabel(memberEffectiveLifecycle(entry), t)}`}
-                          />
-                        ))}
-                      </span>
-                      <span className="ta-team-count">{t('teams.members', { count: enabled.length })}</span>
-                      {disabledCount > 0 && (
-                        <span className="ta-team-count">{t('teams.members.disabled', { count: disabledCount })}</span>
-                      )}
-                      {overriddenCount > 0 && (
-                        <span className="ta-team-count">{t('teams.members.lifecycleOverridden', { count: overriddenCount })}</span>
-                      )}
-                      {/* P1-9：色点之外给一行成员名（卡片上此前只有色点 + 计数，无法确认人选）；
-                          flex-basis:100% 让它独占下一行（计数留在第一行） */}
-                      {enabled.length > 0 && (
-                        <span className="ta-team-names" title={enabled.map((entry) => entry.name).join(', ')}>
-                          {enabled.map((entry) => entry.name).join(', ')}
-                        </span>
-                      )}
-                    </>
-                  )}
-                </div>
-              </li>
-            );
-          })}
-        </ul>
-      )}
+      {renderTeamCards({
+        t,
+        teams: props.teams,
+        roles: props.roles,
+        editing,
+        onNew: () => requestEdit({ team: null }),
+        onEdit: (team) => requestEdit({ team }),
+        onCopy: requestCopy,
+        onDelete: (team) => {
+          setNotice(null);
+          setError(null);
+          setDeleting(team);
+        },
+      })}
 
       {deleting !== null && (
         <ConfirmDialog

@@ -1541,6 +1541,18 @@ function splitEnabledMembers(members, enabledIds) {
 		disabledCount: members.length - enabled.length
 	};
 }
+/** 去掉指定 id 的项（editingId 为空 = 原样复制数组，绝不改入参） */
+function excludeEditingId(items, editingId) {
+	return editingId === null || editingId === void 0 ? [...items] : items.filter((item) => item.id !== editingId);
+}
+/** 角色列表在编辑态下应显示的卡片（复制态/新建态/列表态 = 全部；编辑态排除被编辑角色） */
+function visibleRolesWhileEditing(roles, editing) {
+	return excludeEditingId(roles, editing?.role?.id);
+}
+/** 预分组列表在编辑态下应显示的卡片（复制态/新建态/列表态 = 全部；编辑态排除被编辑分组） */
+function visibleTeamsWhileEditing(teams, editing) {
+	return excludeEditingId(teams, editing?.team?.id);
+}
 /** 目录为空（llm 服务不在/枚举失败）：provider/model/effort 三项降级为自由文本输入 */
 function catalogEmpty(models) {
 	return models.length === 0;
@@ -2757,6 +2769,62 @@ function RoleForm(props) {
 		disabled: busy
 	}, busy ? t("form.saving") : t("form.save"))));
 }
+/**
+* 卡片列表区（空态判定 + 卡片渲染）：抽成无 hook 的渲染函数，视图与测试共用同一段标记。
+*
+* v1.10.1（用户需求「编辑角色和组的时候对应的角色和组就不用显示在列表中了吧」）：
+* - **编辑态**隐藏被编辑的角色（表单已内联展示它，列表不再重复）；其余卡片保持原顺序；
+* - **复制态**（`role: null` + `copyOf`）与**新建态**（`role: null`）照常显示全部——复制操作的是
+*   新实体，源角色是模板；
+* - 空态条件保持原样（`props.roles.length === 0 && editing === null`）：若只是可视列表被清空
+*   （例如全库只有一个角色且正在编辑它），**不**渲染「还没有角色」，列表区留空。
+*/
+function renderRoleCards(props) {
+	const { t } = props;
+	if (props.roles.length === 0 && props.editing === null) return /* @__PURE__ */ react.createElement(EmptyState, {
+		title: t("roles.empty.title"),
+		hint: t("roles.empty.hint"),
+		actionLabel: t("roles.new"),
+		onAction: props.onNew
+	});
+	return /* @__PURE__ */ react.createElement("ul", { className: "ta-cards" }, visibleRolesWhileEditing(props.roles, props.editing).map((role) => {
+		const presetBadge = typeof role.agentPreset === "string" && role.agentPreset !== "" ? agentPresetBadge(role.agentPreset, props.presetCatalog) : null;
+		return /* @__PURE__ */ react.createElement("li", {
+			key: role.id,
+			className: "ta-card",
+			"data-enabled": role.enabled ? "true" : "false"
+		}, /* @__PURE__ */ react.createElement("div", { className: "ta-card-head" }, /* @__PURE__ */ react.createElement(RoleAvatar, {
+			avatar: role.avatar,
+			name: role.name,
+			color: role.color,
+			title: ""
+		}), /* @__PURE__ */ react.createElement("span", { className: "ta-card-name" }, role.name), /* @__PURE__ */ react.createElement("span", {
+			className: "ta-badge",
+			"data-kind": role.enabled ? "enabled" : "disabled"
+		}, role.enabled ? t("roles.badge.enabled") : t("roles.badge.disabled")), role.lifecycle === "task" && /* @__PURE__ */ react.createElement("span", {
+			className: "ta-badge",
+			"data-kind": "task",
+			title: t("roles.lifecycle.task")
+		}, t("roles.task.badge")), presetBadge !== null && /* @__PURE__ */ react.createElement("span", {
+			className: "ta-badge",
+			"data-kind": "preset",
+			"data-broken": presetBadge.broken ? "true" : void 0,
+			title: presetBadge.title
+		}, t("roles.preset.badge", { name: presetBadge.name })), /* @__PURE__ */ react.createElement("span", { className: "ta-card-sort" }, t("roles.sort", { sort: role.sort })), /* @__PURE__ */ react.createElement("span", { className: "ta-card-actions" }, /* @__PURE__ */ react.createElement("button", {
+			type: "button",
+			className: "ta-btn",
+			onClick: () => props.onEdit(role)
+		}, t("roles.edit")), /* @__PURE__ */ react.createElement("button", {
+			type: "button",
+			className: "ta-btn",
+			onClick: () => props.onCopy(role)
+		}, t("roles.copy")), /* @__PURE__ */ react.createElement("button", {
+			type: "button",
+			className: "ta-btn ta-btn-ghost-danger",
+			onClick: () => props.onDelete(role)
+		}, t("roles.delete")))), role.description !== "" && /* @__PURE__ */ react.createElement("p", { className: "ta-card-desc" }, role.description), /* @__PURE__ */ react.createElement("p", { className: "ta-card-model" }, roleModelBadgeText(role, t)));
+	}));
+}
 /** 角色视图（列卡片 + 表单 + 删除确认） */
 function RolesView(props) {
 	const { t, api } = props;
@@ -2888,52 +2956,20 @@ function RolesView(props) {
 			setEditing(next);
 		},
 		onCancel: () => setPendingEdit(null)
-	}), props.roles.length === 0 && editing === null ? /* @__PURE__ */ react.createElement(EmptyState, {
-		title: t("roles.empty.title"),
-		hint: t("roles.empty.hint"),
-		actionLabel: t("roles.new"),
-		onAction: () => requestEdit({ role: null })
-	}) : /* @__PURE__ */ react.createElement("ul", { className: "ta-cards" }, props.roles.map((role) => {
-		const presetBadge = typeof role.agentPreset === "string" && role.agentPreset !== "" ? agentPresetBadge(role.agentPreset, presetCatalog) : null;
-		return /* @__PURE__ */ react.createElement("li", {
-			key: role.id,
-			className: "ta-card",
-			"data-enabled": role.enabled ? "true" : "false"
-		}, /* @__PURE__ */ react.createElement("div", { className: "ta-card-head" }, /* @__PURE__ */ react.createElement(RoleAvatar, {
-			avatar: role.avatar,
-			name: role.name,
-			color: role.color,
-			title: ""
-		}), /* @__PURE__ */ react.createElement("span", { className: "ta-card-name" }, role.name), /* @__PURE__ */ react.createElement("span", {
-			className: "ta-badge",
-			"data-kind": role.enabled ? "enabled" : "disabled"
-		}, role.enabled ? t("roles.badge.enabled") : t("roles.badge.disabled")), role.lifecycle === "task" && /* @__PURE__ */ react.createElement("span", {
-			className: "ta-badge",
-			"data-kind": "task",
-			title: t("roles.lifecycle.task")
-		}, t("roles.task.badge")), presetBadge !== null && /* @__PURE__ */ react.createElement("span", {
-			className: "ta-badge",
-			"data-kind": "preset",
-			"data-broken": presetBadge.broken ? "true" : void 0,
-			title: presetBadge.title
-		}, t("roles.preset.badge", { name: presetBadge.name })), /* @__PURE__ */ react.createElement("span", { className: "ta-card-sort" }, t("roles.sort", { sort: role.sort })), /* @__PURE__ */ react.createElement("span", { className: "ta-card-actions" }, /* @__PURE__ */ react.createElement("button", {
-			type: "button",
-			className: "ta-btn",
-			onClick: () => requestEdit({ role })
-		}, t("roles.edit")), /* @__PURE__ */ react.createElement("button", {
-			type: "button",
-			className: "ta-btn",
-			onClick: () => requestCopy(role)
-		}, t("roles.copy")), /* @__PURE__ */ react.createElement("button", {
-			type: "button",
-			className: "ta-btn ta-btn-ghost-danger",
-			onClick: () => {
-				setNotice(null);
-				setError(null);
-				setDeleting(role);
-			}
-		}, t("roles.delete")))), role.description !== "" && /* @__PURE__ */ react.createElement("p", { className: "ta-card-desc" }, role.description), /* @__PURE__ */ react.createElement("p", { className: "ta-card-model" }, roleModelBadgeText(role, t)));
-	})), deleting !== null && /* @__PURE__ */ react.createElement(ConfirmDialog, {
+	}), renderRoleCards({
+		t,
+		roles: props.roles,
+		editing,
+		presetCatalog,
+		onNew: () => requestEdit({ role: null }),
+		onEdit: (role) => requestEdit({ role }),
+		onCopy: requestCopy,
+		onDelete: (role) => {
+			setNotice(null);
+			setError(null);
+			setDeleting(role);
+		}
+	}), deleting !== null && /* @__PURE__ */ react.createElement(ConfirmDialog, {
 		title: t("roles.delete.title", { name: deleting.name }),
 		body: t("roles.delete.body"),
 		confirmLabel: t("roles.delete.confirm"),
@@ -3153,6 +3189,59 @@ function TeamForm(props) {
 		disabled: busy
 	}, busy ? t("form.saving") : t("form.save"))));
 }
+/**
+* 卡片列表区（空态判定 + 卡片渲染）：抽成无 hook 的渲染函数，视图与测试共用同一段标记。
+*
+* v1.10.1（用户需求「编辑角色和组的时候对应的角色和组就不用显示在列表中了吧」）：
+* - **编辑态**隐藏被编辑的分组（表单已内联展示它，列表不再重复）；其余卡片保持原顺序；
+* - **复制态**（`team: null` + `copyOf`）与**新建态**（`team: null`）照常显示全部——复制操作的是
+*   新实体，源分组是模板；
+* - 空态条件保持原样（`props.teams.length === 0 && editing === null`）：若只是可视列表被清空
+*   （例如全库只有一个分组且正在编辑它），**不**渲染「还没有预分组」，列表区留空。
+*/
+function renderTeamCards(props) {
+	const { t } = props;
+	if (props.teams.length === 0 && props.editing === null) return /* @__PURE__ */ react.createElement(EmptyState, {
+		title: t("teams.empty.title"),
+		hint: t("teams.empty.hint"),
+		actionLabel: t("teams.new"),
+		onAction: props.onNew
+	});
+	const enabledIds = new Set(props.roles.filter((role) => role.enabled).map((role) => role.id));
+	return /* @__PURE__ */ react.createElement("ul", { className: "ta-cards" }, visibleTeamsWhileEditing(props.teams, props.editing).map((team) => {
+		const { enabled, disabledCount } = splitEnabledMembers(team.roles, enabledIds);
+		const overriddenCount = enabled.filter((entry) => memberLifecycleOverride(entry) !== "").length;
+		return /* @__PURE__ */ react.createElement("li", {
+			key: team.id,
+			className: "ta-card"
+		}, /* @__PURE__ */ react.createElement("div", { className: "ta-card-head" }, /* @__PURE__ */ react.createElement("span", { className: "ta-card-name" }, team.name), teamPromptOf(team) !== "" && /* @__PURE__ */ react.createElement("span", {
+			className: "ta-badge",
+			title: t("teams.prompt.presentHint")
+		}, t("teams.prompt.present")), /* @__PURE__ */ react.createElement("span", { className: "ta-card-actions" }, /* @__PURE__ */ react.createElement("button", {
+			type: "button",
+			className: "ta-btn",
+			onClick: () => props.onEdit(team)
+		}, t("teams.edit")), /* @__PURE__ */ react.createElement("button", {
+			type: "button",
+			className: "ta-btn",
+			onClick: () => props.onCopy(team)
+		}, t("teams.copy")), /* @__PURE__ */ react.createElement("button", {
+			type: "button",
+			className: "ta-btn ta-btn-ghost-danger",
+			onClick: () => props.onDelete(team)
+		}, t("teams.delete")))), team.description !== "" && /* @__PURE__ */ react.createElement("p", { className: "ta-card-desc" }, team.description), /* @__PURE__ */ react.createElement("div", { className: "ta-team-members" }, team.roles.length === 0 ? /* @__PURE__ */ react.createElement("span", { className: "ta-team-members-empty" }, t("teams.noMembers")) : /* @__PURE__ */ react.createElement(react.Fragment, null, /* @__PURE__ */ react.createElement("span", {
+			className: "ta-team-dots",
+			"aria-hidden": "true"
+		}, enabled.map((entry) => /* @__PURE__ */ react.createElement(ColorDot, {
+			key: entry.roleId,
+			color: entry.color,
+			title: `${entry.name} · ${memberLifecycleLabel(memberEffectiveLifecycle(entry), t)}`
+		}))), /* @__PURE__ */ react.createElement("span", { className: "ta-team-count" }, t("teams.members", { count: enabled.length })), disabledCount > 0 && /* @__PURE__ */ react.createElement("span", { className: "ta-team-count" }, t("teams.members.disabled", { count: disabledCount })), overriddenCount > 0 && /* @__PURE__ */ react.createElement("span", { className: "ta-team-count" }, t("teams.members.lifecycleOverridden", { count: overriddenCount })), enabled.length > 0 && /* @__PURE__ */ react.createElement("span", {
+			className: "ta-team-names",
+			title: enabled.map((entry) => entry.name).join(", ")
+		}, enabled.map((entry) => entry.name).join(", ")))));
+	}));
+}
 /** 预分组视图（列表 + 表单 + 删除确认） */
 function TeamsView(props) {
 	const { t, api } = props;
@@ -3225,7 +3314,6 @@ function TeamsView(props) {
 		}
 		setError(result.error);
 	};
-	const enabledIds = react.useMemo(() => new Set(props.roles.filter((role) => role.enabled).map((role) => role.id)), [props.roles]);
 	return /* @__PURE__ */ react.createElement("div", { className: "ta-view" }, /* @__PURE__ */ react.createElement("div", { className: "ta-view-head" }, /* @__PURE__ */ react.createElement("span", { className: "ta-view-title" }, t("nav.teams")), /* @__PURE__ */ react.createElement("button", {
 		type: "button",
 		className: "ta-btn ta-btn-primary",
@@ -3259,48 +3347,20 @@ function TeamsView(props) {
 			setEditing(next);
 		},
 		onCancel: () => setPendingEdit(null)
-	}), props.teams.length === 0 && editing === null ? /* @__PURE__ */ react.createElement(EmptyState, {
-		title: t("teams.empty.title"),
-		hint: t("teams.empty.hint"),
-		actionLabel: t("teams.new"),
-		onAction: () => requestEdit({ team: null })
-	}) : /* @__PURE__ */ react.createElement("ul", { className: "ta-cards" }, props.teams.map((team) => {
-		const { enabled, disabledCount } = splitEnabledMembers(team.roles, enabledIds);
-		const overriddenCount = enabled.filter((entry) => memberLifecycleOverride(entry) !== "").length;
-		return /* @__PURE__ */ react.createElement("li", {
-			key: team.id,
-			className: "ta-card"
-		}, /* @__PURE__ */ react.createElement("div", { className: "ta-card-head" }, /* @__PURE__ */ react.createElement("span", { className: "ta-card-name" }, team.name), teamPromptOf(team) !== "" && /* @__PURE__ */ react.createElement("span", {
-			className: "ta-badge",
-			title: t("teams.prompt.presentHint")
-		}, t("teams.prompt.present")), /* @__PURE__ */ react.createElement("span", { className: "ta-card-actions" }, /* @__PURE__ */ react.createElement("button", {
-			type: "button",
-			className: "ta-btn",
-			onClick: () => requestEdit({ team })
-		}, t("teams.edit")), /* @__PURE__ */ react.createElement("button", {
-			type: "button",
-			className: "ta-btn",
-			onClick: () => requestCopy(team)
-		}, t("teams.copy")), /* @__PURE__ */ react.createElement("button", {
-			type: "button",
-			className: "ta-btn ta-btn-ghost-danger",
-			onClick: () => {
-				setNotice(null);
-				setError(null);
-				setDeleting(team);
-			}
-		}, t("teams.delete")))), team.description !== "" && /* @__PURE__ */ react.createElement("p", { className: "ta-card-desc" }, team.description), /* @__PURE__ */ react.createElement("div", { className: "ta-team-members" }, team.roles.length === 0 ? /* @__PURE__ */ react.createElement("span", { className: "ta-team-members-empty" }, t("teams.noMembers")) : /* @__PURE__ */ react.createElement(react.Fragment, null, /* @__PURE__ */ react.createElement("span", {
-			className: "ta-team-dots",
-			"aria-hidden": "true"
-		}, enabled.map((entry) => /* @__PURE__ */ react.createElement(ColorDot, {
-			key: entry.roleId,
-			color: entry.color,
-			title: `${entry.name} · ${memberLifecycleLabel(memberEffectiveLifecycle(entry), t)}`
-		}))), /* @__PURE__ */ react.createElement("span", { className: "ta-team-count" }, t("teams.members", { count: enabled.length })), disabledCount > 0 && /* @__PURE__ */ react.createElement("span", { className: "ta-team-count" }, t("teams.members.disabled", { count: disabledCount })), overriddenCount > 0 && /* @__PURE__ */ react.createElement("span", { className: "ta-team-count" }, t("teams.members.lifecycleOverridden", { count: overriddenCount })), enabled.length > 0 && /* @__PURE__ */ react.createElement("span", {
-			className: "ta-team-names",
-			title: enabled.map((entry) => entry.name).join(", ")
-		}, enabled.map((entry) => entry.name).join(", ")))));
-	})), deleting !== null && /* @__PURE__ */ react.createElement(ConfirmDialog, {
+	}), renderTeamCards({
+		t,
+		teams: props.teams,
+		roles: props.roles,
+		editing,
+		onNew: () => requestEdit({ team: null }),
+		onEdit: (team) => requestEdit({ team }),
+		onCopy: requestCopy,
+		onDelete: (team) => {
+			setNotice(null);
+			setError(null);
+			setDeleting(team);
+		}
+	}), deleting !== null && /* @__PURE__ */ react.createElement(ConfirmDialog, {
 		title: t("teams.delete.title", { name: deleting.name }),
 		body: t("teams.delete.body"),
 		confirmLabel: t("teams.delete.confirm"),

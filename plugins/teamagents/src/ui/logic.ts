@@ -228,6 +228,36 @@ export function splitEnabledMembers<T extends { roleId: string }>(
   return { enabled, disabledCount: members.length - enabled.length };
 }
 
+// ———————— 编辑态列表过滤（v1.10.1：内联表单已展示被编辑实体，列表不再重复显示） ————————
+//
+// 配置页的编辑表单内联渲染在卡片列表上方；同一实体同时出现在「表单」和「列表」里会看着重复。
+// 口径（用户需求原话「编辑角色和组的时候对应的角色和组就不用显示在列表中了吧」）：
+// - 编辑态（命中 `editing.role/team.id`）→ 排除该实体，其余保持原顺序；
+// - 复制态（`role/team` 为 null，`copyOf` 有值）→ **不排除**：操作的是新实体，源实体是模板；
+// - 新建态（null）→ 全部照常显示。
+// 抽成纯函数便于单测与复用；视图只把它喂给卡片渲染函数。
+
+/** 去掉指定 id 的项（editingId 为空 = 原样复制数组，绝不改入参） */
+function excludeEditingId<T extends { id: string }>(items: readonly T[], editingId: string | null | undefined): T[] {
+  return editingId === null || editingId === undefined ? [...items] : items.filter((item) => item.id !== editingId);
+}
+
+/** 角色列表在编辑态下应显示的卡片（复制态/新建态/列表态 = 全部；编辑态排除被编辑角色） */
+export function visibleRolesWhileEditing(
+  roles: readonly Role[],
+  editing: { role: Role | null } | null | undefined,
+): Role[] {
+  return excludeEditingId(roles, editing?.role?.id);
+}
+
+/** 预分组列表在编辑态下应显示的卡片（复制态/新建态/列表态 = 全部；编辑态排除被编辑分组） */
+export function visibleTeamsWhileEditing(
+  teams: readonly Team[],
+  editing: { team: Team | null } | null | undefined,
+): Team[] {
+  return excludeEditingId(teams, editing?.team?.id);
+}
+
 // ———————— 模型目录 → 表单下拉选项 ————————
 
 /** 目录为空（llm 服务不在/枚举失败）：provider/model/effort 三项降级为自由文本输入 */
