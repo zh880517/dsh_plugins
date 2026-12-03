@@ -40,28 +40,28 @@ interface FakeSubagents extends SubagentsService {
 
 function fakeSubagents(options: { interruptError?: Error; startError?: Error } = {}): FakeSubagents {
   let n = 0;
-  const starts: SubagentStartSpec[] = [];
-  const prompts: SubagentPromptRequestLike[] = [];
-  const interrupts: Array<{ targetSessionId: string; authority: unknown }> = [];
-  return {
-    starts,
-    prompts,
-    interrupts,
+  const fake: FakeSubagents = {
+    starts: [],
+    prompts: [],
+    interrupts: [],
     async startActivation(spec: SubagentStartSpec): Promise<SubagentActivationLike> {
       if (options.startError !== undefined) throw options.startError;
-      starts.push(spec);
+      fake.starts.push(spec);
       n += 1;
       return { childId: `child-${n}`, name: spec.name ?? `child-${n}`, messageId: `m-${n}` };
     },
     async prompt(request: SubagentPromptRequestLike): Promise<{ messageId?: unknown }> {
-      prompts.push(request);
-      return { messageId: `mp-${prompts.length}` };
+      fake.prompts.push(request);
+      return { messageId: `mp-${fake.prompts.length}` };
     },
     interrupt(targetSessionId: string, authority: { kind: 'user' }): void {
-      interrupts.push({ targetSessionId, authority });
+      // P0 回归闸门（修复轮 3）：只经 this 访问记录——宿主 subagents.interrupt 实现读
+      // this.manager，依赖方法调用绑定 this；实现若解构裸调用，这里 TypeError 使用例红。
+      this.interrupts.push({ targetSessionId, authority });
       if (options.interruptError !== undefined) throw options.interruptError;
     },
   };
+  return fake;
 }
 
 function makeGen(): IdGen & { tick(): string } {
@@ -351,7 +351,19 @@ describe('teamagents_pipeline_status（契约 §6 逐字段）', () => {
     const h = await setup();
     await createPipeline(h);
     const payload = (await toolOf(h, 'teamagents_pipeline_status').execute({}, EXEC)) as any;
-    expect(Object.keys(payload).sort()).toEqual(['activeHandoff', 'enabled', 'pipeline', 'pipelineStatus', 'progress', 'tasks']);
+    // M14 / D64：状态视图新增 taskCount/taskLimit；无 degraded 任务不带 degradedHint（最小追加）
+    expect(Object.keys(payload).sort()).toEqual([
+      'activeHandoff',
+      'enabled',
+      'pipeline',
+      'pipelineStatus',
+      'progress',
+      'taskCount',
+      'taskLimit',
+      'tasks',
+    ]);
+    expect(payload.taskCount).toBe(2);
+    expect(payload.taskLimit).toBe(200);
     expect(payload.enabled).toBe(true);
     expect(payload.pipeline.autoAdvance).toBe(true);
     expect(payload.pipeline.maxAttempts).toBe(3);
@@ -364,7 +376,7 @@ describe('teamagents_pipeline_status（契约 §6 逐字段）', () => {
     expect(payload.progress).toEqual({ total: 2, done: 0, activeSeq: 1 });
     expect(payload.tasks).toHaveLength(2);
     expect(Object.keys(payload.tasks[0]).sort()).toEqual([
-      'artifactCount', 'attempts', 'handoffFirstLine', 'seq', 'stage', 'stageStatus', 'status', 'taskId', 'title',
+      'artifactCount', 'attempts', 'degraded', 'handoffFirstLine', 'seq', 'stage', 'stageStatus', 'status', 'taskId', 'title',
     ]);
     expect(payload.tasks[0]).toMatchObject({
       seq: 1,

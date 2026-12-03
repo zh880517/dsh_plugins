@@ -136,7 +136,7 @@ async function expectToolError(promise: Promise<unknown>, ...phrases: string[]):
 }
 
 describe('工具注册形状', () => {
-  it('注册既有 Lead 工具四件 + 流水线四件 + 一件成员 mention（post/roster/room_context/dispatch/pipeline_*/reset_team/mention），描述短句化', () => {
+  it('注册既有 Lead 工具四件 + 流水线四件 + 一件成员 mention + 一件活性对账（post/roster/room_context/dispatch/pipeline_*/reset_team/mention/reconcile），描述短句化', () => {
     expect(tools.map((tool) => tool.name).sort()).toEqual([
       'teamagents_dispatch',
       'teamagents_mention',
@@ -144,6 +144,7 @@ describe('工具注册形状', () => {
       'teamagents_pipeline_create',
       'teamagents_pipeline_status',
       'teamagents_post',
+      'teamagents_reconcile',
       'teamagents_reset_team',
       'teamagents_room_context',
       'teamagents_roster',

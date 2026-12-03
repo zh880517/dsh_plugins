@@ -71,8 +71,10 @@ function fakeSubagents(): FakeSubagents {
       return { messageId: `msg-p-${fake.prompts.length}` };
     },
     async sendMessage(sender, targetId, content, options) {
-      fake.sends.push({ sender, targetId, content, options });
-      return fake.sendMessageImpl === null ? 'msg-sent' : fake.sendMessageImpl(sender, targetId);
+      // P0 回归闸门（修复轮 3）：只经 this 访问状态/impl——宿主 subagents.sendMessage 实现
+      // 读 this.requireManager()，依赖方法调用绑定 this；实现若解构裸调用，这里 TypeError 使用例红。
+      this.sends.push({ sender, targetId, content, options });
+      return this.sendMessageImpl === null ? 'msg-sent' : this.sendMessageImpl(sender, targetId);
     },
   };
   return fake;

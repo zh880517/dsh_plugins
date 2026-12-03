@@ -87,6 +87,8 @@ function task(overrides: Partial<PipelineTask> = {}): PipelineTask {
     status: 'active',
     artifactCount: 0,
     handoffFirstLine: '',
+    // M14 / D66：新增 degraded 字段；既有用例的本行是唯一受影响处（最小追加）
+    degraded: false,
     ...overrides,
   };
 }
@@ -175,6 +177,8 @@ describe('parsePipelineSnapshot：GET /pipeline 防御解析', () => {
         status: 'active',
         artifactCount: 2,
         handoffFirstLine: 'review 阶段判定不通过：缺少空密码校验',
+        // M14 / D66：新增 degraded（原始体未带该键 → 归一 false；最小追加）
+        degraded: false,
       },
     ]);
   });

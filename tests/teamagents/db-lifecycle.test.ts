@@ -72,11 +72,11 @@ afterAll(() => {
 });
 
 describe('迁移 v4 语义（M8：角色生命周期 + 会话临时目录；v5/v6 追加后版本号对齐）', () => {
-  it('MIGRATIONS 已追加到 8 段（v4 只加 lifecycle/scratch_dir；v5–v7 只追加）；新库 user_version=8、迁移记录 [1..8]', () => {
-    expect(MIGRATIONS).toHaveLength(8);
+  it('MIGRATIONS 已追加到 9 段（v4 只加 lifecycle/scratch_dir；v5–v9 只追加）；新库 user_version=9、迁移记录 [1..9]', () => {
+    expect(MIGRATIONS).toHaveLength(9);
     const db = openMemoryDb();
-    expect(db.userVersion()).toBe(8);
-    expect(migrationVersions(db)).toEqual([1, 2, 3, 4, 5, 6, 7, 8]);
+    expect(db.userVersion()).toBe(9);
+    expect(migrationVersions(db)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9]);
     // v4 两列就位：roles.lifecycle NOT NULL DEFAULT 'resident'；rooms.scratch_dir 可空
     const roleColumns = db.prepare('PRAGMA table_info(roles)').all() as Array<{ name: string; notnull: number; dflt_value: string | null }>;
     const lifecycle = roleColumns.find((column) => column.name === 'lifecycle');
@@ -86,14 +86,14 @@ describe('迁移 v4 语义（M8：角色生命周期 + 会话临时目录；v5/v
     db.close();
   });
 
-  it('v3 库升级到 v8：既有角色 lifecycle 回填 resident、其余字段不丢；旧房间 scratch_dir 为 NULL', () => {
+  it('v3 库升级到 v9：既有角色 lifecycle 回填 resident、其余字段不丢；旧房间 scratch_dir 为 NULL', () => {
     const file = path.join(tmp, 'v3-upgrade.db');
     seedV3Database(file);
 
     const db = new NodeSqliteDb(file);
     migrateSchema(db);
-    expect(db.userVersion()).toBe(8);
-    expect(migrationVersions(db)).toEqual([1, 2, 3, 4, 5, 6, 7, 8]); // v4–v8 各只追加一条记录
+    expect(db.userVersion()).toBe(9);
+    expect(migrationVersions(db)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9]); // v4–v9 各只追加一条记录
 
     // 既有角色数据原样保留，新列由 DEFAULT 回填 resident（这是本迁移唯一的回填语义）
     expect(getRole(db, 'role-old')).toMatchObject({
@@ -122,8 +122,8 @@ describe('迁移 v4 语义（M8：角色生命周期 + 会话临时目录；v5/v
     // 重开幂等：再次 migrate 不重复追加迁移记录
     const reopened = new NodeSqliteDb(file);
     migrateSchema(reopened);
-    expect(reopened.userVersion()).toBe(8);
-    expect(migrationVersions(reopened)).toEqual([1, 2, 3, 4, 5, 6, 7, 8]);
+    expect(reopened.userVersion()).toBe(9);
+    expect(migrationVersions(reopened)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9]);
     reopened.close();
   });
 

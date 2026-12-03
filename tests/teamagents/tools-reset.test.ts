@@ -28,27 +28,27 @@ interface FakeSubagents extends SubagentsService {
 
 function fakeSubagents(options: { interruptError?: Error } = {}): FakeSubagents {
   let n = 0;
-  const starts: SubagentStartSpec[] = [];
-  const prompts: SubagentPromptRequestLike[] = [];
-  const interrupts: Array<{ targetSessionId: string; authority: unknown }> = [];
-  return {
-    starts,
-    prompts,
-    interrupts,
+  const fake: FakeSubagents = {
+    starts: [],
+    prompts: [],
+    interrupts: [],
     async startActivation(spec: SubagentStartSpec): Promise<SubagentActivationLike> {
-      starts.push(spec);
+      fake.starts.push(spec);
       n += 1;
       return { childId: `child-${n}`, name: spec.name ?? `child-${n}`, messageId: `m-${n}` };
     },
     async prompt(request: SubagentPromptRequestLike): Promise<{ messageId?: unknown }> {
-      prompts.push(request);
+      fake.prompts.push(request);
       return { messageId: 'mp' };
     },
     interrupt(targetSessionId: string, authority: { kind: 'user' }): void {
-      interrupts.push({ targetSessionId, authority });
+      // P0 回归闸门（修复轮 3）：只经 this 访问记录——宿主 subagents.interrupt 实现读
+      // this.manager，依赖方法调用绑定 this；实现若解构裸调用，这里 TypeError 使用例红。
+      this.interrupts.push({ targetSessionId, authority });
       if (options.interruptError !== undefined) throw options.interruptError;
     },
   };
+  return fake;
 }
 
 function makeGen(): IdGen {

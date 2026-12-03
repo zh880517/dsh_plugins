@@ -298,7 +298,7 @@ describe('state 与 OPTIONS', () => {
     expect(json).toEqual({
       available: true,
       counts: { roles: 0, teams: 0 },
-      db: { version: 8, home: dataHome, path: path.join(home, 'teamagents.db'), migratedFrom: false },
+      db: { version: 9, home: dataHome, path: path.join(home, 'teamagents.db'), migratedFrom: false },
       reason: null,
     });
   });
@@ -885,7 +885,7 @@ describe('sessions 房间路由（M2-1）', () => {
 });
 
 describe('Lead 工具与 agent/created 重挂（M2-1）', () => {
-  it('apply 注册既有 Lead 工具 + 流水线四件 + 一件成员 mention + 两件配置工具，与路由共存；when 由房间表/成员表派生', async () => {
+  it('apply 注册既有 Lead 工具 + 流水线四件 + 一件成员 mention + 两件配置工具 + 一件活性对账，与路由共存；when 由房间表/成员表派生', async () => {
     expect(mounted.tools.map((tool) => tool.name).sort()).toEqual([
       'teamagents_dispatch',
       'teamagents_mention',
@@ -893,6 +893,7 @@ describe('Lead 工具与 agent/created 重挂（M2-1）', () => {
       'teamagents_pipeline_create',
       'teamagents_pipeline_status',
       'teamagents_post',
+      'teamagents_reconcile',
       'teamagents_reset_team',
       'teamagents_role',
       'teamagents_room_context',
@@ -957,7 +958,7 @@ describe('Lead 工具与 agent/created 重挂（M2-1）', () => {
       expect(agent.sections).toHaveLength(1);
       expect(agent.sections[0]!.input.name).toBe('teamagents:lead-charter');
       expect(agent.sections[0]!.input.text).toContain('SweepRole');
-      // 新 host 也注册了同款既有 Lead 工具 + 流水线四件 + 一件成员 mention + 两件配置工具（多 host 实例共存无冲突）
+      // 新 host 也注册了同款既有 Lead 工具 + 流水线四件 + 一件成员 mention + 两件配置工具 + 一件活性对账（多 host 实例共存无冲突）
       expect(fresh.tools.map((tool) => tool.name).sort()).toEqual([
         'teamagents_dispatch',
         'teamagents_mention',
@@ -965,6 +966,7 @@ describe('Lead 工具与 agent/created 重挂（M2-1）', () => {
         'teamagents_pipeline_create',
         'teamagents_pipeline_status',
         'teamagents_post',
+        'teamagents_reconcile',
         'teamagents_reset_team',
         'teamagents_role',
         'teamagents_room_context',
@@ -1637,7 +1639,7 @@ describe('state 的数据目录与旧库迁移（M10）', () => {
       expect(state.json.counts.roles).toBe(1); // 读的就是复制后的新库
       const target = path.join(dsh, 'teamagents', 'teamagents.db');
       expect(state.json.db).toEqual({
-        version: 8,
+        version: 9,
         home: displayPath(path.join(dsh, 'teamagents')),
         path: target,
         migratedFrom: true,
@@ -1670,7 +1672,7 @@ describe('state 的数据目录与旧库迁移（M10）', () => {
       expect(state.status).toBe(200);
       expect(state.json.available).toBe(true); // 回退旧库继续可用，不丢数据
       expect(state.json.counts.roles).toBe(1);
-      expect(state.json.db.version).toBe(8);
+      expect(state.json.db.version).toBe(9);
       expect(state.json.db.path).toBe(path.resolve(legacyFile));
       expect(state.json.db.home).toBe(displayPath(legacyDir));
       expect(state.json.db.migratedFrom).toBe(false);

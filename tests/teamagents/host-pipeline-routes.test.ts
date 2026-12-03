@@ -91,6 +91,9 @@ function mountHost(options: { interruptError?: Error } = {}): Mounted {
       list: () => [...agents.values()],
     },
     subagents: {
+      // P0 回归闸门（修复轮 3）：interrupt 是依赖 this 的对象方法（宿主实现读 this.manager）；
+      // 实现若解构裸调用会在生产炸，这里同步硬化以使用例变红。
+      subagentInterrupts,
       async startActivation(spec: { parent?: unknown; name?: string }) {
         subagentStarts.push(spec);
         return { childId: `child-host-${subagentStarts.length}`, name: spec.name ?? 'child', messageId: 'm' };
@@ -100,7 +103,7 @@ function mountHost(options: { interruptError?: Error } = {}): Mounted {
         return { messageId: 'mp' };
       },
       interrupt(targetSessionId: string, authority: unknown) {
-        subagentInterrupts.push({ targetSessionId, authority });
+        this.subagentInterrupts.push({ targetSessionId, authority });
         if (options.interruptError !== undefined) throw options.interruptError;
       },
     },
@@ -276,7 +279,18 @@ describe('GET /teamagents/sessions/:id/pipeline（契约 §1）', () => {
       const response = await call(host, 'GET', `/teamagents/sessions/${roomId}/pipeline`);
       expect(response.status).toBe(200);
       const body = response.json;
-      expect(Object.keys(body).sort()).toEqual(['enabled', 'pipeline', 'pipelineStatus', 'progress', 'tasks']);
+      // M14 / D64：视图新增 taskCount/taskLimit（最小追加，其余键不变）
+      expect(Object.keys(body).sort()).toEqual([
+        'enabled',
+        'pipeline',
+        'pipelineStatus',
+        'progress',
+        'taskCount',
+        'taskLimit',
+        'tasks',
+      ]);
+      expect(body.taskCount).toBe(2);
+      expect(body.taskLimit).toBe(200);
       expect(body.enabled).toBe(true);
       expect(body.pipeline.autoAdvance).toBe(true);
       expect(body.pipeline.maxAttempts).toBe(3);
