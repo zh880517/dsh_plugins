@@ -315,6 +315,29 @@ function readTeamPatch(body) {
 	return patch;
 }
 /**
+* 复制请求体 → `{ sourceId, name? }`（设计 §25.2 / §25.3）。
+* - `sourceId` 必填非空字符串（缺失/空串 → 400 三段式，hint 给取 id 的方式）；
+* - `name` 省略 = 自动副本名；出现时按该实体的既有名字校验（角色名禁任何空白、分组名仅需
+*   非空）后照办、不静默改名。**占用判定不在这里做**：角色由 roles.name NOCASE UNIQUE
+*   在 DB 层兜住（重名 → 三段式拒绝）；分组名本来就不唯一（create/update 都允许重名），
+*   复制态与常规 create 对齐——显式重名允许（M15 裁决 R1）。
+*/
+function readDuplicateInput(body, kind) {
+	const object = asObject(body);
+	const sourceId = object.sourceId;
+	if (typeof sourceId !== "string" || sourceId.trim() === "") {
+		const label = kind === "role" ? "角色" : "预分组";
+		const example = kind === "role" ? "role-<uuid>" : "team-<uuid>";
+		const list = kind === "role" ? "roles" : "teams";
+		fail$1("sourceId", `缺少要复制的${label} id（sourceId）`, `请求体必须带 sourceId（源${label} id，形如 ${example}）：先 GET /teamagents/${list} 或 action:list 取 id；name 可选，省略则自动加 -副本 后缀。`);
+	}
+	const name = kind === "role" ? readRoleName(object) : readTeamName(object);
+	return name === void 0 ? { sourceId } : {
+		sourceId,
+		name
+	};
+}
+/**
 * POST /teamagents/sessions/:id/enable 的请求体 → 恰好一种选组方式。
 * 手选模式 roleIds 至少一个（空分组无法建群；预分组模式下的空名册由 db 层按「分组无效」拒绝）。
 */
@@ -927,6 +950,126 @@ function deleteTeam(db, id) {
 		db.prepare("DELETE FROM teams WHERE id = ?").run(id);
 	})();
 	return true;
+}
+//#endregion
+//#region
+/** 副本名后缀（§25.2：角色名不允许任何空白，所以后缀用连字符） */
+var COPY_SUFFIX = "-副本";
+/**
+* 自动名并发竞态的重试上限（修复轮 1，Small fix）：自动名是「读占用 → 取名 → 插入」两步，
+* 多进程/多连接同时复制可能同时选中同一候选；第二个插入会撞 `roles.name` NOCASE UNIQUE。
+* 自动名路径撞唯一约束时换下一个后缀重试，最多重试 3 次（合计最多 4 次插入尝试）。
+*/
+var AUTO_NAME_RETRIES = 3;
+/**
+* 角色名唯一约束冲突判定：两种形态都算「同名被并发抢占」——
+* - `DuplicateRoleNameError`：`createRole` 的前置占用检查撞上（并发赢家在同一两步窗口内提交）；
+* - SQLite `UNIQUE constraint failed: roles.name`：前置检查通过后、INSERT 前被抢占（node:sqlite
+*   的报错原文，`code=ERR_SQLITE_ERROR` / `errcode=2067`，这里按 message 精确到列名匹配）。
+* 其它错误（库故障等）一律原样上抛，不吞。
+*/
+function isRoleNameConflict(error) {
+	if (error instanceof DuplicateRoleNameError) return true;
+	const message = error instanceof Error ? error.message : String(error);
+	return /UNIQUE constraint failed: roles\.name/i.test(message);
+}
+/**
+* 自动名连续撞名耗尽重试后的三段式错误（修复轮 1）：复用既有 `FieldValidationError` 映射
+* （REST → 400 三段式、工具 → 三段式 message），不新增错误类/映射代码。
+*/
+function copyNameExhausted(sourceName, candidate) {
+	return new FieldValidationError({
+		field: "name",
+		summary: `自动生成的副本名重试 ${AUTO_NAME_RETRIES} 次仍与并发创建的角色重名（源角色「${sourceName}」，最后尝试「${candidate}」）`,
+		hint: "这是并发复制的极端竞态，本次没有创建任何角色。请手动指定 name 再试一次（例如 {\"action\":\"duplicate\",\"id\":\"<源角色 id>\",\"name\":\"<你想要的副本名>\"}），或稍后重试。"
+	});
+}
+/** 角色名占用判定：roles.name 是 `COLLATE NOCASE UNIQUE`，`=` 比较自带大小写折叠 */
+function roleNameTaken(db, name) {
+	return db.prepare("SELECT 1 AS taken FROM roles WHERE name = ?").get(name) !== void 0;
+}
+/**
+* 分组名占用判定：teams.name 在数据层允许重名（无唯一约束），自动名路径按 NOCASE 比较——
+* 目的不是加约束，而是让 `<原名>-副本` 不撞上既有卡片（§25.1 要避免的正是不好辨识）。
+* **只用于自动名递增**：显式 name 不查重（裁决 R1：分组名本就不唯一，复制态与常规 create 对齐）。
+*/
+function teamNameTaken(db, name) {
+	return db.prepare("SELECT 1 AS taken FROM teams WHERE name = ? COLLATE NOCASE").get(name) !== void 0;
+}
+/** 下一个可用副本名：`<原名>-副本`，被占用则 `-副本2`、`-副本3`…（§25.2） */
+function nextCopyName(base, taken) {
+	let candidate = `${base}${COPY_SUFFIX}`;
+	for (let n = 2; taken(candidate); n += 1) candidate = `${base}${COPY_SUFFIX}${n}`;
+	return candidate;
+}
+/**
+* 角色复制体的字段投影：除 `id` / `name` / 创建时间外**逐字段照抄**（§25.1）——
+* description / prompt / provider / model / reasoningEffort / color / avatar / sort /
+* enabled / lifecycle / agentPreset。空串、`0`、`false`、`task` 都原样保留，不做「补默认」。
+*/
+function roleFieldsOf(role) {
+	return {
+		description: role.description,
+		prompt: role.prompt,
+		provider: role.provider,
+		model: role.model,
+		reasoningEffort: role.reasoningEffort,
+		color: role.color,
+		avatar: role.avatar,
+		sort: role.sort,
+		enabled: role.enabled,
+		lifecycle: role.lifecycle,
+		agentPreset: role.agentPreset
+	};
+}
+/**
+* 复制角色（§25.1 / §25.3）：读源角色 → 逐字段照抄 + 新 id / 新名字 / 新时间戳。
+* 自动名路径对「并发抢注同一候选」做有限重试（修复轮 1）；显式 name 不重试、不静默改名。
+* @param input - 已由 validation.readDuplicateInput 归一：`{ sourceId, name? }`。
+* @returns 新角色；`sourceId` 不存在时 undefined（REST 转 404，工具转「未找到角色」三段式）。
+* @throws DuplicateRoleNameError 显式 name 与既有角色重名（roles.name NOCASE UNIQUE；不静默改名）。
+* @throws FieldValidationError 自动名连续重试耗尽（并发极端竞态；hint 引导手动指定 name）。
+*/
+function duplicateRole(db, input, gen) {
+	const source = getRole(db, input.sourceId);
+	if (source === void 0) return void 0;
+	if (input.name !== void 0) return createRole(db, {
+		...roleFieldsOf(source),
+		name: input.name
+	}, gen);
+	let candidate = "";
+	for (let attempt = 0; attempt <= AUTO_NAME_RETRIES; attempt += 1) {
+		candidate = nextCopyName(source.name, (name) => roleNameTaken(db, name));
+		try {
+			return createRole(db, {
+				...roleFieldsOf(source),
+				name: candidate
+			}, gen);
+		} catch (error) {
+			if (!isRoleNameConflict(error)) throw error;
+		}
+	}
+	throw copyNameExhausted(source.name, candidate);
+}
+/**
+* 复制预分组（§25.1 / §25.3）：复制 description + **成员顺序 + 逐成员会话策略覆盖**
+* （`team_members.lifecycle`，`''` = 未覆盖原样保留）；新 id / 新名字，建组 + N 成员行同一事务。
+* 自动名不重试：分组名没有唯一约束（`teams.name` 允许重名），并发自动名最坏只是两张同名卡片，
+* 不会撞唯一约束（与角色不同）。
+* @param input - 已由 validation.readDuplicateInput 归一：`{ sourceId, name? }`。
+* @returns 新分组；`sourceId` 不存在时 undefined（REST 转 404，工具转「未找到预分组」三段式）。
+*/
+function duplicateTeam(db, input, gen) {
+	const source = getTeam(db, input.sourceId);
+	if (source === void 0) return void 0;
+	return createTeam(db, {
+		name: input.name ?? nextCopyName(source.name, (candidate) => teamNameTaken(db, candidate)),
+		description: source.description,
+		members: source.roles.map((entry) => ({
+			roleId: entry.roleId,
+			lifecycle: entry.lifecycleOverride
+		}))
+	}, gen);
 }
 //#endregion
 //#region
@@ -1552,12 +1695,13 @@ function describeRoomError(error) {
 }
 //#endregion
 //#region
-/** 角色/预分组工具的四种动作（enum 与 description 共用同一份定义） */
+/** 角色/预分组工具的动作（list/create/update/delete + M15 复制；enum 与 description 共用同一份定义） */
 var ACTIONS = [
 	"list",
 	"create",
 	"update",
-	"delete"
+	"delete",
+	"duplicate"
 ];
 /** 角色输入字段（action/id/includePrompt/confirm 是工具控制面，不进 CRUD 请求体） */
 var ROLE_INPUT_FIELDS = [
@@ -1582,7 +1726,7 @@ var TEAM_INPUT_FIELDS = [
 	"members"
 ];
 /** action 的统一说明（两个工具共用：必填项随动作变化） */
-var ACTION_DESCRIPTION = "动作：list 查看（无其它必填）、create 新建（name 必填）、update 修改（id 必填）、delete 删除（id 与 confirm: true 必填）";
+var ACTION_DESCRIPTION = "动作：list 查看（无其它必填）、create 新建（name 必填）、update 修改（id 必填）、delete 删除（id 与 confirm: true 必填）、duplicate 复制（id 必填；name 可选，省略则自动 `<原名>-副本`，被占用时递增 -副本2/-副本3…）";
 /** 角色视图 schema（list 摘要与写回执共用；prompt 只在 includePrompt/写回执时出现） */
 var ROLE_VIEW_SCHEMA = {
 	type: "object",
@@ -1784,21 +1928,31 @@ function openOrExplain$1(deps) {
 		toolError$1("TeamAgents 数据库暂不可用，配置未读写。", "稍后重试；若持续失败，检查 `<DSH_HOME>/teamagents/`（默认 `~/.dsh/teamagents/`）的权限，或是否有别的进程占用 teamagents.db（重启 DSH 也会重新打开）。", `打开数据库失败：${cause instanceof Error ? cause.message : String(cause)}`);
 	}
 }
-/** 校验 action（未知/缺失 → 400 三段式，hint 说明各动作必填什么） */
+/** 校验 action（未知/缺失 → 400 三段式，hint 说明各动作必填什么；白名单取 ACTIONS，不手写第二份） */
 function actionOf(deps, input) {
 	const action = input.action;
-	if (action !== "list" && action !== "create" && action !== "update" && action !== "delete") toolError$1(`未知 action ${typeof action === "string" ? `「${action}」` : JSON.stringify(action) ?? "（未传）"}（可用：${ACTIONS.join("、")}）。`, `${ACTION_DESCRIPTION}。`, libraryState(deps));
+	if (!ACTIONS.includes(action)) toolError$1(`未知 action ${typeof action === "string" ? `「${action}」` : JSON.stringify(action) ?? "（未传）"}（可用：${ACTIONS.join("、")}）。`, `${ACTION_DESCRIPTION}。`, libraryState(deps));
 	return action;
 }
-/** update/delete 的 id 必填校验（list/create 返回空串） */
+/** update/delete/duplicate 的 id 必填校验（list/create 返回空串） */
 function requiredIdOf(deps, input, action, kind) {
-	if (action !== "update" && action !== "delete") return "";
+	if (action !== "update" && action !== "delete" && action !== "duplicate") return "";
 	const raw = input.id;
 	if (typeof raw !== "string" || raw.trim() === "") {
 		const label = kind === "role" ? "角色" : "预分组";
 		toolError$1(`action:${action} 必须传 id（${label} id，形如 ${kind === "role" ? "role-<uuid>" : "team-<uuid>"}）。`, `先 action:list 取 ${label} id 再调用；name 不是 id，不能当 id 用。`, libraryState(deps));
 	}
 	return raw;
+}
+/**
+* duplicate 动作的 REST 同形请求体（M15 / §25.3）：`sourceId` 取工具 `id`，`name` 出现才带过。
+* 复用 validation.readDuplicateInput——REST 与工具对「缺 sourceId / 名字含空白 / 名字为空」
+* 是同一份三段式文案（不复制校验逻辑）。
+*/
+function duplicateBodyOf(input, id) {
+	const body = { sourceId: id };
+	if (Object.hasOwn(input, "name")) body.name = input.name;
+	return body;
 }
 /** 当前角色/预分组清单（state 段：名字 + id，照着改就能过） */
 function libraryState(deps, db) {
@@ -1990,7 +2144,7 @@ function memberRowDiff(before, after) {
 function roleTool(deps) {
 	return {
 		name: "teamagents_role",
-		description: "管理角色库（新建/修改/删除/查看角色）。角色=成员的职责提示词与默认模型；可绑定 Agent preset（该 preset 的 persona/工具/技能集，空=继承 Lead 组合）；删除会从所有预分组移除。用法：action 选 list/create/update/delete；update/delete 传 id，delete 还要 confirm: true。",
+		description: "管理角色库（新建/修改/删除/查看/复制角色）。角色=成员的职责提示词与默认模型；可绑定 Agent preset（该 preset 的 persona/工具/技能集，空=继承 Lead 组合）；删除会从所有预分组移除。用法：action 选 list/create/update/delete/duplicate；update/delete/duplicate 传 id，delete 还要 confirm: true。duplicate 以源角色为模板逐字段复制（除 id/name/创建时间），省略 name 时自动叫 `<原名>-副本`。",
 		parameters: {
 			type: "object",
 			properties: {
@@ -2001,11 +2155,11 @@ function roleTool(deps) {
 				},
 				id: {
 					type: "string",
-					description: "角色 id（role-<uuid>）；update/delete 必填，用 action:list 取（name 不是 id）"
+					description: "角色 id（role-<uuid>）；update/delete/duplicate 必填，用 action:list 取（name 不是 id）"
 				},
 				name: {
 					type: "string",
-					description: "角色名（create 必填）：不区分大小写唯一、不能含任何空白字符（@ 提及按空白切段）"
+					description: "角色名（create 必填；duplicate 可选）：不区分大小写唯一、不能含任何空白字符（@ 提及按空白切段）；duplicate 省略时自动 `<原名>-副本`（被占用则 -副本2…），显式给出时重名会拒绝而不是改名"
 				},
 				description: {
 					type: "string",
@@ -2077,7 +2231,7 @@ function roleTool(deps) {
 					},
 					role: {
 						oneOf: [ROLE_VIEW_SCHEMA, IDENTITY_SCHEMA],
-						description: "写回执：create/update 为角色视图；delete 为被删角色的 { id, name }"
+						description: "写回执：create/update/duplicate 为角色视图；delete 为被删角色的 { id, name }"
 					},
 					deleted: { type: "boolean" },
 					removedFromTeams: {
@@ -2115,6 +2269,14 @@ function roleTool(deps) {
 					ok: true,
 					role: roleView(createRole(db, pickFields(input, ROLE_INPUT_FIELDS), deps.gen), true, [])
 				});
+				if (action === "duplicate") {
+					const role = duplicateRole(db, readDuplicateInput(duplicateBodyOf(input, id), "role"), deps.gen);
+					if (role === void 0) throwNotFound(deps, db, "role", id);
+					return jsonSafe$1({
+						ok: true,
+						role: roleView(role, true, [])
+					});
+				}
 				if (action === "update") {
 					const before = getRole(db, id);
 					if (before === void 0) throwNotFound(deps, db, "role", id);
@@ -2150,7 +2312,7 @@ function roleTool(deps) {
 function teamTool(deps) {
 	return {
 		name: "teamagents_team",
-		description: "管理预分组（新建/修改/删除/查看）。预分组=开房时选用的角色阵容，成员顺序即群内顺序。成员可逐人覆盖会话策略（members[].lifecycle：省略=跟随角色库，task=单任务每轮新会话，resident=常驻全程复用）。用法：action 选 list/create/update/delete；update/delete 传 id，delete 还要 confirm: true。",
+		description: "管理预分组（新建/修改/删除/查看/复制）。预分组=开房时选用的角色阵容，成员顺序即群内顺序。成员可逐人覆盖会话策略（members[].lifecycle：省略=跟随角色库，task=单任务每轮新会话，resident=常驻全程复用）。用法：action 选 list/create/update/delete/duplicate；update/delete/duplicate 传 id，delete 还要 confirm: true。duplicate 复制说明、成员顺序与逐成员会话策略覆盖，不碰既有房间（快照语义不变）。",
 		parameters: {
 			type: "object",
 			properties: {
@@ -2161,11 +2323,11 @@ function teamTool(deps) {
 				},
 				id: {
 					type: "string",
-					description: "预分组 id（team-<uuid>）；update/delete 必填，用 action:list 取（name 不是 id）"
+					description: "预分组 id（team-<uuid>）；update/delete/duplicate 必填，用 action:list 取（name 不是 id）"
 				},
 				name: {
 					type: "string",
-					description: "预分组名（create 必填；可含空格、可重名）"
+					description: "预分组名（create 必填；duplicate 可选；可含空格、可重名）：duplicate 省略时自动 `<原名>-副本`（被占用则 -副本2…）；显式给出时按该名创建（允许与既有分组重名，与 create 对齐）"
 				},
 				description: {
 					type: "string",
@@ -2219,7 +2381,7 @@ function teamTool(deps) {
 					},
 					team: {
 						oneOf: [TEAM_VIEW_SCHEMA, IDENTITY_SCHEMA],
-						description: "写回执：create/update 为预分组视图；delete 为被删分组的 { id, name }"
+						description: "写回执：create/update/duplicate 为预分组视图；delete 为被删分组的 { id, name }"
 					},
 					deleted: { type: "boolean" },
 					changed: {
@@ -2251,6 +2413,14 @@ function teamTool(deps) {
 					ok: true,
 					team: teamView(createTeam(db, pickFields(input, TEAM_INPUT_FIELDS), deps.gen), roleIndex(db))
 				});
+				if (action === "duplicate") {
+					const team = duplicateTeam(db, readDuplicateInput(duplicateBodyOf(input, id), "team"), deps.gen);
+					if (team === void 0) throwNotFound(deps, db, "team", id);
+					return jsonSafe$1({
+						ok: true,
+						team: teamView(team, roleIndex(db))
+					});
+				}
 				if (action === "update") {
 					const before = getTeam(db, id);
 					if (before === void 0) throwNotFound(deps, db, "team", id);
@@ -7999,7 +8169,16 @@ async function handleRequest(req, res) {
 				return methodNotAllowed(res, "GET, POST");
 			}
 			if (parts.length === 2) {
-				const id = decodeSegment(parts[1]);
+				const segment = decodeSegment(parts[1]);
+				if (segment === "duplicate") {
+					if (method !== "POST") return methodNotAllowed(res, "POST");
+					const input = readDuplicateInput(await readJsonBody(req), "role");
+					const role = duplicateRole(openDb(), input, idGen);
+					if (role === void 0) throw new NotFoundError("role", input.sourceId);
+					send(res, 200, { role });
+					return;
+				}
+				const id = segment;
 				if (method === "PUT") {
 					const body = await readJsonBody(req);
 					const role = updateRole(openDb(), id, body, idGen);
@@ -8034,7 +8213,16 @@ async function handleRequest(req, res) {
 				return methodNotAllowed(res, "GET, POST");
 			}
 			if (parts.length === 2) {
-				const id = decodeSegment(parts[1]);
+				const segment = decodeSegment(parts[1]);
+				if (segment === "duplicate") {
+					if (method !== "POST") return methodNotAllowed(res, "POST");
+					const input = readDuplicateInput(await readJsonBody(req), "team");
+					const team = duplicateTeam(openDb(), input, idGen);
+					if (team === void 0) throw new NotFoundError("team", input.sourceId);
+					send(res, 200, { team });
+					return;
+				}
+				const id = segment;
 				if (method === "PUT") {
 					const body = await readJsonBody(req);
 					const team = updateTeam(openDb(), id, body, idGen);
@@ -8430,7 +8618,7 @@ function methodNotAllowed(res, allowed) {
 	sendError(res, 405, `不支持的方法（该端点允许：${allowed}）`, `改用 ${allowed} 里的方法访问这个端点。`, "请求未被处理，数据未改动。");
 }
 function sendNotFound(res, pathname) {
-	sendError(res, 404, `未知路由 ${pathname}`, "可用路由：/teamagents/state、/teamagents/models、/teamagents/presets、/teamagents/roles[/:id]、/teamagents/teams[/:id]、/teamagents/sessions/:sessionId[/enable|/disable|/messages|/interrupt|/pipeline|/pipeline/control|/rebuild|/reset-team]。", "请求未被处理，数据未改动。");
+	sendError(res, 404, `未知路由 ${pathname}`, "可用路由：/teamagents/state、/teamagents/models、/teamagents/presets、/teamagents/roles[/:id|/duplicate]、/teamagents/teams[/:id|/duplicate]、/teamagents/sessions/:sessionId[/enable|/disable|/messages|/interrupt|/pipeline|/pipeline/control|/rebuild|/reset-team]。", "请求未被处理，数据未改动。");
 }
 function sendError(res, status, summary, hint, state) {
 	send(res, status, { error: {

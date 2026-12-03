@@ -91,6 +91,9 @@ var ZH = {
 	"error.unknown": "操作失败，原因未知。",
 	"roles.new": "新建角色",
 	"roles.edit": "编辑角色",
+	"roles.copy": "复制",
+	"roles.copy.title": "复制角色",
+	"roles.copy.source": "根据角色「{name}」复制；保存后才创建新角色，取消无副作用。",
 	"roles.delete": "删除",
 	"roles.empty.title": "还没有角色",
 	"roles.empty.hint": "空库起步，没有预置数据。创建第一个角色：填写身份描述与职责提示词，保存后就能在预分组里编排它。",
@@ -136,6 +139,9 @@ var ZH = {
 	"roles.deleted.removed": "已删除「{name}」，并被移出 {count} 个预分组",
 	"teams.new": "新建预分组",
 	"teams.edit": "编辑预分组",
+	"teams.copy": "复制",
+	"teams.copy.title": "复制分组",
+	"teams.copy.source": "根据预分组「{name}」复制；保存后才创建新分组，取消无副作用。",
 	"teams.delete": "删除",
 	"teams.empty.title": "还没有预分组",
 	"teams.empty.hint": "预分组是预先编好的角色阵容：新建会话时选一个，该会话就成为 TeamAgents 群聊房间。",
@@ -340,6 +346,9 @@ var EN = {
 	"error.unknown": "The operation failed for an unknown reason.",
 	"roles.new": "New role",
 	"roles.edit": "Edit role",
+	"roles.copy": "Duplicate",
+	"roles.copy.title": "Duplicate role",
+	"roles.copy.source": "Copied from role “{name}”. The new role is created only after you save; cancelling changes nothing.",
 	"roles.delete": "Delete",
 	"roles.empty.title": "No roles yet",
 	"roles.empty.hint": "The library starts empty on purpose. Create the first role: fill in the identity description and duty prompt, then compose it into teams.",
@@ -385,6 +394,9 @@ var EN = {
 	"roles.deleted.removed": "Deleted “{name}”; team references removed: {count}",
 	"teams.new": "New team",
 	"teams.edit": "Edit team",
+	"teams.copy": "Duplicate",
+	"teams.copy.title": "Duplicate team",
+	"teams.copy.source": "Copied from team “{name}”. The new team is created only after you save; cancelling changes nothing.",
 	"teams.delete": "Delete",
 	"teams.empty.title": "No teams yet",
 	"teams.empty.hint": "A team is a prebuilt role line-up: pick one when starting a conversation and it becomes a TeamAgents group chat room.",
@@ -1409,6 +1421,20 @@ async function taJson(suffix, init) {
 //#endregion
 //#region
 /**
+* 保存角色表单：目标无既有实体（`role == null`，新建 / 复制）→ create；否则 → update 该 id。
+* @param target - 视图编辑态目标；复制态由 `roleCopyTarget` 产出，`role` 恒为 null（create）
+*/
+async function submitRoleDraft(api, target, draft) {
+	return target.role == null ? api.createRole(draft) : api.updateRole(target.role.id, draft);
+}
+/**
+* 保存预分组表单：目标无既有实体（`team == null`，新建 / 复制）→ create；否则 → update 该 id。
+* @param target - 视图编辑态目标；复制态由 `teamCopyTarget` 产出，`team` 恒为 null（create）
+*/
+async function submitTeamDraft(api, target, draft) {
+	return target.team == null ? api.createTeam(draft) : api.updateTeam(target.team.id, draft);
+}
+/**
 * 角色名同步校验（禁空白矩阵，与服务端 readRoleName 同口径）：
 * '' → required；`/\s/` 命中（空格/全角空格/Tab/换行等）→ whitespace；其余通过。
 */
@@ -1766,13 +1792,20 @@ function teamFormValues(initial) {
 		memberLifecycles
 	};
 }
-/** 预分组表单是否被改动（名称 / 描述 / 成员集合与顺序 / 任一成员覆盖策略） */
-function isTeamFormDirty(initial, values) {
-	const base = teamFormValues(initial);
+/**
+* 预分组表单值是否被改动（名称 / 描述 / 成员集合与顺序 / 任一成员覆盖策略）。
+* 抽成「以初值为基准」的形态：编辑态先 `teamFormValues(initial)` 再比较；复制的预填值
+* 本身就是 `TeamFormValues`（由 `teamCopyTarget.initialValues` 产出），可直接当基准。
+*/
+function isTeamFormValuesDirty(base, values) {
 	if (base.name !== values.name || base.description !== values.description) return true;
 	if (base.memberIds.length !== values.memberIds.length) return true;
 	if (base.memberIds.some((id, index) => id !== values.memberIds[index])) return true;
 	return values.memberIds.some((id) => (base.memberLifecycles[id] ?? "") !== (values.memberLifecycles[id] ?? ""));
+}
+/** 预分组表单是否被改动（编辑初值 → TeamFormValues 后走 isTeamFormValuesDirty） */
+function isTeamFormDirty(initial, values) {
+	return isTeamFormValuesDirty(teamFormValues(initial), values);
 }
 /**
 * 预分组表单当前值 → 提交草稿（M13：`members: [{roleId, lifecycle}]`，顺序即成员顺序）。
@@ -1864,6 +1897,124 @@ function sortIssueText(t) {
 	return {
 		summary: t("form.sortError.summary"),
 		hint: t("form.sortError.hint")
+	};
+}
+//#endregion
+//#region
+/** 复制名后缀（角色名禁空白 → 分隔用连字符；分组同后缀避免两张同名卡片分不清，§25.2） */
+var COPY_SUFFIX = "-副本";
+/**
+* 下一个可用副本名（内部共用）：`<原名>-副本`，被占用则 `-副本2`、`-副本3`…
+*
+* **自动名占用判定统一 NOCASE**（角色 / 分组同一口径，M15 裁决 R2）：候选全名按大小写折叠后
+* 与占用表比较——`X-副本` 存在时复制 `x` 得 `x-副本2`；而占用表里的 `X`（源名的大小写变体）
+* 不挡首候选（比较的是候选全名，不是前缀），复制 `x` 仍得 `x-副本`。
+* 显式 `name` 的规则**不同**（与既有 create 对齐）：角色重名由 `roles.name` NOCASE UNIQUE 拒绝，
+* 分组重名允许——这两句口径不要混。
+* @param takenNames 调用方给的名字表（不查库；页面数据即来源）
+*/
+function nextCopyNameOf(base, takenNames) {
+	const taken = /* @__PURE__ */ new Set();
+	for (const name of takenNames) taken.add(name.toLowerCase());
+	const first = `${base}${COPY_SUFFIX}`;
+	if (!taken.has(first.toLowerCase())) return first;
+	let ordinal = 2;
+	while (taken.has(`${first}${ordinal}`.toLowerCase())) ordinal += 1;
+	return `${first}${ordinal}`;
+}
+/**
+* 角色副本名（§25.2）：占用判定 **NOCASE**——与本插件 `roles.name COLLATE NOCASE UNIQUE`、
+* @ 解析口径一致。显式 `name` 重名仍由 DB 拒绝（不静默改名）。
+*/
+function nextCopyName(base, takenNames) {
+	return nextCopyNameOf(base, takenNames);
+}
+/**
+* 分组副本名（§25.2）：自动名占用判定与角色**统一为 NOCASE**（同一套递增规则不出现两种口径，
+* 否则 Client 预填名与 Host 自动名会在「仅大小写不同」的窄场景分叉）。
+* 注意与显式 `name` 的差别：分组名无唯一约束、显式重名**允许**（与 create 对齐）。
+* 保留独立导出是为了调用点语义清晰（角色 / 分组各自的名字表）。
+*/
+function nextTeamCopyName(base, takenNames) {
+	return nextCopyNameOf(base, takenNames);
+}
+/**
+* 源角色 → 新建表单的提交草稿（逐字段**原样**复制，不 trim、不改写：
+* §25.1「除 id / name / 创建时间外逐字段原样复制」）。
+*
+* 兼容：旧 Host 的响应可能没有 M8/M9/M11 之后新增的字段（lifecycle / agentPreset / avatar），
+* 运行时按 Partial 读，缺字段按缺省语义降级（常驻 / 继承 Lead / 自动），不崩也不写 undefined。
+* `name` 省略时保留原名（纯映射）；复制场景由调用方传入下一个可用副本名。
+*/
+function roleDraftFromRole(role, name) {
+	const source = role;
+	return {
+		name: name ?? source.name ?? "",
+		description: source.description ?? "",
+		prompt: source.prompt ?? "",
+		provider: source.provider ?? "",
+		model: source.model ?? "",
+		reasoningEffort: source.reasoningEffort ?? "",
+		color: source.color ?? "blue",
+		avatar: normalizeRoleAvatar(source.avatar),
+		sort: typeof source.sort === "number" && Number.isFinite(source.sort) ? source.sort : 0,
+		enabled: source.enabled ?? true,
+		lifecycle: source.lifecycle === "task" ? "task" : "resident",
+		agentPreset: typeof source.agentPreset === "string" ? source.agentPreset : ""
+	};
+}
+/** 成员排序值防御读取：缺字段/脏值按 0（与 teamMemberIds 的升序口径一致，但不产 NaN） */
+function memberSort(entry) {
+	const source = entry;
+	return typeof source.sort === "number" && Number.isFinite(source.sort) ? source.sort : 0;
+}
+/**
+* 源预分组 → 新建表单的提交草稿：`description` + **成员顺序**（team_members.sort）+ 逐成员
+* 会话策略覆盖值（三态 `''` / `task` / `resident`，脏值/缺字段 → `''` 跟随角色）。
+*
+* 兼容：旧 Host 的成员条目可能没有 `lifecycleOverride`（M13 之前），一律按「跟随角色」降级；
+* 形状不认识的条目（无 roleId）跳过而不是整包崩。
+* 不改入参（内部先复制数组再排序）；`name` 省略时保留原名。
+*/
+function teamDraftFromTeam(team, name) {
+	const source = team;
+	const members = (Array.isArray(source.roles) ? [...source.roles] : []).filter((entry) => entry !== null && typeof entry === "object" && typeof entry.roleId === "string" && entry.roleId !== "").sort((left, right) => memberSort(left) - memberSort(right)).map((entry) => ({
+		roleId: entry.roleId,
+		lifecycle: normalizeLifecycleOverride(entry.lifecycleOverride)
+	}));
+	return {
+		name: name ?? source.name ?? "",
+		description: source.description ?? "",
+		members
+	};
+}
+/** 角色复制目标（view 的 requestEdit 直接吃这个形状） */
+function roleCopyTarget(role, takenNames) {
+	const draft = roleDraftFromRole(role, nextCopyName(role.name ?? "", takenNames));
+	return {
+		role: null,
+		copyOf: role,
+		initial: {
+			...role,
+			...draft,
+			id: ""
+		}
+	};
+}
+/** 预分组复制目标（成员顺序即 team_members.sort；三态覆盖值已归一） */
+function teamCopyTarget(team, takenNames) {
+	const draft = teamDraftFromTeam(team, nextTeamCopyName(team.name ?? "", takenNames));
+	const memberLifecycles = {};
+	for (const member of draft.members) memberLifecycles[member.roleId] = member.lifecycle;
+	return {
+		team: null,
+		copyOf: team,
+		initialValues: {
+			name: draft.name,
+			description: draft.description,
+			memberIds: draft.members.map((member) => member.roleId),
+			memberLifecycles
+		}
 	};
 }
 //#endregion
@@ -2318,6 +2469,8 @@ function LoadingState({ text }) {
 /** 角色表单（新建/编辑复用）：同步禁空白校验 + 模型三项下拉（目录空时降级自由文本） */
 function RoleForm(props) {
 	const { t, initial } = props;
+	/** M15：源角色名（undefined = 普通新建/编辑；非 undefined = 复制打开的新建表单） */
+	const copyOf = props.copyOf;
 	const [name, setName] = react.useState(initial?.name ?? "");
 	const [description, setDescription] = react.useState(initial?.description ?? "");
 	const [prompt, setPrompt] = react.useState(initial?.prompt ?? "");
@@ -2366,6 +2519,8 @@ function RoleForm(props) {
 	const effortChoices = effortOptionsFor(props.models, provider, model, reasoningEffort);
 	const presetOptions = agentPresetOptions(props.presetCatalog, agentPreset, t);
 	const presetUnavailable = props.presetCatalog !== null && props.presetCatalog !== void 0 && !props.presetCatalog.available;
+	const isCopy = copyOf !== void 0;
+	const title = isCopy ? t("roles.copy.title") : initial === null || initial === void 0 ? t("roles.new") : t("roles.edit");
 	const submit = async (event) => {
 		event.preventDefault();
 		setAttempted(true);
@@ -2380,8 +2535,8 @@ function RoleForm(props) {
 	return /* @__PURE__ */ react.createElement("form", {
 		className: "ta-form",
 		onSubmit: (event) => void submit(event),
-		"aria-label": initial === null || initial === void 0 ? t("roles.new") : t("roles.edit")
-	}, /* @__PURE__ */ react.createElement("h3", { className: "ta-form-title" }, initial === null || initial === void 0 ? t("roles.new") : t("roles.edit")), /* @__PURE__ */ react.createElement("label", { className: "ta-field" }, /* @__PURE__ */ react.createElement("span", { className: "ta-field-label" }, t("form.name"), " *"), /* @__PURE__ */ react.createElement("input", {
+		"aria-label": title
+	}, /* @__PURE__ */ react.createElement("h3", { className: "ta-form-title" }, title), isCopy && /* @__PURE__ */ react.createElement("p", { className: "ta-form-note" }, t("roles.copy.source", { name: copyOf })), /* @__PURE__ */ react.createElement("label", { className: "ta-field" }, /* @__PURE__ */ react.createElement("span", { className: "ta-field-label" }, t("form.name"), " *"), /* @__PURE__ */ react.createElement("input", {
 		className: "ta-input",
 		value: name,
 		onChange: (event) => setName(event.target.value),
@@ -2563,7 +2718,7 @@ function RolesView(props) {
 			active = false;
 		};
 	}, []);
-	/** null = 列表态；{ role: null } = 新建；{ role: Role } = 编辑 */
+	/** null = 列表态；{ role: null } = 新建；{ role: Role } = 编辑；{ role: null, copyOf, initial } = 复制 */
 	const [editing, setEditing] = react.useState(null);
 	const [deleting, setDeleting] = react.useState(null);
 	const [deleteBusy, setDeleteBusy] = react.useState(false);
@@ -2587,7 +2742,11 @@ function RolesView(props) {
 		setEditing(null);
 		setError(null);
 	};
-	/** 切换编辑对象（新建/编辑都走这里）：脏则先确认 */
+	/**
+	* 切换编辑对象（新建/编辑/复制都走这里）：脏则先确认。
+	* 口径沿用既有的「新建 → 新建」：目标 id 都为 null（例如从一个复制/新建切到另一个复制/新建）
+	* 时不弹确认、未保存草稿静默丢弃——`editSwitchNeedsConfirm` 只比较实体 id，不比较复制来源。
+	*/
 	const requestEdit = (next) => {
 		if (editSwitchNeedsConfirm(editing === null ? void 0 : editing.role?.id ?? null, next.role?.id ?? null, dirtyRef.current)) {
 			setPendingEdit(next);
@@ -2597,10 +2756,20 @@ function RolesView(props) {
 		setError(null);
 		setEditing(next);
 	};
+	/**
+	* M15（§25.3 / D69、D70）：「复制」= 打开**新建**表单并按源角色预填（不落库）。
+	* 零副作用的保证落在 `roleCopyTarget`：`role: null` → 保存走 create（`submitRoleDraft` 分派）；
+	* 打开/取消都不发请求，不预建行。名字预填下一个可用后缀名
+	* （`<原名>-副本`，占用则 `-副本2`…，角色名按 NOCASE 判定占用）。
+	* 复制态之间互切沿用「新建 → 新建」口径：静默丢弃未保存草稿、不弹确认。
+	*/
+	const requestCopy = (role) => {
+		requestEdit(roleCopyTarget(role, props.roles.map((item) => item.name)));
+	};
 	const submitRole = async (draft) => {
 		setNotice(null);
 		setError(null);
-		const result = editing?.role == null ? await api.createRole(draft) : await api.updateRole(editing.role.id, draft);
+		const result = await submitRoleDraft(api, editing ?? { role: null }, draft);
 		if (result.ok) {
 			setEditing(null);
 			return true;
@@ -2634,11 +2803,12 @@ function RolesView(props) {
 		view: classifyTaError(error),
 		t
 	}), notice !== null && /* @__PURE__ */ react.createElement(NoticeLine, { text: notice }), editing !== null && /* @__PURE__ */ react.createElement(RoleForm, {
-		key: editing.role?.id ?? "new",
+		key: editing.role?.id ?? (editing.copyOf !== void 0 ? `copy-${editing.copyOf.id}` : "new"),
 		t,
 		models: props.models,
 		presetCatalog,
-		initial: editing.role,
+		initial: editing.initial ?? editing.role,
+		copyOf: editing.copyOf?.name,
 		onSubmit: submitRole,
 		onCancel: closeForm,
 		onDirtyChange
@@ -2690,6 +2860,10 @@ function RolesView(props) {
 			onClick: () => requestEdit({ role })
 		}, t("roles.edit")), /* @__PURE__ */ react.createElement("button", {
 			type: "button",
+			className: "ta-btn",
+			onClick: () => requestCopy(role)
+		}, t("roles.copy")), /* @__PURE__ */ react.createElement("button", {
+			type: "button",
 			className: "ta-btn ta-btn-ghost-danger",
 			onClick: () => {
 				setNotice(null);
@@ -2732,7 +2906,9 @@ function applyMemberLifecycleChange(selection, roleId, rawValue) {
 /** 预分组表单（新建/编辑复用）：名称必填、描述、成员角色有序多选 */
 function TeamForm(props) {
 	const { t, initial } = props;
-	const initialValues = teamFormValues(initial);
+	/** M15：源预分组名（undefined = 普通新建/编辑；非 undefined = 复制打开的新建表单） */
+	const copyOf = props.copyOf;
+	const initialValues = props.initialValues ?? teamFormValues(initial);
 	const [name, setName] = react.useState(initialValues.name);
 	const [description, setDescription] = react.useState(initialValues.description);
 	const [memberIds, setMemberIds] = react.useState([...initialValues.memberIds]);
@@ -2748,13 +2924,15 @@ function TeamForm(props) {
 	const roleById = react.useMemo(() => new Map(props.roles.map((role) => [role.id, role])), [props.roles]);
 	const lifecycleChoices = teamLifecycleOverrideOptions(t);
 	const hasEnabledRoles = props.roles.some((role) => role.enabled);
+	const isCopy = copyOf !== void 0;
+	const title = isCopy ? t("teams.copy.title") : initial === null || initial === void 0 ? t("teams.new") : t("teams.edit");
 	const values = {
 		name,
 		description,
 		memberIds,
 		memberLifecycles
 	};
-	const dirty = isTeamFormDirty(initial, values);
+	const dirty = props.initialValues !== void 0 ? isTeamFormValuesDirty(props.initialValues, values) : isTeamFormDirty(initial, values);
 	const reportDirty = props.onDirtyChange;
 	react.useEffect(() => {
 		reportDirty?.(dirty);
@@ -2799,8 +2977,8 @@ function TeamForm(props) {
 	return /* @__PURE__ */ react.createElement("form", {
 		className: "ta-form",
 		onSubmit: (event) => void submit(event),
-		"aria-label": initial === null || initial === void 0 ? t("teams.new") : t("teams.edit")
-	}, /* @__PURE__ */ react.createElement("h3", { className: "ta-form-title" }, initial === null || initial === void 0 ? t("teams.new") : t("teams.edit")), /* @__PURE__ */ react.createElement("label", { className: "ta-field" }, /* @__PURE__ */ react.createElement("span", { className: "ta-field-label" }, t("form.name"), " *"), /* @__PURE__ */ react.createElement("input", {
+		"aria-label": title
+	}, /* @__PURE__ */ react.createElement("h3", { className: "ta-form-title" }, title), isCopy && /* @__PURE__ */ react.createElement("p", { className: "ta-form-note" }, t("teams.copy.source", { name: copyOf })), /* @__PURE__ */ react.createElement("label", { className: "ta-field" }, /* @__PURE__ */ react.createElement("span", { className: "ta-field-label" }, t("form.name"), " *"), /* @__PURE__ */ react.createElement("input", {
 		className: "ta-input",
 		value: name,
 		onChange: (event) => setName(event.target.value),
@@ -2920,7 +3098,11 @@ function TeamsView(props) {
 		setEditing(null);
 		setError(null);
 	};
-	/** 切换编辑对象（新建/编辑都走这里）：脏则先确认 */
+	/**
+	* 切换编辑对象（新建/编辑/复制都走这里）：脏则先确认。
+	* 口径沿用既有的「新建 → 新建」：目标 id 都为 null（例如从一个复制/新建切到另一个复制/新建）
+	* 时不弹确认、未保存草稿静默丢弃——`editSwitchNeedsConfirm` 只比较实体 id，不比较复制来源。
+	*/
 	const requestEdit = (next) => {
 		if (editSwitchNeedsConfirm(editing === null ? void 0 : editing.team?.id ?? null, next.team?.id ?? null, dirtyRef.current)) {
 			setPendingEdit(next);
@@ -2930,10 +3112,19 @@ function TeamsView(props) {
 		setError(null);
 		setEditing(next);
 	};
+	/**
+	* M15（§25.3 / D69、D70）：「复制」= 打开**新建**分组表单并按源分组预填（不落库）。
+	* 预填 description + 成员顺序 + 逐成员会话策略覆盖值（`initialValues`）；`team: null` →
+	* 保存走 create（`submitTeamDraft` 分派），打开/取消都不发请求、不预建行。
+	* 复制态之间互切沿用「新建 → 新建」口径：静默丢弃未保存草稿、不弹确认。
+	*/
+	const requestCopy = (team) => {
+		requestEdit(teamCopyTarget(team, props.teams.map((item) => item.name)));
+	};
 	const submitTeam = async (draft) => {
 		setNotice(null);
 		setError(null);
-		const result = editing?.team == null ? await api.createTeam(draft) : await api.updateTeam(editing.team.id, draft);
+		const result = await submitTeamDraft(api, editing ?? { team: null }, draft);
 		if (result.ok) {
 			setEditing(null);
 			return true;
@@ -2965,10 +3156,12 @@ function TeamsView(props) {
 		view: classifyTaError(error),
 		t
 	}), notice !== null && /* @__PURE__ */ react.createElement(NoticeLine, { text: notice }), editing !== null && /* @__PURE__ */ react.createElement(TeamForm, {
-		key: editing.team?.id ?? "new",
+		key: editing.team?.id ?? (editing.copyOf !== void 0 ? `copy-${editing.copyOf.id}` : "new"),
 		t,
 		roles: props.roles,
 		initial: editing.team,
+		initialValues: editing.initialValues,
+		copyOf: editing.copyOf?.name,
 		onSubmit: submitTeam,
 		onCancel: closeForm,
 		onDirtyChange
@@ -3002,6 +3195,10 @@ function TeamsView(props) {
 			className: "ta-btn",
 			onClick: () => requestEdit({ team })
 		}, t("teams.edit")), /* @__PURE__ */ react.createElement("button", {
+			type: "button",
+			className: "ta-btn",
+			onClick: () => requestCopy(team)
+		}, t("teams.copy")), /* @__PURE__ */ react.createElement("button", {
 			type: "button",
 			className: "ta-btn ta-btn-ghost-danger",
 			onClick: () => {

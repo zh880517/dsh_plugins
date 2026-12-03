@@ -38,8 +38,9 @@ import {
   type SqlWriter,
   type Team,
 } from './db.js';
+import { duplicateRole, duplicateTeam } from './duplicate.js';
 import { isRoomMemberSession } from './rooms.js';
-import { FieldValidationError } from './validation.js';
+import { FieldValidationError, readDuplicateInput } from './validation.js';
 
 /** 注册时需要的宿主能力（host.ts 装配传 openDb/idGen；与 REST 共用同一条连接与时钟） */
 export interface ConfigToolsDeps {
@@ -64,8 +65,8 @@ interface ConfigToolDefinition {
   execute(args: unknown, exec: ToolExec): Promise<unknown>;
 }
 
-/** 角色/预分组工具的四种动作（enum 与 description 共用同一份定义） */
-const ACTIONS = ['list', 'create', 'update', 'delete'] as const;
+/** 角色/预分组工具的动作（list/create/update/delete + M15 复制；enum 与 description 共用同一份定义） */
+const ACTIONS = ['list', 'create', 'update', 'delete', 'duplicate'] as const;
 
 type Action = (typeof ACTIONS)[number];
 
@@ -89,7 +90,8 @@ const ROLE_INPUT_FIELDS = [
 const TEAM_INPUT_FIELDS = ['name', 'description', 'roleIds', 'members'] as const;
 
 /** action 的统一说明（两个工具共用：必填项随动作变化） */
-const ACTION_DESCRIPTION = '动作：list 查看（无其它必填）、create 新建（name 必填）、update 修改（id 必填）、delete 删除（id 与 confirm: true 必填）';
+const ACTION_DESCRIPTION =
+  '动作：list 查看（无其它必填）、create 新建（name 必填）、update 修改（id 必填）、delete 删除（id 与 confirm: true 必填）、duplicate 复制（id 必填；name 可选，省略则自动 `<原名>-副本`，被占用时递增 -副本2/-副本3…）';
 
 /** 角色视图 schema（list 摘要与写回执共用；prompt 只在 includePrompt/写回执时出现） */
 const ROLE_VIEW_SCHEMA = {
@@ -293,10 +295,10 @@ function openOrExplain(deps: ConfigToolsDeps): SqlWriter {
   }
 }
 
-/** 校验 action（未知/缺失 → 400 三段式，hint 说明各动作必填什么） */
+/** 校验 action（未知/缺失 → 400 三段式，hint 说明各动作必填什么；白名单取 ACTIONS，不手写第二份） */
 function actionOf(deps: ConfigToolsDeps, input: Record<string, unknown>): Action {
   const action = input.action;
-  if (action !== 'list' && action !== 'create' && action !== 'update' && action !== 'delete') {
+  if (!(ACTIONS as readonly unknown[]).includes(action)) {
     const label = typeof action === 'string' ? `「${action}」` : JSON.stringify(action) ?? '（未传）';
     toolError(
       `未知 action ${label}（可用：${ACTIONS.join('、')}）。`,
@@ -304,12 +306,12 @@ function actionOf(deps: ConfigToolsDeps, input: Record<string, unknown>): Action
       libraryState(deps),
     );
   }
-  return action;
+  return action as Action;
 }
 
-/** update/delete 的 id 必填校验（list/create 返回空串） */
+/** update/delete/duplicate 的 id 必填校验（list/create 返回空串） */
 function requiredIdOf(deps: ConfigToolsDeps, input: Record<string, unknown>, action: Action, kind: 'role' | 'team'): string {
-  if (action !== 'update' && action !== 'delete') return '';
+  if (action !== 'update' && action !== 'delete' && action !== 'duplicate') return '';
   const raw = input.id;
   if (typeof raw !== 'string' || raw.trim() === '') {
     const label = kind === 'role' ? '角色' : '预分组';
@@ -321,6 +323,17 @@ function requiredIdOf(deps: ConfigToolsDeps, input: Record<string, unknown>, act
     );
   }
   return raw;
+}
+
+/**
+ * duplicate 动作的 REST 同形请求体（M15 / §25.3）：`sourceId` 取工具 `id`，`name` 出现才带过。
+ * 复用 validation.readDuplicateInput——REST 与工具对「缺 sourceId / 名字含空白 / 名字为空」
+ * 是同一份三段式文案（不复制校验逻辑）。
+ */
+function duplicateBodyOf(input: Record<string, unknown>, id: string): Record<string, unknown> {
+  const body: Record<string, unknown> = { sourceId: id };
+  if (Object.hasOwn(input, 'name')) body.name = input.name;
+  return body;
 }
 
 /** 当前角色/预分组清单（state 段：名字 + id，照着改就能过） */
@@ -561,15 +574,19 @@ function roleTool(deps: ConfigToolsDeps): ConfigToolDefinition {
   return {
     name: 'teamagents_role',
     description:
-      '管理角色库（新建/修改/删除/查看角色）。角色=成员的职责提示词与默认模型；可绑定 Agent preset（该 preset 的 persona/工具/技能集，空=继承 Lead 组合）；删除会从所有预分组移除。用法：action 选 list/create/update/delete；update/delete 传 id，delete 还要 confirm: true。',
+      '管理角色库（新建/修改/删除/查看/复制角色）。角色=成员的职责提示词与默认模型；可绑定 Agent preset（该 preset 的 persona/工具/技能集，空=继承 Lead 组合）；删除会从所有预分组移除。用法：action 选 list/create/update/delete/duplicate；update/delete/duplicate 传 id，delete 还要 confirm: true。duplicate 以源角色为模板逐字段复制（除 id/name/创建时间），省略 name 时自动叫 `<原名>-副本`。',
     parameters: {
       type: 'object',
       properties: {
         action: { type: 'string', enum: [...ACTIONS], description: ACTION_DESCRIPTION },
-        id: { type: 'string', description: '角色 id（role-<uuid>）；update/delete 必填，用 action:list 取（name 不是 id）' },
+        id: {
+          type: 'string',
+          description: '角色 id（role-<uuid>）；update/delete/duplicate 必填，用 action:list 取（name 不是 id）',
+        },
         name: {
           type: 'string',
-          description: '角色名（create 必填）：不区分大小写唯一、不能含任何空白字符（@ 提及按空白切段）',
+          description:
+            '角色名（create 必填；duplicate 可选）：不区分大小写唯一、不能含任何空白字符（@ 提及按空白切段）；duplicate 省略时自动 `<原名>-副本`（被占用则 -副本2…），显式给出时重名会拒绝而不是改名',
         },
         description: { type: 'string', description: '一句话身份描述（谁/负责什么，展示用）' },
         prompt: { type: 'string', description: '职责提示词全文（成员被拉起时作为其职责段；可省略）' },
@@ -613,7 +630,7 @@ function roleTool(deps: ConfigToolsDeps): ConfigToolDefinition {
           roles: { type: 'array', items: ROLE_VIEW_SCHEMA },
           role: {
             oneOf: [ROLE_VIEW_SCHEMA, IDENTITY_SCHEMA],
-            description: '写回执：create/update 为角色视图；delete 为被删角色的 { id, name }',
+            description: '写回执：create/update/duplicate 为角色视图；delete 为被删角色的 { id, name }',
           },
           deleted: { type: 'boolean' },
           removedFromTeams: { type: 'array', items: { type: 'string' }, description: '被级联移除该角色的预分组名' },
@@ -645,6 +662,14 @@ function roleTool(deps: ConfigToolsDeps): ConfigToolDefinition {
         }
         if (action === 'create') {
           const role = createRole(db, pickFields(input, ROLE_INPUT_FIELDS), deps.gen);
+          return jsonSafe({ ok: true, role: roleView(role, true, []) });
+        }
+        if (action === 'duplicate') {
+          // M15 / §25.3：与 REST POST /teamagents/roles/duplicate 共用服务层同一实现（不绕 HTTP）
+          const parsed = readDuplicateInput(duplicateBodyOf(input, id), 'role');
+          const role = duplicateRole(db, parsed, deps.gen);
+          if (role === undefined) throwNotFound(deps, db, 'role', id);
+          // 新角色不在任何预分组里（复制不继承源角色的入组引用）
           return jsonSafe({ ok: true, role: roleView(role, true, []) });
         }
         if (action === 'update') {
@@ -681,13 +706,20 @@ function teamTool(deps: ConfigToolsDeps): ConfigToolDefinition {
   return {
     name: 'teamagents_team',
     description:
-      '管理预分组（新建/修改/删除/查看）。预分组=开房时选用的角色阵容，成员顺序即群内顺序。成员可逐人覆盖会话策略（members[].lifecycle：省略=跟随角色库，task=单任务每轮新会话，resident=常驻全程复用）。用法：action 选 list/create/update/delete；update/delete 传 id，delete 还要 confirm: true。',
+      '管理预分组（新建/修改/删除/查看/复制）。预分组=开房时选用的角色阵容，成员顺序即群内顺序。成员可逐人覆盖会话策略（members[].lifecycle：省略=跟随角色库，task=单任务每轮新会话，resident=常驻全程复用）。用法：action 选 list/create/update/delete/duplicate；update/delete/duplicate 传 id，delete 还要 confirm: true。duplicate 复制说明、成员顺序与逐成员会话策略覆盖，不碰既有房间（快照语义不变）。',
     parameters: {
       type: 'object',
       properties: {
         action: { type: 'string', enum: [...ACTIONS], description: ACTION_DESCRIPTION },
-        id: { type: 'string', description: '预分组 id（team-<uuid>）；update/delete 必填，用 action:list 取（name 不是 id）' },
-        name: { type: 'string', description: '预分组名（create 必填；可含空格、可重名）' },
+        id: {
+          type: 'string',
+          description: '预分组 id（team-<uuid>）；update/delete/duplicate 必填，用 action:list 取（name 不是 id）',
+        },
+        name: {
+          type: 'string',
+          description:
+            '预分组名（create 必填；duplicate 可选；可含空格、可重名）：duplicate 省略时自动 `<原名>-副本`（被占用则 -副本2…）；显式给出时按该名创建（允许与既有分组重名，与 create 对齐）',
+        },
         description: { type: 'string', description: '预分组说明（可选，展示用）' },
         roleIds: {
           type: 'array',
@@ -726,7 +758,7 @@ function teamTool(deps: ConfigToolsDeps): ConfigToolDefinition {
           teams: { type: 'array', items: TEAM_VIEW_SCHEMA },
           team: {
             oneOf: [TEAM_VIEW_SCHEMA, IDENTITY_SCHEMA],
-            description: '写回执：create/update 为预分组视图；delete 为被删分组的 { id, name }',
+            description: '写回执：create/update/duplicate 为预分组视图；delete 为被删分组的 { id, name }',
           },
           deleted: { type: 'boolean' },
           changed: {
@@ -754,6 +786,13 @@ function teamTool(deps: ConfigToolsDeps): ConfigToolDefinition {
         }
         if (action === 'create') {
           const team = createTeam(db, pickFields(input, TEAM_INPUT_FIELDS), deps.gen);
+          return jsonSafe({ ok: true, team: teamView(team, roleIndex(db)) });
+        }
+        if (action === 'duplicate') {
+          // M15 / §25.3：与 REST POST /teamagents/teams/duplicate 共用服务层同一实现（不绕 HTTP）
+          const parsed = readDuplicateInput(duplicateBodyOf(input, id), 'team');
+          const team = duplicateTeam(db, parsed, deps.gen);
+          if (team === undefined) throwNotFound(deps, db, 'team', id);
           return jsonSafe({ ok: true, team: teamView(team, roleIndex(db)) });
         }
         if (action === 'update') {

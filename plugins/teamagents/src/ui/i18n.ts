@@ -40,6 +40,10 @@ const ZH: Record<string, string> = {
   // —— 角色视图 ——
   'roles.new': '新建角色',
   'roles.edit': '编辑角色',
+  // M15（§25.3 / D69、D70）：复制 = 打开**新建**表单并按源角色预填（保存才创建，取消零副作用）
+  'roles.copy': '复制',
+  'roles.copy.title': '复制角色',
+  'roles.copy.source': '根据角色「{name}」复制；保存后才创建新角色，取消无副作用。',
   'roles.delete': '删除',
   'roles.empty.title': '还没有角色',
   'roles.empty.hint': '空库起步，没有预置数据。创建第一个角色：填写身份描述与职责提示词，保存后就能在预分组里编排它。',
@@ -90,6 +94,10 @@ const ZH: Record<string, string> = {
   // —— 预分组视图 ——
   'teams.new': '新建预分组',
   'teams.edit': '编辑预分组',
+  // M15（§25.3 / D69、D70）：复制 = 打开**新建**表单并按源分组预填（保存才创建，取消零副作用）
+  'teams.copy': '复制',
+  'teams.copy.title': '复制分组',
+  'teams.copy.source': '根据预分组「{name}」复制；保存后才创建新分组，取消无副作用。',
   'teams.delete': '删除',
   'teams.empty.title': '还没有预分组',
   'teams.empty.hint': '预分组是预先编好的角色阵容：新建会话时选一个，该会话就成为 TeamAgents 群聊房间。',
@@ -343,6 +351,10 @@ const EN: Record<string, string> = {
   // —— roles view ——
   'roles.new': 'New role',
   'roles.edit': 'Edit role',
+  // M15 (§25.3 / D69, D70): duplicate opens a prefilled NEW-role form (create only on save)
+  'roles.copy': 'Duplicate',
+  'roles.copy.title': 'Duplicate role',
+  'roles.copy.source': 'Copied from role “{name}”. The new role is created only after you save; cancelling changes nothing.',
   'roles.delete': 'Delete',
   'roles.empty.title': 'No roles yet',
   'roles.empty.hint':
@@ -403,6 +415,10 @@ const EN: Record<string, string> = {
   // —— teams view ——
   'teams.new': 'New team',
   'teams.edit': 'Edit team',
+  // M15 (§25.3 / D69, D70): duplicate opens a prefilled NEW-team form (create only on save)
+  'teams.copy': 'Duplicate',
+  'teams.copy.title': 'Duplicate team',
+  'teams.copy.source': 'Copied from team “{name}”. The new team is created only after you save; cancelling changes nothing.',
   'teams.delete': 'Delete',
   'teams.empty.title': 'No teams yet',
   'teams.empty.hint':

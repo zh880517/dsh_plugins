@@ -80,6 +80,35 @@ export interface ConfigApi {
   deleteTeam(id: string): Promise<ApiResult>;
 }
 
+// ———————— 表单保存的 create / update 分派（M15 起含「复制 = 新建语义」） ————————
+//
+// 「目标 → 实际 HTTP 动作」是复制功能最危险的一段接线：复制态（role/team 为 null）若误走 update，
+// 就会用副本字段覆盖源实体。抽成独立函数让这条分派可直测（假 IO 记录请求序列），视图只调用它。
+
+/**
+ * 保存角色表单：目标无既有实体（`role == null`，新建 / 复制）→ create；否则 → update 该 id。
+ * @param target - 视图编辑态目标；复制态由 `roleCopyTarget` 产出，`role` 恒为 null（create）
+ */
+export async function submitRoleDraft(
+  api: Pick<ConfigApi, 'createRole' | 'updateRole'>,
+  target: { role: Role | null },
+  draft: RoleDraft,
+): Promise<ApiResult> {
+  return target.role == null ? api.createRole(draft) : api.updateRole(target.role.id, draft);
+}
+
+/**
+ * 保存预分组表单：目标无既有实体（`team == null`，新建 / 复制）→ create；否则 → update 该 id。
+ * @param target - 视图编辑态目标；复制态由 `teamCopyTarget` 产出，`team` 恒为 null（create）
+ */
+export async function submitTeamDraft(
+  api: Pick<ConfigApi, 'createTeam' | 'updateTeam'>,
+  target: { team: Team | null },
+  draft: TeamDraft,
+): Promise<ApiResult> {
+  return target.team == null ? api.createTeam(draft) : api.updateTeam(target.team.id, draft);
+}
+
 // ———————— 表单校验（规则与服务端 validation.ts 对齐） ————————
 
 /** 角色名问题：required = 空；whitespace = 含空白字符（@ 解析按空白切段，设计 §4.1/§9.2） */
@@ -585,9 +614,12 @@ export function teamFormValues(initial?: Team | null): TeamFormValues {
   };
 }
 
-/** 预分组表单是否被改动（名称 / 描述 / 成员集合与顺序 / 任一成员覆盖策略） */
-export function isTeamFormDirty(initial: Team | null | undefined, values: TeamFormValues): boolean {
-  const base = teamFormValues(initial);
+/**
+ * 预分组表单值是否被改动（名称 / 描述 / 成员集合与顺序 / 任一成员覆盖策略）。
+ * 抽成「以初值为基准」的形态：编辑态先 `teamFormValues(initial)` 再比较；复制的预填值
+ * 本身就是 `TeamFormValues`（由 `teamCopyTarget.initialValues` 产出），可直接当基准。
+ */
+export function isTeamFormValuesDirty(base: TeamFormValues, values: TeamFormValues): boolean {
   if (base.name !== values.name || base.description !== values.description) return true;
   if (base.memberIds.length !== values.memberIds.length) return true;
   if (base.memberIds.some((id, index) => id !== values.memberIds[index])) return true;
@@ -595,6 +627,11 @@ export function isTeamFormDirty(initial: Team | null | undefined, values: TeamFo
   return values.memberIds.some(
     (id) => (base.memberLifecycles[id] ?? '') !== (values.memberLifecycles[id] ?? ''),
   );
+}
+
+/** 预分组表单是否被改动（编辑初值 → TeamFormValues 后走 isTeamFormValuesDirty） */
+export function isTeamFormDirty(initial: Team | null | undefined, values: TeamFormValues): boolean {
+  return isTeamFormValuesDirty(teamFormValues(initial), values);
 }
 
 /**

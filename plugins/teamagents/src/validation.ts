@@ -433,6 +433,43 @@ export function readTeamPatch(body: unknown): TeamPatch {
   return patch;
 }
 
+/**
+ * 复制输入的归一形态（M15，设计 §25.3）：REST `POST /teamagents/{roles,teams}/duplicate` 的
+ * `{ sourceId, name? }` 与配置工具 `duplicate` 动作（工具面 `{ action:'duplicate', id, name? }`，
+ * id 由工具层换成 sourceId）共用。
+ */
+export interface DuplicateInput {
+  /** 要复制的实体 id（必填） */
+  sourceId: string;
+  /** 显式名字；省略 = 由服务层按 `<原名>-副本` 自动生成（被占用则 -副本2…） */
+  name?: string;
+}
+
+/**
+ * 复制请求体 → `{ sourceId, name? }`（设计 §25.2 / §25.3）。
+ * - `sourceId` 必填非空字符串（缺失/空串 → 400 三段式，hint 给取 id 的方式）；
+ * - `name` 省略 = 自动副本名；出现时按该实体的既有名字校验（角色名禁任何空白、分组名仅需
+ *   非空）后照办、不静默改名。**占用判定不在这里做**：角色由 roles.name NOCASE UNIQUE
+ *   在 DB 层兜住（重名 → 三段式拒绝）；分组名本来就不唯一（create/update 都允许重名），
+ *   复制态与常规 create 对齐——显式重名允许（M15 裁决 R1）。
+ */
+export function readDuplicateInput(body: unknown, kind: 'role' | 'team'): DuplicateInput {
+  const object = asObject(body);
+  const sourceId = object.sourceId;
+  if (typeof sourceId !== 'string' || sourceId.trim() === '') {
+    const label = kind === 'role' ? '角色' : '预分组';
+    const example = kind === 'role' ? 'role-<uuid>' : 'team-<uuid>';
+    const list = kind === 'role' ? 'roles' : 'teams';
+    fail(
+      'sourceId',
+      `缺少要复制的${label} id（sourceId）`,
+      `请求体必须带 sourceId（源${label} id，形如 ${example}）：先 GET /teamagents/${list} 或 action:list 取 id；name 可选，省略则自动加 -副本 后缀。`,
+    );
+  }
+  const name = kind === 'role' ? readRoleName(object) : readTeamName(object);
+  return name === undefined ? { sourceId } : { sourceId, name };
+}
+
 /** POST /teamagents/sessions/:id/enable 收敛后的选组方式（teamId 与 roleIds 恰好其一） */
 export interface RoomEnableInput {
   teamId?: string;

@@ -2,6 +2,7 @@
 // M1 用上移/下移调整顺序，拖拽留 M5）+ 删除确认。members 提交顺序即 team_members.sort。
 // M13：每个成员行可单独覆盖「会话策略」（跟随角色 / 单任务 / 常驻），保存时随整份 members 提交；
 // 列表卡片的色点 title 标注每个成员的生效策略，卡片计数栏标出覆盖人数。
+// M15：卡片加「复制」——打开新建表单并预填 description + 成员顺序 + 逐成员会话策略（保存才创建）。
 import * as React from 'react';
 
 import type { Role, Team } from '../db.js';
@@ -11,6 +12,7 @@ import {
   classifyTaError,
   editSwitchNeedsConfirm,
   isTeamFormDirty,
+  isTeamFormValuesDirty,
   memberEffectiveLifecycle,
   memberLifecycleHint,
   memberLifecycleLabel,
@@ -21,6 +23,7 @@ import {
   roleDefaultLifecycle,
   selectableRoles,
   splitEnabledMembers,
+  submitTeamDraft,
   teamDraftOf,
   teamFormValues,
   teamLifecycleOverrideOptions,
@@ -30,10 +33,12 @@ import {
   type ConfigApi,
   type IssueText,
   type TeamDraft,
+  type TeamFormValues,
   type TeamLifecycleOverride,
   type TeamMemberSelection,
   type TeamMemberSelectionState,
 } from './logic.js';
+import { teamCopyTarget } from './duplicate-logic.js';
 import { ColorDot, ConfirmDialog, EmptyState, ErrorBanner, NoticeLine, useTransientNotice } from './widgets.js';
 
 /**
@@ -59,6 +64,18 @@ export function TeamForm(props: {
   roles: readonly Role[];
   /** 编辑中的预分组（null/undefined = 新建） */
   initial?: Team | null;
+  /**
+   * M15：复制表单的预填值（来自 `teamCopyTarget.initialValues`）。与 `initial` 二选一：
+   * 给了它就用它当表单初值（成员顺序 / 逐成员覆盖三态）与脏检查基准——复制态没有库里的 Team，
+   * 也不需要构造表单读不到的成员条目字段。
+   */
+  initialValues?: TeamFormValues;
+  /**
+   * M15（§25.3 / D69、D70）：源预分组名——非 undefined 表示本表单是点「复制」打开的**新建**表单：
+   * 标题改为「复制分组」并在表单头标明来源；提交仍是 create（`initialValues` 是预填的副本初值），
+   * 取消零副作用（不预建行）。
+   */
+  copyOf?: string;
   /** 提交：返回 true = 保存成功（父层关闭表单）；false = 失败（父层展示错误横幅） */
   onSubmit: (draft: TeamDraft) => Promise<boolean>;
   onCancel: () => void;
@@ -66,9 +83,12 @@ export function TeamForm(props: {
   onDirtyChange?: (dirty: boolean) => void;
 }): React.ReactElement {
   const { t, initial } = props;
+  /** M15：源预分组名（undefined = 普通新建/编辑；非 undefined = 复制打开的新建表单） */
+  const copyOf = props.copyOf;
   // 表单由父层用 key 按编辑对象重挂（换目标即刷新初值），所以初值只在挂载时取一次；
-  // 初值与提交/脏检查共用 teamFormValues，避免「M13 加了覆盖策略、初值忘了带」三处漂移。
-  const initialValues = teamFormValues(initial);
+  // 初值与提交/脏检查共用 teamFormValues / isTeamFormValuesDirty，三处不漂移。
+  // M15：复制态没有库里的 Team，直接吃 `initialValues`（TeamFormValues，字段全被消费）。
+  const initialValues = props.initialValues ?? teamFormValues(initial);
   const [name, setName] = React.useState(initialValues.name);
   const [description, setDescription] = React.useState(initialValues.description);
   const [memberIds, setMemberIds] = React.useState<string[]>([...initialValues.memberIds]);
@@ -88,11 +108,18 @@ export function TeamForm(props: {
   const lifecycleChoices = teamLifecycleOverrideOptions(t);
   // 候选耗尽的原因分三种（M5 P1-6：停用角色不进候选，不能再说「全部角色都已加入」）
   const hasEnabledRoles = props.roles.some((role) => role.enabled);
+  // M15（§25.3）：复制模式是**新建**表单（提交走 create），只把标题改成「复制分组」并标明来源。
+  const isCopy = copyOf !== undefined;
+  const title = isCopy ? t('teams.copy.title') : initial === null || initial === undefined ? t('teams.new') : t('teams.edit');
 
   // P1-7：把「表单是否改过」报给父层（切换编辑对象前据此弹「放弃未保存的修改？」）。
   // 与提交共用同一份 values：脏检查与 payload 的字段集合不会漂移（M13 起含成员覆盖策略）。
+  // M15：复制态以预填值为基准（否则恒脏/恒不脏都会错）。
   const values = { name, description, memberIds, memberLifecycles };
-  const dirty = isTeamFormDirty(initial, values);
+  const dirty =
+    props.initialValues !== undefined
+      ? isTeamFormValuesDirty(props.initialValues, values)
+      : isTeamFormDirty(initial, values);
   const reportDirty = props.onDirtyChange;
   React.useEffect(() => {
     reportDirty?.(dirty);
@@ -136,8 +163,10 @@ export function TeamForm(props: {
   };
 
   return (
-    <form className="ta-form" onSubmit={(event) => void submit(event)} aria-label={initial === null || initial === undefined ? t('teams.new') : t('teams.edit')}>
-      <h3 className="ta-form-title">{initial === null || initial === undefined ? t('teams.new') : t('teams.edit')}</h3>
+    <form className="ta-form" onSubmit={(event) => void submit(event)} aria-label={title}>
+      <h3 className="ta-form-title">{title}</h3>
+      {/* M15：来源提示——用户知道自己是从哪个分组复制来的，且「保存才创建」 */}
+      {isCopy && <p className="ta-form-note">{t('teams.copy.source', { name: copyOf })}</p>}
 
       <label className="ta-field">
         <span className="ta-field-label">{t('form.name')} *</span>
@@ -319,6 +348,19 @@ export function TeamForm(props: {
   );
 }
 
+/**
+ * 视图的编辑态目标（M15 起三形态，与角色视图同构）：
+ * - `{ team: null }` = 新建；`{ team: Team }` = 编辑；
+ * - `{ team: null, copyOf, initialValues }` = 点「复制」打开的新建表单：`team` 恒为 null
+ *   （保存走 create），`initialValues` 是按源分组预填好的 `TeamFormValues`（`teamCopyTarget` 产出），
+ *   `copyOf` 供标题/来源提示。
+ */
+interface TeamEditTarget {
+  team: Team | null;
+  copyOf?: Team;
+  initialValues?: TeamFormValues;
+}
+
 /** 预分组视图（列表 + 表单 + 删除确认） */
 export function TeamsView(props: {
   t: Translate;
@@ -329,7 +371,7 @@ export function TeamsView(props: {
   onDirtyChange?: (dirty: boolean) => void;
 }): React.ReactElement {
   const { t, api } = props;
-  const [editing, setEditing] = React.useState<{ team: Team | null } | null>(null);
+  const [editing, setEditing] = React.useState<TeamEditTarget | null>(null);
   const [deleting, setDeleting] = React.useState<Team | null>(null);
   const [deleteBusy, setDeleteBusy] = React.useState(false);
   const [error, setError] = React.useState<unknown>(null);
@@ -338,7 +380,7 @@ export function TeamsView(props: {
   // P1-7：与角色视图同口径的脏检查（有未保存修改时切换编辑对象先确认）
   const dirtyRef = React.useRef(false);
   const [formDirty, setFormDirty] = React.useState(false);
-  const [pendingEdit, setPendingEdit] = React.useState<{ team: Team | null } | null>(null);
+  const [pendingEdit, setPendingEdit] = React.useState<TeamEditTarget | null>(null);
   const onDirtyChange = React.useCallback((dirty: boolean) => {
     dirtyRef.current = dirty;
     setFormDirty(dirty);
@@ -355,8 +397,12 @@ export function TeamsView(props: {
     setError(null);
   };
 
-  /** 切换编辑对象（新建/编辑都走这里）：脏则先确认 */
-  const requestEdit = (next: { team: Team | null }): void => {
+  /**
+   * 切换编辑对象（新建/编辑/复制都走这里）：脏则先确认。
+   * 口径沿用既有的「新建 → 新建」：目标 id 都为 null（例如从一个复制/新建切到另一个复制/新建）
+   * 时不弹确认、未保存草稿静默丢弃——`editSwitchNeedsConfirm` 只比较实体 id，不比较复制来源。
+   */
+  const requestEdit = (next: TeamEditTarget): void => {
     const currentId = editing === null ? undefined : editing.team?.id ?? null;
     if (editSwitchNeedsConfirm(currentId, next.team?.id ?? null, dirtyRef.current)) {
       setPendingEdit(next);
@@ -367,10 +413,21 @@ export function TeamsView(props: {
     setEditing(next);
   };
 
+  /**
+   * M15（§25.3 / D69、D70）：「复制」= 打开**新建**分组表单并按源分组预填（不落库）。
+   * 预填 description + 成员顺序 + 逐成员会话策略覆盖值（`initialValues`）；`team: null` →
+   * 保存走 create（`submitTeamDraft` 分派），打开/取消都不发请求、不预建行。
+   * 复制态之间互切沿用「新建 → 新建」口径：静默丢弃未保存草稿、不弹确认。
+   */
+  const requestCopy = (team: Team): void => {
+    requestEdit(teamCopyTarget(team, props.teams.map((item) => item.name)));
+  };
+
   const submitTeam = async (draft: TeamDraft): Promise<boolean> => {
     setNotice(null);
     setError(null);
-    const result = editing?.team == null ? await api.createTeam(draft) : await api.updateTeam(editing.team.id, draft);
+    // create/update 分派收在 logic.submitTeamDraft（复制态 team=null → POST create，绝不 PUT 源 id）
+    const result = await submitTeamDraft(api, editing ?? { team: null }, draft);
     if (result.ok) {
       setEditing(null);
       return true;
@@ -419,11 +476,14 @@ export function TeamsView(props: {
 
       {editing !== null && (
         // key 按编辑对象切换：换编辑目标时表单整体重挂，useState 初值随之刷新（P1-7 脏检查在 requestEdit）
+        // M15：复制态 key 用源分组 id（换复制源也要重挂，否则预填值不刷新）；team 恒为 null。
         <TeamForm
-          key={editing.team?.id ?? 'new'}
+          key={editing.team?.id ?? (editing.copyOf !== undefined ? `copy-${editing.copyOf.id}` : 'new')}
           t={t}
           roles={props.roles}
           initial={editing.team}
+          initialValues={editing.initialValues}
+          copyOf={editing.copyOf?.name}
           onSubmit={submitTeam}
           onCancel={closeForm}
           onDirtyChange={onDirtyChange}
@@ -468,6 +528,10 @@ export function TeamsView(props: {
                   <span className="ta-card-actions">
                     <button type="button" className="ta-btn" onClick={() => requestEdit({ team })}>
                       {t('teams.edit')}
+                    </button>
+                    {/* M15：复制 = 打开预填的新建表单（保存才创建，取消零副作用） */}
+                    <button type="button" className="ta-btn" onClick={() => requestCopy(team)}>
+                      {t('teams.copy')}
                     </button>
                     <button type="button" className="ta-btn ta-btn-ghost-danger" onClick={() => { setNotice(null); setError(null); setDeleting(team); }}>
                       {t('teams.delete')}

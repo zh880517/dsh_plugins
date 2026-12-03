@@ -3,6 +3,7 @@
 // M8：角色生命周期（常驻成员 / 一次性任务成员）——表单加 radio 组、卡片给「一次性」徽标；
 // 取值与文案 key 统一在 logic.ts（lifecycleOptions / lifecycleLabel），提交草稿走 roleDraftOf。
 // M11：卡片头改角色头像（内置卡通 SVG × 颜色 token 染色），表单加「头像」选择网格 + 染色预览。
+// M15：卡片加「复制」——打开新建表单并按源角色逐字段预填（保存才创建，取消零副作用）。
 // 校验矩阵与错误分类在 logic.ts；REST 调用经 props.api（config-page 用 taJson 实现）。
 import * as React from 'react';
 
@@ -26,6 +27,7 @@ import {
   roleModelLine,
   roleNameIssueText,
   sortIssueText,
+  submitRoleDraft,
   validateRoleName,
   type ConfigApi,
   type IssueText,
@@ -33,6 +35,7 @@ import {
   type RoleDraft,
 } from './logic.js';
 import { fetchAgentPresets, type AgentPresetCatalog } from './ta-fetch.js';
+import { roleCopyTarget } from './duplicate-logic.js';
 import { RoleAvatar, RoleAvatarPicker } from './avatar.js';
 import { ConfirmDialog, EmptyState, ErrorBanner, NoticeLine, useTransientNotice } from './widgets.js';
 
@@ -42,6 +45,12 @@ export function RoleForm(props: {
   models: readonly ModelCatalogEntry[];
   /** 编辑中的角色（null/undefined = 新建） */
   initial?: Role | null;
+  /**
+   * M15（§25.3 / D69、D70）：源角色名——非 undefined 表示本表单是点「复制」打开的**新建**表单：
+   * 标题改为「复制角色」并在表单头标明来源；提交仍是 create（`initial` 是预填的副本初值），
+   * 取消零副作用（不预建行）。
+   */
+  copyOf?: string;
   /**
    * M9（§20.3）：Agent 组合目录（`GET /teamagents/presets` 的响应体）；
    * null/undefined = 尚未取到（只给继承项 + 当前绑定值），`available:false` = 预设服务降级
@@ -55,6 +64,8 @@ export function RoleForm(props: {
   onDirtyChange?: (dirty: boolean) => void;
 }): React.ReactElement {
   const { t, initial } = props;
+  /** M15：源角色名（undefined = 普通新建/编辑；非 undefined = 复制打开的新建表单） */
+  const copyOf = props.copyOf;
   const [name, setName] = React.useState(initial?.name ?? '');
   const [description, setDescription] = React.useState(initial?.description ?? '');
   const [prompt, setPrompt] = React.useState(initial?.prompt ?? '');
@@ -110,6 +121,10 @@ export function RoleForm(props: {
   // M9：preset 下拉选项（继承项恒在首位；broken 不可选；当前值不在列表时追加，防保存静默重置）
   const presetOptions = agentPresetOptions(props.presetCatalog, agentPreset, t);
   const presetUnavailable = props.presetCatalog !== null && props.presetCatalog !== undefined && !props.presetCatalog.available;
+  // M15（§25.3）：复制模式是**新建**表单（提交走 create），只把标题改成「复制角色」并标明来源；
+  // 编辑/新建两种既有形态的标题不变（无 copyOf）。
+  const isCopy = copyOf !== undefined;
+  const title = isCopy ? t('roles.copy.title') : initial === null || initial === undefined ? t('roles.new') : t('roles.edit');
 
   const submit = async (event: React.FormEvent): Promise<void> => {
     event.preventDefault();
@@ -125,8 +140,10 @@ export function RoleForm(props: {
   };
 
   return (
-    <form className="ta-form" onSubmit={(event) => void submit(event)} aria-label={initial === null || initial === undefined ? t('roles.new') : t('roles.edit')}>
-      <h3 className="ta-form-title">{initial === null || initial === undefined ? t('roles.new') : t('roles.edit')}</h3>
+    <form className="ta-form" onSubmit={(event) => void submit(event)} aria-label={title}>
+      <h3 className="ta-form-title">{title}</h3>
+      {/* M15：来源提示——用户知道自己是从哪个角色复制来的，且「保存才创建」 */}
+      {isCopy && <p className="ta-form-note">{t('roles.copy.source', { name: copyOf })}</p>}
 
       <label className="ta-field">
         <span className="ta-field-label">{t('form.name')} *</span>
@@ -402,6 +419,19 @@ export function RoleForm(props: {
   );
 }
 
+/**
+ * 视图的编辑态目标（M15 起三形态）：
+ * - `{ role: null }` = 新建（空表单）；
+ * - `{ role: Role }` = 编辑；
+ * - `{ role: null, copyOf, initial }` = 点「复制」打开的新建表单：`role` 恒为 null（保存走 create），
+ *   `initial` 是按源角色预填好的副本初值（`roleCopyTarget` 产出），`copyOf` 供标题/来源提示。
+ */
+interface RoleEditTarget {
+  role: Role | null;
+  copyOf?: Role;
+  initial?: Role;
+}
+
 /** 角色视图（列卡片 + 表单 + 删除确认） */
 export function RolesView(props: {
   t: Translate;
@@ -437,8 +467,8 @@ export function RolesView(props: {
       active = false;
     };
   }, []);
-  /** null = 列表态；{ role: null } = 新建；{ role: Role } = 编辑 */
-  const [editing, setEditing] = React.useState<{ role: Role | null } | null>(null);
+  /** null = 列表态；{ role: null } = 新建；{ role: Role } = 编辑；{ role: null, copyOf, initial } = 复制 */
+  const [editing, setEditing] = React.useState<RoleEditTarget | null>(null);
   const [deleting, setDeleting] = React.useState<Role | null>(null);
   const [deleteBusy, setDeleteBusy] = React.useState(false);
   const [error, setError] = React.useState<unknown>(null);
@@ -449,7 +479,7 @@ export function RolesView(props: {
   const dirtyRef = React.useRef(false);
   /** 表单脏状态的渲染态副本（ref 不触发重渲染；M5：切视图前要据此上报 config-page） */
   const [formDirty, setFormDirty] = React.useState(false);
-  const [pendingEdit, setPendingEdit] = React.useState<{ role: Role | null } | null>(null);
+  const [pendingEdit, setPendingEdit] = React.useState<RoleEditTarget | null>(null);
   const onDirtyChange = React.useCallback((dirty: boolean) => {
     dirtyRef.current = dirty;
     setFormDirty(dirty);
@@ -466,8 +496,12 @@ export function RolesView(props: {
     setError(null);
   };
 
-  /** 切换编辑对象（新建/编辑都走这里）：脏则先确认 */
-  const requestEdit = (next: { role: Role | null }): void => {
+  /**
+   * 切换编辑对象（新建/编辑/复制都走这里）：脏则先确认。
+   * 口径沿用既有的「新建 → 新建」：目标 id 都为 null（例如从一个复制/新建切到另一个复制/新建）
+   * 时不弹确认、未保存草稿静默丢弃——`editSwitchNeedsConfirm` 只比较实体 id，不比较复制来源。
+   */
+  const requestEdit = (next: RoleEditTarget): void => {
     const currentId = editing === null ? undefined : editing.role?.id ?? null;
     if (editSwitchNeedsConfirm(currentId, next.role?.id ?? null, dirtyRef.current)) {
       setPendingEdit(next);
@@ -478,10 +512,22 @@ export function RolesView(props: {
     setEditing(next);
   };
 
+  /**
+   * M15（§25.3 / D69、D70）：「复制」= 打开**新建**表单并按源角色预填（不落库）。
+   * 零副作用的保证落在 `roleCopyTarget`：`role: null` → 保存走 create（`submitRoleDraft` 分派）；
+   * 打开/取消都不发请求，不预建行。名字预填下一个可用后缀名
+   * （`<原名>-副本`，占用则 `-副本2`…，角色名按 NOCASE 判定占用）。
+   * 复制态之间互切沿用「新建 → 新建」口径：静默丢弃未保存草稿、不弹确认。
+   */
+  const requestCopy = (role: Role): void => {
+    requestEdit(roleCopyTarget(role, props.roles.map((item) => item.name)));
+  };
+
   const submitRole = async (draft: RoleDraft): Promise<boolean> => {
     setNotice(null);
     setError(null);
-    const result = editing?.role == null ? await api.createRole(draft) : await api.updateRole(editing.role.id, draft);
+    // create/update 分派收在 logic.submitRoleDraft（复制态 role=null → POST create，绝不 PUT 源 id）
+    const result = await submitRoleDraft(api, editing ?? { role: null }, draft);
     if (result.ok) {
       setEditing(null);
       return true;
@@ -529,13 +575,15 @@ export function RolesView(props: {
       {editing !== null && (
         // key 按编辑对象切换：换编辑目标（或新建 ↔ 编辑互切）时表单整体重挂，
         // useState 初值随之刷新——否则旧字段值会残留并提交到新 id 上。
+        // M15：复制态 key 用源角色 id（换复制源也要重挂，否则预填值不刷新）；role 恒为 null。
         // P1-7：重挂前由 requestEdit 做脏检查（有改动先确认，取消则维持原编辑对象）。
         <RoleForm
-          key={editing.role?.id ?? 'new'}
+          key={editing.role?.id ?? (editing.copyOf !== undefined ? `copy-${editing.copyOf.id}` : 'new')}
           t={t}
           models={props.models}
           presetCatalog={presetCatalog}
-          initial={editing.role}
+          initial={editing.initial ?? editing.role}
+          copyOf={editing.copyOf?.name}
           onSubmit={submitRole}
           onCancel={closeForm}
           onDirtyChange={onDirtyChange}
@@ -606,6 +654,10 @@ export function RolesView(props: {
                 <span className="ta-card-actions">
                   <button type="button" className="ta-btn" onClick={() => requestEdit({ role })}>
                     {t('roles.edit')}
+                  </button>
+                  {/* M15：复制 = 打开预填的新建表单（保存才创建，取消零副作用） */}
+                  <button type="button" className="ta-btn" onClick={() => requestCopy(role)}>
+                    {t('roles.copy')}
                   </button>
                   <button type="button" className="ta-btn ta-btn-ghost-danger" onClick={() => { setNotice(null); setError(null); setDeleting(role); }}>
                     {t('roles.delete')}

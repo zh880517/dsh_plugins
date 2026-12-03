@@ -29,6 +29,7 @@ import {
   type IdGen,
   type SqlWriter,
 } from './db.js';
+import { duplicateRole, duplicateTeam } from './duplicate.js';
 import type { LlmPreflight, MemberDeliveryDeps, SubagentsService } from './dispatch.js';
 import { describeInterruptError, interruptMember, InterruptError } from './interrupt.js';
 import {
@@ -74,7 +75,7 @@ import {
 import { ensureScratchDir, scratchDirFor } from './scratch.js';
 import { openDatabase, closeDatabase, databasePath, describeOpenError, displayPath, lastMigration } from './sqlite.js';
 import { registerLeadTools } from './tools.js';
-import { FieldValidationError, readRoomEnableInput } from './validation.js';
+import { FieldValidationError, readDuplicateInput, readRoomEnableInput } from './validation.js';
 
 // M1 只需要 webServer；M2-1 追加 'tools'（teamagents_* 工具）与 'agents'（拿 live Agent
 // 挂章程）；M3-1 追加 'subagents'（成员拉起/派发，设计 §13.1 终态）。缺任一服务的
@@ -680,7 +681,20 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise
         return methodNotAllowed(res, 'GET, POST');
       }
       if (parts.length === 2) {
-        const id = decodeSegment(parts[1]!);
+        const segment = decodeSegment(parts[1]!);
+        // M15（设计 §25.3 / D70）：复制角色——立即创建，body {sourceId, name?}；名字省略自动
+        // `<原名>-副本`、显式重名 400 不静默改名、源不存在 404，全部由服务层产出同一份三段式。
+        // 角色 id 恒为 `role-<uuid>`，不会与固定段 `duplicate` 冲突。
+        if (segment === 'duplicate') {
+          if (method !== 'POST') return methodNotAllowed(res, 'POST');
+          // C1：先 await 读体再开库（同 roles POST）
+          const input = readDuplicateInput(await readJsonBody(req), 'role');
+          const role = duplicateRole(openDb(), input, idGen);
+          if (role === undefined) throw new NotFoundError('role', input.sourceId);
+          send(res, 200, { role });
+          return;
+        }
+        const id = segment;
         if (method === 'PUT') {
           // C1：同 roles POST——await 之后才取库句柄
           const body = await readJsonBody(req);
@@ -715,7 +729,19 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise
         return methodNotAllowed(res, 'GET, POST');
       }
       if (parts.length === 2) {
-        const id = decodeSegment(parts[1]!);
+        const segment = decodeSegment(parts[1]!);
+        // M15（设计 §25.3 / D70）：复制预分组——立即创建（1 行 + N 成员行同一事务），
+        // body {sourceId, name?}；成员顺序与逐成员会话策略覆盖原样复制，不碰既有房间。
+        if (segment === 'duplicate') {
+          if (method !== 'POST') return methodNotAllowed(res, 'POST');
+          // C1：先 await 读体再开库（同 teams POST）
+          const input = readDuplicateInput(await readJsonBody(req), 'team');
+          const team = duplicateTeam(openDb(), input, idGen);
+          if (team === undefined) throw new NotFoundError('team', input.sourceId);
+          send(res, 200, { team });
+          return;
+        }
+        const id = segment;
         if (method === 'PUT') {
           // C1：同 teams POST——await 之后才取库句柄
           const body = await readJsonBody(req);
@@ -1244,7 +1270,7 @@ function sendNotFound(res: ServerResponse, pathname: string): void {
     res,
     404,
     `未知路由 ${pathname}`,
-    '可用路由：/teamagents/state、/teamagents/models、/teamagents/presets、/teamagents/roles[/:id]、/teamagents/teams[/:id]、/teamagents/sessions/:sessionId[/enable|/disable|/messages|/interrupt|/pipeline|/pipeline/control|/rebuild|/reset-team]。',
+    '可用路由：/teamagents/state、/teamagents/models、/teamagents/presets、/teamagents/roles[/:id|/duplicate]、/teamagents/teams[/:id|/duplicate]、/teamagents/sessions/:sessionId[/enable|/disable|/messages|/interrupt|/pipeline|/pipeline/control|/rebuild|/reset-team]。',
     '请求未被处理，数据未改动。',
   );
 }
