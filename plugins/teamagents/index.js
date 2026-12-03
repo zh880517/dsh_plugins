@@ -236,18 +236,72 @@ function readRoleIds(object) {
 	}
 	return [...value];
 }
-/** POST /teamagents/teams 的请求体 → 全量字段（name 必填，roleIds 缺省 []） */
+/**
+* members 元素（M13 / D60）：`{ roleId, lifecycle? }` 形状。`roleId` 非空字符串、数组内去重
+* 保序（数组顺序即成员顺序）；`lifecycle` 省略 = `''`（跟随角色库），出现时只认
+* `'' | 'task' | 'resident'` 三态，其它值（含 null）一律拒绝。
+*/
+function readMembers(object) {
+	if (!Object.hasOwn(object, "members")) return void 0;
+	const value = object.members;
+	if (value === null) return [];
+	if (!Array.isArray(value)) fail("members", "members 必须是对象数组", "members 传 [{roleId, lifecycle?}] 有序数组（数组顺序就是成员顺序），例如 [{\"roleId\":\"role-…\",\"lifecycle\":\"task\"},{\"roleId\":\"role-…\"}]；不需要成员就传 [] 或省略。");
+	const seen = /* @__PURE__ */ new Set();
+	return value.map((item, index) => {
+		const field = `members[${index}]`;
+		if (item === null || typeof item !== "object" || Array.isArray(item)) fail(field, `members 第 ${index + 1} 项不是对象`, "每一项都必须是 { roleId, lifecycle? } 形状的对象，例如 {\"roleId\":\"role-…\",\"lifecycle\":\"task\"}；只做选择/排序（不改已有会话策略）时用 roleIds 更省事。");
+		const entry = item;
+		const roleId = entry.roleId;
+		if (typeof roleId !== "string" || roleId === "") fail(`${field}.roleId`, `members 第 ${index + 1} 项缺少角色 id（roleId）`, "members 每一项都必须带非空的 roleId 字符串（有效 id 先用 GET /teamagents/roles 或 action:list 查）。");
+		if (seen.has(roleId)) fail(`${field}.roleId`, `members 含重复角色：${roleId}`, "同一个角色在一个分组里只能出现一次；去掉重复项后按期望顺序重排提交。");
+		seen.add(roleId);
+		let lifecycle = "";
+		if (Object.hasOwn(entry, "lifecycle")) {
+			const raw = entry.lifecycle;
+			if (raw !== "" && raw !== "task" && raw !== "resident") fail(`${field}.lifecycle`, `members 第 ${index + 1} 项的 lifecycle 不合法（收到 ${JSON.stringify(raw)}）`, "lifecycle 三态：省略或 \"\" = 跟随角色库（不覆盖）；\"task\" = 覆盖为一次性任务成员（每轮新会话）；\"resident\" = 覆盖为常驻成员（全程复用）。");
+			lifecycle = raw;
+		}
+		return {
+			roleId,
+			lifecycle
+		};
+	});
+}
+function readTeamMemberSource(object) {
+	const hasMembers = Object.hasOwn(object, "members");
+	const hasRoleIds = Object.hasOwn(object, "roleIds");
+	if (hasMembers && hasRoleIds) fail("members", "members 与 roleIds 不能同时提供", "团队输入二选一：需要显式设置/清空会话策略时用 members（[{\"roleId\":\"role-…\",\"lifecycle\":\"task\"}]），只做选择/排序时用 roleIds（不改已有会话策略）；两者不能同时出现。");
+	if (hasMembers) return {
+		kind: "members",
+		members: readMembers(object) ?? []
+	};
+	const roleIds = readRoleIds(object);
+	return roleIds === void 0 ? void 0 : {
+		kind: "roleIds",
+		roleIds
+	};
+}
+/** POST /teamagents/teams 的请求体 → 全量字段（name 必填，members 缺省 []） */
 function readTeamInput(body) {
 	const object = asObject(body);
 	const name = readTeamName(object);
 	if (name === void 0) fail("name", "缺少分组名（name）", "POST /teamagents/teams 的请求体必须带非空 name 字段，例如 {\"name\":\"评审组\"}。");
+	const source = readTeamMemberSource(object);
+	const members = source === void 0 ? [] : source.kind === "members" ? source.members : source.roleIds.map((roleId) => ({
+		roleId,
+		lifecycle: ""
+	}));
 	return {
 		name,
 		description: readText(object, "description") ?? "",
-		roleIds: readRoleIds(object) ?? []
+		members
 	};
 }
-/** PUT /teamagents/teams/:id 的请求体 → 只读出现的键（roleIds 出现即全量替换） */
+/**
+* PUT /teamagents/teams/:id 的请求体 → 只读出现的键。**保留来源**：`roleIds` 原样留在
+* `patch.roleIds`（纯选择，db 层按 roleId 沿用既有覆盖），`members` 留在 `patch.members`
+* （显式覆盖，全量替换）。
+*/
 function readTeamPatch(body) {
 	const object = asObject(body);
 	const patch = {};
@@ -255,8 +309,9 @@ function readTeamPatch(body) {
 	if (name !== void 0) patch.name = name;
 	const description = readText(object, "description");
 	if (description !== void 0) patch.description = description;
-	const roleIds = readRoleIds(object);
-	if (roleIds !== void 0) patch.roleIds = roleIds;
+	const source = readTeamMemberSource(object);
+	if (source?.kind === "members") patch.members = source.members;
+	else if (source?.kind === "roleIds") patch.roleIds = source.roleIds;
 	return patch;
 }
 /**
@@ -635,6 +690,13 @@ var MIGRATIONS = [
   CREATE INDEX IF NOT EXISTS idx_room_tasks_queue ON room_tasks(room_id, status, seq);
   ALTER TABLE rooms ADD COLUMN pipeline TEXT;
   ALTER TABLE rooms ADD COLUMN pipeline_status TEXT NOT NULL DEFAULT 'running';
+  `,
+	`
+  -- v8（M13 / D60）：分组级成员生命周期覆盖。只追加，不改历史迁移。
+  -- team_members.lifecycle：''（缺省）= 未覆盖，跟随角色库 roles.lifecycle；'task' / 'resident' =
+  -- 本分组对这个成员的覆盖。生效值 = lifecycle || roles.lifecycle。旧库升级后既有成员由 DEFAULT
+  -- 回填空串——未覆盖，行为与升级前完全一致（分组快照取角色默认）。
+  ALTER TABLE team_members ADD COLUMN lifecycle TEXT NOT NULL DEFAULT '';
   `
 ];
 /**
@@ -674,19 +736,27 @@ function toRole(row) {
 		updatedAt: row.updated_at
 	};
 }
+/** `team_members.lifecycle` 原始值 → 覆盖值：只认两个生命周期字面量，其它（脏数据）按未覆盖 */
+function toLifecycleOverride(raw) {
+	return raw === "task" || raw === "resident" ? raw : "";
+}
 function toTeam(base, members) {
 	return {
 		id: base.id,
 		name: base.name,
 		description: base.description,
-		roles: members.map((member) => ({
-			roleId: member.role_id,
-			name: member.name,
-			description: member.description,
-			color: member.color,
-			sort: member.sort,
-			lifecycle: toLifecycle(member.lifecycle)
-		}))
+		roles: members.map((member) => {
+			const lifecycleOverride = toLifecycleOverride(member.member_lifecycle);
+			return {
+				roleId: member.role_id,
+				name: member.name,
+				description: member.description,
+				color: member.color,
+				sort: member.sort,
+				lifecycle: lifecycleOverride === "" ? toLifecycle(member.role_lifecycle) : lifecycleOverride,
+				lifecycleOverride
+			};
+		})
 	};
 }
 /** 校验角色名未被占用（NOCASE）；exceptId 用于更新时排除自身 */
@@ -757,7 +827,8 @@ function deleteRole(db, id) {
 function listTeams(db) {
 	const bases = db.prepare("SELECT id, name, description FROM teams ORDER BY created_at ASC, id ASC").all();
 	if (bases.length === 0) return [];
-	const members = db.prepare(`SELECT m.team_id, m.role_id, m.sort, r.name, r.description, r.color, r.lifecycle
+	const members = db.prepare(`SELECT m.team_id, m.role_id, m.sort, r.name, r.description, r.color,
+              r.lifecycle AS role_lifecycle, m.lifecycle AS member_lifecycle
        FROM team_members m JOIN roles r ON r.id = m.role_id
        ORDER BY m.sort ASC, m.role_id ASC`).all();
 	return bases.map((base) => toTeam(base, members.filter((member) => member.team_id === base.id)));
@@ -766,15 +837,16 @@ function listTeams(db) {
 function countTeams(db) {
 	return db.prepare("SELECT COUNT(*) AS n FROM teams").get().n;
 }
-function insertMembers(db, teamId, roleIds) {
-	const insert = db.prepare("INSERT INTO team_members (team_id, role_id, sort) VALUES (?, ?, ?)");
-	roleIds.forEach((roleId, index) => insert.run(teamId, roleId, index));
+function insertMembers(db, teamId, members) {
+	const insert = db.prepare("INSERT INTO team_members (team_id, role_id, sort, lifecycle) VALUES (?, ?, ?, ?)");
+	members.forEach((member, index) => insert.run(teamId, member.roleId, index, member.lifecycle));
 }
 /** 读单条预分组（rooms.ts 的 enable 校验也用它：分组存在性 + 名册） */
 function getTeam(db, id) {
 	const base = db.prepare("SELECT id, name, description FROM teams WHERE id = ?").get(id);
 	if (base === void 0) return void 0;
-	return toTeam(base, db.prepare(`SELECT m.team_id, m.role_id, m.sort, r.name, r.description, r.color, r.lifecycle
+	return toTeam(base, db.prepare(`SELECT m.team_id, m.role_id, m.sort, r.name, r.description, r.color,
+              r.lifecycle AS role_lifecycle, m.lifecycle AS member_lifecycle
        FROM team_members m JOIN roles r ON r.id = m.role_id
        WHERE m.team_id = ?
        ORDER BY m.sort ASC, m.role_id ASC`).all(id));
@@ -785,23 +857,31 @@ function assertRolesExist(db, roleIds) {
 	if (unknown.length > 0) throw new UnknownRoleIdsError(unknown);
 }
 /**
-* 建分组：name 必填可重名；roleIds 有序即成员顺序（重复项由校验层拒绝，
-* 无效 id 在这里对照角色库拒绝）。建组+成员同一事务。
+* 建分组：name 必填可重名；members 有序即成员顺序（重复项由校验层拒绝，
+* 无效 roleId 在这里对照角色库拒绝）。建组+成员同一事务。
+* `members` 可来自请求的 `members`（逐成员生命周期覆盖）或旧 `roleIds`（纯选择，
+* 校验层统一归一带 `lifecycle: ''`）。
 */
 function createTeam(db, input, gen) {
 	const fields = readTeamInput(input);
-	assertRolesExist(db, fields.roleIds);
+	const members = fields.members;
+	assertRolesExist(db, members.map((member) => member.roleId));
 	const id = gen.teamId();
 	const now = gen.now();
 	db.transaction(() => {
 		db.prepare("INSERT INTO teams (id, name, description, created_at, updated_at) VALUES (?, ?, ?, ?, ?)").run(id, fields.name, fields.description, now, now);
-		insertMembers(db, id, fields.roleIds);
+		insertMembers(db, id, members);
 	})();
 	return getTeam(db, id);
 }
 /**
-* 部分更新分组：name/description 只改出现的字段；roleIds 出现即全量替换（事务内
+* 部分更新分组：name/description 只改出现的字段；成员清单出现即全量替换（事务内
 * 先清后插）。空 patch 为合法 no-op。
+* 两条入口的来源由 validation.ts 保留（M13 / D60）：
+* - `patch.roleIds`（旧入口）= 纯选择/排序：**按 roleId 沿用该成员在分组里的既有覆盖**，
+*   被移除的角色连同其覆盖自然丢弃——绝不静默清空既有覆盖；
+* - `patch.members`（新入口）= 显式逐成员覆盖，含 `''` 表示清空该成员覆盖；
+* - 都不出现（仅改名等）= 沿用当前成员与覆盖。
 * @returns 更新后的分组；id 不存在时 undefined（路由层转 404）
 */
 function updateTeam(db, id, input, gen) {
@@ -811,13 +891,20 @@ function updateTeam(db, id, input, gen) {
 	if (Object.keys(patch).length === 0) return current;
 	const name = patch.name ?? current.name;
 	const description = patch.description ?? current.description;
-	const roleIds = patch.roleIds ?? current.roles.map((entry) => entry.roleId);
-	assertRolesExist(db, roleIds);
+	const previousByRole = new Map(current.roles.map((entry) => [entry.roleId, entry.lifecycleOverride]));
+	const members = patch.members ?? (patch.roleIds !== void 0 ? patch.roleIds.map((roleId) => ({
+		roleId,
+		lifecycle: previousByRole.get(roleId) ?? ""
+	})) : current.roles.map((entry) => ({
+		roleId: entry.roleId,
+		lifecycle: entry.lifecycleOverride
+	})));
+	assertRolesExist(db, members.map((member) => member.roleId));
 	const now = gen.now();
 	db.transaction(() => {
 		db.prepare("UPDATE teams SET name = ?, description = ?, updated_at = ? WHERE id = ?").run(name, description, now, id);
 		db.prepare("DELETE FROM team_members WHERE team_id = ?").run(id);
-		insertMembers(db, id, roleIds);
+		insertMembers(db, id, members);
 	})();
 	return getTeam(db, id);
 }
@@ -849,8 +936,12 @@ var RoomError = class extends Error {
 		this.hint = hint;
 	}
 };
-/** 快照列的 json 键序与 Role 字段一一对应（camelCase 出接口，设计 §4.3） */
-function snapshotOfRole(role) {
+/**
+* 快照列的 json 键序与 Role 字段一一对应（camelCase 出接口，设计 §4.3）。
+* `lifecycle`（M13 / D60）：按分组开启时传**生效值**（分组覆盖 ?? 角色默认），手选角色
+* 开启时省略参数 = 角色库默认——房间快照始终固化生效值，房间内语义稳定（D3）。
+*/
+function snapshotOfRole(role, lifecycle = role.lifecycle) {
 	return JSON.stringify({
 		name: role.name,
 		description: role.description,
@@ -860,7 +951,7 @@ function snapshotOfRole(role) {
 		reasoningEffort: role.reasoningEffort,
 		color: role.color,
 		avatar: role.avatar,
-		lifecycle: role.lifecycle,
+		lifecycle,
 		agentPreset: role.agentPreset
 	});
 }
@@ -960,6 +1051,8 @@ function raiseAlreadyEnabled(sessionId) {
 * M8：成员快照同时固化角色的 `lifecycle`（D29，房间内稳定）；`scratchDir` 由 Host 解析并传入
 * （D32，本层只落库；未传/创建失败 = NULL，开启照常成功）。
 * M9：快照同时固化角色的 `agentPreset`（D36，房间内稳定）；空串照原样落库 = 继承 Lead 组合。
+* M13 / D60：按分组开启时 `lifecycle` 固化**生效值**（分组覆盖 ?? 角色默认）；手选 roleIds
+* 开启不受分组覆盖影响（仍取角色库默认）。成员快照结构与语义不变。
 * 动作（单事务）：插 rooms 行 + room_members 快照（全员 not_started，**不拉起任何子代理**，
 * D13 惰性）+ 落一条 system 消息「群聊已开启，共 N 名成员」。
 */
@@ -973,12 +1066,18 @@ async function enableRoom(db, input, deps) {
 	let teamId;
 	let teamName;
 	let roleIds;
+	/**
+	* 按分组开启时的生效生命周期（M13 / D60）：`member.lifecycleOverride || role.lifecycle`
+	* 由 db 层派生进 `TeamRoleEntry.lifecycle`。手选 roleIds 路径保持 null —— 快照取角色默认。
+	*/
+	let lifecycleByRole = null;
 	if (input.teamId !== void 0) {
 		const team = getTeam(db, input.teamId);
 		if (team === void 0) throw new RoomError("team-not-found", sessionId, `预分组 ${input.teamId} 不存在`, "它可能已被删除；GET /teamagents/teams 查看当前列表后换一个分组。");
 		if (team.roles.length === 0) throw new RoomError("team-empty", sessionId, `预分组「${team.name}」名册为空`, "空分组无法建群；先 PUT /teamagents/teams/" + team.id + " 给它配置 roleIds，或改用手选角色方式开启。");
 		teamId = team.id;
 		teamName = team.name;
+		lifecycleByRole = new Map(team.roles.map((entry) => [entry.roleId, entry.lifecycle]));
 		const teamRoleIds = team.roles.map((entry) => entry.roleId);
 		const disabledIds = new Set(disabledRolesOf(db, teamRoleIds).map((role) => role.id));
 		roleIds = teamRoleIds.filter((roleId) => !disabledIds.has(roleId));
@@ -1002,7 +1101,10 @@ async function enableRoom(db, input, deps) {
 		if (getRoomRow(db, sessionId) !== void 0) raiseAlreadyEnabled(sessionId);
 		db.prepare("INSERT INTO rooms (id, team_id, team_name, status, enabled_at, last_activity, scratch_dir) VALUES (?, ?, ?, ?, ?, ?, ?)").run(sessionId, teamId, teamName, "active", now, now, scratchDir);
 		const insertMember = db.prepare("INSERT INTO room_members (room_id, role_id, snapshot, child_session_id, child_name, member_status, joined_at, last_active_at, dispatch_count) VALUES (?, ?, ?, NULL, NULL, ?, NULL, NULL, 0)");
-		for (const roleId of roleIds) insertMember.run(sessionId, roleId, snapshotOfRole(getRole(db, roleId)), "not_started");
+		for (const roleId of roleIds) {
+			const role = getRole(db, roleId);
+			insertMember.run(sessionId, roleId, snapshotOfRole(role, lifecycleByRole?.get(roleId) ?? role.lifecycle), "not_started");
+		}
 		insertRoomMessage(db, {
 			roomId: sessionId,
 			kind: "system",
@@ -1386,11 +1488,12 @@ var ROLE_INPUT_FIELDS = [
 	"lifecycle",
 	"agentPreset"
 ];
-/** 预分组输入字段（roleIds 有序即成员顺序） */
+/** 预分组输入字段（members 有序即成员顺序；roleIds 为旧纯选择入口，二者互斥） */
 var TEAM_INPUT_FIELDS = [
 	"name",
 	"description",
-	"roleIds"
+	"roleIds",
+	"members"
 ];
 /** action 的统一说明（两个工具共用：必填项随动作变化） */
 var ACTION_DESCRIPTION = "动作：list 查看（无其它必填）、create 新建（name 必填）、update 修改（id 必填）、delete 删除（id 与 confirm: true 必填）";
@@ -1481,7 +1584,16 @@ var TEAM_VIEW_SCHEMA = {
 					lifecycle: {
 						type: "string",
 						enum: ["resident", "task"],
-						description: "成员生命周期：resident 常驻成员 / task 一次性任务成员（选阵容时区分）"
+						description: "成员的**生效**生命周期：分组有覆盖时取覆盖，否则取角色库默认（展示用）"
+					},
+					lifecycleOverride: {
+						type: "string",
+						enum: [
+							"",
+							"resident",
+							"task"
+						],
+						description: "分组级覆盖值：\"\" = 跟随角色库（未覆盖），task / resident = 本分组对该成员的覆盖（M13 / D60）"
 					}
 				},
 				required: [
@@ -1489,7 +1601,8 @@ var TEAM_VIEW_SCHEMA = {
 					"name",
 					"color",
 					"enabled",
-					"lifecycle"
+					"lifecycle",
+					"lifecycleOverride"
 				],
 				additionalProperties: false
 			}
@@ -1626,7 +1739,7 @@ function validRolesState(deps, db) {
 function adaptConfigError(deps, error, db) {
 	if (error instanceof FieldValidationError) toolError$1(error.issue.summary, error.issue.hint, libraryState(deps, db));
 	if (error instanceof DuplicateRoleNameError) toolError$1(`角色名「${error.requested}」与已有角色「${error.existing}」重名（角色名不区分大小写）。`, "换一个角色名（名字里不能有任何空白字符）；要改既有角色请用 action:update + id。", libraryState(deps, db));
-	if (error instanceof UnknownRoleIdsError) toolError$1(error.message, "roleIds 里只能放已存在的角色 id（先 action:list 查），数组顺序即成员顺序；不确定成员时就省略 roleIds。", validRolesState(deps, db));
+	if (error instanceof UnknownRoleIdsError) toolError$1(error.message, "roleIds / members[].roleId 里只能放已存在的角色 id（先 action:list 查），数组顺序即成员顺序；不确定成员时就省略。", validRolesState(deps, db));
 	throw error;
 }
 /** id 不存在 → 三段式（hint 明确先 list 取 id） */
@@ -1682,14 +1795,15 @@ function roleView(role, withPrompt, teams) {
 function roleIndex(db) {
 	return new Map(listRoles(db).map((role) => [role.id, role]));
 }
-/** 预分组视图（成员顺序即 team.roles 顺序，不排序；lifecycle 来自角色库实时值） */
+/** 预分组视图（成员顺序即 team.roles 顺序，不排序；lifecycle 为生效值，lifecycleOverride 为覆盖值） */
 function teamView(team, roles) {
 	const members = team.roles.map((entry) => ({
 		id: entry.roleId,
 		name: entry.name,
 		color: entry.color,
 		enabled: roles.get(entry.roleId)?.enabled ?? false,
-		lifecycle: entry.lifecycle
+		lifecycle: entry.lifecycle,
+		lifecycleOverride: entry.lifecycleOverride
 	}));
 	return {
 		id: team.id,
@@ -1752,6 +1866,39 @@ function teamFields(team) {
 		name: team.name,
 		description: team.description,
 		roleIds: team.roles.map((entry) => entry.roleId)
+	};
+}
+/**
+* 成员行差异（M13，F1 收尾）：
+* - `sequence`：roleId+override **序列逐位比较**（含仅重排顺序——sort 确实变了）；
+* - `set`：集合比较（忽略顺序），只看成员集合或任一覆盖值是否变化。
+* `members` 路径用 sequence（重排也是实际改动）；`roleIds` 路径重排已由 `roleIds` 自身表达，
+* 用 set 只补报「成员集合/覆盖」变化，避免重复。
+*/
+function memberRowDiff(before, after) {
+	const sequence = before.roles.length !== after.roles.length || before.roles.some((entry, index) => {
+		const other = after.roles[index];
+		return entry.roleId !== other.roleId || entry.lifecycleOverride !== other.lifecycleOverride;
+	});
+	if (sequence) {
+		const beforeOverrides = new Map(before.roles.map((entry) => [entry.roleId, entry.lifecycleOverride]));
+		const afterOverrides = new Map(after.roles.map((entry) => [entry.roleId, entry.lifecycleOverride]));
+		if (beforeOverrides.size !== afterOverrides.size) return {
+			sequence,
+			set: true
+		};
+		for (const [roleId, override] of beforeOverrides) if (afterOverrides.get(roleId) !== override) return {
+			sequence,
+			set: true
+		};
+		return {
+			sequence,
+			set: false
+		};
+	}
+	return {
+		sequence,
+		set: false
 	};
 }
 function roleTool(deps) {
@@ -1855,7 +2002,7 @@ function roleTool(deps) {
 					changed: {
 						type: "array",
 						items: { type: "string" },
-						description: "update 时实际改动的字段名（只统计补丁里出现的字段）；空数组 = 补丁值与库中原值相同（无实际改动）"
+						description: "update 时实际改动的字段名（只统计补丁里出现的字段；角色没有成员维度，不会出现 members）；空数组 = 补丁值与库中原值相同（无实际改动）"
 					}
 				},
 				required: ["ok"],
@@ -1917,7 +2064,7 @@ function roleTool(deps) {
 function teamTool(deps) {
 	return {
 		name: "teamagents_team",
-		description: "管理预分组（新建/修改/删除/查看）。预分组=开房时选用的角色阵容，成员顺序即群内顺序。用法：action 选 list/create/update/delete；update/delete 传 id，delete 还要 confirm: true。",
+		description: "管理预分组（新建/修改/删除/查看）。预分组=开房时选用的角色阵容，成员顺序即群内顺序。成员可逐人覆盖会话策略（members[].lifecycle：省略=跟随角色库，task=单任务每轮新会话，resident=常驻全程复用）。用法：action 选 list/create/update/delete；update/delete 传 id，delete 还要 confirm: true。",
 		parameters: {
 			type: "object",
 			properties: {
@@ -1941,7 +2088,31 @@ function teamTool(deps) {
 				roleIds: {
 					type: "array",
 					items: { type: "string" },
-					description: "成员角色 id 的**有序**数组（顺序即群内成员顺序，不要排序）；update 传了就全量替换。先 action:list 查有效 id"
+					description: "成员角色 id 的**有序**数组（顺序即群内成员顺序，不要排序）；只做选择/排序，**不改变已有会话策略**（保留成员的既有覆盖，被移除角色的覆盖随之丢弃）；update 传了就全量替换。需要设置/清空会话策略请改用 members。先 action:list 查有效 id"
+				},
+				members: {
+					type: "array",
+					description: "成员数组（与 roleIds 二选一，不能同时给）：每项 { roleId, lifecycle? }；lifecycle 省略或 \"\" = 跟随角色库，task = 覆盖为单任务（每轮新会话），resident = 覆盖为常驻（全程复用）。数组顺序即群内成员顺序",
+					items: {
+						type: "object",
+						properties: {
+							roleId: {
+								type: "string",
+								description: "角色 id（role-<uuid>）；先 action:list 查有效 id"
+							},
+							lifecycle: {
+								type: "string",
+								enum: [
+									"",
+									"resident",
+									"task"
+								],
+								description: "该成员在本分组里的会话策略覆盖：\"\" 或省略 = 跟随角色库；task = 单任务（每轮新会话）；resident = 常驻（全程复用）"
+							}
+						},
+						required: ["roleId"],
+						additionalProperties: false
+					}
 				},
 				confirm: {
 					type: "boolean",
@@ -1968,7 +2139,7 @@ function teamTool(deps) {
 					changed: {
 						type: "array",
 						items: { type: "string" },
-						description: "update 时实际改动的字段名（只统计补丁里出现的字段）；空数组 = 补丁值与库中原值相同（无实际改动）"
+						description: "update 时实际改动的字段名；成员集合/顺序/会话策略（lifecycle override）有实际差异时也会报 members（members 路径含仅重排顺序；roleIds 路径重排由 roleIds 自身表达、成员增删或覆盖变化才补报 members）；空数组 = 无实际改动"
 					}
 				},
 				required: ["ok"],
@@ -2000,10 +2171,13 @@ function teamTool(deps) {
 					const patch = pickFields(input, TEAM_INPUT_FIELDS);
 					const team = updateTeam(db, id, patch, deps.gen);
 					if (team === void 0) throwNotFound(deps, db, "team", id);
+					const changed = changedFields(teamFields(before), teamFields(team), patch);
+					const rows = memberRowDiff(before, team);
+					if ((Object.hasOwn(patch, "members") ? rows.sequence : rows.set) && !changed.includes("members")) changed.push("members");
 					return jsonSafe$1({
 						ok: true,
 						team: teamView(team, roleIndex(db)),
-						changed: changedFields(teamFields(before), teamFields(team), patch)
+						changed
 					});
 				}
 				if (input.confirm !== true) rejectTeamDelete(deps, db, id);
@@ -7569,7 +7743,7 @@ function sendFailure(res, error) {
 		return;
 	}
 	if (error instanceof UnknownRoleIdsError) {
-		sendError(res, 400, error.message, "先 GET /teamagents/roles 查看有效角色 id，再按期望的成员顺序提交 roleIds。", safeValidRolesState());
+		sendError(res, 400, error.message, "先 GET /teamagents/roles 查看有效角色 id，再按期望的成员顺序提交 roleIds（或 members[].roleId）。", safeValidRolesState());
 		return;
 	}
 	if (error instanceof PipelineApiError) {

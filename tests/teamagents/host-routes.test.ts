@@ -298,7 +298,7 @@ describe('state 与 OPTIONS', () => {
     expect(json).toEqual({
       available: true,
       counts: { roles: 0, teams: 0 },
-      db: { version: 7, home: dataHome, path: path.join(home, 'teamagents.db'), migratedFrom: false },
+      db: { version: 8, home: dataHome, path: path.join(home, 'teamagents.db'), migratedFrom: false },
       reason: null,
     });
   });
@@ -538,7 +538,15 @@ describe('teams 路由与角色级联', () => {
     const team = (await call(mounted, 'POST', '/teamagents/teams', { name: '评审组', roleIds: [r2.id, r1.id] })).json.team;
     expect(team.name).toBe('评审组');
     expect(team.roles.map((entry: any) => entry.roleId)).toEqual([r2.id, r1.id]);
-    expect(team.roles[0]).toEqual({ roleId: r2.id, name: 'R2', description: '', color: 'green', sort: 0, lifecycle: 'resident' });
+    expect(team.roles[0]).toEqual({
+      roleId: r2.id,
+      name: 'R2',
+      description: '',
+      color: 'green',
+      sort: 0,
+      lifecycle: 'resident',
+      lifecycleOverride: '',
+    });
 
     const replaced = (await call(mounted, 'PUT', `/teamagents/teams/${team.id}`, { roleIds: [r1.id] })).json.team;
     expect(replaced.roles.map((entry: any) => entry.roleId)).toEqual([r1.id]);
@@ -548,11 +556,95 @@ describe('teams 路由与角色级联', () => {
     expect((await call(mounted, 'GET', '/teamagents/teams')).json.teams).toEqual([]);
   });
 
-  it('GET /teams 名册为 roles 投影（不含 prompt/模型字段，含 lifecycle）', async () => {
+  it('GET /teams 名册为 roles 投影（不含 prompt/模型字段，含 lifecycle 生效值与 lifecycleOverride 覆盖值）', async () => {
     const r = await createRole('R', { prompt: '秘密章程', model: 'deepseek-chat' });
     const team = (await call(mounted, 'POST', '/teamagents/teams', { name: 'T', roleIds: [r.id] })).json.team;
-    expect(Object.keys(team.roles[0]).sort()).toEqual(['color', 'description', 'lifecycle', 'name', 'roleId', 'sort']);
+    expect(Object.keys(team.roles[0]).sort()).toEqual(['color', 'description', 'lifecycle', 'lifecycleOverride', 'name', 'roleId', 'sort']);
     expect(team.roles[0].lifecycle).toBe('resident');
+    expect(team.roles[0].lifecycleOverride).toBe('');
+  });
+
+  it('PUT /teams 走旧 roleIds 入口保留既有会话策略（F1：不静默清空覆盖）', async () => {
+    const a = await createRole('M13F1A');
+    const b = await createRole('M13F1B', { lifecycle: 'task' });
+    const c = await createRole('M13F1C');
+    const team = (
+      await call(mounted, 'POST', '/teamagents/teams', {
+        name: 'F1REST组',
+        members: [
+          { roleId: a.id, lifecycle: 'task' },
+          { roleId: b.id, lifecycle: 'resident' },
+          { roleId: c.id },
+        ],
+      })
+    ).json.team;
+
+    // roleIds 重排：覆盖随角色保留
+    const reordered = (await call(mounted, 'PUT', `/teamagents/teams/${team.id}`, { roleIds: [c.id, b.id, a.id] })).json.team;
+    expect(reordered.roles.map((entry: any) => [entry.roleId, entry.lifecycle, entry.lifecycleOverride])).toEqual([
+      [c.id, 'resident', ''],
+      [b.id, 'resident', 'resident'],
+      [a.id, 'task', 'task'],
+    ]);
+
+    // roleIds 移除 c：保留项覆盖不变，c 连同覆盖丢弃
+    const removed = (await call(mounted, 'PUT', `/teamagents/teams/${team.id}`, { roleIds: [a.id, b.id] })).json.team;
+    expect(removed.roles.map((entry: any) => [entry.roleId, entry.lifecycleOverride])).toEqual([
+      [a.id, 'task'],
+      [b.id, 'resident'],
+    ]);
+  });
+
+  it('POST/PUT /teams 接受 members（逐成员生命周期覆盖）：生效值与覆盖值、快照按分组取值', async () => {
+    const resident = await createRole('M13Resident', { lifecycle: 'resident' });
+    const oneShot = await createRole('M13OneShot', { lifecycle: 'task' });
+    // 双向覆盖：resident 角色 → 分组覆盖 task；task 角色 → 分组覆盖 resident
+    const team = (
+      await call(mounted, 'POST', '/teamagents/teams', {
+        name: '覆盖组',
+        members: [
+          { roleId: resident.id, lifecycle: 'task' },
+          { roleId: oneShot.id, lifecycle: 'resident' },
+        ],
+      })
+    ).json.team;
+    expect(team.roles.map((entry: any) => [entry.lifecycle, entry.lifecycleOverride])).toEqual([
+      ['task', 'task'],
+      ['resident', 'resident'],
+    ]);
+
+    // 按分组 enable：快照固化生效值（D3 快照语义）
+    mounted.sessionQuery.value = blankSessions('sess-m13-team');
+    await call(mounted, 'POST', '/teamagents/sessions/sess-m13-team/enable', { teamId: team.id });
+    const state = (await call(mounted, 'GET', '/teamagents/sessions/sess-m13-team')).json;
+    expect(state.roster.map((entry: any) => entry.lifecycle).sort()).toEqual(['resident', 'task']);
+
+    // PUT 改回「跟随角色」：lifecycleOverride=''，生效值回落到角色库默认
+    const updated = (
+      await call(mounted, 'PUT', `/teamagents/teams/${team.id}`, {
+        members: [{ roleId: resident.id }, { roleId: oneShot.id, lifecycle: '' }],
+      })
+    ).json.team;
+    expect(updated.roles.map((entry: any) => [entry.lifecycle, entry.lifecycleOverride])).toEqual([
+      ['resident', ''],
+      ['task', ''],
+    ]);
+
+    // members 与 roleIds 同时给 → 400 三段式
+    const conflict = expectSelfHealing(
+      await call(mounted, 'POST', '/teamagents/teams', { name: '冲突', roleIds: [resident.id], members: [{ roleId: resident.id }] }),
+      400,
+    );
+    expect(conflict.summary).toContain('members');
+    expect(conflict.summary).toContain('roleIds');
+
+    // 非法 lifecycle → 400 三段式，分组未落库
+    const bad = expectSelfHealing(
+      await call(mounted, 'POST', '/teamagents/teams', { name: '坏值', members: [{ roleId: resident.id, lifecycle: 'TASK' }] }),
+      400,
+    );
+    expect(bad.summary).toContain('lifecycle');
+    expect((await call(mounted, 'GET', '/teamagents/teams')).json.teams.map((entry: any) => entry.name)).not.toContain('坏值');
   });
 
   it('DELETE /roles/:id 级联移除引用并在 removedFromTeams 里列出', async () => {
@@ -1545,7 +1637,7 @@ describe('state 的数据目录与旧库迁移（M10）', () => {
       expect(state.json.counts.roles).toBe(1); // 读的就是复制后的新库
       const target = path.join(dsh, 'teamagents', 'teamagents.db');
       expect(state.json.db).toEqual({
-        version: 7,
+        version: 8,
         home: displayPath(path.join(dsh, 'teamagents')),
         path: target,
         migratedFrom: true,
@@ -1578,7 +1670,7 @@ describe('state 的数据目录与旧库迁移（M10）', () => {
       expect(state.status).toBe(200);
       expect(state.json.available).toBe(true); // 回退旧库继续可用，不丢数据
       expect(state.json.counts.roles).toBe(1);
-      expect(state.json.db.version).toBe(7);
+      expect(state.json.db.version).toBe(8);
       expect(state.json.db.path).toBe(path.resolve(legacyFile));
       expect(state.json.db.home).toBe(displayPath(legacyDir));
       expect(state.json.db.migratedFrom).toBe(false);

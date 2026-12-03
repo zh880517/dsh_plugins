@@ -514,6 +514,14 @@ describe('预分组表单脏检查（P1-7）', () => {
     expect(isTeamFormDirty(initial, { ...base, memberIds: ['role-a', 'role-b', 'role-c'] })).toBe(true);
     expect(isTeamFormDirty(initial, { ...base, memberIds: ['role-a', 'role-b'] })).toBe(false);
   });
+
+  // M13：分组成员级会话策略覆盖——旧数据全部跟随角色（''），单独改一个人的策略也算改动
+  it('成员会话策略：旧数据初值全为跟随角色；只改一个成员的覆盖值即脏', () => {
+    const base = teamFormValues(initial);
+    expect(base.memberLifecycles).toEqual({ 'role-a': '', 'role-b': '' });
+    expect(isTeamFormDirty(initial, { ...base, memberLifecycles: { ...base.memberLifecycles, 'role-a': 'task' } })).toBe(true);
+    expect(isTeamFormDirty(initial, { ...base, memberLifecycles: { ...base.memberLifecycles, 'role-b': 'resident' } })).toBe(true);
+  });
 });
 
 describe('编辑对象切换判定（P1-7）', () => {

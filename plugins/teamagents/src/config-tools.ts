@@ -85,8 +85,8 @@ const ROLE_INPUT_FIELDS = [
   'agentPreset',
 ] as const;
 
-/** 预分组输入字段（roleIds 有序即成员顺序） */
-const TEAM_INPUT_FIELDS = ['name', 'description', 'roleIds'] as const;
+/** 预分组输入字段（members 有序即成员顺序；roleIds 为旧纯选择入口，二者互斥） */
+const TEAM_INPUT_FIELDS = ['name', 'description', 'roleIds', 'members'] as const;
 
 /** action 的统一说明（两个工具共用：必填项随动作变化） */
 const ACTION_DESCRIPTION = '动作：list 查看（无其它必填）、create 新建（name 必填）、update 修改（id 必填）、delete 删除（id 与 confirm: true 必填）';
@@ -167,10 +167,15 @@ const TEAM_VIEW_SCHEMA = {
           lifecycle: {
             type: 'string',
             enum: ['resident', 'task'],
-            description: '成员生命周期：resident 常驻成员 / task 一次性任务成员（选阵容时区分）',
+            description: '成员的**生效**生命周期：分组有覆盖时取覆盖，否则取角色库默认（展示用）',
+          },
+          lifecycleOverride: {
+            type: 'string',
+            enum: ['', 'resident', 'task'],
+            description: '分组级覆盖值："" = 跟随角色库（未覆盖），task / resident = 本分组对该成员的覆盖（M13 / D60）',
           },
         },
-        required: ['id', 'name', 'color', 'enabled', 'lifecycle'],
+        required: ['id', 'name', 'color', 'enabled', 'lifecycle', 'lifecycleOverride'],
         additionalProperties: false,
       },
     },
@@ -360,7 +365,7 @@ function adaptConfigError(deps: ConfigToolsDeps, error: unknown, db?: SqlWriter)
   if (error instanceof UnknownRoleIdsError) {
     toolError(
       error.message,
-      'roleIds 里只能放已存在的角色 id（先 action:list 查），数组顺序即成员顺序；不确定成员时就省略 roleIds。',
+      'roleIds / members[].roleId 里只能放已存在的角色 id（先 action:list 查），数组顺序即成员顺序；不确定成员时就省略。',
       validRolesState(deps, db),
     );
   }
@@ -441,7 +446,7 @@ function roleIndex(db: SqlWriter): Map<string, Role> {
   return new Map(listRoles(db).map((role) => [role.id, role]));
 }
 
-/** 预分组视图（成员顺序即 team.roles 顺序，不排序；lifecycle 来自角色库实时值） */
+/** 预分组视图（成员顺序即 team.roles 顺序，不排序；lifecycle 为生效值，lifecycleOverride 为覆盖值） */
 function teamView(team: Team, roles: Map<string, Role>): Record<string, unknown> {
   const members = team.roles.map((entry) => ({
     id: entry.roleId,
@@ -449,6 +454,7 @@ function teamView(team: Team, roles: Map<string, Role>): Record<string, unknown>
     color: entry.color,
     enabled: roles.get(entry.roleId)?.enabled ?? false,
     lifecycle: entry.lifecycle,
+    lifecycleOverride: entry.lifecycleOverride,
   }));
   return { id: team.id, name: team.name, description: team.description, memberCount: members.length, members };
 }
@@ -524,6 +530,33 @@ function teamFields(team: Team): Record<string, unknown> {
   };
 }
 
+/**
+ * 成员行差异（M13，F1 收尾）：
+ * - `sequence`：roleId+override **序列逐位比较**（含仅重排顺序——sort 确实变了）；
+ * - `set`：集合比较（忽略顺序），只看成员集合或任一覆盖值是否变化。
+ * `members` 路径用 sequence（重排也是实际改动）；`roleIds` 路径重排已由 `roleIds` 自身表达，
+ * 用 set 只补报「成员集合/覆盖」变化，避免重复。
+ */
+function memberRowDiff(before: Team, after: Team): { sequence: boolean; set: boolean } {
+  const sequence =
+    before.roles.length !== after.roles.length ||
+    before.roles.some((entry, index) => {
+      const other = after.roles[index]!;
+      return entry.roleId !== other.roleId || entry.lifecycleOverride !== other.lifecycleOverride;
+    });
+  if (sequence) {
+    // 序列变了再判集合是否也变了（集合差 = 成员增删或逐 roleId 覆盖值不同）
+    const beforeOverrides = new Map(before.roles.map((entry) => [entry.roleId, entry.lifecycleOverride]));
+    const afterOverrides = new Map(after.roles.map((entry) => [entry.roleId, entry.lifecycleOverride]));
+    if (beforeOverrides.size !== afterOverrides.size) return { sequence, set: true };
+    for (const [roleId, override] of beforeOverrides) {
+      if (afterOverrides.get(roleId) !== override) return { sequence, set: true };
+    }
+    return { sequence, set: false }; // 仅顺序变化
+  }
+  return { sequence, set: false };
+}
+
 function roleTool(deps: ConfigToolsDeps): ConfigToolDefinition {
   return {
     name: 'teamagents_role',
@@ -587,7 +620,7 @@ function roleTool(deps: ConfigToolsDeps): ConfigToolDefinition {
           changed: {
             type: 'array',
             items: { type: 'string' },
-            description: 'update 时实际改动的字段名（只统计补丁里出现的字段）；空数组 = 补丁值与库中原值相同（无实际改动）',
+            description: 'update 时实际改动的字段名（只统计补丁里出现的字段；角色没有成员维度，不会出现 members）；空数组 = 补丁值与库中原值相同（无实际改动）',
           },
         },
         required: ['ok'],
@@ -648,7 +681,7 @@ function teamTool(deps: ConfigToolsDeps): ConfigToolDefinition {
   return {
     name: 'teamagents_team',
     description:
-      '管理预分组（新建/修改/删除/查看）。预分组=开房时选用的角色阵容，成员顺序即群内顺序。用法：action 选 list/create/update/delete；update/delete 传 id，delete 还要 confirm: true。',
+      '管理预分组（新建/修改/删除/查看）。预分组=开房时选用的角色阵容，成员顺序即群内顺序。成员可逐人覆盖会话策略（members[].lifecycle：省略=跟随角色库，task=单任务每轮新会话，resident=常驻全程复用）。用法：action 选 list/create/update/delete；update/delete 传 id，delete 还要 confirm: true。',
     parameters: {
       type: 'object',
       properties: {
@@ -659,7 +692,26 @@ function teamTool(deps: ConfigToolsDeps): ConfigToolDefinition {
         roleIds: {
           type: 'array',
           items: { type: 'string' },
-          description: '成员角色 id 的**有序**数组（顺序即群内成员顺序，不要排序）；update 传了就全量替换。先 action:list 查有效 id',
+          description:
+            '成员角色 id 的**有序**数组（顺序即群内成员顺序，不要排序）；只做选择/排序，**不改变已有会话策略**（保留成员的既有覆盖，被移除角色的覆盖随之丢弃）；update 传了就全量替换。需要设置/清空会话策略请改用 members。先 action:list 查有效 id',
+        },
+        members: {
+          type: 'array',
+          description:
+            '成员数组（与 roleIds 二选一，不能同时给）：每项 { roleId, lifecycle? }；lifecycle 省略或 "" = 跟随角色库，task = 覆盖为单任务（每轮新会话），resident = 覆盖为常驻（全程复用）。数组顺序即群内成员顺序',
+          items: {
+            type: 'object',
+            properties: {
+              roleId: { type: 'string', description: '角色 id（role-<uuid>）；先 action:list 查有效 id' },
+              lifecycle: {
+                type: 'string',
+                enum: ['', 'resident', 'task'],
+                description: '该成员在本分组里的会话策略覆盖："" 或省略 = 跟随角色库；task = 单任务（每轮新会话）；resident = 常驻（全程复用）',
+              },
+            },
+            required: ['roleId'],
+            additionalProperties: false,
+          },
         },
         confirm: { type: 'boolean', description: '删除确认：delete 必须为 true，否则拒绝且不删除' },
       },
@@ -680,7 +732,8 @@ function teamTool(deps: ConfigToolsDeps): ConfigToolDefinition {
           changed: {
             type: 'array',
             items: { type: 'string' },
-            description: 'update 时实际改动的字段名（只统计补丁里出现的字段）；空数组 = 补丁值与库中原值相同（无实际改动）',
+            description:
+              'update 时实际改动的字段名；成员集合/顺序/会话策略（lifecycle override）有实际差异时也会报 members（members 路径含仅重排顺序；roleIds 路径重排由 roleIds 自身表达、成员增删或覆盖变化才补报 members）；空数组 = 无实际改动',
           },
         },
         required: ['ok'],
@@ -709,10 +762,17 @@ function teamTool(deps: ConfigToolsDeps): ConfigToolDefinition {
           const patch = pickFields(input, TEAM_INPUT_FIELDS);
           const team = updateTeam(db, id, patch, deps.gen);
           if (team === undefined) throwNotFound(deps, db, 'team', id);
+          // changed 按**实际差异**报：字段名取补丁里真实变化的键；成员行差异时补一条 `members`。
+          // - `members` 路径按**有序**比较：仅重排顺序（sort 变了）也报 members；
+          // - `roleIds` 路径只在成员集合/任一覆盖值变化时补报（重排已由 `roleIds` 自身表达）。
+          const changed = changedFields(teamFields(before), teamFields(team), patch);
+          const rows = memberRowDiff(before, team);
+          const memberRowsDiffer = Object.hasOwn(patch, 'members') ? rows.sequence : rows.set;
+          if (memberRowsDiffer && !changed.includes('members')) changed.push('members');
           return jsonSafe({
             ok: true,
             team: teamView(team, roleIndex(db)),
-            changed: changedFields(teamFields(before), teamFields(team), patch),
+            changed,
           });
         }
         if (input.confirm !== true) rejectTeamDelete(deps, db, id);

@@ -3,7 +3,7 @@
 // 三段式自愈的前两段在这里产出：issue.summary = 错在哪、issue.hint = 正确姿势；
 // state 段（当前状态）由路由层补——只有它知道库里现在有什么。
 import { DEFAULT_ROLE_COLOR, ROLE_AVATARS, ROLE_COLORS, isRoleAvatar, isRoleColor } from './constants.js';
-import type { RoleLifecycle } from './db.js';
+import type { LifecycleOverride, RoleLifecycle } from './db.js';
 
 /** POST /teamagents/roles 收敛后的角色字段（全量、已补默认值） */
 export interface RoleFields {
@@ -23,11 +23,34 @@ export interface RoleFields {
   agentPreset: string;
 }
 
-/** POST /teamagents/teams 收敛后的预分组字段（roleIds 有序） */
+/**
+ * 预分组成员输入（M13 / D60）：`lifecycle` 三态——`''` = 跟随角色库的 lifecycle（未覆盖），
+ * `'task'` / `'resident'` = 该分组对这个成员的覆盖。空串不是合法覆盖值，只是「未覆盖」标记。
+ */
+export interface TeamMemberInput {
+  roleId: string;
+  lifecycle: LifecycleOverride;
+}
+
+/** POST /teamagents/teams 收敛后的预分组字段（members 有序即成员顺序） */
 export interface TeamInput {
   name: string;
   description: string;
-  roleIds: string[];
+  members: TeamMemberInput[];
+}
+
+/**
+ * PUT /teamagents/teams/:id 收敛后的补丁（M13 / D60）。**保留两条入口的来源**——create 时
+ * 新建分组没有既有覆盖，roleIds 可以安全归一成 members；但 update 必须区分：
+ * - `roleIds`（旧入口）：纯选择/排序，按 roleId **沿用分组既有覆盖**（被移除角色的覆盖随之丢弃）；
+ * - `members`（新入口）：显式逐成员覆盖，出现即全量替换（`lifecycle: ''` 表示清空该成员覆盖）。
+ * 两者仍二选一（同时给在校验层拒绝）。
+ */
+export interface TeamPatch {
+  name?: string;
+  description?: string;
+  roleIds?: string[];
+  members?: TeamMemberInput[];
 }
 
 /** 字段校验问题：summary = 错在哪，hint = 正确姿势 */
@@ -292,30 +315,121 @@ function readRoleIds(object: Record<string, unknown>): string[] | undefined {
   return [...value];
 }
 
-/** POST /teamagents/teams 的请求体 → 全量字段（name 必填，roleIds 缺省 []） */
+/**
+ * members 元素（M13 / D60）：`{ roleId, lifecycle? }` 形状。`roleId` 非空字符串、数组内去重
+ * 保序（数组顺序即成员顺序）；`lifecycle` 省略 = `''`（跟随角色库），出现时只认
+ * `'' | 'task' | 'resident'` 三态，其它值（含 null）一律拒绝。
+ */
+function readMembers(object: Record<string, unknown>): TeamMemberInput[] | undefined {
+  if (!Object.hasOwn(object, 'members')) return undefined;
+  const value = object.members;
+  if (value === null) return []; // 与 roleIds:null 同口径：清空成员
+  if (!Array.isArray(value)) {
+    fail(
+      'members',
+      'members 必须是对象数组',
+      'members 传 [{roleId, lifecycle?}] 有序数组（数组顺序就是成员顺序），例如 [{"roleId":"role-…","lifecycle":"task"},{"roleId":"role-…"}]；不需要成员就传 [] 或省略。',
+    );
+  }
+  const seen = new Set<string>();
+  return value.map((item: unknown, index: number) => {
+    const field = `members[${index}]`;
+    if (item === null || typeof item !== 'object' || Array.isArray(item)) {
+      fail(
+        field,
+        `members 第 ${index + 1} 项不是对象`,
+        '每一项都必须是 { roleId, lifecycle? } 形状的对象，例如 {"roleId":"role-…","lifecycle":"task"}；只做选择/排序（不改已有会话策略）时用 roleIds 更省事。',
+      );
+    }
+    const entry = item as Record<string, unknown>;
+    const roleId = entry.roleId;
+    if (typeof roleId !== 'string' || roleId === '') {
+      fail(
+        `${field}.roleId`,
+        `members 第 ${index + 1} 项缺少角色 id（roleId）`,
+        'members 每一项都必须带非空的 roleId 字符串（有效 id 先用 GET /teamagents/roles 或 action:list 查）。',
+      );
+    }
+    if (seen.has(roleId)) {
+      fail(`${field}.roleId`, `members 含重复角色：${roleId}`, '同一个角色在一个分组里只能出现一次；去掉重复项后按期望顺序重排提交。');
+    }
+    seen.add(roleId);
+    let lifecycle: LifecycleOverride = '';
+    if (Object.hasOwn(entry, 'lifecycle')) {
+      const raw = entry.lifecycle;
+      if (raw !== '' && raw !== 'task' && raw !== 'resident') {
+        fail(
+          `${field}.lifecycle`,
+          `members 第 ${index + 1} 项的 lifecycle 不合法（收到 ${JSON.stringify(raw)}）`,
+          'lifecycle 三态：省略或 "" = 跟随角色库（不覆盖）；"task" = 覆盖为一次性任务成员（每轮新会话）；"resident" = 覆盖为常驻成员（全程复用）。',
+        );
+      }
+      lifecycle = raw as LifecycleOverride;
+    }
+    return { roleId, lifecycle };
+  });
+}
+
+/**
+ * 团队输入里成员清单的入口判别（M13 / D60）：`roleIds`（旧，纯选择）与 `members`（新，
+ * 可逐成员覆盖生命周期）**二选一**——同时给一律拒绝，避免「到底听谁」的歧义。
+ * 返回判别结果而非直接拍平：updateTeam 要靠它区分「roleIds 纯选择（沿用既有覆盖）」与
+ * 「members 显式覆盖（`''` = 清空）」；createTeam 没有既有覆盖，由调用方归一成 members。
+ */
+type TeamMemberSource = { kind: 'members'; members: TeamMemberInput[] } | { kind: 'roleIds'; roleIds: string[] };
+
+function readTeamMemberSource(object: Record<string, unknown>): TeamMemberSource | undefined {
+  const hasMembers = Object.hasOwn(object, 'members');
+  const hasRoleIds = Object.hasOwn(object, 'roleIds');
+  if (hasMembers && hasRoleIds) {
+    fail(
+      'members',
+      'members 与 roleIds 不能同时提供',
+      '团队输入二选一：需要显式设置/清空会话策略时用 members（[{"roleId":"role-…","lifecycle":"task"}]），只做选择/排序时用 roleIds（不改已有会话策略）；两者不能同时出现。',
+    );
+  }
+  if (hasMembers) return { kind: 'members', members: readMembers(object) ?? [] };
+  const roleIds = readRoleIds(object);
+  return roleIds === undefined ? undefined : { kind: 'roleIds', roleIds };
+}
+
+/** POST /teamagents/teams 的请求体 → 全量字段（name 必填，members 缺省 []） */
 export function readTeamInput(body: unknown): TeamInput {
   const object = asObject(body);
   const name = readTeamName(object);
   if (name === undefined) {
     fail('name', '缺少分组名（name）', 'POST /teamagents/teams 的请求体必须带非空 name 字段，例如 {"name":"评审组"}。');
   }
+  // 新建分组没有既有覆盖：roleIds 归一成「全部未覆盖」的 members（与升级前行为一致）
+  const source = readTeamMemberSource(object);
+  const members =
+    source === undefined
+      ? []
+      : source.kind === 'members'
+        ? source.members
+        : source.roleIds.map((roleId) => ({ roleId, lifecycle: '' as LifecycleOverride }));
   return {
     name,
     description: readText(object, 'description') ?? '',
-    roleIds: readRoleIds(object) ?? [],
+    members,
   };
 }
 
-/** PUT /teamagents/teams/:id 的请求体 → 只读出现的键（roleIds 出现即全量替换） */
-export function readTeamPatch(body: unknown): Partial<TeamInput> {
+/**
+ * PUT /teamagents/teams/:id 的请求体 → 只读出现的键。**保留来源**：`roleIds` 原样留在
+ * `patch.roleIds`（纯选择，db 层按 roleId 沿用既有覆盖），`members` 留在 `patch.members`
+ * （显式覆盖，全量替换）。
+ */
+export function readTeamPatch(body: unknown): TeamPatch {
   const object = asObject(body);
-  const patch: Partial<TeamInput> = {};
+  const patch: TeamPatch = {};
   const name = readTeamName(object);
   if (name !== undefined) patch.name = name;
   const description = readText(object, 'description');
   if (description !== undefined) patch.description = description;
-  const roleIds = readRoleIds(object);
-  if (roleIds !== undefined) patch.roleIds = roleIds;
+  const source = readTeamMemberSource(object);
+  if (source?.kind === 'members') patch.members = source.members;
+  else if (source?.kind === 'roleIds') patch.roleIds = source.roleIds;
   return patch;
 }
 

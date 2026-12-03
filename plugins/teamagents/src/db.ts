@@ -2,7 +2,16 @@
 // SqlDatabase/SqlWriter 最小接口；id 与时钟由 IdGen 注入——Host 用 node:crypto/Date
 // 实现，测试给确定性假件）。三段式报错的 summary/hint 由本层与校验层产出，
 // state 段（当前库状态）由路由层补。
-import { readRoleInput, readRolePatch, readTeamInput, readTeamPatch, type RoleFields, type TeamInput } from './validation.js';
+import {
+  readRoleInput,
+  readRolePatch,
+  readTeamInput,
+  readTeamPatch,
+  type RoleFields,
+  type TeamInput,
+  type TeamMemberInput,
+  type TeamPatch,
+} from './validation.js';
 
 /** prepare 出的语句形状（node:sqlite 的 StatementSync 结构兼容） */
 export interface SqlStatement {
@@ -40,6 +49,13 @@ export interface IdGen {
  */
 export type RoleLifecycle = 'resident' | 'task';
 
+/**
+ * 分组级生命周期覆盖值（M13 / D60）：`''` = **未覆盖**（跟随角色库的 lifecycle），
+ * `'task'` / `'resident'` = 该分组对这个成员的覆盖。空串不是合法覆盖值，只是「未覆盖」标记；
+ * 生效值 = `lifecycleOverride || role.lifecycle`。
+ */
+export type LifecycleOverride = '' | RoleLifecycle;
+
 /** 角色（REST 契约的 JSON 形态；provider/model/reasoningEffort 为空串 = 跟随 Lead） */
 export interface Role {
   id: string;
@@ -75,8 +91,16 @@ export interface TeamRoleEntry {
   description: string;
   color: string;
   sort: number;
-  /** 角色生命周期（M8，D29）：选阵容时区分常驻 / 一次性任务成员（随角色库实时值，非快照） */
+  /**
+   * 生效的生命周期（M8 / M13 / D60）：`lifecycleOverride` 非空取覆盖，否则取角色库实时值。
+   * 选阵容时据此区分常驻 / 一次性任务成员（名册不是快照，enable 时才固化进房间）。
+   */
   lifecycle: RoleLifecycle;
+  /**
+   * 分组级生命周期覆盖（M13 / D60）：`''` = 未覆盖（跟随角色库，旧分组升级后的默认值），
+   * `'task'` / `'resident'` = 本分组对这个成员的覆盖。
+   */
+  lifecycleOverride: LifecycleOverride;
 }
 
 /** 预分组（roles 即有序名册；不暴露 roleIds，名册就是排序本身） */
@@ -255,6 +279,13 @@ export const MIGRATIONS: readonly string[] = [
   ALTER TABLE rooms ADD COLUMN pipeline TEXT;
   ALTER TABLE rooms ADD COLUMN pipeline_status TEXT NOT NULL DEFAULT 'running';
   `,
+  `
+  -- v8（M13 / D60）：分组级成员生命周期覆盖。只追加，不改历史迁移。
+  -- team_members.lifecycle：''（缺省）= 未覆盖，跟随角色库 roles.lifecycle；'task' / 'resident' =
+  -- 本分组对这个成员的覆盖。生效值 = lifecycle || roles.lifecycle。旧库升级后既有成员由 DEFAULT
+  -- 回填空串——未覆盖，行为与升级前完全一致（分组快照取角色默认）。
+  ALTER TABLE team_members ADD COLUMN lifecycle TEXT NOT NULL DEFAULT '';
+  `,
 ];
 
 /**
@@ -328,7 +359,15 @@ interface MemberRow {
   name: string;
   description: string;
   color: string;
-  lifecycle: string;
+  /** 角色库的 lifecycle（未覆盖时的生效值来源，M13 起查询别名） */
+  role_lifecycle: string;
+  /** team_members.lifecycle（M13 覆盖值；'' = 未覆盖） */
+  member_lifecycle: string;
+}
+
+/** `team_members.lifecycle` 原始值 → 覆盖值：只认两个生命周期字面量，其它（脏数据）按未覆盖 */
+function toLifecycleOverride(raw: string): LifecycleOverride {
+  return raw === 'task' || raw === 'resident' ? raw : '';
 }
 
 function toTeam(base: { id: string; name: string; description: string }, members: MemberRow[]): Team {
@@ -336,14 +375,19 @@ function toTeam(base: { id: string; name: string; description: string }, members
     id: base.id,
     name: base.name,
     description: base.description,
-    roles: members.map((member) => ({
-      roleId: member.role_id,
-      name: member.name,
-      description: member.description,
-      color: member.color,
-      sort: member.sort,
-      lifecycle: toLifecycle(member.lifecycle),
-    })),
+    roles: members.map((member) => {
+      const lifecycleOverride = toLifecycleOverride(member.member_lifecycle);
+      return {
+        roleId: member.role_id,
+        name: member.name,
+        description: member.description,
+        color: member.color,
+        sort: member.sort,
+        // 生效值 = 覆盖值 || 角色库实时值（空串走角色）
+        lifecycle: lifecycleOverride === '' ? toLifecycle(member.role_lifecycle) : lifecycleOverride,
+        lifecycleOverride,
+      };
+    }),
   };
 }
 
@@ -465,7 +509,8 @@ export function listTeams(db: SqlDatabase): Team[] {
   if (bases.length === 0) return [];
   const members = db
     .prepare(
-      `SELECT m.team_id, m.role_id, m.sort, r.name, r.description, r.color, r.lifecycle
+      `SELECT m.team_id, m.role_id, m.sort, r.name, r.description, r.color,
+              r.lifecycle AS role_lifecycle, m.lifecycle AS member_lifecycle
        FROM team_members m JOIN roles r ON r.id = m.role_id
        ORDER BY m.sort ASC, m.role_id ASC`,
     )
@@ -484,9 +529,9 @@ export function countTeams(db: SqlDatabase): number {
   return row.n;
 }
 
-function insertMembers(db: SqlWriter, teamId: string, roleIds: readonly string[]): void {
-  const insert = db.prepare('INSERT INTO team_members (team_id, role_id, sort) VALUES (?, ?, ?)');
-  roleIds.forEach((roleId, index) => insert.run(teamId, roleId, index));
+function insertMembers(db: SqlWriter, teamId: string, members: readonly TeamMemberInput[]): void {
+  const insert = db.prepare('INSERT INTO team_members (team_id, role_id, sort, lifecycle) VALUES (?, ?, ?, ?)');
+  members.forEach((member, index) => insert.run(teamId, member.roleId, index, member.lifecycle));
 }
 
 /** 读单条预分组（rooms.ts 的 enable 校验也用它：分组存在性 + 名册） */
@@ -497,7 +542,8 @@ export function getTeam(db: SqlDatabase, id: string): Team | undefined {
   if (base === undefined) return undefined;
   const members = db
     .prepare(
-      `SELECT m.team_id, m.role_id, m.sort, r.name, r.description, r.color, r.lifecycle
+      `SELECT m.team_id, m.role_id, m.sort, r.name, r.description, r.color,
+              r.lifecycle AS role_lifecycle, m.lifecycle AS member_lifecycle
        FROM team_members m JOIN roles r ON r.id = m.role_id
        WHERE m.team_id = ?
        ORDER BY m.sort ASC, m.role_id ASC`,
@@ -513,12 +559,15 @@ export function assertRolesExist(db: SqlDatabase, roleIds: readonly string[]): v
 }
 
 /**
- * 建分组：name 必填可重名；roleIds 有序即成员顺序（重复项由校验层拒绝，
- * 无效 id 在这里对照角色库拒绝）。建组+成员同一事务。
+ * 建分组：name 必填可重名；members 有序即成员顺序（重复项由校验层拒绝，
+ * 无效 roleId 在这里对照角色库拒绝）。建组+成员同一事务。
+ * `members` 可来自请求的 `members`（逐成员生命周期覆盖）或旧 `roleIds`（纯选择，
+ * 校验层统一归一带 `lifecycle: ''`）。
  */
 export function createTeam(db: SqlWriter, input: unknown, gen: IdGen): Team {
   const fields: TeamInput = readTeamInput(input);
-  assertRolesExist(db, fields.roleIds);
+  const members = fields.members;
+  assertRolesExist(db, members.map((member) => member.roleId));
   const id = gen.teamId();
   const now = gen.now();
   db.transaction(() => {
@@ -529,30 +578,41 @@ export function createTeam(db: SqlWriter, input: unknown, gen: IdGen): Team {
       now,
       now,
     );
-    insertMembers(db, id, fields.roleIds);
+    insertMembers(db, id, members);
   })();
   return getTeam(db, id)!;
 }
 
 /**
- * 部分更新分组：name/description 只改出现的字段；roleIds 出现即全量替换（事务内
+ * 部分更新分组：name/description 只改出现的字段；成员清单出现即全量替换（事务内
  * 先清后插）。空 patch 为合法 no-op。
+ * 两条入口的来源由 validation.ts 保留（M13 / D60）：
+ * - `patch.roleIds`（旧入口）= 纯选择/排序：**按 roleId 沿用该成员在分组里的既有覆盖**，
+ *   被移除的角色连同其覆盖自然丢弃——绝不静默清空既有覆盖；
+ * - `patch.members`（新入口）= 显式逐成员覆盖，含 `''` 表示清空该成员覆盖；
+ * - 都不出现（仅改名等）= 沿用当前成员与覆盖。
  * @returns 更新后的分组；id 不存在时 undefined（路由层转 404）
  */
 export function updateTeam(db: SqlWriter, id: string, input: unknown, gen: IdGen): Team | undefined {
-  const patch = readTeamPatch(input);
+  const patch: TeamPatch = readTeamPatch(input);
   const current = getTeam(db, id);
   if (current === undefined) return undefined;
   if (Object.keys(patch).length === 0) return current;
   const name = patch.name ?? current.name;
   const description = patch.description ?? current.description;
-  const roleIds = patch.roleIds ?? current.roles.map((entry) => entry.roleId);
-  assertRolesExist(db, roleIds);
+  // roleIds 路径按 roleId 查旧覆盖；members 路径按显式值；都没给就沿用当前名册
+  const previousByRole = new Map(current.roles.map((entry) => [entry.roleId, entry.lifecycleOverride]));
+  const members: TeamMemberInput[] =
+    patch.members ??
+    (patch.roleIds !== undefined
+      ? patch.roleIds.map((roleId) => ({ roleId, lifecycle: previousByRole.get(roleId) ?? '' }))
+      : current.roles.map((entry) => ({ roleId: entry.roleId, lifecycle: entry.lifecycleOverride })));
+  assertRolesExist(db, members.map((member) => member.roleId));
   const now = gen.now();
   db.transaction(() => {
     db.prepare('UPDATE teams SET name = ?, description = ?, updated_at = ? WHERE id = ?').run(name, description, now, id);
     db.prepare('DELETE FROM team_members WHERE team_id = ?').run(id);
-    insertMembers(db, id, roleIds);
+    insertMembers(db, id, members);
   })();
   return getTeam(db, id)!;
 }

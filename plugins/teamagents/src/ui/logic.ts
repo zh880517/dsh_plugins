@@ -3,7 +3,7 @@
 //
 // 类型来源：Role/Team 直接 `import type` 自 Host 的 db.ts（REST 契约的 JSON 形态，
 // 编译期擦除、不进 client bundle）——单一事实源，避免两份字段漂移。
-import type { Role, RoleLifecycle, Team } from '../db.js';
+import type { LifecycleOverride, Role, RoleLifecycle, Team } from '../db.js';
 import { DEFAULT_ROLE_COLOR, isRoleAvatar } from '../constants.js';
 import { TaHttpError, type AgentPresetCatalog, type AgentPresetEntry } from './ta-fetch.js';
 
@@ -35,11 +35,33 @@ export interface RoleDraft {
   agentPreset: string;
 }
 
-/** 预分组表单的提交草稿（roleIds 有序即 team_members.sort） */
+/**
+ * 分组成员的会话策略覆盖值（M13，设计 D60）：`''` = 跟随角色库默认值；
+ * `task` = 单任务（每轮任务完成后重建新 Agent）；`resident` = 常驻（全程复用同一会话）。
+ * 与 Host `db.ts` 的 `LifecycleOverride` 是同一事实源（REST 契约的 JSON 形态），这里只做别名，
+ * 避免客户端再维护一份取值域。
+ */
+export type TeamLifecycleOverride = LifecycleOverride;
+
+/** 生效的会话策略（角色库默认值域，与 `RoleLifecycle` 同形） */
+export type TeamMemberLifecycle = RoleLifecycle;
+
+/** 保存 payload 的成员项（M13：`members[].lifecycle` 承载**覆盖值**，'' = 跟随角色） */
+export interface TeamMemberDraft {
+  roleId: string;
+  lifecycle: TeamLifecycleOverride;
+}
+
+/**
+ * 预分组表单的提交草稿（M13 起用 `members` 有序数组承载成员与覆盖值——顺序即
+ * team_members.sort；不再发 `roleIds`。理由：新后端已支持 members，且「成员 + 覆盖值」
+ * 必须原子提交；只发一种形状避免两种写法并存时服务端二选一校验的歧义。
+ * 旧后端没有 members 通道，但 M13 的数据层与 Client 同期发布，不做旧写路径兼容。）
+ */
 export interface TeamDraft {
   name: string;
   description: string;
-  roleIds: string[];
+  members: TeamMemberDraft[];
 }
 
 /** 一次变更的结果：失败时携带原始错误（展示层再分类） */
@@ -336,6 +358,101 @@ export function teamMemberIds(team: Pick<Team, 'roles'>): string[] {
   return [...team.roles].sort((left, right) => left.sort - right.sort).map((entry) => entry.roleId);
 }
 
+// ———————— 分组成员会话策略（M13，设计 D60） ————————
+//
+// 后端 `team_members.lifecycle` 三态：`''` 跟随角色库默认、`task` 单任务、`resident` 常驻。
+// GET /teams 的成员条目给两个字段：`lifecycle`（生效值）与 `lifecycleOverride`（覆盖值）；
+// 旧后端没有 `lifecycleOverride`（甚至可能没有 `lifecycle`）时一律按「跟随角色」降级，读路径不崩。
+
+/**
+ * API 成员条目的最小结构（只取本模块用到的字段）：`TeamRoleEntry` / 旧后端裸对象都结构化兼容。
+ * 字段全部可选之外的 roleId 必填——没有 roleId 的条目本来也无法渲染成员行。
+ */
+export interface TeamMemberShape {
+  roleId: string;
+  sort?: number;
+  /** 生效策略（`resident` / `task`；缺省 / 非法 → 常驻） */
+  lifecycle?: string;
+  /** 覆盖策略（`''` / `task` / `resident`；缺省 → 跟随角色） */
+  lifecycleOverride?: string;
+}
+
+/** 覆盖值归一：只认两个字面量；缺字段、空串、历史脏值一律 → `''`（跟随角色） */
+export function normalizeLifecycleOverride(raw: unknown): TeamLifecycleOverride {
+  return raw === 'task' || raw === 'resident' ? raw : '';
+}
+
+/** 生效策略归一：只认 `task`；其余（含缺字段 / 脏值）→ `resident`（与 Host 读路径同口径） */
+export function normalizeMemberLifecycle(raw: unknown): TeamMemberLifecycle {
+  return raw === 'task' ? 'task' : 'resident';
+}
+
+/** 成员的覆盖值（读 API 形状；旧后端缺字段 → `''`） */
+export function memberLifecycleOverride(entry: TeamMemberShape): TeamLifecycleOverride {
+  return normalizeLifecycleOverride(entry.lifecycleOverride);
+}
+
+/** 成员的生效策略（卡片/名册展示）：覆盖优先，否则取服务端给的生效值 */
+export function memberEffectiveLifecycle(entry: TeamMemberShape): TeamMemberLifecycle {
+  const override = memberLifecycleOverride(entry);
+  return override !== '' ? override : normalizeMemberLifecycle(entry.lifecycle);
+}
+
+/** 角色库默认策略（跟随角色时显示「当前：…」；角色缺失 → 常驻，与 Host 缺省同口径） */
+export function roleDefaultLifecycle(role: { lifecycle?: string } | null | undefined): TeamMemberLifecycle {
+  return normalizeMemberLifecycle(role?.lifecycle);
+}
+
+/** 生效策略文案（复用角色库的短标签 `roles.lifecycle.short.<value>`） */
+export function memberLifecycleLabel(lifecycle: TeamMemberLifecycle, t: (key: string) => string): string {
+  return t(`roles.lifecycle.short.${lifecycle}`);
+}
+
+/**
+ * 成员行的三态选项（value = 提交值；'' = 跟随角色）。顺序固定：
+ * 跟随角色（缺省在前）→ 单任务 → 常驻。
+ */
+export function teamLifecycleOverrideOptions(
+  t: (key: string) => string,
+): Array<{ value: TeamLifecycleOverride; label: string }> {
+  return [
+    { value: '', label: t('team.members.lifecycle.follow') },
+    { value: 'task', label: t('team.members.lifecycle.task') },
+    { value: 'resident', label: t('team.members.lifecycle.resident') },
+  ];
+}
+
+/**
+ * 成员行副标题：跟随角色时显示角色默认值（「跟随角色（当前：常驻）」），
+ * 覆盖时说明该策略的运行语义（每轮重建 / 全程复用）。
+ */
+export function memberLifecycleHint(
+  override: TeamLifecycleOverride,
+  roleDefault: TeamMemberLifecycle,
+  t: (key: string, params?: Record<string, string | number>) => string,
+): string {
+  if (override === '') {
+    return t('team.members.lifecycle.followHint', { current: memberLifecycleLabel(roleDefault, t) });
+  }
+  return t(override === 'task' ? 'team.members.lifecycle.taskHint' : 'team.members.lifecycle.residentHint');
+}
+
+/**
+ * 「添加成员」候选的展示文案：名字 + 角色库默认策略（选之前就能预判编入后的行为）。
+ * 措辞与成员行的角色默认标签共用 `team.members.lifecycle.roleDefault`，两处不各拼一遍。
+ */
+export function roleCandidateLabel(
+  role: { name: string; lifecycle?: string },
+  t: (key: string, params?: Record<string, string | number>) => string,
+): string {
+  return t('team.members.lifecycle.candidate', {
+    name: role.name,
+    roleDefault: t('team.members.lifecycle.roleDefault', {
+      lifecycle: memberLifecycleLabel(roleDefaultLifecycle(role), t),
+    }),
+  });
+}
+
 // ———————— 角色生命周期（M8，设计 §19.1 / D29） ————————
 //
 // `lifecycle` 是角色的运行时语义（不是展示偏好）：`resident` 常驻成员跨任务复用同一子会话；
@@ -444,28 +561,113 @@ export function isRoleFormDirty(initial: Role | null | undefined, values: RoleFo
   return false;
 }
 
-/** 预分组表单当前值（成员顺序参与比较：上移/下移也是改动） */
+/** 预分组表单当前值（成员顺序参与比较：上移/下移也是改动；M13 起成员覆盖值也参与比较） */
 export interface TeamFormValues {
   name: string;
   description: string;
   memberIds: readonly string[];
+  /** M13：成员覆盖策略（key = roleId；缺 key / `''` = 跟随角色） */
+  memberLifecycles: Readonly<Record<string, TeamLifecycleOverride>>;
 }
 
 /** 预分组表单初值（成员按 team_members.sort 归一，与 TeamForm 的 useState 初值同源） */
 export function teamFormValues(initial?: Team | null): TeamFormValues {
+  const memberLifecycles: Record<string, TeamLifecycleOverride> = {};
+  if (initial !== null && initial !== undefined) {
+    // 旧后端没有 lifecycleOverride → normalizeLifecycleOverride 归一成 ''（跟随角色）
+    for (const entry of initial.roles) memberLifecycles[entry.roleId] = memberLifecycleOverride(entry);
+  }
   return {
     name: initial?.name ?? '',
     description: initial?.description ?? '',
     memberIds: initial === null || initial === undefined ? [] : teamMemberIds(initial),
+    memberLifecycles,
   };
 }
 
-/** 预分组表单是否被改动 */
+/** 预分组表单是否被改动（名称 / 描述 / 成员集合与顺序 / 任一成员覆盖策略） */
 export function isTeamFormDirty(initial: Team | null | undefined, values: TeamFormValues): boolean {
   const base = teamFormValues(initial);
   if (base.name !== values.name || base.description !== values.description) return true;
   if (base.memberIds.length !== values.memberIds.length) return true;
-  return base.memberIds.some((id, index) => id !== values.memberIds[index]);
+  if (base.memberIds.some((id, index) => id !== values.memberIds[index])) return true;
+  // 只比较当前成员：已移除成员的残留覆盖值不应把表单一直标脏（提交时也不会带上它们）
+  return values.memberIds.some(
+    (id) => (base.memberLifecycles[id] ?? '') !== (values.memberLifecycles[id] ?? ''),
+  );
+}
+
+/**
+ * 预分组表单当前值 → 提交草稿（M13：`members: [{roleId, lifecycle}]`，顺序即成员顺序）。
+ * 抽成纯函数：提交 payload 的字段集合与 TeamFormValues 一一对应，测试可直测——
+ * 避免「表单加了策略选择、提交忘了带」只能靠渲染测试猜。
+ */
+export function teamDraftOf(values: TeamFormValues): TeamDraft {
+  return {
+    name: values.name,
+    description: values.description,
+    members: values.memberIds.map((roleId) => ({
+      roleId,
+      lifecycle: values.memberLifecycles[roleId] ?? '',
+    })),
+  };
+}
+
+// ———————— 成员选择状态的三类变更（M13 / M1：onChange、加人、减人的纯函数路径） ————————
+//
+// TeamForm 的 handleChange / 加人 / 减人只做 setState，规则都收在这里直测——
+// 否则「某成员从跟随改成单任务」这类接线被改坏时，只提交初值的端到端用例仍然全绿。
+
+/** 成员选择状态（TeamForm 的两个 useState 合并后的纯数据形态） */
+export interface TeamMemberSelection {
+  memberIds: readonly string[];
+  memberLifecycles: Readonly<Record<string, TeamLifecycleOverride>>;
+}
+
+/** 三类变更的输出状态（可变数组/记录，便于直接喂给两个 setState） */
+export interface TeamMemberSelectionState {
+  memberIds: string[];
+  memberLifecycles: Record<string, TeamLifecycleOverride>;
+}
+
+/** 选择状态的浅拷贝（变更函数都返回新对象，绝不改入参） */
+function cloneSelection(selection: TeamMemberSelection): TeamMemberSelectionState {
+  return { memberIds: [...selection.memberIds], memberLifecycles: { ...selection.memberLifecycles } };
+}
+
+/**
+ * 切换某成员的会话策略（成员行 `<select onChange>` 的纯逻辑）：值先归一
+ * （`''`/`task`/`resident` 之外的脏值 → `''` 跟随角色），返回新状态、不改入参。
+ * roleId 不在名册里也照写（防御；渲染只遍历 memberIds，提交也不会带上它）。
+ */
+export function withMemberLifecycle(
+  selection: TeamMemberSelection,
+  roleId: string,
+  lifecycle: unknown,
+): TeamMemberSelectionState {
+  const next = cloneSelection(selection);
+  next.memberLifecycles[roleId] = normalizeLifecycleOverride(lifecycle);
+  return next;
+}
+
+/**
+ * 加入成员（「添加」按钮的纯逻辑）：空 id / 已在名册 → 原样返回（去重，顺序不变）；
+ * 否则追加到末尾，并把覆盖值重置为「跟随角色」（清掉此前移除同 id 的残留覆盖）。
+ */
+export function addTeamMember(selection: TeamMemberSelection, roleId: string): TeamMemberSelectionState {
+  const next = cloneSelection(selection);
+  if (roleId === '' || selection.memberIds.includes(roleId)) return next;
+  next.memberIds.push(roleId);
+  next.memberLifecycles[roleId] = '';
+  return next;
+}
+
+/** 移除成员（「移除」按钮的纯逻辑）：连带删除其覆盖值；不在名册 → 原样返回。 */
+export function removeTeamMember(selection: TeamMemberSelection, roleId: string): TeamMemberSelectionState {
+  const next = cloneSelection(selection);
+  next.memberIds = next.memberIds.filter((id) => id !== roleId);
+  delete next.memberLifecycles[roleId];
+  return next;
 }
 
 /**

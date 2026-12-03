@@ -1,6 +1,6 @@
-// 配置管理工具守门（M7-1/M7-2/M7-3，设计 §10 + 裁定 D25/D26/D27/D28）：teamagents_role / teamagents_team
+// 配置管理工具守门（M7-1/M7-2/M7-3，设计 §10 + 裁定 D25/D26/D27/D28；M13 追加 members/覆盖面）：teamagents_role / teamagents_team
 // 的两工具契约（参数/返回/三段式错误）、action 矩阵（角色/预分组的 list/create/update/delete
-// happy path、部分更新、roleIds 全量替换与顺序、enabled 切换、provider/model 空串=跟随、
+// happy path、部分更新、roleIds 全量替换与顺序（M13 起 roleIds 保留既有覆盖）、enabled 切换、provider/model 空串=跟随、
 // model 合成串与名册同口径的半配置空洞、reasoningEffort 可查）、
 // 返回信息补强（角色视图 teams 映射及其单次查询、update 的 changed、delete 身份回执）、
 // 校验错误矩阵（空白名/重名 NOCASE/非法 color/缺 name/缺 id/未知 action/重复或无效 roleIds）、
@@ -19,6 +19,7 @@ import {
   listTeams,
   migrateSchema,
   updateRole,
+  updateTeam,
   type IdGen,
   type SqlWriter,
 } from '../../plugins/teamagents/src/db.js';
@@ -188,7 +189,14 @@ interface TeamView {
   name: string;
   description: string;
   memberCount: number;
-  members: Array<{ id: string; name: string; color: string; enabled: boolean; lifecycle: 'resident' | 'task' }>;
+  members: Array<{
+    id: string;
+    name: string;
+    color: string;
+    enabled: boolean;
+    lifecycle: 'resident' | 'task';
+    lifecycleOverride: '' | 'resident' | 'task';
+  }>;
 }
 
 describe('工具注册形状', () => {
@@ -698,10 +706,10 @@ describe('teamagents_team：list / create / update / delete', () => {
       description: '',
       memberCount: 4,
       members: [
-        { id: dev.id, name: 'Dev', color: 'blue', enabled: true, lifecycle: 'resident' },
-        { id: architect.id, name: 'Architect', color: 'blue', enabled: true, lifecycle: 'resident' },
-        { id: disabled.id, name: 'Retired', color: 'blue', enabled: false, lifecycle: 'resident' },
-        { id: oneShot.id, name: 'OneShot', color: 'blue', enabled: true, lifecycle: 'task' },
+        { id: dev.id, name: 'Dev', color: 'blue', enabled: true, lifecycle: 'resident', lifecycleOverride: '' },
+        { id: architect.id, name: 'Architect', color: 'blue', enabled: true, lifecycle: 'resident', lifecycleOverride: '' },
+        { id: disabled.id, name: 'Retired', color: 'blue', enabled: false, lifecycle: 'resident', lifecycleOverride: '' },
+        { id: oneShot.id, name: 'OneShot', color: 'blue', enabled: true, lifecycle: 'task', lifecycleOverride: '' },
       ],
     });
     expect(Object.keys(view).sort()).toEqual(['description', 'id', 'memberCount', 'members', 'name']);
@@ -739,6 +747,200 @@ describe('teamagents_team：list / create / update / delete', () => {
       team: TeamView;
     };
     expect(after.team.members.map((member) => member.lifecycle)).toEqual(['task', 'task']);
+  });
+
+  it('members 逐成员覆盖生命周期（M13 / D60）：create/update/list 都带生效值与覆盖值；roleIds 旧入口保留覆盖', async () => {
+    const resident = seedRole('Resident');
+    const oneShot = seedRole('OneShot', { lifecycle: 'task' });
+    const created = (await toolOf('teamagents_team').execute(
+      {
+        action: 'create',
+        name: '覆盖组',
+        members: [
+          { roleId: resident.id, lifecycle: 'task' },
+          { roleId: oneShot.id, lifecycle: 'resident' },
+        ],
+      },
+      exec,
+    )) as { team: TeamView };
+    // 生效值 = 覆盖值；覆盖值三态落库
+    expect(created.team.members.map((member) => [member.lifecycle, member.lifecycleOverride])).toEqual([
+      ['task', 'task'],
+      ['resident', 'resident'],
+    ]);
+
+    const list = (await toolOf('teamagents_team').execute({ action: 'list' }, exec)) as { teams: TeamView[] };
+    const view = list.teams.find((team) => team.id === created.team.id)!;
+    expect(view.members.map((member) => [member.id, member.lifecycle, member.lifecycleOverride])).toEqual([
+      [resident.id, 'task', 'task'],
+      [oneShot.id, 'resident', 'resident'],
+    ]);
+
+    // 仅 members 重排顺序（集合与覆盖不变）：sort 实际变了 → changed 含 members（F1 收尾：有序比较）
+    const reordered = (await toolOf('teamagents_team').execute(
+      {
+        action: 'update',
+        id: created.team.id,
+        members: [
+          { roleId: oneShot.id, lifecycle: 'resident' },
+          { roleId: resident.id, lifecycle: 'task' },
+        ],
+      },
+      exec,
+    )) as { team: TeamView; changed: string[] };
+    expect(reordered.team.members.map((member) => [member.id, member.lifecycleOverride])).toEqual([
+      [oneShot.id, 'resident'],
+      [resident.id, 'task'],
+    ]);
+    expect(reordered.changed).toContain('members');
+
+    // 同序同值再提交一次：无实际差异 → changed 为空（不误报 members）
+    const noopSameOrder = (await toolOf('teamagents_team').execute(
+      {
+        action: 'update',
+        id: created.team.id,
+        members: [
+          { roleId: oneShot.id, lifecycle: 'resident' },
+          { roleId: resident.id, lifecycle: 'task' },
+        ],
+      },
+      exec,
+    )) as { changed: string[] };
+    expect(noopSameOrder.changed).toEqual([]);
+
+    // update 改回「跟随角色」：覆盖值 ''，生效值回落到角色库默认；changed 报 members
+    const followed = (await toolOf('teamagents_team').execute(
+      { action: 'update', id: created.team.id, members: [{ roleId: resident.id }, { roleId: oneShot.id, lifecycle: '' }] },
+      exec,
+    )) as { team: TeamView; changed: string[] };
+    expect(followed.team.members.map((member) => [member.lifecycle, member.lifecycleOverride])).toEqual([
+      ['resident', ''],
+      ['task', ''],
+    ]);
+    expect(followed.changed).toEqual(['members']);
+    expect(getTeam(db, created.team.id)?.roles.map((entry) => entry.lifecycleOverride)).toEqual(['', '']);
+
+    // 同上再提交一次（覆盖已全部为 ''）：实际无差异 → changed 为空
+    const noop = (await toolOf('teamagents_team').execute(
+      { action: 'update', id: created.team.id, members: [{ roleId: resident.id }, { roleId: oneShot.id }] },
+      exec,
+    )) as { team: TeamView; changed: string[] };
+    expect(noop.changed).toEqual([]);
+    expect(noop.team.members.map((member) => member.lifecycleOverride)).toEqual(['', '']);
+
+    // roleIds 旧入口（F1）：即便库里原有覆盖，只做选择/排序时覆盖**保留**，不被静默清空
+    const preserved = seedTeam('保留覆盖组', [resident.id, oneShot.id]);
+    updateTeam(db, preserved.id, { members: [{ roleId: resident.id, lifecycle: 'task' }, { roleId: oneShot.id, lifecycle: 'resident' }] }, gen);
+    const selected = (await toolOf('teamagents_team').execute(
+      { action: 'update', id: preserved.id, roleIds: [resident.id, oneShot.id] },
+      exec,
+    )) as { team: TeamView; changed: string[] };
+    expect(selected.team.members.map((member) => [member.lifecycle, member.lifecycleOverride])).toEqual([
+      ['task', 'task'],
+      ['resident', 'resident'],
+    ]);
+    expect(selected.changed).toEqual([]); // roleIds 集合/顺序与覆盖都没变 → 无实际改动
+  });
+
+  it('roleIds 旧入口与 changed（F1）：重排覆盖随角色保留且只报 roleIds；移除角色丢覆盖并补报 members', async () => {
+    const a = seedRole('F1A');
+    const b = seedRole('F1B', { lifecycle: 'task' });
+    const c = seedRole('F1C');
+    const team = seedTeam('F1组', [a.id, b.id, c.id]);
+    updateTeam(
+      db,
+      team.id,
+      {
+        members: [
+          { roleId: a.id, lifecycle: 'task' },
+          { roleId: b.id, lifecycle: 'resident' },
+          { roleId: c.id },
+        ],
+      },
+      gen,
+    );
+
+    // 1) 重排：覆盖随角色保留（成员集合与覆盖均未变）→ changed 只报 roleIds
+    const reordered = (await toolOf('teamagents_team').execute(
+      { action: 'update', id: team.id, roleIds: [c.id, b.id, a.id] },
+      exec,
+    )) as { team: TeamView; changed: string[] };
+    expect(reordered.team.members.map((member) => [member.id, member.lifecycle, member.lifecycleOverride])).toEqual([
+      [c.id, 'resident', ''],
+      [b.id, 'resident', 'resident'],
+      [a.id, 'task', 'task'],
+    ]);
+    expect(reordered.changed).toEqual(['roleIds']);
+
+    // 2) 重复提交同一顺序 → 无实际改动
+    const noop = (await toolOf('teamagents_team').execute(
+      { action: 'update', id: team.id, roleIds: [c.id, b.id, a.id] },
+      exec,
+    )) as { changed: string[] };
+    expect(noop.changed).toEqual([]);
+
+    // 3) 移除 c：保留项覆盖不变，c 连同覆盖丢弃；成员集合变化 → changed 补报 members
+    const removed = (await toolOf('teamagents_team').execute({ action: 'update', id: team.id, roleIds: [b.id, a.id] }, exec)) as {
+      team: TeamView;
+      changed: string[];
+    };
+    expect(removed.team.members.map((member) => [member.id, member.lifecycleOverride])).toEqual([
+      [b.id, 'resident'],
+      [a.id, 'task'],
+    ]);
+    expect(removed.changed).toEqual(['roleIds', 'members']);
+  });
+
+  it('members 与 roleIds 同时给 / lifecycle 非法值 → 三段式（不改库）', async () => {
+    const dev = seedRole('Dev');
+    const before = listTeams(db).length;
+    await expectToolError(
+      toolOf('teamagents_team').execute({ action: 'create', name: '冲突组', roleIds: [dev.id], members: [{ roleId: dev.id }] }, exec),
+      'members 与 roleIds 不能同时提供',
+      '二选一',
+    );
+    expect(listTeams(db)).toHaveLength(before);
+
+    const error = await expectToolError(
+      toolOf('teamagents_team').execute(
+        { action: 'create', name: '坏组', members: [{ roleId: dev.id, lifecycle: 'TASK' }] },
+        exec,
+      ),
+      'lifecycle 不合法',
+    );
+    expect(errorLines(error)).toHaveLength(3);
+    expect(listTeams(db)).toHaveLength(before);
+
+    for (const members of [
+      'not-an-array',
+      [null],
+      [{ roleId: '' }],
+      'x',
+    ]) {
+      await expectToolError(toolOf('teamagents_team').execute({ action: 'create', name: '坏组2', members }, exec));
+    }
+    // 重复 roleId 拒绝
+    await expectToolError(
+      toolOf('teamagents_team').execute({ action: 'create', name: '重复组', members: [{ roleId: dev.id }, { roleId: dev.id }] }, exec),
+      '重复',
+    );
+    expect(listTeams(db)).toHaveLength(before);
+  });
+
+  it('members 参数在工具 schema 里：数组、roleId 必填、lifecycle 三态；roleIds 仍保留', () => {
+    const parameters = toolOf('teamagents_team').parameters as {
+      required: string[];
+      properties: {
+        members?: { type?: string; description?: string; items?: { required?: string[]; properties?: Record<string, { enum?: unknown[] }> } };
+        roleIds?: { type?: string };
+      };
+    };
+    expect(parameters.required).toEqual(['action']);
+    expect(parameters.properties.roleIds?.type).toBe('array');
+    expect(parameters.properties.members?.type).toBe('array');
+    expect(typeof parameters.properties.members?.description).toBe('string');
+    expect(parameters.properties.members?.items?.required).toEqual(['roleId']);
+    expect(parameters.properties.members?.items?.properties?.lifecycle?.enum).toEqual(['', 'resident', 'task']);
   });
 
   it('update：name/description 部分更新；roleIds 出现即全量替换且保持新顺序（空数组=清空成员）', async () => {

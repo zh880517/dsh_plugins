@@ -206,13 +206,26 @@ export const css = `
 
 /* ---- 预分组成员行（表单内：上移/下移/移除） ---- */
 .ta-members{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:4px;min-width:0}
-.ta-member{display:flex;align-items:center;gap:7px;min-width:0;
+/* M13：成员行尾追加「会话策略」块（跟随角色/单任务/常驻），flex-basis:100% 换到下一行 */
+.ta-member{display:flex;align-items:center;flex-wrap:wrap;gap:7px;min-width:0;
   padding:5px 9px;border:1px solid var(--dsw-alias-border-l1);border-radius:7px;
   background:var(--dsw-alias-bg-base)}
 /* P1-6：已选成员里被停用的角色保留展示但弱化（不静默删，免得悄悄改成员表） */
 .ta-member[data-disabled="true"]{opacity:.7}
 .ta-member-name{flex:1;min-width:0;font-size:12px;line-height:1.35;word-break:break-word}
 .ta-member-actions{display:inline-flex;align-items:center;gap:4px;flex:none}
+/* M13：会话策略——标签 + 三态下拉 + 生效值/覆盖说明，独占成员行第二行 */
+.ta-member-lifecycle{flex:1 1 100%;display:flex;align-items:center;gap:7px;flex-wrap:wrap;min-width:0}
+.ta-member-lifecycle-field{display:inline-flex;align-items:center;gap:6px;flex:none;min-width:0}
+.ta-member-lifecycle-field .ta-field-label{font-size:10.5px;white-space:nowrap}
+.ta-select-mini{width:auto;min-width:96px;padding:3px 7px;font-size:11px}
+.ta-member-lifecycle-hint{flex:1 1 auto;min-width:0;font-size:10.5px;line-height:1.4;
+  color:var(--dsw-alias-label-secondary);word-break:break-word}
+/* M13：覆盖态徽标（与 enabled/task 徽标同尺寸；品牌色 = 「这里被显式改过」） */
+.ta-badge[data-kind="override"]{color:var(--dsw-alias-brand-primary);border-color:var(--dsw-alias-brand-primary)}
+/* M13 / M3：角色默认徽标弱化——虚线 + 次要文字色，只在「跟随角色」态出现，不与生效值抢语义 */
+.ta-badge[data-kind="task"][data-source="role-default"]{color:var(--dsw-alias-label-secondary);
+  border-style:dashed;border-color:var(--dsw-alias-border-l2)}
 .ta-member-add{display:flex;align-items:center;gap:7px;min-width:0;flex-wrap:wrap}
 .ta-member-add .ta-select{flex:1;min-width:150px;max-width:280px}
 

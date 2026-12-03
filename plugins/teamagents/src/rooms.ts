@@ -159,8 +159,12 @@ interface RoomMessageRow {
   meta: string | null;
 }
 
-/** 快照列的 json 键序与 Role 字段一一对应（camelCase 出接口，设计 §4.3） */
-function snapshotOfRole(role: Role): string {
+/**
+ * 快照列的 json 键序与 Role 字段一一对应（camelCase 出接口，设计 §4.3）。
+ * `lifecycle`（M13 / D60）：按分组开启时传**生效值**（分组覆盖 ?? 角色默认），手选角色
+ * 开启时省略参数 = 角色库默认——房间快照始终固化生效值，房间内语义稳定（D3）。
+ */
+function snapshotOfRole(role: Role, lifecycle: RoleLifecycle = role.lifecycle): string {
   return JSON.stringify({
     name: role.name,
     description: role.description,
@@ -170,7 +174,7 @@ function snapshotOfRole(role: Role): string {
     reasoningEffort: role.reasoningEffort,
     color: role.color,
     avatar: role.avatar,
-    lifecycle: role.lifecycle,
+    lifecycle,
     agentPreset: role.agentPreset,
   });
 }
@@ -287,6 +291,8 @@ function raiseAlreadyEnabled(sessionId: string): never {
  * M8：成员快照同时固化角色的 `lifecycle`（D29，房间内稳定）；`scratchDir` 由 Host 解析并传入
  * （D32，本层只落库；未传/创建失败 = NULL，开启照常成功）。
  * M9：快照同时固化角色的 `agentPreset`（D36，房间内稳定）；空串照原样落库 = 继承 Lead 组合。
+ * M13 / D60：按分组开启时 `lifecycle` 固化**生效值**（分组覆盖 ?? 角色默认）；手选 roleIds
+ * 开启不受分组覆盖影响（仍取角色库默认）。成员快照结构与语义不变。
  * 动作（单事务）：插 rooms 行 + room_members 快照（全员 not_started，**不拉起任何子代理**，
  * D13 惰性）+ 落一条 system 消息「群聊已开启，共 N 名成员」。
  */
@@ -321,6 +327,11 @@ export async function enableRoom(
   let teamId: string | null;
   let teamName: string | null;
   let roleIds: readonly string[];
+  /**
+   * 按分组开启时的生效生命周期（M13 / D60）：`member.lifecycleOverride || role.lifecycle`
+   * 由 db 层派生进 `TeamRoleEntry.lifecycle`。手选 roleIds 路径保持 null —— 快照取角色默认。
+   */
+  let lifecycleByRole: Map<string, RoleLifecycle> | null = null;
   if (input.teamId !== undefined) {
     const team: Team | undefined = getTeam(db, input.teamId);
     if (team === undefined) {
@@ -341,6 +352,8 @@ export async function enableRoom(
     }
     teamId = team.id;
     teamName = team.name;
+    // M13 / D60：分组级生命周期覆盖——快照固化生效值（覆盖 ?? 角色默认），不是覆盖值本身。
+    lifecycleByRole = new Map(team.roles.map((entry) => [entry.roleId, entry.lifecycle]));
     // M5 P1-6：按预分组开启时跳过停用成员（名册只含启用角色）；一个都不剩 → 400 三段式。
     const teamRoleIds = team.roles.map((entry) => entry.roleId);
     const disabledIds = new Set(disabledRolesOf(db, teamRoleIds).map((role) => role.id));
@@ -406,7 +419,9 @@ export async function enableRoom(
       'INSERT INTO room_members (room_id, role_id, snapshot, child_session_id, child_name, member_status, joined_at, last_active_at, dispatch_count) VALUES (?, ?, ?, NULL, NULL, ?, NULL, NULL, 0)',
     );
     for (const roleId of roleIds) {
-      insertMember.run(sessionId, roleId, snapshotOfRole(getRole(db, roleId)!), 'not_started');
+      const role = getRole(db, roleId)!;
+      // 按分组开启：取该成员在分组里的生效值（含覆盖）；手选开启：lifecycleByRole 为 null → 角色默认
+      insertMember.run(sessionId, roleId, snapshotOfRole(role, lifecycleByRole?.get(roleId) ?? role.lifecycle), 'not_started');
     }
     insertRoomMessage(db, {
       roomId: sessionId,

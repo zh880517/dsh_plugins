@@ -9,9 +9,9 @@
 （零新窗口、零自定义发送通路）。**
 
 这是本仓库的第五个 DSH 插件，包目录 [`plugins/teamagents/`](../../../plugins/teamagents/)。
-**v1.6.0 已完成 M1–M12**（v1.0.1 为总审修复波；v1.1.0 新增 AI 配置管理工具与关闭群聊文案修复；v1.1.1 补强配置工具返回信息；v1.2.0 新增一次性任务成员与会话临时目录；v1.3.0 新增角色 Agent Preset 绑定——角色专属技能与工具集；v1.4.0 插件数据迁入 DSH 数据根 `~/.dsh/teamagents/`；v1.5.0 新增角色卡通头像与颜色染色；v1.6.0 新增**开发流水线**——任务队列、按序自动推进、判定协议、重建与团队重置、进度条）：角色/预分组配置页、新建会话开群、
+**v1.7.0 已完成 M1–M13**（v1.0.1 为总审修复波；v1.1.0 新增 AI 配置管理工具与关闭群聊文案修复；v1.1.1 补强配置工具返回信息；v1.2.0 新增一次性任务成员与会话临时目录；v1.3.0 新增角色 Agent Preset 绑定——角色专属技能与工具集；v1.4.0 插件数据迁入 DSH 数据根 `~/.dsh/teamagents/`；v1.5.0 新增角色卡通头像与颜色染色；v1.6.0 新增**开发流水线**——任务队列、按序自动推进、判定协议、重建与团队重置、进度条；v1.7.0 新增**分组级成员会话策略**——分组里可为每个成员单独选 单任务/常驻，覆盖角色库默认）：角色/预分组配置页、新建会话开群、
 群聊页签与成员栏、@按钮与 @定向路由、成员间 @、Lead 派发与停止、让 Agent 直接管理配置、一次性任务角色、
-`.teamagents/<会话 id>/` 会话临时目录、**角色绑定 Agent preset（角色专属 Skill 只对该角色可见）**、**开发流水线（一次按顺序跑完任务列表）**全部可用（见下文「当前版本能做什么」）。
+`.teamagents/<会话 id>/` 会话临时目录、**角色绑定 Agent preset（角色专属 Skill 只对该角色可见）**、**开发流水线（一次按顺序跑完任务列表）**、**同一角色在不同分组可用不同会话策略**全部可用（见下文「当前版本能做什么」）。
 
 ---
 
@@ -37,7 +37,7 @@ git+https://github.com/zh880517/dsh_plugins.git#main&path:/plugins/teamagents
 
 ---
 
-## 当前版本能做什么（v1.6.0）
+## 当前版本能做什么（v1.7.0）
 
 ### 配置页（左侧导航「TeamAgents」图标 → 整页面板，页内左导航切两个视图）
 
@@ -47,7 +47,9 @@ git+https://github.com/zh880517/dsh_plugins.git#main&path:/plugins/teamagents
   **卡通人头像（8 个内置人头线稿头像，可用角色颜色染色，或「自动」按名字分配）**、头像色、排序、启用开关
   （卡片带启用/已停用与「一次性」徽标）。
   删除有确认（提示：仅影响此后开启的会话）。
-- **预分组**：名称 + 描述 + 成员编排（从角色库下拉添加、上移/下移排序），卡片显示成员名。
+- **预分组**：名称 + 描述 + 成员编排（从角色库下拉添加、上移/下移排序），卡片显示成员名。**成员行「会话策略」三态选择器（v1.7.0）**：
+  为每个成员单独选 **跟随角色 / 单任务 / 常驻**——覆盖只属于这个分组，不改角色库本身（同一角色在「开发组」可单任务、在「联调组」可常驻）；覆盖态显示「已覆盖」徽标，
+  跟随态显示弱化的「角色默认：…」。卡片带「N 名成员覆盖会话策略」计数。
 - **角色「启用」真生效**：选择器只列启用角色；按分组开启时跳过停用角色（卡片计数同口径并标注）；
   已开启房间按 enable 时快照继续运行。
 
@@ -65,6 +67,8 @@ git+https://github.com/zh880517/dsh_plugins.git#main&path:/plugins/teamagents
 - **两种角色生命周期**：默认「常驻成员」——@/派发即答、跨任务保留上下文；「**一次性任务成员**」——每次派活都
   新开子代理会话（上下文干净、不复用上一轮），**任务完成即退场**（成员栏显示「已退场」），可再次派发（再开新会话）。
   适合「取文档 → 分析 → 产出一份新文档交给下游」这类干一次就结束的活。
+- **分组里可逐成员覆盖（v1.7.0）**：角色库的「常驻 / 一次性」是**默认值**；预分组里可给每个成员单独选「跟随角色 / 单任务 / 常驻」，
+  覆盖只在该分组生效——**同一角色在不同分组可用相反策略**，角色库本身不变。修改只影响此后开启的房间（已开启房间按开启时快照）。
 - **Lead 编排下游**：一次性成员完成后照常以结算通知回到 Lead，由 Lead 决定下游并派发（成员章程要求它在回复末尾
   列出产物路径，Lead 把路径写进下游任务的 `context`）。Host 不做自动转投。
 - **会话临时目录**：开启群聊时自动在工作区建 `.teamagents/<会话 id>/`（`.teamagents/.gitignore` 写入 `*`，不进
@@ -125,8 +129,8 @@ git+https://github.com/zh880517/dsh_plugins.git#main&path:/plugins/teamagents
   `teamagents_roster` / `teamagents_room_context` + 流水线四件 `teamagents_pipeline_create` /
   `teamagents_pipeline_status` / `teamagents_pipeline_control` / `teamagents_reset_team`，成员侧
   `teamagents_mention`，任意非房间成员会话侧 `teamagents_role` / `teamagents_team`（AI 配置管理）。
-- **Host REST**（与宿主同源 `/teamagents` 前缀）：`state`（诊断，含数据目录 `db.home/path/migratedFrom`）、`models`、`presets`（Agent preset 列表）、角色 CRUD（含 `lifecycle` / `agentPreset`）、预分组 CRUD、
-  `sessions/:id`（房间状态，含成员 `lifecycle` / `agentPreset` 与会话临时目录 `scratchDir`）、`sessions/:id/enable|disable`、
+- **Host REST**（与宿主同源 `/teamagents` 前缀）：`state`（诊断，含数据目录 `db.home/path/migratedFrom`）、`models`、`presets`（Agent preset 列表）、角色 CRUD（含 `lifecycle` / `agentPreset`）、预分组 CRUD（`POST`/`PUT` body `{ name?, description?, roleIds? | members? }`，`members[].lifecycle` 为逐成员会话策略覆盖；`GET /teams` 成员含生效值 `lifecycle` 与覆盖值 `lifecycleOverride`）、
+  `sessions/:id`（房间状态，含成员 `lifecycle` / `agentPreset` 与会话临时目录 `scratchDir`）、`sessions/:id/enable|disable`（按分组开启时名册快照取分组生效值）、
   `sessions/:id/messages`（增量轮询）、`sessions/:id/interrupt`（停止成员）、
   `sessions/:id/pipeline`（流水线台账，群聊页签 2s 轮询）、`sessions/:id/pipeline/control`（暂停/继续/跳过/重试/重建）、
   `sessions/:id/rebuild`（常驻成员换新会话）、`sessions/:id/reset-team`（团队重置）。
@@ -147,8 +151,10 @@ git+https://github.com/zh880517/dsh_plugins.git#main&path:/plugins/teamagents
 
 ## 开发流水线怎么用（v1.6.0 使用姿势）
 
-1. **建混合角色 → 建分组**：开发/review/测试类角色设「一次性任务成员」（fresh，每阶段新会话），推送/部署类设
-   「常驻成员」（sticky，全程同一会话），编进同一个预分组。
+1. **建角色 → 建分组**：开发/review/测试类角色设「一次性任务成员」（fresh，每阶段新会话），推送/部署类设
+   「常驻成员」（sticky，全程同一会话），编进同一个预分组。**每个成员的策略有两种配法**：角色库的「生命周期」是默认值；
+   也可以在**预分组 → 成员行「会话策略」**里逐成员覆盖成 跟随角色 / 单任务 / 常驻——覆盖只属于这个分组、不改角色库，
+   所以同一角色在不同分组可以用不同策略（例：开发组里 Dev 单任务、联调组里 Dev 常驻）。
 2. **新建会话开房**：新建会话选这个分组，房间开启；在群里把任务清单直接发给 Lead（例如「按顺序做这 5 条：
    1) … 2) …」，可附每条验收口径）。
 3. **让 Lead 建流水线**：让 Lead 用 `teamagents_pipeline_create` 声明阶段 → 角色映射与任务列表（它会先查
@@ -169,7 +175,7 @@ UX 打磨（@高亮、文件链接、快捷 @、可访问性）→ AI 配置管�
 **v1.2.0（M8）**：一次性任务成员（每次派发新开会话、完成即退场）+ 会话临时目录 `.teamagents/<会话 id>/`
 + 产物识别 chip + 容量口径修正（容量池是并发子代理数，空闲成员不占槽）。
 **v1.3.0（M9）**：角色绑定 Agent Preset——角色专属 Skill 与工具集随 preset 作用域走（只有该角色成员可见），
-配置页可选预设、派发透传、预设不存在三段式自愈。**v1.4.0（M10）**：插件数据从 `~/.teamagents/` 迁入 DSH 数据根 `~/.dsh/teamagents/`（旧库自动复制迁移、旧文件保留），`state` 暴露 `db.home/path/migratedFrom`。**v1.5.0（M11）**：角色头像——8 个内置卡通人头像 SVG 线稿、按角色颜色染色、「自动」按名字分配，七处展示面统一（角色卡/表单/成员栏/气泡/成员卡/@浮层/hero）。完整出口标准见 [design.md](./design.md) §15。**v1.6.0（M12）**：开发流水线——房间级任务队列、按序自动推进、`PIPELINE_VERDICT` 判定协议与失败策略、fresh/sticky 混合会话策略、`rebuild`（换新会话）与 `reset_team`（团队重置）、群聊页签进度条与控制按钮（§22，D43–D59）。
+配置页可选预设、派发透传、预设不存在三段式自愈。**v1.4.0（M10）**：插件数据从 `~/.teamagents/` 迁入 DSH 数据根 `~/.dsh/teamagents/`（旧库自动复制迁移、旧文件保留），`state` 暴露 `db.home/path/migratedFrom`。**v1.5.0（M11）**：角色头像——8 个内置卡通人头像 SVG 线稿、按角色颜色染色、「自动」按名字分配，七处展示面统一（角色卡/表单/成员栏/气泡/成员卡/@浮层/hero）。完整出口标准见 [design.md](./design.md) §15。**v1.6.0（M12）**：开发流水线——房间级任务队列、按序自动推进、`PIPELINE_VERDICT` 判定协议与失败策略、fresh/sticky 混合会话策略、`rebuild`（换新会话）与 `reset_team`（团队重置）、群聊页签进度条与控制按钮（§22，D43–D59）。**v1.7.0（M13）**：分组级成员会话策略——预分组里可为每个成员单独选 单任务/常驻（覆盖角色库默认），同一角色在不同分组可用不同策略；`team_members.lifecycle`（迁移 v8）、`teamagents_team` 的 `members` 参数与 REST `members` 写路径、配置页成员行三态选择器与徽标（§23，D60–D61）。
 
 P2 展望（未排期）：
 
@@ -192,7 +198,7 @@ P2 展望（未排期）：
 5. **角色配置确定性注入** — 成员提示词、模型、强度由 Host 从角色快照直接组装，不经 Lead 转述。
 6. **降噪投影** — 工具调用、reasoning、settlement 通知不进群消息流；群里只有用户/Lead/成员发言与少量系统事件。
 
-完整架构、数据流、59 条决策记录（D1–D59）与已知局限见 [design.md](./design.md)。
+完整架构、数据流、61 条决策记录（D1–D61）与已知局限见 [design.md](./design.md)。
 
 ---
 

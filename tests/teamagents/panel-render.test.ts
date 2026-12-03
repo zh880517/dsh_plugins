@@ -412,8 +412,8 @@ describe('预分组表单（成员有序多选 + 上移/下移）', () => {
     expect(html).not.toContain('还没有可选角色');
   });
 
-  // ———————————— M8：一次性任务成员标签（与角色卡/成员栏同徽标同 key） ————————————
-  it('成员行：一次性任务成员名字旁有「一次性」标签，常驻成员不标', () => {
+  // ———————————— M8 / M13：一次性任务成员标签（M13 起角色默认改弱化措辞） ————————————
+  it('成员行：角色库默认 task 在「跟随角色」态标「角色默认：单任务」，常驻成员不标', () => {
     const roles = [
       role({ id: 'role-a', name: 'Reviewer', color: 'blue', sort: 0 }),
       role({ id: 'role-b', name: 'OneShot', color: 'amber', sort: 1, lifecycle: 'task' }),
@@ -437,7 +437,9 @@ describe('预分组表单（成员有序多选 + 上移/下移）', () => {
     const reviewer = segments.find((segment) => segment.includes('>Reviewer<'));
     const oneShot = segments.find((segment) => segment.includes('>OneShot<'));
     expect(oneShot).toContain('data-kind="task"');
-    expect(oneShot).toContain('一次性');
+    // M13 / M3：角色库默认的 task 不再用「一次性」强措辞（覆盖为常驻时会同屏语义相左），
+    // 改成弱化的「角色默认：单任务」；覆盖态不显示该标签（见 teams-view-lifecycle.test.ts）
+    expect(oneShot).toContain('角色默认：单任务');
     expect(reviewer).not.toContain('data-kind="task"');
     expect(reviewer).not.toContain('一次性');
     // 英文界面：One-shot（走 en 字典）

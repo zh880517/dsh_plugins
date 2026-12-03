@@ -1152,7 +1152,7 @@ function sendFailure(res: ServerResponse, error: unknown): void {
       res,
       400,
       error.message,
-      '先 GET /teamagents/roles 查看有效角色 id，再按期望的成员顺序提交 roleIds。',
+      '先 GET /teamagents/roles 查看有效角色 id，再按期望的成员顺序提交 roleIds（或 members[].roleId）。',
       safeValidRolesState(),
     );
     return;

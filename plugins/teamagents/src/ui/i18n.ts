@@ -50,6 +50,9 @@ const ZH: Record<string, string> = {
   'roles.lifecycle.hint': '常驻成员跨任务复用同一子会话；一次性任务成员每次投递都新开子会话，任务完成即退场。修改只影响此后开启的群聊（已开启房间按开启时的快照）。',
   'roles.lifecycle.resident': '常驻成员',
   'roles.lifecycle.task': '一次性任务成员',
+  // M13（D60）：短标签——分组成员行的「会话策略」下拉与候选默认值标注用（长标签留给角色库表单）
+  'roles.lifecycle.short.resident': '常驻',
+  'roles.lifecycle.short.task': '单任务',
   'roles.task.badge': '一次性',
   // M11（§21 / D40、D42）：内置卡通人头像——角色 = 头像造型 × 颜色 token（空串 = 自动散列）
   'roles.avatar': '头像',
@@ -94,6 +97,8 @@ const ZH: Record<string, string> = {
   'teams.members.disabled': '{count} 名已停用（开启时跳过）',
   // M8：阵容里有几个一次性任务成员（hero 分组卡用计数，逐人标签见成员行/手选列表）
   'teams.members.task': '{count} 名一次性成员',
+  // M13（D60）：阵容里有几个成员用分组级覆盖值盖掉了角色库默认策略
+  'teams.members.lifecycleOverridden': '{count} 名成员覆盖会话策略',
   'teams.noMembers': '未选成员',
   'teams.delete.title': '删除预分组「{name}」？',
   'teams.delete.body': '删除仅影响此后开启的会话；已开启的房间继续使用启用时的快照。',
@@ -288,6 +293,21 @@ const ZH: Record<string, string> = {
   'team.members.up': '上移',
   'team.members.down': '下移',
   'team.members.remove': '移除',
+  // M13（D60）：成员行「会话策略」三态——'' 跟随角色库默认 / 单任务（每轮新 Agent）/ 常驻
+  'team.members.lifecycle': '会话策略',
+  'team.members.lifecycle.hint': '默认跟随角色库的生命周期；也可以只在本分组覆盖某个成员的策略（只影响这个预分组，不改角色本身）。',
+  'team.members.lifecycle.follow': '跟随角色',
+  'team.members.lifecycle.task': '单任务',
+  'team.members.lifecycle.resident': '常驻',
+  'team.members.lifecycle.followHint': '跟随角色（当前：{current}）',
+  'team.members.lifecycle.taskHint': '每轮任务完成后重建新 Agent',
+  'team.members.lifecycle.residentHint': '全程复用同一会话',
+  'team.members.lifecycle.overridden': '已覆盖',
+  'team.members.lifecycle.overriddenHint': '已覆盖角色库默认（{lifecycle}）',
+  'team.members.lifecycle.roleDefault': '角色默认：{lifecycle}',
+  'team.members.lifecycle.roleDefaultHint': '角色库里的生命周期（本分组未覆盖）',
+  'team.members.lifecycle.aria': '{name} 的会话策略，当前{current}',
+  'team.members.lifecycle.candidate': '{name}（{roleDefault}）',
   // M5-2 #6：客户端不再限长（服务端只受 2MiB body 限制）——给「建议简短」提示
   'team.name.hint': '建议简短：配置页与选择浮层里长名字会被截断。',
   'team.description.hint': '建议简短：显示在预分组卡片上。',
@@ -334,6 +354,9 @@ const EN: Record<string, string> = {
     'Resident members reuse the same sub-session across tasks; one-shot task members get a fresh sub-session per delivery and retire when the task is done. Changes only affect group chats started afterwards (open rooms keep their snapshot).',
   'roles.lifecycle.resident': 'Resident member',
   'roles.lifecycle.task': 'One-shot task member',
+  // M13 (D60): short labels for the team member "session policy" dropdown and candidate defaults
+  'roles.lifecycle.short.resident': 'Resident',
+  'roles.lifecycle.short.task': 'One-shot',
   'roles.task.badge': 'One-shot',
   // M11 (§21 / D40, D42): built-in cartoon human-head avatars — a role = avatar style × colour token
   // (empty = auto-assigned from the role name)
@@ -386,6 +409,8 @@ const EN: Record<string, string> = {
   'teams.members.disabled': '{count} disabled (skipped on enable)',
   // M8: how many one-shot task members a line-up has (hero team card uses a count; per-role badges in lists)
   'teams.members.task': '{count} one-shot',
+  // M13 (D60): how many members override the role's lifecycle at team level
+  'teams.members.lifecycleOverridden': 'Overridden session policies: {count}',
   'teams.noMembers': 'No members',
   'teams.delete.title': 'Delete team “{name}”?',
   'teams.delete.body': 'Deletion only affects conversations started afterwards; open rooms keep their snapshot.',
@@ -580,6 +605,22 @@ const EN: Record<string, string> = {
   'team.members.up': 'Move up',
   'team.members.down': 'Move down',
   'team.members.remove': 'Remove',
+  // M13 (D60): per-member "session policy" tri-state — '' follows the role, task = one-shot, resident = reuse
+  'team.members.lifecycle': 'Session policy',
+  'team.members.lifecycle.hint':
+    'Defaults to the role’s lifecycle; you can override it for a single member in this team only (the role itself is unchanged).',
+  'team.members.lifecycle.follow': 'Follow role',
+  'team.members.lifecycle.task': 'One-shot',
+  'team.members.lifecycle.resident': 'Resident',
+  'team.members.lifecycle.followHint': 'Follows the role (currently: {current})',
+  'team.members.lifecycle.taskHint': 'A fresh agent is created after each task round',
+  'team.members.lifecycle.residentHint': 'One session reused for the whole pipeline',
+  'team.members.lifecycle.overridden': 'Overridden',
+  'team.members.lifecycle.overriddenHint': 'Overrides the role default ({lifecycle})',
+  'team.members.lifecycle.roleDefault': 'Role default: {lifecycle}',
+  'team.members.lifecycle.roleDefaultHint': 'The role-library lifecycle (not overridden in this team)',
+  'team.members.lifecycle.aria': '{name} session policy: currently {current}',
+  'team.members.lifecycle.candidate': '{name} ({roleDefault})',
   // M5-2 #6: no client-side length caps (server only enforces the 2 MiB body limit)
   'team.name.hint': 'Keep it short: long names are truncated in the config page and picker.',
   'team.description.hint': 'Keep it short: shown on the team card.',

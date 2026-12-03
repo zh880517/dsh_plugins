@@ -89,11 +89,11 @@ afterAll(() => {
 });
 
 describe('迁移 v7（M12：room_tasks + rooms.pipeline 两列，只追加）', () => {
-  it('MIGRATIONS 追加到 7 段；新库 user_version=7、迁移记录 [1..7]', () => {
-    expect(MIGRATIONS).toHaveLength(7);
+  it('MIGRATIONS 追加到 8 段；新库 user_version=8、迁移记录 [1..8]', () => {
+    expect(MIGRATIONS).toHaveLength(8);
     const db = openMemoryDb();
-    expect(db.userVersion()).toBe(7);
-    expect(migrationVersions(db)).toEqual([1, 2, 3, 4, 5, 6, 7]);
+    expect(db.userVersion()).toBe(8);
+    expect(migrationVersions(db)).toEqual([1, 2, 3, 4, 5, 6, 7, 8]);
     db.close();
   });
 
@@ -138,14 +138,14 @@ describe('迁移 v7（M12：room_tasks + rooms.pipeline 两列，只追加）', 
     db.close();
   });
 
-  it('v6 库升级到 v7：老角色/房间/成员/消息全保留，rooms 新列缺省（pipeline NULL / pipeline_status running），room_tasks 为空；重开幂等', () => {
+  it('v6 库升级到 v8：老角色/房间/成员/消息全保留，rooms 新列缺省（pipeline NULL / pipeline_status running），room_tasks 为空；重开幂等', () => {
     const file = path.join(tmp, 'v6-upgrade.db');
     seedV6Database(file);
 
     const db = new NodeSqliteDb(file);
     migrateSchema(db);
-    expect(db.userVersion()).toBe(7);
-    expect(migrationVersions(db)).toEqual([1, 2, 3, 4, 5, 6, 7]); // v7 只追加一条记录
+    expect(db.userVersion()).toBe(8);
+    expect(migrationVersions(db)).toEqual([1, 2, 3, 4, 5, 6, 7, 8]); // v7/v8 各只追加一条记录
 
     // 老数据零损失
     const role = db.prepare('SELECT name, lifecycle, agent_preset, avatar FROM roles WHERE id = ?').get('role-old') as {
@@ -188,8 +188,8 @@ describe('迁移 v7（M12：room_tasks + rooms.pipeline 两列，只追加）', 
     // 重开幂等：不重复追加迁移记录
     const reopened = new NodeSqliteDb(file);
     migrateSchema(reopened);
-    expect(reopened.userVersion()).toBe(7);
-    expect(migrationVersions(reopened)).toEqual([1, 2, 3, 4, 5, 6, 7]);
+    expect(reopened.userVersion()).toBe(8);
+    expect(migrationVersions(reopened)).toEqual([1, 2, 3, 4, 5, 6, 7, 8]);
     reopened.close();
   });
 
