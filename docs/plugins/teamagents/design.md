@@ -154,7 +154,7 @@ not_started ──dispatch/@──▶ running ──subagent/end(completed)─�
 
 **一次性（task）成员的差异**（§19.1）：`not_started → running → ended`（完成/中断即退场），不复用 `child_session_id` 跨任务；`idle` 只属于 `resident`。状态值与文案沿用同一套，`ended` 对 task 成员显示「已退场」、对 resident 显示「已结束」。
 
-**状态来源只有一个**：`subagent/start|end` 事件驱动（§8.2）。**重启/名册对账未接线（P2）**：插件重启后成员状态不会自动校正，`subagents.listDescendants(roomId)` 名册对账、Lead 原生工具拉的「未编入名册子代理」只读行与收编都留 P2（§17 局限 10）；丢失 `subagent/end` 的异常态会停在 running/error，直到下一条事件或重新拉起。
+**状态来源只有一个**：`subagent/start|end` 事件驱动（§8.2），另有**活性对账兜底**（M14 / D63 / §24.4）：插件重启后成员状态由 `subagents.listDescendants(roomId)` 自动校正——工具 `teamagents_reconcile` 手动触发 + `deliverToMember`/`dispatchToMember` 派发前自动触发；Lead 原生工具拉的「未编入名册子代理」只读行与收编仍留 P2（§17 局限 10/41）。
 
 ### 4.4 群消息（投影缓存，同 v1）
 
@@ -221,7 +221,7 @@ Lead 章程引导它判断「自己答 / 派成员」；`teamagents_dispatch({ro
 ### 5.4 恢复（同 v1，绑定会话）
 
 - Lead 不在线（宿主重启/休眠）：原生路径 resume（用户从侧栏打开会话即触发宿主 resume）→ `agent/created` → 插件监听重挂章程/工具。
-- 成员子会话：`@`/派发时按需处理（`not_started`/`ended`/child 缺失 → 重拉新子会话，旧会话留历史）；`listDescendants` 名册对账未接线（P2，§17 局限 10）。
+- 成员子会话：`@`/派发时按需处理（`not_started`/`ended`/child 缺失 → 重拉新子会话，旧会话留历史）；`listDescendants` 名册对账已接线（M14 / D63，§24.4）。
 - 插件重启后：重放对齐（v1 只对齐 Lead 会话，§8.3）。
 
 ### 5.5 上下文压缩（compact / clear）
@@ -386,14 +386,15 @@ Lead 章程要点（同 v1：名册 + 派发协议 + room_context/roster 补偿�
 
 | 工具 | 签名 | 说明 |
 |---|---|---|
-| `teamagents_dispatch` | `{ role, task, context? }` | 派发/追加任务给成员（拉起或复用） |
+| `teamagents_dispatch` | `{ role, task, context?, writeScopes? }` | 派发/追加任务给成员（拉起或复用）；`writeScopes` = 工作区相对路径数组，仅用于「与其它 running 成员写域重叠」的建议性提示（M14 / D65，不阻止派发） |
 | `teamagents_post` | `{ content }` | Lead 群内发言（进度/澄清/汇总/收尾） |
-| `teamagents_roster` | `{}` | 名册 + 状态 + 每人最近消息摘要 |
+| `teamagents_roster` | `{}` | 名册 + 状态 + 每人最近消息摘要 +（running 成员的 `writeScopes`，M14 / D65） |
 | `teamagents_room_context` | `{ limit? }` | 最近 N 条群消息（Lead 被 @路由排除时的补偿通道） |
 | `teamagents_pipeline_create` | `{ stages: [{id, role, kind, failTo?}], tasks: [{title, detail?}], autoAdvance?, maxAttempts? }` | 声明开发流水线 + 批量建任务；首任务即时激活，auto 模式在工具调用内派发首段（manual 模式由 advance 驱动；§22.8） |
 | `teamagents_pipeline_status` | `{}` | 流水线台账：定义摘要 + `pipelineStatus` + 任务表 + active 任务 handoff 摘要（≤10 行） |
 | `teamagents_pipeline_control` | `{ action: pause\|resume\|skip\|retry\|rebuild\|advance\|teardown, taskId?, confirm? }` | 队列控制（§22.7 动作表；rebuild＝sticky 阶段换新会话） |
 | `teamagents_reset_team` | `{}` | 团队重置：清理全部一次性（task）成员的调度簿记，`pipeline_status=running` 时三段式拒绝（D59） |
+| `teamagents_reconcile` | `{}` | 房间活性对账（M14 / D63）：一次 `listDescendants` 按强证据纠正卡 `running` 的成员行与流水线闸门；返回 `ok`（= `status==='ok'`，`unavailable` 时 `false` 且状态未变）+ `status` + `correctedMembers`/`correctedStages` + `notice` |
 
 **成员可见**（`when: isRoomMember`）：
 
@@ -562,12 +563,13 @@ sequenceDiagram
 | M11 ✅ 已完成（v1.5.0） | 角色头像 + 颜色染色：内置 8 个卡通 SVG、迁移 v6（`roles.avatar`）、自动头像散列、七处展示面（§21） | 单测 48 文件 / 995 例全绿；真机：真实库迁移 v6、REST 角色 `avatar/color` 往返、房间 roster 带 `avatar`；8 头像接触表截图确认造型与染色；client bundle 含头像组件。**GUI 内实际像素观感待用户刷新后点验** |
 | M12 ✅ 已完成（v1.6.0） | 开发流水线：任务队列 + 按序自动推进 + 阶段判定协议 + 失败策略 + 混合会话策略（fresh/sticky，D57）+ rebuild（D58）+ reset_team（D59）+ 群聊上下文隔离方案（§22，D43–D59） | 单测 **56 文件 / 1266 例全绿**（含 v6→v7 真库迁移、生产挂点 e2e、并发结算守卫、sticky/fresh 混合链）；`npm run check` 四门绿（typecheck / vitest / check:plugin / check:docs）；1.6.0 已发版并刷新市场索引。**真机点验待用户**：本机真实库迁移 v7、混合流水线全程跑通、压缩 → 同行建议句 → rebuild、teardown → reset_team 阶段边界、Lead 关闭重开后 pending 阶段自动续跑（§22.14 真机清单 / §22.16） |
 | M13 ✅ 已完成（v1.7.0） | 分组级成员会话策略 override：`team_members.lifecycle`（迁移 v8）三态、生效值 = 覆盖 ?? 角色默认、enable 快照固化生效值、`members` / `roleIds` 两条写路径与 `changed` 矩阵、`teamagents_team` 与 REST 面、配置页三态选择器/徽标/aria（§23，D60–D61） | 单测 **60 文件 / 1347 例全绿**（含 v7→v8 升级与旧分组默认 `''`、三态往返、roleIds 保留覆盖、同一角色两组相反覆盖各自 enable、分组覆盖 → enable → 流水线 `fresh` 端到端）；`npm run check` 四门绿（typecheck / vitest / check:plugin / check:docs）；1.7.0 已发版并刷新市场索引。**真机点验待用户**：真实库迁移 v8、配置相反策略 → 开房 → 成员栏徽标、建流水线看 fresh/sticky 是否跟随、旧分组 round-trip（§23.8） |
+| M14 ✅ 已完成（v1.8.0） | 借鉴宿主 Agent Teams 三件能力（§24，D62–D68）：**活性对账**（`teamagents_reconcile` + 派发前自动，只认 `activity='inactive'`，流水线阶段只 pause 不猜 verdict）、**任务板容量上限**（`ROOM_TASK_LIMIT=200`，严格 `existing+incoming`、整批回滚、不裁剪）、**`writeScopes` 建议性写域重叠提示**（迁移 v9、四通道刷新、只提示不阻止）；另把结算降级（档案落盘失败）显式化进 `pipeline_status`（`degraded`/`degradedReason`/`degradedHint` + Client 一行提示） | 单测 **66 文件 / 1445 例全绿**；整分支总审 1 P0 + 4 P1：P0 = 宿主 service 方法解构丢 `this` 导致活性对账在生产静默失效（已修，并补「依赖 `this` 的假件」——改回解构 23/37 红），连带修 4 处同模式既有缺陷（成员 @Lead 原生通道、流水线 retry/rebuild 解卡、`reset_team` 中断、REST rebuild）；`npm run check` 四门绿；1.8.0 已发版并刷新市场索引。**真机点验待用户**：真实库迁移 v9、`teamagents_reconcile` 在杀子会话/重启后返回 `ok:true` 并纠正、宿主 `activity` 时序、四角色并行 `writeScopes` 提示（§24.11） |
 
 ## 16. v1 范围外（v2 更新）
 
 - SSE / 逐 token 流式（P2）
 - 成员间任意自由消息（非结构化 @；P3）
-- 房间内共享任务板（接官方 Agent Teams，P2）
+- 房间内共享任务板**接官方 Agent Teams 任务板本体**（不搬：产品上自带 `room_tasks` 流水线；只借鉴其活性发现/容量上限/写域提示三件，见 §24 / D62–D68。P2 若要做「成员自己认领任务」必须补 CAS，D68）
 - 项目目录共享角色库；消息缓存全量重建；房间 fork
 - 附件/图片消息（v1 纯文本）
 - 文件链接接宿主文档预览（v1 复制路径；P2）
@@ -585,7 +587,7 @@ sequenceDiagram
 7. **@解析边界**：角色名含空白无法被 @（配置端校验拦截）；围栏代码块与行内代码里的 `@名` 在解析前被剥离（`message-text.stripCodeSpans`），**不路由也不高亮**；`@名，`（标点紧贴）、全角 `＠`、`**@名**`（粗体/强调符包裹）同样不路由也不高亮——展示与路由同边界，用户应直接写 `@名`（名称以特殊字符结尾等极端形态由解析测试矩阵覆盖）。
 8. **成员栏只在群聊页签内**：看普通「对话」页签时看不到成员状态（P2 可加右栏全局页签版）。
 9. **压缩摘要的弱泄漏**：宿主压缩摘要可能转述 @成员 消息进 Lead 上下文（注意力管理而非保密，§5.5 接受）。
-10. **重启后 running 态不自动校正**：插件重启/宿主丢失 `subagent/end` 时成员卡停在「执行任务中」，直到下一条 end 或重新拉起；`subagents.listDescendants` 名册对账尚未接线（P2）。
+10. **重启后 running 态由活性对账自动校正（M14 / D63）**：插件重启/宿主丢失 `subagent/end` 时，`teamagents_reconcile` 与派发前自动对账会按宿主 `listDescendants` 的 `activity` 把卡住的行收口（§24.4）。**仍存在的边界**：child 被宿主省略、列举抛错/超时、服务缺失时不动状态，仍可能停在「执行任务中」直到人工 `retry`/`rebuild`（§17 局限 41）。
 11. **mention 拉起依赖 Lead live**：成员 @ 未入群成员时以 `ctx.agents.get(roomId)` 作 `startActivation` 的 parent；Lead 不在线 → 宿主 `UNAUTHORIZED`，拉起失败走统一三段式（summary「拉起成员 X 失败：…」+ hint「稍后重试；若持续失败，检查角色配置与宿主 subagents 服务状态后重试」），**不引导 @Lead**（该分支未在真机覆盖）。
 12. **折叠态与滚动跟随不持久化**：成员栏折叠状态、滚动跟随标记只存组件 state；`conversation.view` 切页签即卸载，回来复位为展开 / 贴底（P2 可接 localStorage）。
 13. **`@所有人` 撞并发上限**：大房间逐成员拉起，**同一时刻在跑**的子代理超过 `maxActiveSubagents`（默认 8）时，超出的成员逐个落 system 错误、消息不回退 Lead；逃生口是 DSH 设置调高容量或改 @单人（空闲成员不占槽，见 §19.5）。
@@ -601,7 +603,7 @@ sequenceDiagram
 23. **`room_tasks` 无外键、`disableRoom` 不清理任务行**（M12 / O1）：DDL 未写 FK，`disableRoom` 只删 `room_messages/room_members/rooms`。当前不可达（disable 要求房间未锁定，而流水线只能由 Lead 在首条用户消息后创建 → 房间已锁定）；若将来放开「REST 建流水线」或「解锁 disable」，须在 disable 补 `deleteRoomTasks`，否则同 session 重建房间会被残留 active 行卡成 `active-task-exists`（§22.12）。
 24. **多 failTo 环在 scratch 降级时的简报轮次退化**（M12 / O4）：正常路径按档案文件名反解轮次（精确）；scratch 不可用或归档文件名不可解析时退化为 `attempts` 且不附重做原因——只影响简报文案，不参与阶段判定（§22.2 / §22.12）。
 25. **`stage_child` 无索引**（M12 / O6）：`locateTaskByStageChild` 每个 `subagent/end` 一次 `room_tasks` 全表扫；台账 ≤50 行/房，暂不加索引（§22.12）。
-26. **插件重启丢 `subagent/end` 需人工 retry/rebuild**（M12，与局限 10 同源）：任务行与成员行可能卡 running；M12 只给人工逃生口（control retry/rebuild），自动对账仍 P2（§22.6 / §22.13.5）。
+26. **插件重启丢 `subagent/end` 由活性对账兜底（M12 → M14 / D63）**：任务行与成员行可能卡 running；M12 的人工逃生口（control retry/rebuild）保留，M14 追加自动对账（`teamagents_reconcile` + 派发前自动，§24.4）；对账不可用时的边界见局限 41。
 27. **压缩建议 rebuild 仅播报、不自动执行**（M12 / D58 / A5）：常驻成员压缩后只在 system 播报同一行追加建议句，换会话需人点 rebuild（或 Lead 调 control）；自动 rebuild 是 P2（§22.12）。
 28. **`ctx.agents.get` 作为 parent 的「Lead 空闲但在册」行为待真机确认**（M12 / O7）：与既有 enable/attach/mention（局限 11）同口径，宿主 asar 未展开、无法静态证实；真机点验「关闭 Lead 会话重开 → pending 阶段是否被 `agent/created` kick 自动续跑」（§22.13.10 / §22.14）。
 29. **`SubagentDepthError` 与容量满共用 `subagent-limit` 处理**（M12 / O5）：深度超限是持久性错误（不会因事件自愈），阶段会停在 pending 等下一个 kick 且每事件重复播报「容量已满」；需人工 retry 或调高容量，dispatch 层细分 code 记 P2（§22.12）。
@@ -615,6 +617,9 @@ sequenceDiagram
 37. **Client/Host 双份三态归一 + `LifecycleOverride` 类型单源位置（M13 / rev-t2 O2 + rev-t1 F2）**：Host（`db.ts` 的 `toLifecycleOverride` / `toLifecycle`）与 Client（`ui/logic.ts` 的 `normalizeLifecycleOverride` / `normalizeMemberLifecycle`）各实现一份，当前口径一致但未抽公共模块；`LifecycleOverride` 定义在 Host `db.ts`，`validation.ts` 以 type-only 反向依赖（与既有校验层纪律的妥协），未抽 constants 层——均按已接受债务保留（§23.8）。
 38. **hero 开房浮层不显示逐人策略（M13 / F6）**：配置页列表卡片有「N 名成员覆盖会话策略」计数与色点 title「名字 · 生效策略」，但 hero 选组浮层只有 task 计数；卡片色点容器 `.ta-team-dots` 保留既有 `aria-hidden`，读屏拿不到逐人策略（成员名另有可见行）。要精确核对请去配置页（§23.7）。
 39. **`roleIds` 入口的覆盖语义是迁移提示（M13）**：旧脚本/旧 Client 用 `roleIds` 重排 → 覆盖按 roleId 保留（安全）；但经 `roleIds` **新增**的成员覆盖恒为 `''`（跟随角色），要非默认策略必须改用 `members`。反过来 `members` 是全量替换：未列出的成员连同覆盖一起移除。两条入口不要混用（同时给 → 400 三段式）（§23.4）。
+40. **`room_tasks` 容量上限结构性不可达（M14 / rev-t2 I2）**：单次 `pipeline_create` ≤50 条 × 一房一流水线 × `teardown` 同事务删全部行 ⇒ 正常流程峰值 50 行，`ROOM_TASK_LIMIT=200` 只是防御性护栏；验收用合成状态（测试 direct INSERT），**不要**为让它可达而放宽约束（§24.5）。
+41. **活性对账只在强证据下纠正（M14 / D63）**：只认宿主 `listDescendants` 返回的 `kind:'child'` + `activity==='inactive'`；child 缺失（宿主省略）、列举抛错、服务缺失、超时、调用取消一律**零写入**、沿用旧状态。因此「插件重启丢了 end 事件 + 宿主也查不到该 child」的极端组合仍可能保持旧状态，兜底仍是手动 `retry`/`rebuild`。**宿主的 activity 时序待真机确认**：turn 之间为 `inactive`、刚拉起瞬间是否可能短暂 `inactive`——若真机出现「刚拉起即被判失联」，需加时间/状态护栏（当前刻意没有，防误杀优先）。
+42. **writeScopes 只是建议性提示（M14 / D65）**：声明的工作区相对写域只用于「与其它 running 成员重叠时提示一行」，**不阻塞、不约束**任何写入；Bash / formatter / 直接文件写入都可绕过，最终 diff 仍由 Lead 复核。同一成员自身多次派发不告警（同一会话内顺序推进）。判定是**字面路径前缀、不做大小写折叠**（`Src` 与 `src` 视为不同），且**流水线阶段派发不带写域**（会把成员行 `write_scopes` 覆盖成 `[]`，建议性提示只覆盖 Lead 的手工 `teamagents_dispatch`）。（§24.6）
 
 ## 19. 一次性（任务型）成员与会话临时目录（v1.2.0 / M8）
 
@@ -952,7 +957,7 @@ sequenceDiagram
 | 同一房间两条流水线 | 不存在：一房一流水线（D44，partial unique 不变式同族），create 重复 → 三段式先 teardown |
 | pipeline 与共享任务板/官方 Agent Teams | 互不相干（room_tasks 是插件私有台账，不上共享板） |
 
-- **卡死逃生口（D53 → D58 泛化）**：插件重启丢 `subagent/end`（§17 局限 10 已核实现状）时任务/成员卡 running。两个 control 动作都容忍 running 态、解卡机制同源（`interrupt` + `markMemberEnded`（rooms.ts:606 同口径，带 child 守卫）止住旧行）：`retry` 止住后重派（task 角色重派即全新子会话；sticky 角色行已置 ended → 重派同样新开会话——**解卡场景下 retry 与 rebuild 效果重合**）；`rebuild` 是显式「换新会话」动作（§22.7 / D58，另覆盖非卡死态的 sticky 会话劣化）。旧 run 的迟到 end 事件被新 `stage_child` 守卫忽略。名册自动对账（listDescendants）仍留 P2——M12 只给人工逃生口。
+- **卡死逃生口（D53 → D58 泛化）**：插件重启丢 `subagent/end`（§17 局限 10 已核实现状）时任务/成员卡 running。两个 control 动作都容忍 running 态、解卡机制同源（`interrupt` + `markMemberEnded`（rooms.ts:606 同口径，带 child 守卫）止住旧行）：`retry` 止住后重派（task 角色重派即全新子会话；sticky 角色行已置 ended → 重派同样新开会话——**解卡场景下 retry 与 rebuild 效果重合**）；`rebuild` 是显式「换新会话」动作（§22.7 / D58，另覆盖非卡死态的 sticky 会话劣化）。旧 run 的迟到 end 事件被新 `stage_child` 守卫忽略。名册自动对账已于 M14 接线（`teamagents_reconcile` + 派发前自动，§24.4）；人工逃生口保留用于对账不可用（child 缺失/列举失败）的场景。
 
 ### 22.7 失败策略与队列控制（设计约定）
 
@@ -1078,7 +1083,7 @@ sequenceDiagram
 - **自动 rebuild**（成员压缩即自动换会话，D58——只播报建议不自动执行）。原「per-group 生命周期覆盖」已于 v1.7.0 实施，移出范围外（§23 / D60）。
 - REST 创建流水线、跨房间共享队列、任务板同步官方 Agent Teams（§16 既有范围外）、流水线外成员重建的 Agent 工具面
 - 成员间自由协商/群聊历史注入成员（那是 §2 原则 8 与 §22.4 的刻意边界，永不开放）
-- 名册自动对账（listDescendants 接线，§17 局限 10 的根治）
+- 名册自动对账（`listDescendants` 接线）——**已由 M14 实施（§24.4 / D63）**，此处仅留历史记录
 - **`room_tasks` 外键与 disable 清理**：DDL 无 FK，`disableRoom` 不删 `room_tasks`（当前不可达：disable 仅未锁定房间、流水线只能在锁定后创建；若将来放开 REST 建流水线/解锁 disable，须在 disable 补 `deleteRoomTasks`，否则残留 active 行会把同 session 重建卡成 `active-task-exists`；§17 局限 23）
 - **`stage_child` 索引**：`locateTaskByStageChild` 每次 `subagent/end` 全表扫；台账 ≤50 行/房，暂不加 `(room_id, stage_child)` 索引（§17 局限 25）
 - **`SubagentDepthError` 与容量满解耦**：当前共用 `subagent-limit` 处理，持久性深度错误会保持 pending、无限等事件 kick 且每事件重复播报「容量已满」；后续在 dispatch 层细分 code（§17 局限 29）
@@ -1092,7 +1097,7 @@ sequenceDiagram
 2. **auto 模式下 Lead 结算通知噪音**：每阶段一条原生通知进 Lead inbox（宿主行为不可关），50 任务 ≈ 150 条。缓解：章程声明免处理 + 宿主压缩 + 台账恢复；开放：自动推进房间的 settlement 静默（无宿主 API，短期不可能）。
 3. **maxAttempts=3 的缺省值**：已拍板缺省 **3**（A1，§22.15）；2 可按流水线声明覆盖（用户可改配置，非缺省）。
 4. **同角色 ad-hoc 派发与 pipeline 重叠**的 run 混流（§22.6 竞争表）——暂停兜底 + retry；根治要 per-stage 子代理名隔离（P2）。
-5. **局限 10 未根治**：插件重启丢 end → 任务行与成员行都可能卡 running；D53 retry 是人工逃生口，自动对账仍 P2。
+5. **局限 10 已由 M14 活性对账缓解**：插件重启丢 end → 任务行与成员行可能卡 running；D53 的人工逃生口（retry/rebuild）保留，M14 追加自动对账（§24.4 / D63）；对账不可用的边界见 §17 局限 41。
 6. **档案文件与台账一致性**：档案写失败降级只留摘要（D32 风格）——评审确认可接受。
 7. **播报量**：长队列下数百条 system 投影 + 每阶段 4–5 条消息（退场/判定/成员回复/lead 气泡/阶段开始）——可接受但记录在案；「已入群」已按 D55 静默。
 8. **sticky 成员长跑的上下文膨胀**（D57 修订轮 2 新增）：常驻角色全程同一会话，多轮任务后上下文增长、宿主压缩摘要损失细节、preset/技能面更新不感知。缓解：§5.5 压缩播报 + 同行建议句（§22.7）、rebuild 显式换新会话（D58）；要不要按轮数自动提示 rebuild 留开放。
@@ -1166,7 +1171,7 @@ sequenceDiagram
 | 无 FK / `disableRoom` 不清理任务行 | §17 局限 23、§22.12 |
 | 多 failTo 环在 scratch 降级时的轮次口径退化 | §17 局限 24、§22.12 |
 | `stage_child` 无索引（≤50 行/房） | §17 局限 25、§22.12 |
-| 插件重启丢 end 需人工 retry/rebuild | §17 局限 26、§22.13.5 |
+| 插件重启丢 end 时成员/阶段卡 running | M12 人工逃生口（retry/rebuild）；**M14 起自动对账兜底**（`teamagents_reconcile` + 派发前自动，§24.4 / D63）；极端组合（child 缺失/列举不可用）仍需人工（§17 局限 41） |
 | 压缩建议 rebuild 仅播报、不自动执行 | §17 局限 27、§22.12 |
 | `ctx.agents.get` live 假设待真机确认（O7） | §17 局限 28、§22.13.10、§22.14 |
 | `SubagentDepthError` 与容量满共用 `subagent-limit`（O5） | §17 局限 29、§22.12 |
@@ -1294,6 +1299,178 @@ ALTER TABLE team_members ADD COLUMN lifecycle TEXT NOT NULL DEFAULT '';
 3. 改分组覆盖后**已开启房间不变**、新开房间生效；旧分组打开编辑不保存 → 保存后 `changed=[]` 且覆盖不变。
 4. 配置页成员行三态切换、徽标（已覆盖 / 角色默认）、读屏 aria；hero 选组卡片计数与配置页口径一致。
 
+## 24. 与宿主 Agent Teams 的关系与 M14 借鉴落地（v1.8.0 / M14，已实施）
+
+### 24.1 结论：不依赖宿主 Team 模式
+
+**TeamAgents 与宿主「智能体团队协作」（`@deepseek-ai/dsh-agent-team` + `@deepseek-ai/dsh-tool-agent-team`）是两个并列插件，无依赖关系；开启 TeamAgents 不需要开启宿主 Team 模式，反之亦然。**
+
+| 事实 | 依据 |
+|---|---|
+| Host 半 hard inject 只有 `webServer, tools, agents, subagents`，**没有 `agentTeams`** | host.ts:82 |
+| 全仓源码对 `ctx.agentTeams` 零调用（两处注释只为把章程插在宿主 `TEAM_POLICY` 段位序号处，稳定 system 前缀） | lead-scope.ts:58、tools.ts:4 |
+| 宿主 Team 模式真正门控的只有两样：4 个 `team_task_*` 工具 + 一段 `team:policy` system prompt，均在 `dsh-tool-agent-team` 用 `when: isEnabled` 实现 | dsh-tool-agent-team/README.zh.md §策略与工具 |
+| `subagent` / `subagent_fork` / `send_message` / `list_agents` / `wait_agent` 属 subagent 工具包，「始终可用」，与 Team 模式无关；成员生命周期、容量、拆除也由 subagent 运行时负责（Team「不拥有 Agent」） | dsh-agent-team/README.zh.md §等待与中断/§Dispose、dsh-tool-agent-team/README.zh.md §何时选择 |
+| TeamAgents 成员 = subagents 服务里的真子会话：拉起走 `startActivation`、复用走 `prompt`，与 Team 模式无关 | dispatch.ts:324 投递矩阵 |
+
+**开启后的副作用（不阻塞，只是成本）**：房间 Lead 与**每个成员**每请求多 4 个任务 schema + 一段固定 policy 文本（约 1k tokens）；房间内出现两套任务板（`room_tasks` 与 `team_task_*`），插件 UI 不展示后者。**建议房间会话不开**；已全局 `defaultEnabled: true` 也不影响功能正确性。
+
+### 24.2 借鉴取舍（搬 / 不搬）
+
+| 宿主能力 | 宿主做法 | 本插件决定 |
+|---|---|---|
+| 成员活性发现 | `subagents.listDescendants(rootSessionId)`：`activity: running\|inactive`，按父目录前序，缺失的 Session 直接省略，坏分支只给诊断 | **搬**（§24.4，D63）：解掉「漏 end 事件 → 卡 running 只能人工 retry」这条债务 |
+| 任务板上限 | `maxTasks: 256`（未删除任务数）：上限是校验过的部署值，耗尽报类型化错误，**不复用 id** | **搬**（§24.5，D64）：每房 200 行，超限拒绝并给处置建议，不自动删用户数据 |
+| writeScopes 重叠提示 | 任务可携带工作区相对写域；两个 in-progress 任务重叠**只警告、绝不阻止** | **搬**（§24.6，D65）：`teamagents_dispatch` 可选参数，与其它 running 成员比较，警告附在工具结果 |
+| 归属修订 CAS | 每次任务修改必须带 `expectedRevision`，过期报 `TEAM_TASK_STALE_REVISION` | **不搬**（D68）：流水线是 Host 单写者 + inflight 窗口，成员不写 `room_tasks`，CAS 无对手方；**触发条件已记录** |
+| 树收尾 | `drainDescendants(parents)`：关闭准入并停止整棵树，直到根离开注册表 | **不搬**（D67）：本插件不拥有根会话生命周期；`disableRoom` 只删未锁定房间（此时不可能有活跃成员）且会话继续可用，drain 的「关闭准入直到根离开」会误伤该会话后续的正常 subagent 使用 |
+| 会话日志当唯一真源 | Lead 日志持有任务事实，浏览器视图是纯投影 | **不搬**：本插件需跨会话持久（角色库/预分组/配置页），SQLite 才是真源（§12） |
+| DAG 依赖就绪 | 任务声明 `blockedBy`，依赖全完成才可 claim | **不搬**：流水线是线性阶段图 + gate（§22.3），DAG 是另一个产品形态 |
+| 成员通信 | 标准 `send_message` + 收件箱 | **不搬**：本插件有统一投递矩阵（`deliverToMember`）与「群里看得见」的产品约束（§9.4） |
+| `team:policy` 文本 | 一段固定协调策略，KV-cache 稳定的 system 段 | **不搬**：成员章程已更细（职责/名册/交接规则/一次性语义/临时目录，§7.1） |
+
+### 24.3 M14 范围（三件，v1.8.0）
+
+1. **活性对账**（D63，§24.4）：新增 `teamagents_reconcile` 工具 + 派发复用前的自动对账。
+2. **任务板容量上限 + 结算降级显式化**（D64/D66，§24.5/§24.7）。
+3. **writeScopes 建议性重叠提示**（D65，§24.6）。
+
+### 24.4 活性对账的语义（D63）
+
+**证据口径（保守，只认强证据）**：一次 `listDescendants(roomSessionId)`，取 `kind:'child'` 行的 `activity`。
+
+- 成员行 `member_status='running'` 且 child 在列表里 `activity='inactive'` → **确定已结束**，按「未知结束原因」收口：`task` 生命周期 → `ended`，`resident` → `idle`；播报一条 system「<名> 已失联（对账纠正）：按结束处理」。
+- child **不在列表里**（宿主明确「缺失的 Session 被省略」）→ **不作为证据**，状态不动（避免误杀：目录不可达/宿主版本差异都会造成缺失）。
+- 列举抛错/服务缺失 → 整体 `unavailable`，**零写入**，工具结果如实回报。
+- 成员行不是 `running` → 不动作（幂等；对账可重复调用）。
+
+**流水线阶段同样对账**：`room_tasks` 有 active 行且 `stage_status='running'` 且 `stage_child` 命中 `inactive` → **只置 `pipeline_status='paused'`** 并播报「<阶段> 的子会话已不在运行（对账纠正），流水线已暂停」，**绝不猜 verdict**（对齐 D47 不猜原则）；`attempts` 不变，用户用 retry / rebuild / skip 继续。
+
+**触发点**：
+
+| 触发 | 位置 | 说明 |
+|---|---|---|
+| 自动（复用判定前） | `deliverToMember` 的「复用 vs 重拉」判定前，目标成员行 `running` 时 | 一次对账后重新读行；对账不可用则沿用旧矩阵（行为与 v1.7.0 一致） |
+| 自动（重派拦截前） | `dispatchToMember` 的 `member-running` 拦截前（与上一行**共用同一助手**，不复制判定） | 对账后按**新行**继续派发（绝不「判定用新行、投递用旧行」）；仍 running / 不可用 / 重读失败 → 抛与 v1.7.0 **逐字相同**的三段式（文案、code、rosterState 均不改） |
+| 手动 | 工具 `teamagents_reconcile`（when: isRoomLead，房间级、带三态计数） | Lead 怀疑卡死时主动对账；也覆盖「流水线阶段卡 running」 |
+
+**成本**：每次触发 ≤1 次 `listDescendants`（读会话目录、不加载/不恢复 Agent），带 5s 超时；无定时器（不引入新轮询节奏）。
+
+### 24.5 任务板容量上限（D64）
+
+- `ROOM_TASK_LIMIT = 200`（`pipeline-tasks.ts` 常量，**计数 = `room_tasks` 全部行**，含 passed/failed/cancelled 终态；沿用宿主的「上限是部署值、明确失败」口径）。
+- **可达性说明（rev-t2 / I2 裁决）**：按当前约束（单次 `pipeline_create` ≤50 条 × 一房一流水线 × `teardown` 同事务删全部行）正常流程的峰值是 **50 行**，200 的上限**结构性不可达**。保留它作为**防御性护栏**（未来放开「REST 建流水线」「多流水线」「批量上限」时立刻生效，且开销只有一次 `COUNT`），验收用**合成状态**（测试内 direct INSERT 到 200 行）而不是真机复现；不要为了「让它可达」而放宽任何既有约束（§17 局限 40）。
+- `pipeline_create` 超限 → 三段式拒绝（错在哪：当前 N 行 + 本次 M 条 / 上限 200 行；正确姿势：先 `teardown` 清历史或换新会话；当前状态：流水线未创建、任务板行数保持原样（不自动裁剪））。**不自动裁剪**——用户数据不静默删除。
+- `pipeline_status`（及工具结果）暴露 `taskCount` / `taskLimit`。
+
+### 24.6 writeScopes 建议性重叠提示（D65）
+
+- **只警告不阻止**（对齐宿主「advisory, not a lock」与本插件「引导而非约束」）。
+- 入参：`teamagents_dispatch({ role, task, context?, writeScopes? })`，`writeScopes` 为工作区相对路径数组，≤20 条、每条 ≤200 字符（常量与工具 schema 单源，`scopes.ts` 导出、`tools.ts` 插值）。**规范化按路径等价归一**：去首尾空白 → `\`→`/` → 合并重复 `/` → 切段丢弃空段与 `.` 段（`a/./b` → `a/b`、`.//src` → `src`）→ 任一段为 `..` 则**拒绝** → 拼回 → 空结果拒绝（`./`、`.`）→ **拒绝**绝对路径（`/` 开头或盘符如 `C:` 开头）→ 去重。空数组/省略 = 不参与比较（但仍会把成员行声明覆盖为 `[]`）。
+- **所有投递通道都刷新该列**（`deliverToMember` 是无条件写入）：Lead 工具 / 流水线阶段派发 / 用户 @ 路由 / 成员 mention，未声明一律覆盖 `[]`；`reset_team` 的簿记清理同时清空该列（避免重拉后旧声明复活）。
+- 比较：只与**其它** `member_status='running'` 的成员比较；重叠 = 相等，或一方是另一方以 `/` 为边界的目录前缀（`src` vs `src/a.ts` 算重叠）。同一成员自身的多次派发不告警（同一会话内顺序推进）。
+- 输出：重叠时在 `teamagents_dispatch` 结果里附一行建议性提示（列对方成员与重叠路径），**不写群消息**（避免刷屏）；不阻塞派发。
+- 存储：`room_members.write_scopes`（迁移 v9，JSON 数组，缺省 `[]`），每次派发覆盖为本次声明；写入与成员行落库**同事务**（拉起/复用都写；省略 = 覆盖 `[]`）；只读 running 行 → 无需清理路径。
+- `teamagents_roster` 出参顺带带出 running 成员的 `writeScopes`（Lead 视角可见当前声明，不额外加工具/REST）；流水线阶段派发不带 `writeScopes`（阶段写域不在本期契约内，会覆盖成 `[]`）。
+- 判定细节（已知边界，§17 局限 42）：字面路径前缀、**不做大小写折叠**（`Src` 与 `src` 视为不同），只提示不保证约束力。
+
+### 24.7 结算降级显式化（D66）
+
+M12 已有「归档落盘失败 → `handoff_path` 置 NULL」的降级，但没有对外信号。M14 对外显式化（不加状态机、不加列）：
+
+- `pipeline_status.tasks[]` 增加 `degraded: boolean` + `degradedReason?: 'handoff-archive-failed'`：当该任务 `handoff` 非空而 `handoff_path` 为 NULL（= 有结论但档案没落盘）或本轮结算显式清过路径时置真。
+- `teamagents_pipeline_status` 工具结果末尾附一行提示：结论只在群聊可见、档案缺失，需要全文时看群消息。**不改变「先读再重试」的语义**（对齐宿主「持久性不明时重读」）。
+
+### 24.8 数据模型（迁移 v9）
+
+```sql
+ALTER TABLE room_members ADD COLUMN write_scopes TEXT NOT NULL DEFAULT '[]';
+```
+
+只追加、无回填、旧库零损失；旧房间成员行 `'[]'` = 不参与重叠比较（行为与 v1.7.0 一致）。
+
+### 24.9 契约变更（v1.8.0）
+
+| 面 | 变更 |
+|---|---|
+| 工具 | 11 → **12**：新增 `teamagents_reconcile`（when: isRoomLead）；`teamagents_dispatch` 新增可选 `writeScopes` 与可选输出键 `writeScopeNotice`；`teamagents_roster` 出参新增 running 成员的 `writeScopes`；`teamagents_pipeline_status` 结果新增 `taskCount`/`taskLimit`/`tasks[].degraded`/`tasks[].degradedReason`/`degradedHint` |
+| REST | **无新增路由**（对账走 Lead 工具；UI 按钮属 P2）；但 `GET /teamagents/sessions/:id/pipeline` 的 payload 随工具同源新增 `taskCount`/`taskLimit`/`tasks[].degraded`/`degradedReason`（旧 Client 缺字段归一到「不降级」） |
+| REST | **无新增路由**（对账走 Lead 工具；UI 按钮属 P2） |
+| Client | 流水线进度条对 `degraded` 任务给一行降级提示（i18n 两语）；新字段缺失按缺省归一（旧 Host 不崩，沿用 M5 分级降级口径） |
+
+### 24.10 不搬清单与理由
+
+见 §24.2 的「不搬」行；裁决记 D67（drainDescendants）、D68（CAS revision，含未来触发条件：**一旦让成员自己认领/回写 `room_tasks` 就必须补 CAS**）。
+
+### 24.11 验收标准（M14）
+
+- 单测：对账证据矩阵（inactive 命中 / 缺失不动作 / 列举抛错零写入 / 非 running 幂等 / resident→idle、task→ended 与播报文案 / 阶段对账只 pause 不猜 verdict / 复用判定前自动对账生效）；容量上限（199→通过、200→三段式拒绝、终态行计数、status 暴露字段）；writeScopes（规范化矩阵、绝对路径与 `..` 拒绝、跨成员重叠 vs 同成员不告警、非 running 不比较、结果附提示不阻塞、v8→v9 升级幂等）；降级显式化（handoff 有值 + path NULL → degraded 真）。
+- 静态面：typecheck、teamagents 全量测试、build（index.js / client.js）、`check:plugin`、`check:docs`、全仓 `npm run check`。
+- 兼容：v1.7.0 → v1.8.0 迁移只加一列；未声明流水线房间行为零变化；旧客户端连新 Host 不崩（新字段可缺省）。
+- 真机点验（用户）：真实库 v9 迁移；`teamagents_reconcile` 在「杀掉子会话/重启插件」后能把卡住成员/阶段纠正过来；一次四角色并行 dispatch 带重叠 `writeScopes` 看到建议性提示。**优先验证宿主 activity 时序**（rev-t1 M8）：一次性成员「刚拉起即被重派」、宿主 turn 之间是否瞬时 `inactive`——若出现「刚拉起就被判失联」，按 §17 局限 41 加启动宽限期（M14 刻意没加，防误杀优先）。**容量上限不做真机点验**（正常流程峰值 50 行、结构性不可达，见 §24.5 可达性说明 / §17 局限 40；由合成状态单测覆盖）。
+
+## 25. 角色与预分组的复制（M15 / v1.9.0，待实施）
+
+### 25.1 动机与形态
+
+用户需求原话：「按一个角色Agent复制编辑和群组复制编辑的功能，方便快速复制修改」。
+
+- **角色复制**：以既有角色为模板，**除 `id` / `name` / 创建时间外逐字段原样复制**（`description` / `prompt` / `provider` / `model` / `reasoningEffort` / `color` / `avatar` / `sort` / `enabled` / `lifecycle` / `agentPreset`）。
+- **分组复制**：以既有分组为模板，复制 `description` + **成员顺序与逐成员会话策略覆盖**（`members[].lifecycle`）；`name` 默认加后缀。
+- **不做**：不改任何分组/房间的引用关系、不复制运行时簿记（`room_members` / `room_tasks` / 群消息 / 临时目录）、不改已开启房间（快照语义 D3 不动，复制体对既有房间零影响）。
+
+### 25.2 命名
+
+| 实体 | 规则 | 依据 |
+|---|---|---|
+| 角色 | 角色名**不允许任何空白**（@ 解析按空白切段）→ 后缀用连字符：`<原名>-副本`；被占用（NOCASE）→ `-副本2`、`-副本3`… | validation.ts:96-114、roles.name NOCASE UNIQUE |
+| 分组 | 分组名允许空白与重名，但复制同样走 `-副本` 递增 | 避免两张同名卡片分不清（配置页按名辨识） |
+| 显式 `name` | 按既有校验（角色名禁空白、分组名仅非空）；占用 → 三段式拒绝，**不静默改名** | 用户给了名字就照办或报错，不替他改 |
+
+### 25.3 触发面（三面同源，不新增第二条写路径）
+
+| 面 | 形态 | 行为 |
+|---|---|---|
+| REST | `POST /teamagents/roles/duplicate`（`{sourceId, name?}`）、`POST /teamagents/teams/duplicate`（`{sourceId, name?}`） | **立即创建**；单事务（角色 1 行；分组 1 行 + N 成员行）；`sourceId` 不存在 → 404 三段式 |
+| 工具 | `teamagents_role` / `teamagents_team` 增 `action: 'duplicate'`（`{action, id, name?}`） | 立即创建；错误与 REST 共用服务层同一实现（不经过 HTTP 自调用，沿用 M7 纪律） |
+| Client | 角色卡 / 分组卡各一个「复制」按钮 | **打开新建表单并预填源实体全部字段**（名字预填下一个可用后缀名），**保存才创建**；表单标题改为「复制角色 / 复制分组」；取消零副作用 |
+
+**为什么两侧不一样**：人侧最怕误点产生脏行 → 预填表单（取消无副作用）；Agent 侧没有表单 → 立即创建。两者落点仍是同一个 create 服务，不新增写路径。
+
+### 25.4 数据与兼容
+
+**无新表、无迁移**（M15 只增内容；版本仍 bump 到 1.9.0 因为产物变化）。复制体是普通新实体：编辑/删除/入组/开房与既有语义完全一致；`disabled` 角色与成员照原样复制（enable 时按既有规则跳过 disabled 成员）。
+
+### 25.5 验收标准（M15）
+
+- 单测：角色逐字段复制矩阵（含空串 / `0` / `disabled` / 绑定 preset）；名字递增 1→2→3 次；显式 `name` 冲突拒绝；`sourceId` 不存在 404；分组复制成员顺序 + 覆盖值 + 空分组；**复制不改引用**（源分组、已开启房间名册快照零变化）；REST 与工具同源（同错误码/文案）；Client 预填（字段映射、按钮存在、标题、取消零副作用）。
+- 静态面：typecheck / 全量测试 / build / `check:plugin` / `check:docs`。
+- 真机点验（用户）：配置页点「复制」→ 改名字与提示词 → 保存 → 列表出现新角色；复制分组 → 改成员策略 → 开房验证顺序与策略跟随。
+
+### 24.12 实施偏差、审查裁决与残余债务（v1.8.0 收口）
+
+**审查链**：三个任务各 1 轮任务级独立审查 + 各自修复轮（M14-1 两轮、M14-2 三轮、M14-3 两轮）→ 整分支总审 1 轮（P0 1 条 / P1 4 条 / 债务 12 条）。
+
+**总审 P0（已修）**：宿主 `ctx.subagents` 是 Cordis traceable service proxy，把方法**解构**成局部函数再调用会丢 `this`（宿主实现读 `this.ctx`）→ 生产 `TypeError` 被 catch 成 `unavailable`，活性对账**静默失效**；修复 = 保留服务对象、方法调用，并把测试假件改成**依赖 `this` 的对象方法**（改回解构 23/37 必红）。**连带修 4 处同模式既有缺陷**（M14 之前就存在）：成员 @Lead 原生通道（`mention.ts`）、流水线 retry/rebuild 解卡与 `reset_team` 中断（`pipeline-api.ts` 三处）、REST rebuild —— 生产上都会 `TypeError` 伪装成「通道不可用」。
+
+**Lead 轮内裁决**：①容量上限结构性不可达 → 保留作防御 + 合成状态验收（§24.5 / 局限 40）；②四通道刷新 `write_scopes` → 改代码贴合契约（`deliverToMember` 无条件 `?? []`）；③`ok` 语义改为 `status==='ok'`（`unavailable` → false）；④`pipeline_status` 输出 schema 用 **`oneOf` 两个互斥分支**（未声明 `{enabled:false}` / 已声明完整形状）——M12 契约为未声明房间保留最小 payload，静态 `required` 无法表达「仅 enabled 时恒在」，而宿主校验器支持 `oneOf` 且禁止同节点混用 `type`；恒存在键（`taskCount`/`taskLimit`/`tasks[].degraded`）已进对应分支的 `required`。
+
+**残余债务（均可接受，逐条有风险与触发条件）**：
+
+| # | 债务 | 风险 / 触发条件 |
+|---|---|---|
+| D1 | `member-running` 三段式的 `rosterState` 用对账前房间快照 | 错误文案里其它成员状态可能过期（群里播报已落真值，下次 roster 自愈）；为保 v1.7.0 逐字文案的取舍 |
+| D2 | 真忙成员被重派时先等一次列举（≤5s 超时） | 失败路径从「立即拒绝」变「毫秒级~5s」；超时即回退旧矩阵、无写入 |
+| D3 | 「坏 id」用例仅分支覆盖 | 防御分支回归可能漏测，不影响正常路径 |
+| D4 | `tool-schema-conformance` 覆盖 4/12 工具 | 其余既有工具输出 schema 漂移无守门；M14 触及的 4 个已覆盖 |
+| D5 | 无「生产 runtime 形态」集成测试 | 本次 P0 正是该类缺口；假件已硬化，但宿主 proxy 行为仍靠静态核对 |
+| D6 | 重叠判定字面前缀、不做大小写折叠 | `Src` vs `src` 假阴性；只提示不阻止（局限 42） |
+| D7 | 宿主 `activity` 时序未真机确认 | 刚拉起瞬时 `inactive` 可能误判失联；M14 刻意不加宽限期（局限 41 / §24.11） |
+| D8 | `ROOM_TASK_LIMIT=200` 结构性不可达 | 仅合成状态单测；放开 REST 建流水线/多流水线后立即生效（局限 40） |
+| D9 | `writeScopes` 仅建议性 | 不约束写入；流水线阶段派发会清成 `[]`（局限 42） |
+| D10 | 「重启丢 end + 宿主也查不到 child」仍可能卡 running | 极端组合无证据、状态不动，兜底仍手动 retry/rebuild（局限 41） |
+| D11 | 降级提示文案较长 | 注意力成本；已去掉「不需要按失败重试」的误导措辞 |
+
 ## 18. 评审决策点（结论记录；D1–D13 = 2026-12-01 v2 评审，D14–D24 = 实现期决策 / v1.0.0 定稿，D25–D28 = M7 配置管理 / v1.1.x，D29–D34 = M8 一次性成员 / v1.2.0，D35–D38 = M9 角色 Preset / v1.3.0，D39–D42 = M10 数据根 / M11 头像 / v1.4–v1.5，D43–D59 = M12 开发流水线 / v1.6.0 已实施，其中 D57/D58 为修订轮 2、D59 为修订轮 3 按用户反馈新增，D60–D61 = M13 分组级成员会话策略 / v1.7.0 已实施）
 
 | # | 决策 | 结论 |
@@ -1359,6 +1536,15 @@ ALTER TABLE team_members ADD COLUMN lifecycle TEXT NOT NULL DEFAULT '';
 | D59 | reset_team：团队重置（阶段边界簿记清理） | **Lead 已拍板（2026-12-03）、已实施 v1.6.0，最终验收由用户确认（修订轮 3，用户反馈「连续开发任务，需要给插件一个重置团队的功能，由主Agent根据任务流程进行重建，重建就是将那些单轮角色Agent从调度管理中清理掉，之后@的是新的角色Agent」）**：房间级阶段边界操作——对**全部 task 生命周期成员**清理调度簿记（单事务：running 先 interrupt + markMemberEnded（同 D53，播报「已中断」）；随后 `child_session_id`/`child_name` 置 NULL、`member_status → not_started`、**`dispatch_count` 归零**——用户口径「从调度管理中清理掉」＝计数归零，备选口径「保留累计计数」已否决（A3，§22.15））；**resident 成员一律不动**（D57 粘滞对齐）；名册快照/room_messages/scratch 不动；迟到 end 事件因 child 反查未命中被 member-status 幂等忽略（无竞态）。触发面＝`teamagents_reset_team` 工具（when: isRoomLead，主入口）+ REST `POST …/reset-team` + UI 按钮（确认弹层）；`pipeline_status=running` 三段式拒绝（先 pause/teardown；典型节奏＝流水线跑完 → teardown → reset_team → 下一批任务清单）；**不进 pipeline_control**（房间级、无任务定位，粒度/语义不同，§22.7 分工对照表）；task 成员 ended 后再派本就开新会话（§19.1），reset_team 的增量＝显式簿记清理（名册回「未入群」、计数归零、清扫残留态、slug 重试域收敛）（§22.7） |
 | D60 | 分组级成员会话策略 override | **Lead 已拍板（2026-12-03）、已实施 v1.7.0，最终验收由用户确认（用户需求原话：「我希望的是在分组中选择角色是否是单任务（就是一轮任务做完，下一轮任务重建新Agent）」）**：`team_members.lifecycle`（迁移 v8）三态 `''` = 跟随角色库 / `task` = 单任务（每轮任务完成后重建新 Agent）/ `resident` = 常驻（全程复用同一会话）；**生效值 = 覆盖 ?? 角色默认**；enable 按 `teamId` 取**生效值**固化进成员快照（手选 `roleIds` 取角色默认，D3 快照语义 → 已开启房间不受后续改覆盖影响）；同一角色在不同分组可相反（主键 `(team_id, role_id)`）；两条写路径二选一——`members` 显式全量（`''` = 清空该成员覆盖）、`roleIds` 纯选择/排序且**保留既有覆盖**（被移除角色的覆盖随之丢弃；rev-t1 F1 裁决口径）；`teamagents_team` 与 REST `/teams` 共用服务层同口径（D25）；Client 配置页成员行三态选择器 + 「已覆盖」/「角色默认」徽标；Client 只发 `members` 且与 Host 同期发版（O3，§17 局限 31）（§23） |
 | D61 | `changed` 新增 `members` 口径 | **Lead 已拍板（2026-12-03）、已实施 v1.7.0，最终验收由用户确认**：预分组 `update` 的 `changed` 除 `name` / `description` / `roleIds` 外可含 `members`——`members` 补丁按**有序**逐位比较（仅重排顺序也报，因为成员 `sort` 真变了；对应总审 F1）；`roleIds` 补丁按**集合**比较（重排由 `roleIds` 字段自身表达、不重复补报；成员增删或覆盖值变化才补报 `members`）；空数组严格 = 无实际改动；工具 output schema 文案同步（总审 F2）（§10.1 / §23.4） |
+| D62 | 与宿主 Agent Teams 的关系 | **Lead 已拍板（2026-12-03）、已实施 v1.8.0，最终验收由用户确认**：两插件并列、无依赖——本插件 Host 半只 inject `webServer, tools, agents, subagents`，源码对 `ctx.agentTeams` 零调用；宿主 Team 模式只门控 4 个 `team_task_*` 工具与 `team:policy` 段，subagent 工具族始终可用。**开启 TeamAgents 不需要开启宿主 Team 模式**；开启的代价是房间每个成员每请求多 4 schema + 固定 policy 文本、并存两套任务板，故文档建议房间内不开（功能不受影响）。依据与取舍表进 §24.1/§24.2 |
+| D63 | 活性对账（搬宿主的成员发现） | **Lead 已拍板（2026-12-03）、已实施 v1.8.0，最终验收由用户确认**：用 `subagents.listDescendants(roomSessionId)` 做**唯一活性兜底**，解掉「漏 `subagent/end` → 成员/阶段卡 running 只能人工 retry」（§17 局限 10/22）。证据口径**只认 `activity='inactive'`**：命中 → member 行按未知结束原因收口（task→ended / resident→idle）+ system 播报；child 缺失（宿主省略）与列举抛错**一律不动状态**（缺目录是弱证据，防误杀）；非 running 行不动作（幂等）。流水线阶段命中 → **只置 `pipeline_status='paused'`** 并播报，**绝不猜 verdict**（对齐 D47），attempts 不变，用户 retry/rebuild/skip 继续。触发点＝①派发复用判定前（目标 running 时自动）②重派 `member-running` 拦截前（同一助手）③工具 `teamagents_reconcile`（房间级）。≤1 次 listDescendants/触发、5s 超时、无定时器；服务缺失或抛错 → `unavailable` 零写入；**宿主服务方法必须作为方法调用**（Cordis traceable proxy，解构丢 `this` 会让生产静默失效——M14 rev-final P0，已在 `reconcile.ts` 与 4 处同类调用点统一）。（§24.4） |
+| D64 | 任务板容量上限 | **Lead 已拍板（2026-12-03）、已实施 v1.8.0，最终验收由用户确认**：`ROOM_TASK_LIMIT = 200`，计数 = `room_tasks` 全部行（含终态），`pipeline_create` 超限三段式拒绝并给处置建议（teardown 清历史 / 换新会话）；**不自动裁剪**（用户数据不静默删除）；`pipeline_status` 暴露 `taskCount`/`taskLimit`。沿用宿主「上限是校验过的部署值、耗尽明确失败、不复用 id」口径；用常量不用插件 Config（本插件无 Cordis Config 面，§24.5） |
+| D65 | writeScopes 建议性重叠提示 | **Lead 已拍板（2026-12-03）、已实施 v1.8.0，最终验收由用户确认**：`teamagents_dispatch` 新增可选 `writeScopes`（工作区相对路径，≤20 条 × ≤200 字符；规范化后**拒绝**绝对路径与 `..` 段）；只与**其它 running 成员**比较，重叠 = 相等或以 `/` 为边界的目录前缀；重叠时在**工具结果**附一行建议性提示（不写群消息、不阻塞派发）；存 `room_members.write_scopes`（迁移 v9）。对齐宿主「advisory, not a lock」与本插件「引导而非约束」；同一成员自身多次派发不告警（§24.6） |
+| D66 | 结算降级显式化 | **Lead 已拍板（2026-12-03）、已实施 v1.8.0，最终验收由用户确认**：M12 的「档案落盘失败 → `handoff_path` 置 NULL」降级对外显式化——`pipeline_status.tasks[]` 增 `degraded`/`degradedReason`（`handoff-archive-failed`），工具结果附一行提示；**不加状态机、不加列**，不改变「先读再重试」语义（对齐宿主「持久性不明时重读」）（§24.7） |
+| D67 | 不搬 `drainDescendants` | **Lead 已拍板（2026-12-03）、已实施 v1.8.0，最终验收由用户确认**：宿主 `drainDescendants` 语义是「关闭准入并停止整棵树，直到根离开注册表」，而本插件**不拥有根会话生命周期**——`disableRoom` 只删未锁定房间（此时不可能有活跃成员）且该会话继续可用，drain 会误伤它后续正常的 subagent 使用；房间内收尾仍走 interrupt + markMemberEnded（D53/D58/D59）。若将来插件接管会话归档/删除，再评估（§24.2/§24.10） |
+| D68 | 不搬 CAS revision（记录触发条件） | **Lead 已拍板（2026-12-03）、已实施 v1.8.0，最终验收由用户确认**：宿主每次任务修改带 `expectedRevision`。本插件流水线是 **Host 单写者 + inflight 窗口**，成员不写 `room_tasks`，CAS 无对手方，v1.8.0 不做；**触发条件**：一旦让成员自己认领/回写 `room_tasks`（协作式任务板形态），必须补 CAS，否则并发覆盖不可检测（§24.2） |
+| D69 | 角色 / 预分组的复制语义 | **Lead 已拍板（2026-12-03）、M15 待实施、最终验收由用户确认（用户需求原话「按一个角色Agent复制编辑和群组复制编辑的功能，方便快速复制修改」）**：**faithful copy**——角色除 `id`/`name`/创建时间外逐字段复制（含 provider/model/reasoningEffort/color/avatar/sort/enabled/lifecycle/agentPreset）；分组复制 `description` + 成员顺序 + 逐成员 `lifecycle` 覆盖。**不改任何既有引用**（分组/房间名册快照零变化，D3）。名字省略时 `<原名>-副本`，被占用则 `-副本2/-副本3`（角色名禁空白 → 后缀用连字符，validation.ts:96-114；分组名虽允许重名但同样递增，避免同名卡片分不清）；显式 `name` 冲突 → 三段式拒绝、**不静默改名**。无新表、无迁移（§25.1/§25.2） |
+| D70 | 复制的触发面（三面同源） | **Lead 已拍板（2026-12-03）、M15 待实施、最终验收由用户确认**：REST `POST /teamagents/roles/duplicate` / `/teams/duplicate`（`{sourceId, name?}`，**立即创建**，单事务）+ 工具 `teamagents_role`/`teamagents_team` 的 `action: 'duplicate'`（立即创建，与 REST 共用服务层实现，不经 HTTP 自调用，M7 纪律）+ Client 角色卡/分组卡「复制」按钮（**预填新建表单、保存才创建**，取消零副作用）。刻意不对称的理由：人侧误点不该产生脏行，Agent 侧没有表单；两者落点仍是同一 create 服务，不新增写路径（§25.3） |
 
 
 

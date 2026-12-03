@@ -9,7 +9,7 @@
 （零新窗口、零自定义发送通路）。**
 
 这是本仓库的第五个 DSH 插件，包目录 [`plugins/teamagents/`](../../../plugins/teamagents/)。
-**v1.7.0 已完成 M1–M13**（v1.0.1 为总审修复波；v1.1.0 新增 AI 配置管理工具与关闭群聊文案修复；v1.1.1 补强配置工具返回信息；v1.2.0 新增一次性任务成员与会话临时目录；v1.3.0 新增角色 Agent Preset 绑定——角色专属技能与工具集；v1.4.0 插件数据迁入 DSH 数据根 `~/.dsh/teamagents/`；v1.5.0 新增角色卡通头像与颜色染色；v1.6.0 新增**开发流水线**——任务队列、按序自动推进、判定协议、重建与团队重置、进度条；v1.7.0 新增**分组级成员会话策略**——分组里可为每个成员单独选 单任务/常驻，覆盖角色库默认）：角色/预分组配置页、新建会话开群、
+**v1.8.0 已完成 M1–M14**（v1.0.1 为总审修复波；v1.1.0 新增 AI 配置管理工具与关闭群聊文案修复；v1.1.1 补强配置工具返回信息；v1.2.0 新增一次性任务成员与会话临时目录；v1.3.0 新增角色 Agent Preset 绑定——角色专属技能与工具集；v1.4.0 插件数据迁入 DSH 数据根 `~/.dsh/teamagents/`；v1.5.0 新增角色卡通头像与颜色染色；v1.6.0 新增**开发流水线**——任务队列、按序自动推进、判定协议、重建与团队重置、进度条；v1.7.0 新增**分组级成员会话策略**——分组里可为每个成员单独选 单任务/常驻，覆盖角色库默认；v1.8.0 借鉴宿主 Agent Teams 的活性对账、任务板容量上限与建议性写域重叠提示，并把结算降级显式化）：角色/预分组配置页、新建会话开群、
 群聊页签与成员栏、@按钮与 @定向路由、成员间 @、Lead 派发与停止、让 Agent 直接管理配置、一次性任务角色、
 `.teamagents/<会话 id>/` 会话临时目录、**角色绑定 Agent preset（角色专属 Skill 只对该角色可见）**、**开发流水线（一次按顺序跑完任务列表）**、**同一角色在不同分组可用不同会话策略**全部可用（见下文「当前版本能做什么」）。
 
@@ -37,7 +37,7 @@ git+https://github.com/zh880517/dsh_plugins.git#main&path:/plugins/teamagents
 
 ---
 
-## 当前版本能做什么（v1.7.0）
+## 当前版本能做什么（v1.8.0）
 
 ### 配置页（左侧导航「TeamAgents」图标 → 整页面板，页内左导航切两个视图）
 
@@ -125,9 +125,10 @@ git+https://github.com/zh880517/dsh_plugins.git#main&path:/plugins/teamagents
   同向连续 @ 有防 ping-pong 保护。
 - **Lead 派发**：Lead 用 `teamagents_dispatch` 派任务；成员首次被派发/@ 时惰性拉起（一次调用入群开工），
   完成后原生 settlement 通知 Lead 继续编排；成员执行中可在成员栏点「停止」中断。
-- **Agent 工具 ×11**（都按调用者身份条件可见）：Lead 侧 `teamagents_dispatch` / `teamagents_post` /
+- **Agent 工具 ×12**（都按调用者身份条件可见）：Lead 侧 `teamagents_dispatch`（可选 `writeScopes` 声明写域，重叠时只提示不阻止） / `teamagents_post` /
   `teamagents_roster` / `teamagents_room_context` + 流水线四件 `teamagents_pipeline_create` /
-  `teamagents_pipeline_status` / `teamagents_pipeline_control` / `teamagents_reset_team`，成员侧
+  `teamagents_pipeline_status` / `teamagents_pipeline_control` / `teamagents_reset_team` +
+  活性对账 `teamagents_reconcile`（成员/阶段卡 running 时按宿主活性纠正），成员侧
   `teamagents_mention`，任意非房间成员会话侧 `teamagents_role` / `teamagents_team`（AI 配置管理）。
 - **Host REST**（与宿主同源 `/teamagents` 前缀）：`state`（诊断，含数据目录 `db.home/path/migratedFrom`）、`models`、`presets`（Agent preset 列表）、角色 CRUD（含 `lifecycle` / `agentPreset`）、预分组 CRUD（`POST`/`PUT` body `{ name?, description?, roleIds? | members? }`，`members[].lifecycle` 为逐成员会话策略覆盖；`GET /teams` 成员含生效值 `lifecycle` 与覆盖值 `lifecycleOverride`）、
   `sessions/:id`（房间状态，含成员 `lifecycle` / `agentPreset` 与会话临时目录 `scratchDir`）、`sessions/:id/enable|disable`（按分组开启时名册快照取分组生效值）、
@@ -175,15 +176,15 @@ UX 打磨（@高亮、文件链接、快捷 @、可访问性）→ AI 配置管�
 **v1.2.0（M8）**：一次性任务成员（每次派发新开会话、完成即退场）+ 会话临时目录 `.teamagents/<会话 id>/`
 + 产物识别 chip + 容量口径修正（容量池是并发子代理数，空闲成员不占槽）。
 **v1.3.0（M9）**：角色绑定 Agent Preset——角色专属 Skill 与工具集随 preset 作用域走（只有该角色成员可见），
-配置页可选预设、派发透传、预设不存在三段式自愈。**v1.4.0（M10）**：插件数据从 `~/.teamagents/` 迁入 DSH 数据根 `~/.dsh/teamagents/`（旧库自动复制迁移、旧文件保留），`state` 暴露 `db.home/path/migratedFrom`。**v1.5.0（M11）**：角色头像——8 个内置卡通人头像 SVG 线稿、按角色颜色染色、「自动」按名字分配，七处展示面统一（角色卡/表单/成员栏/气泡/成员卡/@浮层/hero）。完整出口标准见 [design.md](./design.md) §15。**v1.6.0（M12）**：开发流水线——房间级任务队列、按序自动推进、`PIPELINE_VERDICT` 判定协议与失败策略、fresh/sticky 混合会话策略、`rebuild`（换新会话）与 `reset_team`（团队重置）、群聊页签进度条与控制按钮（§22，D43–D59）。**v1.7.0（M13）**：分组级成员会话策略——预分组里可为每个成员单独选 单任务/常驻（覆盖角色库默认），同一角色在不同分组可用不同策略；`team_members.lifecycle`（迁移 v8）、`teamagents_team` 的 `members` 参数与 REST `members` 写路径、配置页成员行三态选择器与徽标（§23，D60–D61）。
+配置页可选预设、派发透传、预设不存在三段式自愈。**v1.4.0（M10）**：插件数据从 `~/.teamagents/` 迁入 DSH 数据根 `~/.dsh/teamagents/`（旧库自动复制迁移、旧文件保留），`state` 暴露 `db.home/path/migratedFrom`。**v1.5.0（M11）**：角色头像——8 个内置卡通人头像 SVG 线稿、按角色颜色染色、「自动」按名字分配，七处展示面统一（角色卡/表单/成员栏/气泡/成员卡/@浮层/hero）。完整出口标准见 [design.md](./design.md) §15。**v1.6.0（M12）**：开发流水线——房间级任务队列、按序自动推进、`PIPELINE_VERDICT` 判定协议与失败策略、fresh/sticky 混合会话策略、`rebuild`（换新会话）与 `reset_team`（团队重置）、群聊页签进度条与控制按钮（§22，D43–D59）。**v1.7.0（M13）**：分组级成员会话策略——预分组里可为每个成员单独选 单任务/常驻（覆盖角色库默认），同一角色在不同分组可用不同策略；`team_members.lifecycle`（迁移 v8）、`teamagents_team` 的 `members` 参数与 REST `members` 写路径、配置页成员行三态选择器与徽标（§23，D60–D61）。**v1.8.0（M14）**：借鉴宿主 Agent Teams 的三件能力——活性对账（新增 `teamagents_reconcile`，漏 `subagent/end` 时按宿主活性自动纠正卡住的成员/阶段）、任务板容量上限（每房 200 行、超限三段式拒绝且不裁剪）、`writeScopes` 建议性写域重叠提示（只提示不阻止，迁移 v9）；另把结算降级（结论档案落盘失败）显式化进 `pipeline_status`。与宿主「智能体团队协作」**无依赖**、房间内不需要开启（§24，D62–D68）。
 
 P2 展望（未排期）：
 
 - SSE / 逐 token 流式（现在轮询 2s/6s）
 - 文件链接接宿主右栏文档预览（现在点击复制路径）
-- 成员全量重放对齐、重启后 running 状态自动校正、成员栏全局右栏版
+- 成员全量重放对齐、成员栏全局右栏版
 - 流水线：自动 rebuild（压缩即换会话）、每阶段独立尝试计数、任务全览浮层/阶段时间线、并行多任务（§22.12）
-- 折叠态持久化、已有会话开启、孤儿房间清理、房间内共享任务板（接官方 Agent Teams）
+- 折叠态持久化、已有会话开启、孤儿房间清理、房间内共享任务板接官方 Agent Teams 本体（已借鉴其活性发现/容量上限/写域提示三件，见设计 §24 / D62–D68）
 - 成员间任意自由消息（P3）
 
 ---
