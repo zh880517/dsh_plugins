@@ -512,10 +512,12 @@ React 单实例/禁 jsx-runtime；不 require `@deepseek-ai/dsh-client-*`；`--d
 | POST | `/teamagents/roles` | 新建角色 |
 | PUT | `/teamagents/roles/:id` | 修改角色 |
 | DELETE | `/teamagents/roles/:id` | 删除角色 |
+| POST | `/teamagents/roles/duplicate` | `{ sourceId, name? }` 复制角色（v1.9.0 / M15：除 id/name/创建时间逐字段复制；自动名 `-副本` 递增；显式重名 → 三段式拒绝；§25.3） |
 | GET | `/teamagents/teams` | 预分组列表（成员含 `lifecycle` 生效值与 `lifecycleOverride` 覆盖值，§23.2） |
 | POST | `/teamagents/teams` | 新建预分组：`{ name, description?, roleIds? \| members? }`（二选一，同时给 → 400 三段式；§23.4） |
 | PUT | `/teamagents/teams/:id` | 修改预分组：`{ name?, description?, roleIds? \| members? }`；`roleIds` 保留既有覆盖、`members` 显式全量替换（§23.4） |
 | DELETE | `/teamagents/teams/:id` | 删除预分组 |
+| POST | `/teamagents/teams/duplicate` | `{ sourceId, name? }` 复制预分组（v1.9.0 / M15：描述 + 成员顺序 + 三态策略覆盖；显式重名**允许**，与 create 对齐；§25.3） |
 | GET | `/teamagents/models` | 模型/强度目录（llm 可选） |
 | GET | `/teamagents/presets` | Agent preset 列表（`agentPresets` 服务可选；不可用 → `available:false` + reason） |
 
@@ -564,6 +566,7 @@ sequenceDiagram
 | M12 ✅ 已完成（v1.6.0） | 开发流水线：任务队列 + 按序自动推进 + 阶段判定协议 + 失败策略 + 混合会话策略（fresh/sticky，D57）+ rebuild（D58）+ reset_team（D59）+ 群聊上下文隔离方案（§22，D43–D59） | 单测 **56 文件 / 1266 例全绿**（含 v6→v7 真库迁移、生产挂点 e2e、并发结算守卫、sticky/fresh 混合链）；`npm run check` 四门绿（typecheck / vitest / check:plugin / check:docs）；1.6.0 已发版并刷新市场索引。**真机点验待用户**：本机真实库迁移 v7、混合流水线全程跑通、压缩 → 同行建议句 → rebuild、teardown → reset_team 阶段边界、Lead 关闭重开后 pending 阶段自动续跑（§22.14 真机清单 / §22.16） |
 | M13 ✅ 已完成（v1.7.0） | 分组级成员会话策略 override：`team_members.lifecycle`（迁移 v8）三态、生效值 = 覆盖 ?? 角色默认、enable 快照固化生效值、`members` / `roleIds` 两条写路径与 `changed` 矩阵、`teamagents_team` 与 REST 面、配置页三态选择器/徽标/aria（§23，D60–D61） | 单测 **60 文件 / 1347 例全绿**（含 v7→v8 升级与旧分组默认 `''`、三态往返、roleIds 保留覆盖、同一角色两组相反覆盖各自 enable、分组覆盖 → enable → 流水线 `fresh` 端到端）；`npm run check` 四门绿（typecheck / vitest / check:plugin / check:docs）；1.7.0 已发版并刷新市场索引。**真机点验待用户**：真实库迁移 v8、配置相反策略 → 开房 → 成员栏徽标、建流水线看 fresh/sticky 是否跟随、旧分组 round-trip（§23.8） |
 | M14 ✅ 已完成（v1.8.0） | 借鉴宿主 Agent Teams 三件能力（§24，D62–D68）：**活性对账**（`teamagents_reconcile` + 派发前自动，只认 `activity='inactive'`，流水线阶段只 pause 不猜 verdict）、**任务板容量上限**（`ROOM_TASK_LIMIT=200`，严格 `existing+incoming`、整批回滚、不裁剪）、**`writeScopes` 建议性写域重叠提示**（迁移 v9、四通道刷新、只提示不阻止）；另把结算降级（档案落盘失败）显式化进 `pipeline_status`（`degraded`/`degradedReason`/`degradedHint` + Client 一行提示） | 单测 **66 文件 / 1445 例全绿**；整分支总审 1 P0 + 4 P1：P0 = 宿主 service 方法解构丢 `this` 导致活性对账在生产静默失效（已修，并补「依赖 `this` 的假件」——改回解构 23/37 红），连带修 4 处同模式既有缺陷（成员 @Lead 原生通道、流水线 retry/rebuild 解卡、`reset_team` 中断、REST rebuild）；`npm run check` 四门绿；1.8.0 已发版并刷新市场索引。**真机点验待用户**：真实库迁移 v9、`teamagents_reconcile` 在杀子会话/重启后返回 `ok:true` 并纠正、宿主 `activity` 时序、四角色并行 `writeScopes` 提示（§24.11） |
+| M15 ✅ 已完成（v1.9.0） | 角色 / 预分组的「复制」（§25，D69–D70）：服务层 `duplicateRole`/`duplicateTeam`（除 id/name/创建时间逐字段复制；分组复制成员顺序 + 三态策略覆盖）、REST `POST /teamagents/roles|teams/duplicate`、工具 `action: 'duplicate'`（**立即创建**）、配置页角色卡/分组卡「复制」按钮（**预填新建表单、保存才创建、打开与取消零请求**）；自动名 `<原名>-副本` + `-副本2` 递增；角色显式重名拒绝、分组显式重名允许（与 create 对齐）；**无新迁移** | 单测 **68 文件 / 1504 例全绿**（新增 `duplicate.test.ts` 28 例 + `duplicate-ui.test.ts` 31 例）；整分支审查见 §25 收口记录；`npm run check` 四门绿；1.9.0 已发版并刷新市场索引。**真机点验待用户**：配置页点复制 → 改名字/提示词 → 保存 → 列表出现新角色；复制分组 → 改策略 → 开房验证顺序与策略跟随（§25.5） |
 
 ## 16. v1 范围外（v2 更新）
 
@@ -1409,7 +1412,7 @@ ALTER TABLE room_members ADD COLUMN write_scopes TEXT NOT NULL DEFAULT '[]';
 - 兼容：v1.7.0 → v1.8.0 迁移只加一列；未声明流水线房间行为零变化；旧客户端连新 Host 不崩（新字段可缺省）。
 - 真机点验（用户）：真实库 v9 迁移；`teamagents_reconcile` 在「杀掉子会话/重启插件」后能把卡住成员/阶段纠正过来；一次四角色并行 dispatch 带重叠 `writeScopes` 看到建议性提示。**优先验证宿主 activity 时序**（rev-t1 M8）：一次性成员「刚拉起即被重派」、宿主 turn 之间是否瞬时 `inactive`——若出现「刚拉起就被判失联」，按 §17 局限 41 加启动宽限期（M14 刻意没加，防误杀优先）。**容量上限不做真机点验**（正常流程峰值 50 行、结构性不可达，见 §24.5 可达性说明 / §17 局限 40；由合成状态单测覆盖）。
 
-## 25. 角色与预分组的复制（M15 / v1.9.0，待实施）
+## 25. 角色与预分组的复制（M15 / v1.9.0，已实施）
 
 ### 25.1 动机与形态
 
@@ -1423,9 +1426,9 @@ ALTER TABLE room_members ADD COLUMN write_scopes TEXT NOT NULL DEFAULT '[]';
 
 | 实体 | 规则 | 依据 |
 |---|---|---|
-| 角色 | 角色名**不允许任何空白**（@ 解析按空白切段）→ 后缀用连字符：`<原名>-副本`；被占用（NOCASE）→ `-副本2`、`-副本3`… | validation.ts:96-114、roles.name NOCASE UNIQUE |
-| 分组 | 分组名允许空白与重名，但复制同样走 `-副本` 递增 | 避免两张同名卡片分不清（配置页按名辨识） |
-| 显式 `name` | 按既有校验（角色名禁空白、分组名仅非空）；占用 → 三段式拒绝，**不静默改名** | 用户给了名字就照办或报错，不替他改 |
+| 角色 | 角色名**不允许任何空白**（@ 解析按空白切段）→ 后缀用连字符：`<原名>-副本`；被占用（**NOCASE**）→ `-副本2`、`-副本3`… | validation.ts:96-114、roles.name NOCASE UNIQUE |
+| 分组 | 分组名允许空白与重名；复制仍走 `-副本` 递增，**占用判定同为 NOCASE**（与角色一致，避免 Client 预填名与 Host 自动名在「仅大小写不同」时分叉） | 避免两张难以区分的卡片；显式重名仍允许（见下） |
+| 显式 `name` | 角色：按既有校验（禁空白/非空），NOCASE 占用 → 三段式拒绝（`roles.name` 本就唯一）。分组：按既有校验（仅非空，**允许空白与重名**）——与 `create`/`update` 口径一致，**不拒绝同名**（同样是为了避免「create 能建、duplicate 报冲突」的不一致）；自动名路径已用 `-副本` 递增避免无意识重名。两侧都**不静默改名** | 角色唯一性由 DB 约束（roles.name NOCASE UNIQUE）强制；分组按既有 create/update 口径（同名允许，D69 补充裁决） |
 
 ### 25.3 触发面（三面同源，不新增第二条写路径）
 
@@ -1433,7 +1436,7 @@ ALTER TABLE room_members ADD COLUMN write_scopes TEXT NOT NULL DEFAULT '[]';
 |---|---|---|
 | REST | `POST /teamagents/roles/duplicate`（`{sourceId, name?}`）、`POST /teamagents/teams/duplicate`（`{sourceId, name?}`） | **立即创建**；单事务（角色 1 行；分组 1 行 + N 成员行）；`sourceId` 不存在 → 404 三段式 |
 | 工具 | `teamagents_role` / `teamagents_team` 增 `action: 'duplicate'`（`{action, id, name?}`） | 立即创建；错误与 REST 共用服务层同一实现（不经过 HTTP 自调用，沿用 M7 纪律） |
-| Client | 角色卡 / 分组卡各一个「复制」按钮 | **打开新建表单并预填源实体全部字段**（名字预填下一个可用后缀名），**保存才创建**；表单标题改为「复制角色 / 复制分组」；取消零副作用 |
+| Client | 角色卡 / 分组卡各一个「复制」按钮 | **打开新建表单并预填源实体全部字段**（名字预填下一个可用后缀名），**保存才创建**；表单标题改为「复制角色 / 复制分组」；取消零副作用；改过的复制草稿直接切到另一个复制/新建会**静默丢弃**（沿用既有「新建→新建」口径，不弹确认） |
 
 **为什么两侧不一样**：人侧最怕误点产生脏行 → 预填表单（取消无副作用）；Agent 侧没有表单 → 立即创建。两者落点仍是同一个 create 服务，不新增写路径。
 
@@ -1443,7 +1446,7 @@ ALTER TABLE room_members ADD COLUMN write_scopes TEXT NOT NULL DEFAULT '[]';
 
 ### 25.5 验收标准（M15）
 
-- 单测：角色逐字段复制矩阵（含空串 / `0` / `disabled` / 绑定 preset）；名字递增 1→2→3 次；显式 `name` 冲突拒绝；`sourceId` 不存在 404；分组复制成员顺序 + 覆盖值 + 空分组；**复制不改引用**（源分组、已开启房间名册快照零变化）；REST 与工具同源（同错误码/文案）；Client 预填（字段映射、按钮存在、标题、取消零副作用）。
+- 单测：角色逐字段复制矩阵（含空串 / `0` / `disabled` / 绑定 preset）；名字递增 1→2→3 次且**占用判定 NOCASE（角色/分组一致，含 Host 与 Client 的交叉一致性用例）**；角色显式 `name` 冲突拒绝、分组显式同名允许（D69 补充裁决）；`sourceId` 不存在 404；分组复制成员顺序 + 覆盖值 + 空分组 + **disabled 成员照原样复制**；**复制不改引用**（源分组、已开启房间名册快照零变化）；REST 与工具同源（同错误码/文案）；Client 预填（字段映射、按钮存在、标题、**保存走 create 而非 update**、取消零副作用）。
 - 静态面：typecheck / 全量测试 / build / `check:plugin` / `check:docs`。
 - 真机点验（用户）：配置页点「复制」→ 改名字与提示词 → 保存 → 列表出现新角色；复制分组 → 改成员策略 → 开房验证顺序与策略跟随。
 
@@ -1543,8 +1546,8 @@ ALTER TABLE room_members ADD COLUMN write_scopes TEXT NOT NULL DEFAULT '[]';
 | D66 | 结算降级显式化 | **Lead 已拍板（2026-12-03）、已实施 v1.8.0，最终验收由用户确认**：M12 的「档案落盘失败 → `handoff_path` 置 NULL」降级对外显式化——`pipeline_status.tasks[]` 增 `degraded`/`degradedReason`（`handoff-archive-failed`），工具结果附一行提示；**不加状态机、不加列**，不改变「先读再重试」语义（对齐宿主「持久性不明时重读」）（§24.7） |
 | D67 | 不搬 `drainDescendants` | **Lead 已拍板（2026-12-03）、已实施 v1.8.0，最终验收由用户确认**：宿主 `drainDescendants` 语义是「关闭准入并停止整棵树，直到根离开注册表」，而本插件**不拥有根会话生命周期**——`disableRoom` 只删未锁定房间（此时不可能有活跃成员）且该会话继续可用，drain 会误伤它后续正常的 subagent 使用；房间内收尾仍走 interrupt + markMemberEnded（D53/D58/D59）。若将来插件接管会话归档/删除，再评估（§24.2/§24.10） |
 | D68 | 不搬 CAS revision（记录触发条件） | **Lead 已拍板（2026-12-03）、已实施 v1.8.0，最终验收由用户确认**：宿主每次任务修改带 `expectedRevision`。本插件流水线是 **Host 单写者 + inflight 窗口**，成员不写 `room_tasks`，CAS 无对手方，v1.8.0 不做；**触发条件**：一旦让成员自己认领/回写 `room_tasks`（协作式任务板形态），必须补 CAS，否则并发覆盖不可检测（§24.2） |
-| D69 | 角色 / 预分组的复制语义 | **Lead 已拍板（2026-12-03）、M15 待实施、最终验收由用户确认（用户需求原话「按一个角色Agent复制编辑和群组复制编辑的功能，方便快速复制修改」）**：**faithful copy**——角色除 `id`/`name`/创建时间外逐字段复制（含 provider/model/reasoningEffort/color/avatar/sort/enabled/lifecycle/agentPreset）；分组复制 `description` + 成员顺序 + 逐成员 `lifecycle` 覆盖。**不改任何既有引用**（分组/房间名册快照零变化，D3）。名字省略时 `<原名>-副本`，被占用则 `-副本2/-副本3`（角色名禁空白 → 后缀用连字符，validation.ts:96-114；分组名虽允许重名但同样递增，避免同名卡片分不清）；显式 `name` 冲突 → 三段式拒绝、**不静默改名**。无新表、无迁移（§25.1/§25.2） |
-| D70 | 复制的触发面（三面同源） | **Lead 已拍板（2026-12-03）、M15 待实施、最终验收由用户确认**：REST `POST /teamagents/roles/duplicate` / `/teams/duplicate`（`{sourceId, name?}`，**立即创建**，单事务）+ 工具 `teamagents_role`/`teamagents_team` 的 `action: 'duplicate'`（立即创建，与 REST 共用服务层实现，不经 HTTP 自调用，M7 纪律）+ Client 角色卡/分组卡「复制」按钮（**预填新建表单、保存才创建**，取消零副作用）。刻意不对称的理由：人侧误点不该产生脏行，Agent 侧没有表单；两者落点仍是同一 create 服务，不新增写路径（§25.3） |
+| D69 | 角色 / 预分组的复制语义 | **Lead 已拍板（2026-12-03）、已实施 v1.9.0，最终验收由用户确认（用户需求原话「按一个角色Agent复制编辑和群组复制编辑的功能，方便快速复制修改」）**：**faithful copy**——角色除 `id`/`name`/创建时间外逐字段复制（含 provider/model/reasoningEffort/color/avatar/sort/enabled/lifecycle/agentPreset）；分组复制 `description` + 成员顺序 + 逐成员 `lifecycle` 覆盖。**不改任何既有引用**（分组/房间名册快照零变化，D3）。名字省略时 `<原名>-副本`，被占用则 `-副本2/-副本3`（角色名禁空白 → 后缀用连字符，validation.ts:96-114；分组名虽允许重名但同样递增，避免同名卡片分不清）；显式 `name`：角色重名 → 三段式拒绝（`roles.name` NOCASE UNIQUE）、分组重名 → **允许**（与 create 对齐，D69 补充裁决）；两侧都**不静默改名**。无新表、无迁移（§25.1/§25.2） |
+| D70 | 复制的触发面（三面同源） | **Lead 已拍板（2026-12-03）、已实施 v1.9.0，最终验收由用户确认**：REST `POST /teamagents/roles/duplicate` / `/teams/duplicate`（`{sourceId, name?}`，**立即创建**，单事务）+ 工具 `teamagents_role`/`teamagents_team` 的 `action: 'duplicate'`（立即创建，与 REST 共用服务层实现，不经 HTTP 自调用，M7 纪律）+ Client 角色卡/分组卡「复制」按钮（**预填新建表单、保存才创建**，取消零副作用）。刻意不对称的理由：人侧误点不该产生脏行，Agent 侧没有表单；两者落点仍是同一 create 服务，不新增写路径（§25.3） |
 
 
 
