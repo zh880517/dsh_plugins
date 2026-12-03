@@ -36,6 +36,11 @@ export interface TeamMemberInput {
 export interface TeamInput {
   name: string;
   description: string;
+  /**
+   * 分组级团队约定（M16 / D71）：`''` = 无约定（旧分组缺省）。开房时快照进
+   * `rooms.team_prompt`，再注入 Lead 与每个成员的章程；空串零注入。
+   */
+  prompt: string;
   members: TeamMemberInput[];
 }
 
@@ -49,6 +54,8 @@ export interface TeamInput {
 export interface TeamPatch {
   name?: string;
   description?: string;
+  /** 团队约定（M16 / D71）：省略 = 不改；`null` / 纯空白 = 置空（归一成 `''`） */
+  prompt?: string;
   roleIds?: string[];
   members?: TeamMemberInput[];
 }
@@ -292,6 +299,39 @@ function readTeamName(object: Record<string, unknown>): string | undefined {
   return value;
 }
 
+/**
+ * 分组级团队约定上限（M16 / D71，设计 §26.3）：字符数（`trim()` 后计），超限三段式拒绝。
+ * 这份文本会在开房时快照进房间、注入 Lead 与**每个成员**的章程，直接占上下文预算。
+ */
+export const TEAM_PROMPT_MAX = 4000;
+
+/**
+ * 团队约定（M16 / D71）：字符串；`null` = 置空（归一 `''`）；长度按 `trim()` 后计、≤4000。
+ * 落库值也取 `trim()` 后的文本——上限不能被首尾空白绕过，同时段内换行原样保留
+ * （只削首尾，不动内部换行）。纯空白因此归一成 `''`（= 无约定，章程零注入）。
+ */
+function readTeamPrompt(object: Record<string, unknown>): string | undefined {
+  if (!Object.hasOwn(object, 'prompt')) return undefined;
+  const value = object.prompt;
+  if (value === null) return '';
+  if (typeof value !== 'string') {
+    fail(
+      'prompt',
+      '团队约定（prompt）必须是字符串',
+      'prompt 传团队约定全文（多行文本，换行会原样保留）；空串或 null = 无团队约定（不注入任何章程）；创建时省略 = 空约定，更新时省略 = 不改。',
+    );
+  }
+  const text = value.trim();
+  if (text.length > TEAM_PROMPT_MAX) {
+    fail(
+      'prompt',
+      `团队约定超长（${text.length} 字符 > ${TEAM_PROMPT_MAX}）`,
+      `prompt 控制在 ${TEAM_PROMPT_MAX} 字符以内（开房时会快照进房间、注入 Lead 与每个成员的章程，占上下文预算）；更长的材料放文档或产物文件，在约定里写路径。`,
+    );
+  }
+  return text;
+}
+
 /** 成员清单：字符串数组、有序即排序、不得重复；null = 清空成员 */
 function readRoleIds(object: Record<string, unknown>): string[] | undefined {
   if (!Object.hasOwn(object, 'roleIds')) return undefined;
@@ -411,6 +451,8 @@ export function readTeamInput(body: unknown): TeamInput {
   return {
     name,
     description: readText(object, 'description') ?? '',
+    // M16 / D71：团队约定缺省 = 无约定（空串零注入）
+    prompt: readTeamPrompt(object) ?? '',
     members,
   };
 }
@@ -427,6 +469,9 @@ export function readTeamPatch(body: unknown): TeamPatch {
   if (name !== undefined) patch.name = name;
   const description = readText(object, 'description');
   if (description !== undefined) patch.description = description;
+  // M16 / D71：团队约定——省略 = 不改，null / 纯空白 = 置空（''）
+  const prompt = readTeamPrompt(object);
+  if (prompt !== undefined) patch.prompt = prompt;
   const source = readTeamMemberSource(object);
   if (source?.kind === 'members') patch.members = source.members;
   else if (source?.kind === 'roleIds') patch.roleIds = source.roleIds;

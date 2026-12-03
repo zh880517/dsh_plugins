@@ -61,6 +61,12 @@ export interface TeamMemberDraft {
 export interface TeamDraft {
   name: string;
   description: string;
+  /**
+   * M16（§26.4 / D71）：分组级团队约定。创建缺省 `''` = 不注入；编辑时表单总会带上当前值
+   * （不改字段口径与 name/description 一致），所以「未编辑」不会把既有约定误清空——
+   * 真要置空由用户在文本框里删空后提交 `''`。
+   */
+  prompt: string;
   members: TeamMemberDraft[];
 }
 
@@ -127,6 +133,40 @@ export function validateRoleName(name: string): RoleNameIssue | null {
 /** 分组名校验：trim 后非空即可（分组名允许内部空白与重名，不参与 @ 解析） */
 export function validateTeamName(name: string): 'required' | null {
   return name.trim() === '' ? 'required' : null;
+}
+
+/**
+ * 团队约定的字符上限（M16 / §26.3、D71）：与 Host `validation.ts` 的 `TEAM_PROMPT_MAX` 同口径。
+ * **上限按 `trim()` 后长度计**（Host 落库值也取 `trim()` 后文本：上限不能被首尾空白绕过，
+ * 内部换行原样保留，只削首尾）——Client 校验与提交都用 trim 值，计数展示仍用原文长度。
+ */
+export const TEAM_PROMPT_MAX_LENGTH = 4000;
+
+/** 团队约定问题：`too-long` = `trim()` 后超过 4000 字符（内部换行按原文计） */
+export type TeamPromptIssue = 'too-long';
+
+/**
+ * 团队约定同步校验：**先 `trim()` 再算长度**，≤4000（含边界 4000）通过——与 Host
+ * `readTeamPrompt`（`value.trim()` → `text.length > TEAM_PROMPT_MAX`）逐字同口径。
+ * 首尾空白不算内容（Host 落库前会削掉），因此「首尾空白 + trim 后恰好 4000」放行；
+ * 「trim 后 4001」拒绝。纯空白 trim 成 `''` = 无约定（不注入）。
+ * 注意与 name/description 的 M5-2 #6 口径不同——那两个是「建议简短」，团队约定有硬上限。
+ */
+export function validateTeamPrompt(prompt: string): TeamPromptIssue | null {
+  return prompt.trim().length > TEAM_PROMPT_MAX_LENGTH ? 'too-long' : null;
+}
+
+/**
+ * 读取团队的「团队约定」（M16 / §26.3、D71）：`teams.prompt` 是 M16 新增字段，旧 Host 的
+ * `GET /teams` 不返回它 → 运行时读到 undefined，一律归一成 `''`（= 不注入，§26.5 兼容口径）；
+ * 非字符串脏值同样归一，表单不会把非法值写回。
+ *
+ * **只做类型归一，不动首尾空白**：表单/计数要如实显示 Host 返回的原文；「trim 后计长」
+ * 只发生在校验（`validateTeamPrompt`）与提交（`teamDraftOf`）两处，与 Host 落库口径对齐。
+ */
+export function teamPromptOf(team: Team | null | undefined): string {
+  const raw: unknown = team?.prompt;
+  return typeof raw === 'string' ? raw : '';
 }
 
 /**
@@ -594,6 +634,8 @@ export function isRoleFormDirty(initial: Role | null | undefined, values: RoleFo
 export interface TeamFormValues {
   name: string;
   description: string;
+  /** M16（§26.4）：分组级团队约定（`''` = 不注入；旧 Host 缺字段归一成空串） */
+  prompt: string;
   memberIds: readonly string[];
   /** M13：成员覆盖策略（key = roleId；缺 key / `''` = 跟随角色） */
   memberLifecycles: Readonly<Record<string, TeamLifecycleOverride>>;
@@ -609,18 +651,24 @@ export function teamFormValues(initial?: Team | null): TeamFormValues {
   return {
     name: initial?.name ?? '',
     description: initial?.description ?? '',
+    // M16：旧 Host 的 GET /teams 没有 prompt 字段 → 归一成 ''（不注入，§26.5）
+    prompt: teamPromptOf(initial),
     memberIds: initial === null || initial === undefined ? [] : teamMemberIds(initial),
     memberLifecycles,
   };
 }
 
 /**
- * 预分组表单值是否被改动（名称 / 描述 / 成员集合与顺序 / 任一成员覆盖策略）。
+ * 预分组表单值是否被改动（名称 / 描述 / 团队约定 / 成员集合与顺序 / 任一成员覆盖策略）。
  * 抽成「以初值为基准」的形态：编辑态先 `teamFormValues(initial)` 再比较；复制的预填值
  * 本身就是 `TeamFormValues`（由 `teamCopyTarget.initialValues` 产出），可直接当基准。
  */
 export function isTeamFormValuesDirty(base: TeamFormValues, values: TeamFormValues): boolean {
   if (base.name !== values.name || base.description !== values.description) return true;
+  // M16：团队约定编辑也算未保存修改（否则切换编辑对象会静默丢弃长文本）。
+  // 比较用 `trim()` 后文本：Host 落库值就是 trim 后的，首尾空白不构成落库变化 → 不标脏，
+  // 避免「只加了几个空格、保存后值没变、表单却一直提示未保存」的抖动（与提交口径一致）。
+  if (base.prompt.trim() !== values.prompt.trim()) return true;
   if (base.memberIds.length !== values.memberIds.length) return true;
   if (base.memberIds.some((id, index) => id !== values.memberIds[index])) return true;
   // 只比较当前成员：已移除成员的残留覆盖值不应把表单一直标脏（提交时也不会带上它们）
@@ -643,6 +691,10 @@ export function teamDraftOf(values: TeamFormValues): TeamDraft {
   return {
     name: values.name,
     description: values.description,
+    // M16：团队约定提交 **trim() 后**文本（与 Host `readTeamPrompt` 的落库口径一致；上限也按
+    // trim 后计）。表单与计数仍显示原文，这里只削首尾、不动内部换行——不 trim 会让首尾空白
+    // 在保存时被 Host 悄悄吃掉，形成「这次保存与下次装载的值不一致」的口径分叉。
+    prompt: values.prompt.trim(),
     members: values.memberIds.map((roleId) => ({
       roleId,
       lifecycle: values.memberLifecycles[roleId] ?? '',
@@ -753,6 +805,21 @@ export function teamNameIssueText(issue: 'required', t: (key: string) => string)
   return {
     summary: t('team.nameError.required.summary'),
     hint: t('team.nameError.required.hint'),
+  };
+}
+
+/**
+ * 团队约定超限 → 三段式前两段文案（M16）：summary 带**实测（trim 后）字符数**，与校验口径
+ * 及 Host 的三段式一致（用户不用自己数列）。插值走 t 的 params；目前只有「超长」一个失败分支。
+ * @param count - `prompt.trim().length`（调用方传入；不要传原文长度，首尾空白不算内容）
+ */
+export function teamPromptIssueText(
+  count: number,
+  t: (key: string, params?: Record<string, string | number>) => string,
+): IssueText {
+  return {
+    summary: t('team.promptError.tooLong.summary', { count, max: TEAM_PROMPT_MAX_LENGTH }),
+    hint: t('team.promptError.tooLong.hint', { max: TEAM_PROMPT_MAX_LENGTH }),
   };
 }
 

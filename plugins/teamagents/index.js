@@ -222,6 +222,25 @@ function readTeamName(object) {
 	if (value.trim() === "") fail$1("name", "分组名（name）不能为空", "name 必须是非空字符串（分组名可以含空格、可以重名）。");
 	return value;
 }
+/**
+* 分组级团队约定上限（M16 / D71，设计 §26.3）：字符数（`trim()` 后计），超限三段式拒绝。
+* 这份文本会在开房时快照进房间、注入 Lead 与**每个成员**的章程，直接占上下文预算。
+*/
+var TEAM_PROMPT_MAX = 4e3;
+/**
+* 团队约定（M16 / D71）：字符串；`null` = 置空（归一 `''`）；长度按 `trim()` 后计、≤4000。
+* 落库值也取 `trim()` 后的文本——上限不能被首尾空白绕过，同时段内换行原样保留
+* （只削首尾，不动内部换行）。纯空白因此归一成 `''`（= 无约定，章程零注入）。
+*/
+function readTeamPrompt(object) {
+	if (!Object.hasOwn(object, "prompt")) return void 0;
+	const value = object.prompt;
+	if (value === null) return "";
+	if (typeof value !== "string") fail$1("prompt", "团队约定（prompt）必须是字符串", "prompt 传团队约定全文（多行文本，换行会原样保留）；空串或 null = 无团队约定（不注入任何章程）；创建时省略 = 空约定，更新时省略 = 不改。");
+	const text = value.trim();
+	if (text.length > 4e3) fail$1("prompt", `团队约定超长（${text.length} 字符 > ${TEAM_PROMPT_MAX}）`, `prompt 控制在 ${TEAM_PROMPT_MAX} 字符以内（开房时会快照进房间、注入 Lead 与每个成员的章程，占上下文预算）；更长的材料放文档或产物文件，在约定里写路径。`);
+	return text;
+}
 /** 成员清单：字符串数组、有序即排序、不得重复；null = 清空成员 */
 function readRoleIds(object) {
 	if (!Object.hasOwn(object, "roleIds")) return void 0;
@@ -294,6 +313,7 @@ function readTeamInput(body) {
 	return {
 		name,
 		description: readText(object, "description") ?? "",
+		prompt: readTeamPrompt(object) ?? "",
 		members
 	};
 }
@@ -309,6 +329,8 @@ function readTeamPatch(body) {
 	if (name !== void 0) patch.name = name;
 	const description = readText(object, "description");
 	if (description !== void 0) patch.description = description;
+	const prompt = readTeamPrompt(object);
+	if (prompt !== void 0) patch.prompt = prompt;
 	const source = readTeamMemberSource(object);
 	if (source?.kind === "members") patch.members = source.members;
 	else if (source?.kind === "roleIds") patch.roleIds = source.roleIds;
@@ -728,6 +750,15 @@ var MIGRATIONS = [
   -- 行由 DEFAULT 回填 '[]'——行为与 v1.7.0 完全一致，无需回填。**只提示不阻止**：本列只用于
   -- 「与其它 running 成员重叠时在工具结果附一行建议」，不约束任何实际写入。
   ALTER TABLE room_members ADD COLUMN write_scopes TEXT NOT NULL DEFAULT '[]';
+  `,
+	`
+  -- v10（M16 / D71）：分组级团队约定（设计 §26.2）。只追加、不改历史迁移。
+  -- teams.prompt：分组级团队约定正文（配置端校验 trim 后 ≤4000 字符）；'' = 无约定，旧分组
+  -- 由 DEFAULT 回填空串——章程、工具、Client 全部零变化，无需回填。
+  -- rooms.team_prompt：enable 快照（D3）——按 teamId 开启时复制 teams.prompt，手选 roleIds
+  -- 开启为 ''；改分组不影响已开启房间（要生效需重开房间）。旧房间由 DEFAULT 回填空串。
+  ALTER TABLE teams ADD COLUMN prompt TEXT NOT NULL DEFAULT '';
+  ALTER TABLE rooms ADD COLUMN team_prompt TEXT NOT NULL DEFAULT '';
   `
 ];
 /**
@@ -776,6 +807,7 @@ function toTeam(base, members) {
 		id: base.id,
 		name: base.name,
 		description: base.description,
+		prompt: base.prompt,
 		roles: members.map((member) => {
 			const lifecycleOverride = toLifecycleOverride(member.member_lifecycle);
 			return {
@@ -856,7 +888,7 @@ function deleteRole(db, id) {
 }
 /** 分组列表（按创建顺序），roles 名册按 team_members.sort 排序 */
 function listTeams(db) {
-	const bases = db.prepare("SELECT id, name, description FROM teams ORDER BY created_at ASC, id ASC").all();
+	const bases = db.prepare("SELECT id, name, description, prompt FROM teams ORDER BY created_at ASC, id ASC").all();
 	if (bases.length === 0) return [];
 	const members = db.prepare(`SELECT m.team_id, m.role_id, m.sort, r.name, r.description, r.color,
               r.lifecycle AS role_lifecycle, m.lifecycle AS member_lifecycle
@@ -874,7 +906,7 @@ function insertMembers(db, teamId, members) {
 }
 /** 读单条预分组（rooms.ts 的 enable 校验也用它：分组存在性 + 名册） */
 function getTeam(db, id) {
-	const base = db.prepare("SELECT id, name, description FROM teams WHERE id = ?").get(id);
+	const base = db.prepare("SELECT id, name, description, prompt FROM teams WHERE id = ?").get(id);
 	if (base === void 0) return void 0;
 	return toTeam(base, db.prepare(`SELECT m.team_id, m.role_id, m.sort, r.name, r.description, r.color,
               r.lifecycle AS role_lifecycle, m.lifecycle AS member_lifecycle
@@ -900,7 +932,7 @@ function createTeam(db, input, gen) {
 	const id = gen.teamId();
 	const now = gen.now();
 	db.transaction(() => {
-		db.prepare("INSERT INTO teams (id, name, description, created_at, updated_at) VALUES (?, ?, ?, ?, ?)").run(id, fields.name, fields.description, now, now);
+		db.prepare("INSERT INTO teams (id, name, description, prompt, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)").run(id, fields.name, fields.description, fields.prompt, now, now);
 		insertMembers(db, id, members);
 	})();
 	return getTeam(db, id);
@@ -922,6 +954,7 @@ function updateTeam(db, id, input, gen) {
 	if (Object.keys(patch).length === 0) return current;
 	const name = patch.name ?? current.name;
 	const description = patch.description ?? current.description;
+	const prompt = patch.prompt ?? current.prompt;
 	const previousByRole = new Map(current.roles.map((entry) => [entry.roleId, entry.lifecycleOverride]));
 	const members = patch.members ?? (patch.roleIds !== void 0 ? patch.roleIds.map((roleId) => ({
 		roleId,
@@ -933,7 +966,7 @@ function updateTeam(db, id, input, gen) {
 	assertRolesExist(db, members.map((member) => member.roleId));
 	const now = gen.now();
 	db.transaction(() => {
-		db.prepare("UPDATE teams SET name = ?, description = ?, updated_at = ? WHERE id = ?").run(name, description, now, id);
+		db.prepare("UPDATE teams SET name = ?, description = ?, prompt = ?, updated_at = ? WHERE id = ?").run(name, description, prompt, now, id);
 		db.prepare("DELETE FROM team_members WHERE team_id = ?").run(id);
 		insertMembers(db, id, members);
 	})();
@@ -1052,8 +1085,9 @@ function duplicateRole(db, input, gen) {
 	throw copyNameExhausted(source.name, candidate);
 }
 /**
-* 复制预分组（§25.1 / §25.3）：复制 description + **成员顺序 + 逐成员会话策略覆盖**
-* （`team_members.lifecycle`，`''` = 未覆盖原样保留）；新 id / 新名字，建组 + N 成员行同一事务。
+* 复制预分组（§25.1 / §25.3）：复制 description + **团队约定 `prompt`（M16 / D71）** +
+* **成员顺序 + 逐成员会话策略覆盖**（`team_members.lifecycle`，`''` = 未覆盖原样保留）；
+* 新 id / 新名字，建组 + N 成员行同一事务。
 * 自动名不重试：分组名没有唯一约束（`teams.name` 允许重名），并发自动名最坏只是两张同名卡片，
 * 不会撞唯一约束（与角色不同）。
 * @param input - 已由 validation.readDuplicateInput 归一：`{ sourceId, name? }`。
@@ -1065,6 +1099,7 @@ function duplicateTeam(db, input, gen) {
 	return createTeam(db, {
 		name: input.name ?? nextCopyName(source.name, (candidate) => teamNameTaken(db, candidate)),
 		description: source.description,
+		prompt: source.prompt,
 		members: source.roles.map((entry) => ({
 			roleId: entry.roleId,
 			lifecycle: entry.lifecycleOverride
@@ -1146,7 +1181,7 @@ function parseWriteScopes(raw) {
 	return parsed.filter((entry) => typeof entry === "string");
 }
 function getRoomRow(db, sessionId) {
-	return db.prepare("SELECT id, team_id, team_name, status, enabled_at, last_activity, scratch_dir, pipeline FROM rooms WHERE id = ?").get(sessionId);
+	return db.prepare("SELECT id, team_id, team_name, status, enabled_at, last_activity, scratch_dir, pipeline, team_prompt FROM rooms WHERE id = ?").get(sessionId);
 }
 function listRoomMemberRows(db, roomId) {
 	return db.prepare("SELECT room_id, role_id, snapshot, child_session_id, child_name, member_status, joined_at, last_active_at, dispatch_count, write_scopes FROM room_members WHERE room_id = ? ORDER BY role_id ASC").all(roomId);
@@ -1163,6 +1198,7 @@ function loadLeadRoom(db, sessionId) {
 		sessionId: row.id,
 		teamName: row.team_name,
 		scratchDir: row.scratch_dir,
+		teamPrompt: typeof row.team_prompt === "string" ? row.team_prompt : "",
 		members: listRoomMemberRows(db, row.id).map((member) => ({
 			roleId: member.role_id,
 			...parseMemberSnapshot(member)
@@ -1218,6 +1254,8 @@ function raiseAlreadyEnabled(sessionId) {
 * M9：快照同时固化角色的 `agentPreset`（D36，房间内稳定）；空串照原样落库 = 继承 Lead 组合。
 * M13 / D60：按分组开启时 `lifecycle` 固化**生效值**（分组覆盖 ?? 角色默认）；手选 roleIds
 * 开启不受分组覆盖影响（仍取角色库默认）。成员快照结构与语义不变。
+* M16 / D71：按分组开启时同时快照 `teams.prompt` 到 `rooms.team_prompt`（手选 roleIds → `''`）；
+* 此后改分组不影响已开启房间（D3），章程注入读的是快照。
 * 动作（单事务）：插 rooms 行 + room_members 快照（全员 not_started，**不拉起任何子代理**，
 * D13 惰性）+ 落一条 system 消息「群聊已开启，共 N 名成员」。
 */
@@ -1236,6 +1274,11 @@ async function enableRoom(db, input, deps) {
 	* 由 db 层派生进 `TeamRoleEntry.lifecycle`。手选 roleIds 路径保持 null —— 快照取角色默认。
 	*/
 	let lifecycleByRole = null;
+	/**
+	* 团队约定快照（M16 / D71）：按 teamId 开启复制 `teams.prompt`；手选 roleIds 开启为 `''`
+	* （手选没有分组级约定可快照）。与成员快照同事务落库，房间内此后改分组不再生效（D3）。
+	*/
+	let teamPrompt = "";
 	if (input.teamId !== void 0) {
 		const team = getTeam(db, input.teamId);
 		if (team === void 0) throw new RoomError("team-not-found", sessionId, `预分组 ${input.teamId} 不存在`, "它可能已被删除；GET /teamagents/teams 查看当前列表后换一个分组。");
@@ -1243,6 +1286,7 @@ async function enableRoom(db, input, deps) {
 		teamId = team.id;
 		teamName = team.name;
 		lifecycleByRole = new Map(team.roles.map((entry) => [entry.roleId, entry.lifecycle]));
+		teamPrompt = team.prompt;
 		const teamRoleIds = team.roles.map((entry) => entry.roleId);
 		const disabledIds = new Set(disabledRolesOf(db, teamRoleIds).map((role) => role.id));
 		roleIds = teamRoleIds.filter((roleId) => !disabledIds.has(roleId));
@@ -1264,7 +1308,7 @@ async function enableRoom(db, input, deps) {
 	const now = deps.gen.now();
 	return db.transaction(() => {
 		if (getRoomRow(db, sessionId) !== void 0) raiseAlreadyEnabled(sessionId);
-		db.prepare("INSERT INTO rooms (id, team_id, team_name, status, enabled_at, last_activity, scratch_dir) VALUES (?, ?, ?, ?, ?, ?, ?)").run(sessionId, teamId, teamName, "active", now, now, scratchDir);
+		db.prepare("INSERT INTO rooms (id, team_id, team_name, status, enabled_at, last_activity, scratch_dir, team_prompt) VALUES (?, ?, ?, ?, ?, ?, ?, ?)").run(sessionId, teamId, teamName, "active", now, now, scratchDir, teamPrompt);
 		const insertMember = db.prepare("INSERT INTO room_members (room_id, role_id, snapshot, child_session_id, child_name, member_status, joined_at, last_active_at, dispatch_count) VALUES (?, ?, ?, NULL, NULL, ?, NULL, NULL, 0)");
 		for (const roleId of roleIds) {
 			const role = getRole(db, roleId);
@@ -1314,6 +1358,7 @@ function loadDispatchRoom(db, sessionId) {
 		sessionId: row.id,
 		teamName: row.team_name,
 		scratchDir: row.scratch_dir,
+		teamPrompt: typeof row.team_prompt === "string" ? row.team_prompt : "",
 		members: listRoomMemberRows(db, row.id).map((member) => ({
 			roleId: member.role_id,
 			...parseMemberSnapshot(member),
@@ -1718,10 +1763,11 @@ var ROLE_INPUT_FIELDS = [
 	"lifecycle",
 	"agentPreset"
 ];
-/** 预分组输入字段（members 有序即成员顺序；roleIds 为旧纯选择入口，二者互斥） */
+/** 预分组输入字段（members 有序即成员顺序；roleIds 为旧纯选择入口，二者互斥；prompt = 团队约定） */
 var TEAM_INPUT_FIELDS = [
 	"name",
 	"description",
+	"prompt",
 	"roleIds",
 	"members"
 ];
@@ -1794,13 +1840,21 @@ var ROLE_VIEW_SCHEMA = {
 	],
 	additionalProperties: false
 };
-/** 预分组视图 schema（成员顺序即群内顺序） */
+/** 预分组视图 schema（成员顺序即群内顺序；团队约定全文仅 list+includePrompt / 写回执时返回） */
 var TEAM_VIEW_SCHEMA = {
 	type: "object",
 	properties: {
 		id: { type: "string" },
 		name: { type: "string" },
 		description: { type: "string" },
+		hasPrompt: {
+			type: "boolean",
+			description: "是否配置了团队约定（M16 / D71）：true = 开房时会注入 Lead 与每个成员的章程。list 默认只看这个布尔值（不返回全文，省上下文）；要读全文加 includePrompt:true"
+		},
+		prompt: {
+			type: "string",
+			description: "团队约定全文（M16 / D71；≤4000 字符，换行原样）：**仅 list + includePrompt:true 或 create/update/duplicate 回执时返回**；list 默认省略该键（用 hasPrompt 判断有无）"
+		},
 		memberCount: { type: "integer" },
 		members: {
 			type: "array",
@@ -1842,6 +1896,7 @@ var TEAM_VIEW_SCHEMA = {
 		"id",
 		"name",
 		"description",
+		"hasPrompt",
 		"memberCount",
 		"members"
 	],
@@ -2035,8 +2090,13 @@ function roleView(role, withPrompt, teams) {
 function roleIndex(db) {
 	return new Map(listRoles(db).map((role) => [role.id, role]));
 }
-/** 预分组视图（成员顺序即 team.roles 顺序，不排序；lifecycle 为生效值，lifecycleOverride 为覆盖值） */
-function teamView(team, roles) {
+/**
+* 预分组视图（成员顺序即 team.roles 顺序，不排序；lifecycle 为生效值，lifecycleOverride 为覆盖值）。
+* M16 / D71：团队约定全文只在 `withPrompt` 时返回——list 默认只给 `hasPrompt` 布尔
+* （工具结果进模型上下文，N 个分组 × 4000 字符是固定开销）；create/update/duplicate 回执
+* 与 `list + includePrompt:true` 才带全文。REST `GET /teams` 不受影响，恒返回全文。
+*/
+function teamView(team, roles, withPrompt) {
 	const members = team.roles.map((entry) => ({
 		id: entry.roleId,
 		name: entry.name,
@@ -2045,13 +2105,16 @@ function teamView(team, roles) {
 		lifecycle: entry.lifecycle,
 		lifecycleOverride: entry.lifecycleOverride
 	}));
-	return {
+	const view = {
 		id: team.id,
 		name: team.name,
 		description: team.description,
+		hasPrompt: team.prompt !== "",
 		memberCount: members.length,
 		members
 	};
+	if (withPrompt) view.prompt = team.prompt;
+	return view;
 }
 /** 删角色回执的级联影响：team id → team name（团队仍存在，删角色不删分组） */
 function teamNamesOf(db, ids) {
@@ -2105,6 +2168,7 @@ function teamFields(team) {
 	return {
 		name: team.name,
 		description: team.description,
+		prompt: team.prompt,
 		roleIds: team.roles.map((entry) => entry.roleId)
 	};
 }
@@ -2312,7 +2376,7 @@ function roleTool(deps) {
 function teamTool(deps) {
 	return {
 		name: "teamagents_team",
-		description: "管理预分组（新建/修改/删除/查看/复制）。预分组=开房时选用的角色阵容，成员顺序即群内顺序。成员可逐人覆盖会话策略（members[].lifecycle：省略=跟随角色库，task=单任务每轮新会话，resident=常驻全程复用）。用法：action 选 list/create/update/delete/duplicate；update/delete/duplicate 传 id，delete 还要 confirm: true。duplicate 复制说明、成员顺序与逐成员会话策略覆盖，不碰既有房间（快照语义不变）。",
+		description: "管理预分组（新建/修改/删除/查看/复制）。预分组=开房时选用的角色阵容，成员顺序即群内顺序。可带分组级团队约定（prompt：≤4000 字符，开房时快照进房间、注入 Lead 与每个成员的章程；空=不注入，改它不影响已开启房间）。list 默认只给 hasPrompt（省上下文），要读约定全文加 includePrompt:true；create/update/duplicate 回执恒带全文。成员可逐人覆盖会话策略（members[].lifecycle：省略=跟随角色库，task=单任务每轮新会话，resident=常驻全程复用）。用法：action 选 list/create/update/delete/duplicate；update/delete/duplicate 传 id，delete 还要 confirm: true。duplicate 复制说明、团队约定、成员顺序与逐成员会话策略覆盖，不碰既有房间（快照语义不变）。",
 		parameters: {
 			type: "object",
 			properties: {
@@ -2332,6 +2396,10 @@ function teamTool(deps) {
 				description: {
 					type: "string",
 					description: "预分组说明（可选，展示用）"
+				},
+				prompt: {
+					type: "string",
+					description: "团队约定（分组级，可选，≤4000 字符）：整条流程的公共约定（每轮流程/交接规矩/产物落点/术语与门禁口径），开房时快照进房间并注入 Lead 与**每个成员**的章程；空串 = 无约定（零注入）；创建时省略 = 空约定，更新时省略 = 不改（传 \"\" 清空）。改它不影响已开启房间（要生效需重开房间）"
 				},
 				roleIds: {
 					type: "array",
@@ -2362,6 +2430,10 @@ function teamTool(deps) {
 						additionalProperties: false
 					}
 				},
+				includePrompt: {
+					type: "boolean",
+					description: "list 时是否返回每个分组的团队约定全文（缺省 false：只给 hasPrompt 布尔值，省上下文；要读约定原文时传 true）。create/update/duplicate 回执不受此开关影响，恒带 prompt"
+				},
 				confirm: {
 					type: "boolean",
 					description: "删除确认：delete 必须为 true，否则拒绝且不删除"
@@ -2387,7 +2459,7 @@ function teamTool(deps) {
 					changed: {
 						type: "array",
 						items: { type: "string" },
-						description: "update 时实际改动的字段名；成员集合/顺序/会话策略（lifecycle override）有实际差异时也会报 members（members 路径含仅重排顺序；roleIds 路径重排由 roleIds 自身表达、成员增删或覆盖变化才补报 members）；空数组 = 无实际改动"
+						description: "update 时实际改动的字段名；成员集合/顺序/会话策略（lifecycle override）有实际差异时也会报 members（members 路径含仅重排顺序；roleIds 路径重排由 roleIds 自身表达、成员增删或覆盖变化才补报 members）；prompt（团队约定）有实际差异时同样报出；空数组 = 无实际改动"
 					}
 				},
 				required: ["ok"],
@@ -2404,21 +2476,22 @@ function teamTool(deps) {
 			try {
 				if (action === "list") {
 					const roles = roleIndex(db);
+					const withPrompt = input.includePrompt === true;
 					return jsonSafe$1({
 						ok: true,
-						teams: listTeams(db).map((team) => teamView(team, roles))
+						teams: listTeams(db).map((team) => teamView(team, roles, withPrompt))
 					});
 				}
 				if (action === "create") return jsonSafe$1({
 					ok: true,
-					team: teamView(createTeam(db, pickFields(input, TEAM_INPUT_FIELDS), deps.gen), roleIndex(db))
+					team: teamView(createTeam(db, pickFields(input, TEAM_INPUT_FIELDS), deps.gen), roleIndex(db), true)
 				});
 				if (action === "duplicate") {
 					const team = duplicateTeam(db, readDuplicateInput(duplicateBodyOf(input, id), "team"), deps.gen);
 					if (team === void 0) throwNotFound(deps, db, "team", id);
 					return jsonSafe$1({
 						ok: true,
-						team: teamView(team, roleIndex(db))
+						team: teamView(team, roleIndex(db), true)
 					});
 				}
 				if (action === "update") {
@@ -2432,7 +2505,7 @@ function teamTool(deps) {
 					if ((Object.hasOwn(patch, "members") ? rows.sequence : rows.set) && !changed.includes("members")) changed.push("members");
 					return jsonSafe$1({
 						ok: true,
-						team: teamView(team, roleIndex(db)),
+						team: teamView(team, roleIndex(db), true),
 						changed
 					});
 				}
@@ -2566,6 +2639,13 @@ function scratchDirOf(room) {
 	return typeof room.scratchDir === "string" && room.scratchDir !== "" ? room.scratchDir : null;
 }
 /**
+* 团队约定快照（M16 / D71，设计 §26.3）：非空才注入；`''`/缺字段（旧 fixture、旧房间）一律
+* **零注入**——升级前后章程逐字一致。硬性边界：只拼进章程文本，不另开 system 段位（D72）。
+*/
+function teamPromptOf(room) {
+	return typeof room.teamPrompt === "string" && room.teamPrompt !== "" ? room.teamPrompt : null;
+}
+/**
 * Lead 章程全文：身份声明 + 名册 + 派发协议 + 状态恢复通道 + 原生能力声明。
 * §6.1 要点全部落进文本：room_context/roster 是状态恢复通道、上下文被压缩后先调
 * room_context 恢复现场、你仍有全部原生能力。
@@ -2581,6 +2661,8 @@ function renderLeadCharter(room, members) {
 		`（共 ${members.length} 名成员；成员在首次被派发或首次被 @ 时才入群——未入群前显示「未入群」，期间用户消息由你正常应答。）`
 	];
 	if (scratchDir !== null) lines.push("", `本会话临时目录（全群共享，产物与中间文件都放这里）：${scratchDir}`, "- 一次性成员（名册里标「（一次性）」）完成即退场：收到它的结算通知后，由你决定下游并 teamagents_dispatch，把产物路径写进 context；不要重复派发已退场的任务。");
+	const teamPrompt = teamPromptOf(room);
+	if (teamPrompt !== null) lines.push("", "团队约定（分组级 · Host 注入）：", teamPrompt);
 	lines.push("", "派发协议：", "- 收到用户任务先判断「自己答」还是「派成员」：直接对话的问题就自己答；需要角色专属视角、并行推进或大量独立工作时派给成员。", "- 用 teamagents_dispatch({role, task, context?}) 派发或追加任务；首次派发会把该成员拉起入群（惰性创建，不占闲余量）。", "- 派发后在群里用 teamagents_post({content}) 汇报进度、澄清、汇总或收尾；成员完成会以原生结算通知回到你这里，由你决定下一步。", "- 用户 @成员 的消息会直接转投给该成员处理，不需要你中转；无 @ 与 @Lead 的消息由你应答。", "", "状态恢复通道（你的外部记忆，比你的上下文更持久）：", "- teamagents_roster：名册 + 各成员状态 + 每人最近一条消息摘要。", "- teamagents_room_context({limit?})：最近 N 条群消息。", "- 你的上下文被压缩后，先调 teamagents_room_context 恢复现场，再继续编排。", "", "你仍有全部原生能力：subagent、send_message、工具调用、文件读写照旧可用；TeamAgents 的派发协议是引导不是约束。");
 	const pipeline = room.pipeline;
 	if (pipeline !== void 0 && pipeline !== null) lines.push("", `本房间已声明开发流水线（${pipeline.stages} 阶段 / ${pipeline.tasks} 任务，自动推进 ${pipeline.autoAdvance ? "开" : "关"}）：自动推进中的成员结算通知是播报，无需你转发或派发；用户问进度用 teamagents_pipeline_status；暂停/跳过/重试/重建用 teamagents_pipeline_control（sticky 阶段上下文劣化时用 rebuild 换新会话）。`);
@@ -2602,10 +2684,11 @@ function renderMemberCharter(room, member, task, context, taskLabel = "Lead 派�
 	const lines = [
 		"[TeamAgents 成员章程 · Host 注入]",
 		`你是群「${roomTitle(room.teamName)}」的成员 ${member.name}：${member.description === "" ? "（无身份描述）" : member.description}。`,
-		`你的职责章程：${duty}`,
-		"工作方式：独立上下文完成任务；你的最终回复会以你的名义进群展示给用户；",
-		"需要澄清时给出具体问题而不是猜测。"
+		`你的职责章程：${duty}`
 	];
+	const teamPrompt = teamPromptOf(room);
+	if (teamPrompt !== null) lines.push("", "团队约定（分组级 · Host 注入）：", teamPrompt);
+	lines.push("工作方式：独立上下文完成任务；你的最终回复会以你的名义进群展示给用户；", "需要澄清时给出具体问题而不是猜测。");
 	if (oneOff) lines.push("你是一次性任务成员：本次任务完成即退场，上下文不跨任务保留。");
 	lines.push("", "群成员名册（@ 交接用）：", ...rosterLines(room.members), "交接规则：任务完成即正常结束（Lead 会收到完成通知并决定下一步）；", "只有当你确知下一步该谁做时才用 teamagents_mention @ 他（含 @Lead）；", "不确定就收尾，不要为了交接而交接。");
 	if (scratchDir !== null) lines.push("", `本会话临时目录（临时文件与中间产物写这里）：${scratchDir}`, "收尾时在回复末尾列出产物路径（每行一个绝对路径）；Lead 会把它们交给下游。");

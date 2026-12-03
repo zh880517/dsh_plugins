@@ -45,12 +45,27 @@ function scratchDirOf(room: { scratchDir?: string | null }): string | null {
 }
 
 /**
+ * 团队约定快照（M16 / D71，设计 §26.3）：非空才注入；`''`/缺字段（旧 fixture、旧房间）一律
+ * **零注入**——升级前后章程逐字一致。硬性边界：只拼进章程文本，不另开 system 段位（D72）。
+ */
+function teamPromptOf(room: { teamPrompt?: string | null }): string | null {
+  return typeof room.teamPrompt === 'string' && room.teamPrompt !== '' ? room.teamPrompt : null;
+}
+
+/**
  * Lead 章程全文：身份声明 + 名册 + 派发协议 + 状态恢复通道 + 原生能力声明。
  * §6.1 要点全部落进文本：room_context/roster 是状态恢复通道、上下文被压缩后先调
  * room_context 恢复现场、你仍有全部原生能力。
  */
 export function renderLeadCharter(
-  room: { sessionId: string; teamName: string | null; scratchDir?: string | null; pipeline?: LeadRoomPipeline | null },
+  room: {
+    sessionId: string;
+    teamName: string | null;
+    scratchDir?: string | null;
+    pipeline?: LeadRoomPipeline | null;
+    /** M16 / D71：团队约定快照（省略/空串 = 无约定，零注入） */
+    teamPrompt?: string | null;
+  },
   members: Array<RoomMemberSnapshot & { roleId: string }>,
 ): string {
   const scratchDir = scratchDirOf(room);
@@ -71,6 +86,12 @@ export function renderLeadCharter(
       `本会话临时目录（全群共享，产物与中间文件都放这里）：${scratchDir}`,
       '- 一次性成员（名册里标「（一次性）」）完成即退场：收到它的结算通知后，由你决定下游并 teamagents_dispatch，把产物路径写进 context；不要重复派发已退场的任务。',
     );
+  }
+  // M16 / D71（设计 §26.3 / D72）：团队约定紧挨派发协议之前注入——它是整条流程的公共约定，
+  // 与「怎么派发/怎么交接」相邻最好读。空串/缺字段零注入（旧房间章程一字不变）。
+  const teamPrompt = teamPromptOf(room);
+  if (teamPrompt !== null) {
+    lines.push('', '团队约定（分组级 · Host 注入）：', teamPrompt);
   }
   lines.push(
     '',
@@ -121,9 +142,17 @@ export function renderMemberCharter(
     '[TeamAgents 成员章程 · Host 注入]',
     `你是群「${roomTitle(room.teamName)}」的成员 ${member.name}：${member.description === '' ? '（无身份描述）' : member.description}。`,
     `你的职责章程：${duty}`,
+  ];
+  // M16 / D71（设计 §26.3 / D72）：团队约定在「职责章程」之后、「工作方式」之前——先读本人职责，
+  // 再读全群公共约定，最后才是个人工作方式。空串/缺字段零注入（旧房间章程一字不变）。
+  const teamPrompt = teamPromptOf(room);
+  if (teamPrompt !== null) {
+    lines.push('', '团队约定（分组级 · Host 注入）：', teamPrompt);
+  }
+  lines.push(
     '工作方式：独立上下文完成任务；你的最终回复会以你的名义进群展示给用户；',
     '需要澄清时给出具体问题而不是猜测。',
-  ];
+  );
   // 一次性（task）成员的运行语义（§19.1 / D30）：本次完成即退场、上下文不跨任务保留。
   if (oneOff) lines.push('你是一次性任务成员：本次任务完成即退场，上下文不跨任务保留。');
   lines.push(

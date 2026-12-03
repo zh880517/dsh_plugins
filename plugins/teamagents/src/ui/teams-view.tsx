@@ -24,11 +24,15 @@ import {
   selectableRoles,
   splitEnabledMembers,
   submitTeamDraft,
+  TEAM_PROMPT_MAX_LENGTH,
   teamDraftOf,
   teamFormValues,
   teamLifecycleOverrideOptions,
   teamNameIssueText,
+  teamPromptIssueText,
+  teamPromptOf,
   validateTeamName,
+  validateTeamPrompt,
   withMemberLifecycle,
   type ConfigApi,
   type IssueText,
@@ -91,6 +95,8 @@ export function TeamForm(props: {
   const initialValues = props.initialValues ?? teamFormValues(initial);
   const [name, setName] = React.useState(initialValues.name);
   const [description, setDescription] = React.useState(initialValues.description);
+  /** M16（§26.4 / D71）：分组级团队约定——空串 = 不注入；开房时固化进房间 */
+  const [prompt, setPrompt] = React.useState(initialValues.prompt);
   const [memberIds, setMemberIds] = React.useState<string[]>([...initialValues.memberIds]);
   /** M13：成员覆盖策略（key = roleId；缺 key / '' = 跟随角色） */
   const [memberLifecycles, setMemberLifecycles] = React.useState<Record<string, TeamLifecycleOverride>>(() => ({
@@ -103,6 +109,12 @@ export function TeamForm(props: {
 
   const nameIssue = validateTeamName(name);
   const nameError: IssueText | null = attempted && nameIssue !== null ? teamNameIssueText(nameIssue, t) : null;
+  // M16：团队约定 ≤4000 字符——**计数与校验同为 `trim()` 口径**（与 Host 落库/上限一致）：
+  // 首尾空白不计数、内部换行照常计；超限时立即给三段式前两段（summary 与计数器同一个数），
+  // 且同步挡住提交（服务端仍兜底拒绝）。
+  const promptLength = prompt.trim().length;
+  const promptIssue = validateTeamPrompt(prompt);
+  const promptError: IssueText | null = promptIssue !== null ? teamPromptIssueText(promptLength, t) : null;
   const candidates = selectableRoles(props.roles, memberIds);
   const roleById = React.useMemo(() => new Map(props.roles.map((role) => [role.id, role])), [props.roles]);
   const lifecycleChoices = teamLifecycleOverrideOptions(t);
@@ -113,9 +125,10 @@ export function TeamForm(props: {
   const title = isCopy ? t('teams.copy.title') : initial === null || initial === undefined ? t('teams.new') : t('teams.edit');
 
   // P1-7：把「表单是否改过」报给父层（切换编辑对象前据此弹「放弃未保存的修改？」）。
-  // 与提交共用同一份 values：脏检查与 payload 的字段集合不会漂移（M13 起含成员覆盖策略）。
+  // 与提交共用同一份 values：脏检查与 payload 的字段集合不会漂移（M13 起含成员覆盖策略，
+  // M16 起含团队约定）。
   // M15：复制态以预填值为基准（否则恒脏/恒不脏都会错）。
-  const values = { name, description, memberIds, memberLifecycles };
+  const values = { name, description, prompt, memberIds, memberLifecycles };
   const dirty =
     props.initialValues !== undefined
       ? isTeamFormValuesDirty(props.initialValues, values)
@@ -152,7 +165,8 @@ export function TeamForm(props: {
   const submit = async (event: React.FormEvent): Promise<void> => {
     event.preventDefault();
     setAttempted(true);
-    if (nameIssue !== null) return; // 同步校验不过，不发请求
+    // 同步校验不过，不发请求（M16：团队约定超长同样挡住，服务端仍会兜底拒绝）
+    if (nameIssue !== null || promptIssue !== null) return;
     setBusy(true);
     try {
       const ok = await props.onSubmit(teamDraftOf(values));
@@ -195,6 +209,31 @@ export function TeamForm(props: {
           disabled={busy}
         />
         <span className="ta-field-hint">{t('team.description.hint')}</span>
+      </label>
+
+      {/* M16（§26.4 / D71）：分组级团队约定——开房时快照进房间并注入 Lead 与每位成员章程；
+          留空 = 不注入，旧分组/旧房间零变化。
+          计数与校验同为 **`trim()` 口径**（首尾空白不计数、内部换行照常计）：4000 上限按 trim 后计、
+          Host 落库也取 trim 后文本（见 logic.TEAM_PROMPT_MAX_LENGTH），计数器不再单独展示原文长度。 */}
+      <label className="ta-field ta-field-wide">
+        <span className="ta-field-label">{t('team.prompt')}</span>
+        <textarea
+          className="ta-input ta-textarea"
+          value={prompt}
+          onChange={(event) => setPrompt(event.target.value)}
+          disabled={busy}
+          rows={4}
+        />
+        <span className="ta-field-hint">
+          {t('team.prompt.count', { count: promptLength, max: TEAM_PROMPT_MAX_LENGTH })}
+        </span>
+        <span className="ta-field-hint">{t('team.prompt.hint')}</span>
+        {promptError !== null && (
+          <span className="ta-field-error" role="alert">
+            <span className="ta-field-error-summary">{promptError.summary}</span>
+            <span className="ta-field-error-hint">{promptError.hint}</span>
+          </span>
+        )}
       </label>
 
       <div className="ta-field ta-field-wide">
@@ -525,6 +564,13 @@ export function TeamsView(props: {
               <li key={team.id} className="ta-card">
                 <div className="ta-card-head">
                   <span className="ta-card-name">{team.name}</span>
+                  {/* M16（§26.4）：有团队约定给一个徽标——沿用卡片既有 ta-badge 基础样式，
+                      不新开布局、也不加 data-kind（避免引入没有 CSS 规则的新徽标种类） */}
+                  {teamPromptOf(team) !== '' && (
+                    <span className="ta-badge" title={t('teams.prompt.presentHint')}>
+                      {t('teams.prompt.present')}
+                    </span>
+                  )}
                   <span className="ta-card-actions">
                     <button type="button" className="ta-btn" onClick={() => requestEdit({ team })}>
                       {t('teams.edit')}

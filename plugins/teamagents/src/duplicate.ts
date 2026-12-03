@@ -132,8 +132,9 @@ export function duplicateRole(db: SqlWriter, input: DuplicateInput, gen: IdGen):
 }
 
 /**
- * 复制预分组（§25.1 / §25.3）：复制 description + **成员顺序 + 逐成员会话策略覆盖**
- * （`team_members.lifecycle`，`''` = 未覆盖原样保留）；新 id / 新名字，建组 + N 成员行同一事务。
+ * 复制预分组（§25.1 / §25.3）：复制 description + **团队约定 `prompt`（M16 / D71）** +
+ * **成员顺序 + 逐成员会话策略覆盖**（`team_members.lifecycle`，`''` = 未覆盖原样保留）；
+ * 新 id / 新名字，建组 + N 成员行同一事务。
  * 自动名不重试：分组名没有唯一约束（`teams.name` 允许重名），并发自动名最坏只是两张同名卡片，
  * 不会撞唯一约束（与角色不同）。
  * @param input - 已由 validation.readDuplicateInput 归一：`{ sourceId, name? }`。
@@ -150,6 +151,8 @@ export function duplicateTeam(db: SqlWriter, input: DuplicateInput, gen: IdGen):
     {
       name,
       description: source.description,
+      // M16 / D71：团队约定一并复制（faithful copy，空串也原样带过）
+      prompt: source.prompt,
       // 名册顺序 = team.roles 顺序；lifecycleOverride 三态（'' / task / resident）原样带过
       members: source.roles.map((entry) => ({ roleId: entry.roleId, lifecycle: entry.lifecycleOverride })),
     },

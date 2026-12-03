@@ -107,6 +107,9 @@ const ZH: Record<string, string> = {
   'teams.members.task': '{count} 名一次性成员',
   // M13（D60）：阵容里有几个成员用分组级覆盖值盖掉了角色库默认策略
   'teams.members.lifecycleOverridden': '{count} 名成员覆盖会话策略',
+  // M16（§26.4）：分组卡片上的「含团队约定」徽标（空约定不占位）
+  'teams.prompt.present': '含团队约定',
+  'teams.prompt.presentHint': '开房时固化进房间：Lead 与每位成员都会看到；之后改分组不影响已开启房间。',
   'teams.noMembers': '未选成员',
   'teams.delete.title': '删除预分组「{name}」？',
   'teams.delete.body': '删除仅影响此后开启的会话；已开启的房间继续使用启用时的快照。',
@@ -321,6 +324,13 @@ const ZH: Record<string, string> = {
   // M5-2 #6：客户端不再限长（服务端只受 2MiB body 限制）——给「建议简短」提示
   'team.name.hint': '建议简短：配置页与选择浮层里长名字会被截断。',
   'team.description.hint': '建议简短：显示在预分组卡片上。',
+  // M16（§26.4 / D71）：分组级团队约定——空 = 不注入；开房时快照进房间，之后改分组不影响已开房间
+  'team.prompt': '团队约定（可选）',
+  'team.prompt.count': '{count} / {max} 字符',
+  'team.prompt.hint':
+    '整条流程的公共约定（流程、交接、产物落点、术语与门禁口径）；开房时固化进房间，Lead 与每位成员都会看到。留空 = 不注入；之后改分组不影响已开启房间。',
+  'team.promptError.tooLong.summary': '团队约定超长（{count} / {max} 字符）',
+  'team.promptError.tooLong.hint': '删减到 {max} 字符以内；更长的材料放产物文件或角色职责提示词里。',
   'team.nameError.required.summary': '分组名不能为空',
   'team.nameError.required.hint': '名字至少填一个字（可以含空格、可以重名）。',
 };
@@ -429,6 +439,10 @@ const EN: Record<string, string> = {
   'teams.members.task': '{count} one-shot',
   // M13 (D60): how many members override the role's lifecycle at team level
   'teams.members.lifecycleOverridden': 'Overridden session policies: {count}',
+  // M16 (§26.4): "has team convention" badge on team cards (empty convention = no badge)
+  'teams.prompt.present': 'Has team convention',
+  'teams.prompt.presentHint':
+    'Frozen into the room at enable time: shown to the Lead and every member. Later team edits do not affect open rooms.',
   'teams.noMembers': 'No members',
   'teams.delete.title': 'Delete team “{name}”?',
   'teams.delete.body': 'Deletion only affects conversations started afterwards; open rooms keep their snapshot.',
@@ -640,9 +654,18 @@ const EN: Record<string, string> = {
   'team.members.lifecycle.roleDefaultHint': 'The role-library lifecycle (not overridden in this team)',
   'team.members.lifecycle.aria': '{name} session policy: currently {current}',
   'team.members.lifecycle.candidate': '{name} ({roleDefault})',
-  // M5-2 #6: no client-side length caps (server only enforces the 2 MiB body limit)
+  // M5-2 #6: no client-side length caps for name/description (server only enforces the 2 MiB body
+  // limit); the M16 team convention is the exception — it has a hard 4000-character cap + counter.
   'team.name.hint': 'Keep it short: long names are truncated in the config page and picker.',
   'team.description.hint': 'Keep it short: shown on the team card.',
+  // M16 (§26.4 / D71): team-level convention — empty = not injected; frozen into a room at enable time
+  'team.prompt': 'Team convention (optional)',
+  'team.prompt.count': '{count} / {max} characters',
+  'team.prompt.hint':
+    'Shared conventions for the whole flow (process, handoff, artifact locations, terms and gates); frozen into the room at enable time and shown to the Lead and every member. Empty = not injected; later team edits do not affect rooms already open.',
+  'team.promptError.tooLong.summary': 'Team convention is too long ({count} / {max} characters)',
+  'team.promptError.tooLong.hint':
+    'Trim it to {max} characters or fewer; put longer material in artifact files or role duty prompts.',
   'team.nameError.required.summary': 'Team name cannot be empty',
   'team.nameError.required.hint': 'Enter at least one character (spaces and duplicates are allowed).',
 };

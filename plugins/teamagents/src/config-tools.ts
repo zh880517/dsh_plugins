@@ -86,8 +86,8 @@ const ROLE_INPUT_FIELDS = [
   'agentPreset',
 ] as const;
 
-/** 预分组输入字段（members 有序即成员顺序；roleIds 为旧纯选择入口，二者互斥） */
-const TEAM_INPUT_FIELDS = ['name', 'description', 'roleIds', 'members'] as const;
+/** 预分组输入字段（members 有序即成员顺序；roleIds 为旧纯选择入口，二者互斥；prompt = 团队约定） */
+const TEAM_INPUT_FIELDS = ['name', 'description', 'prompt', 'roleIds', 'members'] as const;
 
 /** action 的统一说明（两个工具共用：必填项随动作变化） */
 const ACTION_DESCRIPTION =
@@ -149,13 +149,23 @@ const ROLE_VIEW_SCHEMA = {
   additionalProperties: false,
 } as const;
 
-/** 预分组视图 schema（成员顺序即群内顺序） */
+/** 预分组视图 schema（成员顺序即群内顺序；团队约定全文仅 list+includePrompt / 写回执时返回） */
 const TEAM_VIEW_SCHEMA = {
   type: 'object',
   properties: {
     id: { type: 'string' },
     name: { type: 'string' },
     description: { type: 'string' },
+    hasPrompt: {
+      type: 'boolean',
+      description:
+        '是否配置了团队约定（M16 / D71）：true = 开房时会注入 Lead 与每个成员的章程。list 默认只看这个布尔值（不返回全文，省上下文）；要读全文加 includePrompt:true',
+    },
+    prompt: {
+      type: 'string',
+      description:
+        '团队约定全文（M16 / D71；≤4000 字符，换行原样）：**仅 list + includePrompt:true 或 create/update/duplicate 回执时返回**；list 默认省略该键（用 hasPrompt 判断有无）',
+    },
     memberCount: { type: 'integer' },
     members: {
       type: 'array',
@@ -182,7 +192,7 @@ const TEAM_VIEW_SCHEMA = {
       },
     },
   },
-  required: ['id', 'name', 'description', 'memberCount', 'members'],
+  required: ['id', 'name', 'description', 'hasPrompt', 'memberCount', 'members'],
   additionalProperties: false,
 } as const;
 
@@ -459,8 +469,13 @@ function roleIndex(db: SqlWriter): Map<string, Role> {
   return new Map(listRoles(db).map((role) => [role.id, role]));
 }
 
-/** 预分组视图（成员顺序即 team.roles 顺序，不排序；lifecycle 为生效值，lifecycleOverride 为覆盖值） */
-function teamView(team: Team, roles: Map<string, Role>): Record<string, unknown> {
+/**
+ * 预分组视图（成员顺序即 team.roles 顺序，不排序；lifecycle 为生效值，lifecycleOverride 为覆盖值）。
+ * M16 / D71：团队约定全文只在 `withPrompt` 时返回——list 默认只给 `hasPrompt` 布尔
+ * （工具结果进模型上下文，N 个分组 × 4000 字符是固定开销）；create/update/duplicate 回执
+ * 与 `list + includePrompt:true` 才带全文。REST `GET /teams` 不受影响，恒返回全文。
+ */
+function teamView(team: Team, roles: Map<string, Role>, withPrompt: boolean): Record<string, unknown> {
   const members = team.roles.map((entry) => ({
     id: entry.roleId,
     name: entry.name,
@@ -469,7 +484,16 @@ function teamView(team: Team, roles: Map<string, Role>): Record<string, unknown>
     lifecycle: entry.lifecycle,
     lifecycleOverride: entry.lifecycleOverride,
   }));
-  return { id: team.id, name: team.name, description: team.description, memberCount: members.length, members };
+  const view: Record<string, unknown> = {
+    id: team.id,
+    name: team.name,
+    description: team.description,
+    hasPrompt: team.prompt !== '',
+    memberCount: members.length,
+    members,
+  };
+  if (withPrompt) view.prompt = team.prompt;
+  return view;
 }
 
 /** 删角色回执的级联影响：team id → team name（团队仍存在，删角色不删分组） */
@@ -539,6 +563,7 @@ function teamFields(team: Team): Record<string, unknown> {
   return {
     name: team.name,
     description: team.description,
+    prompt: team.prompt,
     roleIds: team.roles.map((entry) => entry.roleId),
   };
 }
@@ -706,7 +731,7 @@ function teamTool(deps: ConfigToolsDeps): ConfigToolDefinition {
   return {
     name: 'teamagents_team',
     description:
-      '管理预分组（新建/修改/删除/查看/复制）。预分组=开房时选用的角色阵容，成员顺序即群内顺序。成员可逐人覆盖会话策略（members[].lifecycle：省略=跟随角色库，task=单任务每轮新会话，resident=常驻全程复用）。用法：action 选 list/create/update/delete/duplicate；update/delete/duplicate 传 id，delete 还要 confirm: true。duplicate 复制说明、成员顺序与逐成员会话策略覆盖，不碰既有房间（快照语义不变）。',
+      '管理预分组（新建/修改/删除/查看/复制）。预分组=开房时选用的角色阵容，成员顺序即群内顺序。可带分组级团队约定（prompt：≤4000 字符，开房时快照进房间、注入 Lead 与每个成员的章程；空=不注入，改它不影响已开启房间）。list 默认只给 hasPrompt（省上下文），要读约定全文加 includePrompt:true；create/update/duplicate 回执恒带全文。成员可逐人覆盖会话策略（members[].lifecycle：省略=跟随角色库，task=单任务每轮新会话，resident=常驻全程复用）。用法：action 选 list/create/update/delete/duplicate；update/delete/duplicate 传 id，delete 还要 confirm: true。duplicate 复制说明、团队约定、成员顺序与逐成员会话策略覆盖，不碰既有房间（快照语义不变）。',
     parameters: {
       type: 'object',
       properties: {
@@ -721,6 +746,11 @@ function teamTool(deps: ConfigToolsDeps): ConfigToolDefinition {
             '预分组名（create 必填；duplicate 可选；可含空格、可重名）：duplicate 省略时自动 `<原名>-副本`（被占用则 -副本2…）；显式给出时按该名创建（允许与既有分组重名，与 create 对齐）',
         },
         description: { type: 'string', description: '预分组说明（可选，展示用）' },
+        prompt: {
+          type: 'string',
+          description:
+            '团队约定（分组级，可选，≤4000 字符）：整条流程的公共约定（每轮流程/交接规矩/产物落点/术语与门禁口径），开房时快照进房间并注入 Lead 与**每个成员**的章程；空串 = 无约定（零注入）；创建时省略 = 空约定，更新时省略 = 不改（传 "" 清空）。改它不影响已开启房间（要生效需重开房间）',
+        },
         roleIds: {
           type: 'array',
           items: { type: 'string' },
@@ -745,6 +775,11 @@ function teamTool(deps: ConfigToolsDeps): ConfigToolDefinition {
             additionalProperties: false,
           },
         },
+        includePrompt: {
+          type: 'boolean',
+          description:
+            'list 时是否返回每个分组的团队约定全文（缺省 false：只给 hasPrompt 布尔值，省上下文；要读约定原文时传 true）。create/update/duplicate 回执不受此开关影响，恒带 prompt',
+        },
         confirm: { type: 'boolean', description: '删除确认：delete 必须为 true，否则拒绝且不删除' },
       },
       required: ['action'],
@@ -765,7 +800,7 @@ function teamTool(deps: ConfigToolsDeps): ConfigToolDefinition {
             type: 'array',
             items: { type: 'string' },
             description:
-              'update 时实际改动的字段名；成员集合/顺序/会话策略（lifecycle override）有实际差异时也会报 members（members 路径含仅重排顺序；roleIds 路径重排由 roleIds 自身表达、成员增删或覆盖变化才补报 members）；空数组 = 无实际改动',
+              'update 时实际改动的字段名；成员集合/顺序/会话策略（lifecycle override）有实际差异时也会报 members（members 路径含仅重排顺序；roleIds 路径重排由 roleIds 自身表达、成员增删或覆盖变化才补报 members）；prompt（团队约定）有实际差异时同样报出；空数组 = 无实际改动',
           },
         },
         required: ['ok'],
@@ -782,18 +817,20 @@ function teamTool(deps: ConfigToolsDeps): ConfigToolDefinition {
       try {
         if (action === 'list') {
           const roles = roleIndex(db);
-          return jsonSafe({ ok: true, teams: listTeams(db).map((team) => teamView(team, roles)) });
+          // M16 / D71：默认只给 hasPrompt（省上下文）；includePrompt:true 才逐条带全文
+          const withPrompt = input.includePrompt === true;
+          return jsonSafe({ ok: true, teams: listTeams(db).map((team) => teamView(team, roles, withPrompt)) });
         }
         if (action === 'create') {
           const team = createTeam(db, pickFields(input, TEAM_INPUT_FIELDS), deps.gen);
-          return jsonSafe({ ok: true, team: teamView(team, roleIndex(db)) });
+          return jsonSafe({ ok: true, team: teamView(team, roleIndex(db), true) });
         }
         if (action === 'duplicate') {
           // M15 / §25.3：与 REST POST /teamagents/teams/duplicate 共用服务层同一实现（不绕 HTTP）
           const parsed = readDuplicateInput(duplicateBodyOf(input, id), 'team');
           const team = duplicateTeam(db, parsed, deps.gen);
           if (team === undefined) throwNotFound(deps, db, 'team', id);
-          return jsonSafe({ ok: true, team: teamView(team, roleIndex(db)) });
+          return jsonSafe({ ok: true, team: teamView(team, roleIndex(db), true) });
         }
         if (action === 'update') {
           const before = getTeam(db, id);
@@ -810,7 +847,7 @@ function teamTool(deps: ConfigToolsDeps): ConfigToolDefinition {
           if (memberRowsDiffer && !changed.includes('members')) changed.push('members');
           return jsonSafe({
             ok: true,
-            team: teamView(team, roleIndex(db)),
+            team: teamView(team, roleIndex(db), true),
             changed,
           });
         }

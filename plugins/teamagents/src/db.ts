@@ -108,6 +108,11 @@ export interface Team {
   id: string;
   name: string;
   description: string;
+  /**
+   * 分组级团队约定（M16 / D71，设计 §26.2）：`''` = 无约定（旧分组缺省）。开房时快照进
+   * `rooms.team_prompt`（D3），此后改分组不影响已开启房间；`duplicateTeam` 一并复制。
+   */
+  prompt: string;
   roles: TeamRoleEntry[];
 }
 
@@ -294,6 +299,15 @@ export const MIGRATIONS: readonly string[] = [
   -- 「与其它 running 成员重叠时在工具结果附一行建议」，不约束任何实际写入。
   ALTER TABLE room_members ADD COLUMN write_scopes TEXT NOT NULL DEFAULT '[]';
   `,
+  `
+  -- v10（M16 / D71）：分组级团队约定（设计 §26.2）。只追加、不改历史迁移。
+  -- teams.prompt：分组级团队约定正文（配置端校验 trim 后 ≤4000 字符）；'' = 无约定，旧分组
+  -- 由 DEFAULT 回填空串——章程、工具、Client 全部零变化，无需回填。
+  -- rooms.team_prompt：enable 快照（D3）——按 teamId 开启时复制 teams.prompt，手选 roleIds
+  -- 开启为 ''；改分组不影响已开启房间（要生效需重开房间）。旧房间由 DEFAULT 回填空串。
+  ALTER TABLE teams ADD COLUMN prompt TEXT NOT NULL DEFAULT '';
+  ALTER TABLE rooms ADD COLUMN team_prompt TEXT NOT NULL DEFAULT '';
+  `,
 ];
 
 /**
@@ -378,11 +392,15 @@ function toLifecycleOverride(raw: string): LifecycleOverride {
   return raw === 'task' || raw === 'resident' ? raw : '';
 }
 
-function toTeam(base: { id: string; name: string; description: string }, members: MemberRow[]): Team {
+function toTeam(
+  base: { id: string; name: string; description: string; prompt: string },
+  members: MemberRow[],
+): Team {
   return {
     id: base.id,
     name: base.name,
     description: base.description,
+    prompt: base.prompt,
     roles: members.map((member) => {
       const lifecycleOverride = toLifecycleOverride(member.member_lifecycle);
       return {
@@ -509,10 +527,11 @@ export function deleteRole(db: SqlWriter, id: string): { removedFromTeams: strin
 
 /** 分组列表（按创建顺序），roles 名册按 team_members.sort 排序 */
 export function listTeams(db: SqlDatabase): Team[] {
-  const bases = db.prepare('SELECT id, name, description FROM teams ORDER BY created_at ASC, id ASC').all() as Array<{
+  const bases = db.prepare('SELECT id, name, description, prompt FROM teams ORDER BY created_at ASC, id ASC').all() as Array<{
     id: string;
     name: string;
     description: string;
+    prompt: string;
   }>;
   if (bases.length === 0) return [];
   const members = db
@@ -544,8 +563,8 @@ function insertMembers(db: SqlWriter, teamId: string, members: readonly TeamMemb
 
 /** 读单条预分组（rooms.ts 的 enable 校验也用它：分组存在性 + 名册） */
 export function getTeam(db: SqlDatabase, id: string): Team | undefined {
-  const base = db.prepare('SELECT id, name, description FROM teams WHERE id = ?').get(id) as
-    | { id: string; name: string; description: string }
+  const base = db.prepare('SELECT id, name, description, prompt FROM teams WHERE id = ?').get(id) as
+    | { id: string; name: string; description: string; prompt: string }
     | undefined;
   if (base === undefined) return undefined;
   const members = db
@@ -579,10 +598,11 @@ export function createTeam(db: SqlWriter, input: unknown, gen: IdGen): Team {
   const id = gen.teamId();
   const now = gen.now();
   db.transaction(() => {
-    db.prepare('INSERT INTO teams (id, name, description, created_at, updated_at) VALUES (?, ?, ?, ?, ?)').run(
+    db.prepare('INSERT INTO teams (id, name, description, prompt, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)').run(
       id,
       fields.name,
       fields.description,
+      fields.prompt,
       now,
       now,
     );
@@ -608,6 +628,8 @@ export function updateTeam(db: SqlWriter, id: string, input: unknown, gen: IdGen
   if (Object.keys(patch).length === 0) return current;
   const name = patch.name ?? current.name;
   const description = patch.description ?? current.description;
+  // M16 / D71：团队约定与其他字段同口径——省略 = 沿用当前值（改成员/改名不会误清约定）
+  const prompt = patch.prompt ?? current.prompt;
   // roleIds 路径按 roleId 查旧覆盖；members 路径按显式值；都没给就沿用当前名册
   const previousByRole = new Map(current.roles.map((entry) => [entry.roleId, entry.lifecycleOverride]));
   const members: TeamMemberInput[] =
@@ -618,7 +640,13 @@ export function updateTeam(db: SqlWriter, id: string, input: unknown, gen: IdGen
   assertRolesExist(db, members.map((member) => member.roleId));
   const now = gen.now();
   db.transaction(() => {
-    db.prepare('UPDATE teams SET name = ?, description = ?, updated_at = ? WHERE id = ?').run(name, description, now, id);
+    db.prepare('UPDATE teams SET name = ?, description = ?, prompt = ?, updated_at = ? WHERE id = ?').run(
+      name,
+      description,
+      prompt,
+      now,
+      id,
+    );
     db.prepare('DELETE FROM team_members WHERE team_id = ?').run(id);
     insertMembers(db, id, members);
   })();

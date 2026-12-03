@@ -149,6 +149,8 @@ var ZH = {
 	"teams.members.disabled": "{count} 名已停用（开启时跳过）",
 	"teams.members.task": "{count} 名一次性成员",
 	"teams.members.lifecycleOverridden": "{count} 名成员覆盖会话策略",
+	"teams.prompt.present": "含团队约定",
+	"teams.prompt.presentHint": "开房时固化进房间：Lead 与每位成员都会看到；之后改分组不影响已开启房间。",
 	"teams.noMembers": "未选成员",
 	"teams.delete.title": "删除预分组「{name}」？",
 	"teams.delete.body": "删除仅影响此后开启的会话；已开启的房间继续使用启用时的快照。",
@@ -324,6 +326,11 @@ var ZH = {
 	"team.members.lifecycle.candidate": "{name}（{roleDefault}）",
 	"team.name.hint": "建议简短：配置页与选择浮层里长名字会被截断。",
 	"team.description.hint": "建议简短：显示在预分组卡片上。",
+	"team.prompt": "团队约定（可选）",
+	"team.prompt.count": "{count} / {max} 字符",
+	"team.prompt.hint": "整条流程的公共约定（流程、交接、产物落点、术语与门禁口径）；开房时固化进房间，Lead 与每位成员都会看到。留空 = 不注入；之后改分组不影响已开启房间。",
+	"team.promptError.tooLong.summary": "团队约定超长（{count} / {max} 字符）",
+	"team.promptError.tooLong.hint": "删减到 {max} 字符以内；更长的材料放产物文件或角色职责提示词里。",
 	"team.nameError.required.summary": "分组名不能为空",
 	"team.nameError.required.hint": "名字至少填一个字（可以含空格、可以重名）。"
 };
@@ -404,6 +411,8 @@ var EN = {
 	"teams.members.disabled": "{count} disabled (skipped on enable)",
 	"teams.members.task": "{count} one-shot",
 	"teams.members.lifecycleOverridden": "Overridden session policies: {count}",
+	"teams.prompt.present": "Has team convention",
+	"teams.prompt.presentHint": "Frozen into the room at enable time: shown to the Lead and every member. Later team edits do not affect open rooms.",
 	"teams.noMembers": "No members",
 	"teams.delete.title": "Delete team “{name}”?",
 	"teams.delete.body": "Deletion only affects conversations started afterwards; open rooms keep their snapshot.",
@@ -579,6 +588,11 @@ var EN = {
 	"team.members.lifecycle.candidate": "{name} ({roleDefault})",
 	"team.name.hint": "Keep it short: long names are truncated in the config page and picker.",
 	"team.description.hint": "Keep it short: shown on the team card.",
+	"team.prompt": "Team convention (optional)",
+	"team.prompt.count": "{count} / {max} characters",
+	"team.prompt.hint": "Shared conventions for the whole flow (process, handoff, artifact locations, terms and gates); frozen into the room at enable time and shown to the Lead and every member. Empty = not injected; later team edits do not affect rooms already open.",
+	"team.promptError.tooLong.summary": "Team convention is too long ({count} / {max} characters)",
+	"team.promptError.tooLong.hint": "Trim it to {max} characters or fewer; put longer material in artifact files or role duty prompts.",
 	"team.nameError.required.summary": "Team name cannot be empty",
 	"team.nameError.required.hint": "Enter at least one character (spaces and duplicates are allowed)."
 };
@@ -1448,6 +1462,34 @@ function validateTeamName(name) {
 	return name.trim() === "" ? "required" : null;
 }
 /**
+* 团队约定的字符上限（M16 / §26.3、D71）：与 Host `validation.ts` 的 `TEAM_PROMPT_MAX` 同口径。
+* **上限按 `trim()` 后长度计**（Host 落库值也取 `trim()` 后文本：上限不能被首尾空白绕过，
+* 内部换行原样保留，只削首尾）——Client 校验与提交都用 trim 值，计数展示仍用原文长度。
+*/
+var TEAM_PROMPT_MAX_LENGTH = 4e3;
+/**
+* 团队约定同步校验：**先 `trim()` 再算长度**，≤4000（含边界 4000）通过——与 Host
+* `readTeamPrompt`（`value.trim()` → `text.length > TEAM_PROMPT_MAX`）逐字同口径。
+* 首尾空白不算内容（Host 落库前会削掉），因此「首尾空白 + trim 后恰好 4000」放行；
+* 「trim 后 4001」拒绝。纯空白 trim 成 `''` = 无约定（不注入）。
+* 注意与 name/description 的 M5-2 #6 口径不同——那两个是「建议简短」，团队约定有硬上限。
+*/
+function validateTeamPrompt(prompt) {
+	return prompt.trim().length > 4e3 ? "too-long" : null;
+}
+/**
+* 读取团队的「团队约定」（M16 / §26.3、D71）：`teams.prompt` 是 M16 新增字段，旧 Host 的
+* `GET /teams` 不返回它 → 运行时读到 undefined，一律归一成 `''`（= 不注入，§26.5 兼容口径）；
+* 非字符串脏值同样归一，表单不会把非法值写回。
+*
+* **只做类型归一，不动首尾空白**：表单/计数要如实显示 Host 返回的原文；「trim 后计长」
+* 只发生在校验（`validateTeamPrompt`）与提交（`teamDraftOf`）两处，与 Host 落库口径对齐。
+*/
+function teamPromptOf(team) {
+	const raw = team?.prompt;
+	return typeof raw === "string" ? raw : "";
+}
+/**
 * 排序输入收敛：文本 → 整数；空/纯空白按缺省 0；非整数（小数/字母等）返回 null
 * （表单据此显示整数错误，提示与服务端同口径）。
 */
@@ -1788,17 +1830,19 @@ function teamFormValues(initial) {
 	return {
 		name: initial?.name ?? "",
 		description: initial?.description ?? "",
+		prompt: teamPromptOf(initial),
 		memberIds: initial === null || initial === void 0 ? [] : teamMemberIds(initial),
 		memberLifecycles
 	};
 }
 /**
-* 预分组表单值是否被改动（名称 / 描述 / 成员集合与顺序 / 任一成员覆盖策略）。
+* 预分组表单值是否被改动（名称 / 描述 / 团队约定 / 成员集合与顺序 / 任一成员覆盖策略）。
 * 抽成「以初值为基准」的形态：编辑态先 `teamFormValues(initial)` 再比较；复制的预填值
 * 本身就是 `TeamFormValues`（由 `teamCopyTarget.initialValues` 产出），可直接当基准。
 */
 function isTeamFormValuesDirty(base, values) {
 	if (base.name !== values.name || base.description !== values.description) return true;
+	if (base.prompt.trim() !== values.prompt.trim()) return true;
 	if (base.memberIds.length !== values.memberIds.length) return true;
 	if (base.memberIds.some((id, index) => id !== values.memberIds[index])) return true;
 	return values.memberIds.some((id) => (base.memberLifecycles[id] ?? "") !== (values.memberLifecycles[id] ?? ""));
@@ -1816,6 +1860,7 @@ function teamDraftOf(values) {
 	return {
 		name: values.name,
 		description: values.description,
+		prompt: values.prompt.trim(),
 		members: values.memberIds.map((roleId) => ({
 			roleId,
 			lifecycle: values.memberLifecycles[roleId] ?? ""
@@ -1890,6 +1935,20 @@ function teamNameIssueText(issue, t) {
 	return {
 		summary: t("team.nameError.required.summary"),
 		hint: t("team.nameError.required.hint")
+	};
+}
+/**
+* 团队约定超限 → 三段式前两段文案（M16）：summary 带**实测（trim 后）字符数**，与校验口径
+* 及 Host 的三段式一致（用户不用自己数列）。插值走 t 的 params；目前只有「超长」一个失败分支。
+* @param count - `prompt.trim().length`（调用方传入；不要传原文长度，首尾空白不算内容）
+*/
+function teamPromptIssueText(count, t) {
+	return {
+		summary: t("team.promptError.tooLong.summary", {
+			count,
+			max: TEAM_PROMPT_MAX_LENGTH
+		}),
+		hint: t("team.promptError.tooLong.hint", { max: TEAM_PROMPT_MAX_LENGTH })
 	};
 }
 /** 排序值问题 → 三段式前两段文案 */
@@ -1969,11 +2028,12 @@ function memberSort(entry) {
 	return typeof source.sort === "number" && Number.isFinite(source.sort) ? source.sort : 0;
 }
 /**
-* 源预分组 → 新建表单的提交草稿：`description` + **成员顺序**（team_members.sort）+ 逐成员
-* 会话策略覆盖值（三态 `''` / `task` / `resident`，脏值/缺字段 → `''` 跟随角色）。
+* 源预分组 → 新建表单的提交草稿：`description` + **团队约定** + **成员顺序**（team_members.sort）
+* + 逐成员会话策略覆盖值（三态 `''` / `task` / `resident`，脏值/缺字段 → `''` 跟随角色）。
 *
 * 兼容：旧 Host 的成员条目可能没有 `lifecycleOverride`（M13 之前），一律按「跟随角色」降级；
-* 形状不认识的条目（无 roleId）跳过而不是整包崩。
+* 分组没有 `prompt` 字段（M16 之前）→ 归一成 `''`（`teamPromptOf`，§26.5）；形状不认识的成员条目
+* （无 roleId）跳过而不是整包崩。
 * 不改入参（内部先复制数组再排序）；`name` 省略时保留原名。
 */
 function teamDraftFromTeam(team, name) {
@@ -1985,6 +2045,7 @@ function teamDraftFromTeam(team, name) {
 	return {
 		name: name ?? source.name ?? "",
 		description: source.description ?? "",
+		prompt: teamPromptOf(team),
 		members
 	};
 }
@@ -2001,7 +2062,7 @@ function roleCopyTarget(role, takenNames) {
 		}
 	};
 }
-/** 预分组复制目标（成员顺序即 team_members.sort；三态覆盖值已归一） */
+/** 预分组复制目标（成员顺序即 team_members.sort；三态覆盖值与团队约定已归一） */
 function teamCopyTarget(team, takenNames) {
 	const draft = teamDraftFromTeam(team, nextTeamCopyName(team.name ?? "", takenNames));
 	const memberLifecycles = {};
@@ -2012,6 +2073,7 @@ function teamCopyTarget(team, takenNames) {
 		initialValues: {
 			name: draft.name,
 			description: draft.description,
+			prompt: draft.prompt,
 			memberIds: draft.members.map((member) => member.roleId),
 			memberLifecycles
 		}
@@ -2911,6 +2973,8 @@ function TeamForm(props) {
 	const initialValues = props.initialValues ?? teamFormValues(initial);
 	const [name, setName] = react.useState(initialValues.name);
 	const [description, setDescription] = react.useState(initialValues.description);
+	/** M16（§26.4 / D71）：分组级团队约定——空串 = 不注入；开房时固化进房间 */
+	const [prompt, setPrompt] = react.useState(initialValues.prompt);
 	const [memberIds, setMemberIds] = react.useState([...initialValues.memberIds]);
 	/** M13：成员覆盖策略（key = roleId；缺 key / '' = 跟随角色） */
 	const [memberLifecycles, setMemberLifecycles] = react.useState(() => ({ ...initialValues.memberLifecycles }));
@@ -2920,6 +2984,9 @@ function TeamForm(props) {
 	const [busy, setBusy] = react.useState(false);
 	const nameIssue = validateTeamName(name);
 	const nameError = attempted && nameIssue !== null ? teamNameIssueText(nameIssue, t) : null;
+	const promptLength = prompt.trim().length;
+	const promptIssue = validateTeamPrompt(prompt);
+	const promptError = promptIssue !== null ? teamPromptIssueText(promptLength, t) : null;
 	const candidates = selectableRoles(props.roles, memberIds);
 	const roleById = react.useMemo(() => new Map(props.roles.map((role) => [role.id, role])), [props.roles]);
 	const lifecycleChoices = teamLifecycleOverrideOptions(t);
@@ -2929,6 +2996,7 @@ function TeamForm(props) {
 	const values = {
 		name,
 		description,
+		prompt,
 		memberIds,
 		memberLifecycles
 	};
@@ -2966,7 +3034,7 @@ function TeamForm(props) {
 	const submit = async (event) => {
 		event.preventDefault();
 		setAttempted(true);
-		if (nameIssue !== null) return;
+		if (nameIssue !== null || promptIssue !== null) return;
 		setBusy(true);
 		try {
 			if (!await props.onSubmit(teamDraftOf(values))) setBusy(false);
@@ -2992,7 +3060,19 @@ function TeamForm(props) {
 		value: description,
 		onChange: (event) => setDescription(event.target.value),
 		disabled: busy
-	}), /* @__PURE__ */ react.createElement("span", { className: "ta-field-hint" }, t("team.description.hint"))), /* @__PURE__ */ react.createElement("div", { className: "ta-field ta-field-wide" }, /* @__PURE__ */ react.createElement("span", { className: "ta-field-label" }, t("team.members.label")), /* @__PURE__ */ react.createElement("span", { className: "ta-field-hint" }, t("team.members.hint")), /* @__PURE__ */ react.createElement("span", { className: "ta-field-hint" }, t("team.members.lifecycle.hint")), memberIds.length === 0 ? /* @__PURE__ */ react.createElement("p", { className: "ta-form-note" }, t("team.members.empty")) : /* @__PURE__ */ react.createElement("ul", { className: "ta-members" }, memberIds.map((roleId, index) => {
+	}), /* @__PURE__ */ react.createElement("span", { className: "ta-field-hint" }, t("team.description.hint"))), /* @__PURE__ */ react.createElement("label", { className: "ta-field ta-field-wide" }, /* @__PURE__ */ react.createElement("span", { className: "ta-field-label" }, t("team.prompt")), /* @__PURE__ */ react.createElement("textarea", {
+		className: "ta-input ta-textarea",
+		value: prompt,
+		onChange: (event) => setPrompt(event.target.value),
+		disabled: busy,
+		rows: 4
+	}), /* @__PURE__ */ react.createElement("span", { className: "ta-field-hint" }, t("team.prompt.count", {
+		count: promptLength,
+		max: TEAM_PROMPT_MAX_LENGTH
+	})), /* @__PURE__ */ react.createElement("span", { className: "ta-field-hint" }, t("team.prompt.hint")), promptError !== null && /* @__PURE__ */ react.createElement("span", {
+		className: "ta-field-error",
+		role: "alert"
+	}, /* @__PURE__ */ react.createElement("span", { className: "ta-field-error-summary" }, promptError.summary), /* @__PURE__ */ react.createElement("span", { className: "ta-field-error-hint" }, promptError.hint))), /* @__PURE__ */ react.createElement("div", { className: "ta-field ta-field-wide" }, /* @__PURE__ */ react.createElement("span", { className: "ta-field-label" }, t("team.members.label")), /* @__PURE__ */ react.createElement("span", { className: "ta-field-hint" }, t("team.members.hint")), /* @__PURE__ */ react.createElement("span", { className: "ta-field-hint" }, t("team.members.lifecycle.hint")), memberIds.length === 0 ? /* @__PURE__ */ react.createElement("p", { className: "ta-form-note" }, t("team.members.empty")) : /* @__PURE__ */ react.createElement("ul", { className: "ta-members" }, memberIds.map((roleId, index) => {
 		const role = roleById.get(roleId);
 		const roleDefault = roleDefaultLifecycle(role);
 		const override = memberLifecycles[roleId] ?? "";
@@ -3190,7 +3270,10 @@ function TeamsView(props) {
 		return /* @__PURE__ */ react.createElement("li", {
 			key: team.id,
 			className: "ta-card"
-		}, /* @__PURE__ */ react.createElement("div", { className: "ta-card-head" }, /* @__PURE__ */ react.createElement("span", { className: "ta-card-name" }, team.name), /* @__PURE__ */ react.createElement("span", { className: "ta-card-actions" }, /* @__PURE__ */ react.createElement("button", {
+		}, /* @__PURE__ */ react.createElement("div", { className: "ta-card-head" }, /* @__PURE__ */ react.createElement("span", { className: "ta-card-name" }, team.name), teamPromptOf(team) !== "" && /* @__PURE__ */ react.createElement("span", {
+			className: "ta-badge",
+			title: t("teams.prompt.presentHint")
+		}, t("teams.prompt.present")), /* @__PURE__ */ react.createElement("span", { className: "ta-card-actions" }, /* @__PURE__ */ react.createElement("button", {
 			type: "button",
 			className: "ta-btn",
 			onClick: () => requestEdit({ team })

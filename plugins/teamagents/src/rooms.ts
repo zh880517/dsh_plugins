@@ -79,6 +79,11 @@ export interface LeadRoom {
   sessionId: string;
   teamName: string | null;
   scratchDir: string | null;
+  /**
+   * 分组级团队约定快照（M16 / D71，设计 §26.2）：enable 按 teamId 开启时复制 `teams.prompt`，
+   * 手选 roleIds 开启为 `''`；旧房间由迁移 v10 回填空串。`''` = 无约定（章程零注入）。
+   */
+  teamPrompt: string;
   members: Array<RoomMemberSnapshot & { roleId: string }>;
   /** M12：已声明流水线时的摘要；未声明 = null/省略（charter 不渲染流水线段） */
   pipeline?: LeadRoomPipeline | null;
@@ -132,6 +137,8 @@ interface RoomRow {
   scratch_dir: string | null;
   /** M12：流水线定义 JSON（NULL = 未声明；只有 loadLeadRoom 的章程摘要会读它） */
   pipeline: string | null;
+  /** M16 / D71：分组级团队约定快照（'' = 无约定；手选角色开启与旧房间均为 ''） */
+  team_prompt: string;
 }
 
 interface RoomMemberRow {
@@ -226,7 +233,9 @@ export function parseWriteScopes(raw: string): string[] {
 
 function getRoomRow(db: SqlDatabase, sessionId: string): RoomRow | undefined {
   return db
-    .prepare('SELECT id, team_id, team_name, status, enabled_at, last_activity, scratch_dir, pipeline FROM rooms WHERE id = ?')
+    .prepare(
+      'SELECT id, team_id, team_name, status, enabled_at, last_activity, scratch_dir, pipeline, team_prompt FROM rooms WHERE id = ?',
+    )
     .get(sessionId) as RoomRow | undefined;
 }
 
@@ -249,6 +258,8 @@ export function loadLeadRoom(db: SqlDatabase, sessionId: string): LeadRoom | und
     sessionId: row.id,
     teamName: row.team_name,
     scratchDir: row.scratch_dir,
+    // M16 / D71：NOT NULL DEFAULT '' 列；防御式归一，旧 fixture/旧库都不会读到 undefined
+    teamPrompt: typeof row.team_prompt === 'string' ? row.team_prompt : '',
     members: listRoomMemberRows(db, row.id).map((member) => ({
       roleId: member.role_id,
       ...parseMemberSnapshot(member),
@@ -310,6 +321,8 @@ function raiseAlreadyEnabled(sessionId: string): never {
  * M9：快照同时固化角色的 `agentPreset`（D36，房间内稳定）；空串照原样落库 = 继承 Lead 组合。
  * M13 / D60：按分组开启时 `lifecycle` 固化**生效值**（分组覆盖 ?? 角色默认）；手选 roleIds
  * 开启不受分组覆盖影响（仍取角色库默认）。成员快照结构与语义不变。
+ * M16 / D71：按分组开启时同时快照 `teams.prompt` 到 `rooms.team_prompt`（手选 roleIds → `''`）；
+ * 此后改分组不影响已开启房间（D3），章程注入读的是快照。
  * 动作（单事务）：插 rooms 行 + room_members 快照（全员 not_started，**不拉起任何子代理**，
  * D13 惰性）+ 落一条 system 消息「群聊已开启，共 N 名成员」。
  */
@@ -349,6 +362,11 @@ export async function enableRoom(
    * 由 db 层派生进 `TeamRoleEntry.lifecycle`。手选 roleIds 路径保持 null —— 快照取角色默认。
    */
   let lifecycleByRole: Map<string, RoleLifecycle> | null = null;
+  /**
+   * 团队约定快照（M16 / D71）：按 teamId 开启复制 `teams.prompt`；手选 roleIds 开启为 `''`
+   * （手选没有分组级约定可快照）。与成员快照同事务落库，房间内此后改分组不再生效（D3）。
+   */
+  let teamPrompt = '';
   if (input.teamId !== undefined) {
     const team: Team | undefined = getTeam(db, input.teamId);
     if (team === undefined) {
@@ -371,6 +389,8 @@ export async function enableRoom(
     teamName = team.name;
     // M13 / D60：分组级生命周期覆盖——快照固化生效值（覆盖 ?? 角色默认），不是覆盖值本身。
     lifecycleByRole = new Map(team.roles.map((entry) => [entry.roleId, entry.lifecycle]));
+    // M16 / D71：团队约定按分组快照（空串 = 无约定，章程零注入）
+    teamPrompt = team.prompt;
     // M5 P1-6：按预分组开启时跳过停用成员（名册只含启用角色）；一个都不剩 → 400 三段式。
     const teamRoleIds = team.roles.map((entry) => entry.roleId);
     const disabledIds = new Set(disabledRolesOf(db, teamRoleIds).map((role) => role.id));
@@ -430,8 +450,8 @@ export async function enableRoom(
     // 事务之间插入 await 即可出现），输家在这里得到 400 三段式，而不是撞 PRIMARY KEY。
     if (getRoomRow(db, sessionId) !== undefined) raiseAlreadyEnabled(sessionId);
     db.prepare(
-      'INSERT INTO rooms (id, team_id, team_name, status, enabled_at, last_activity, scratch_dir) VALUES (?, ?, ?, ?, ?, ?, ?)',
-    ).run(sessionId, teamId, teamName, 'active', now, now, scratchDir);
+      'INSERT INTO rooms (id, team_id, team_name, status, enabled_at, last_activity, scratch_dir, team_prompt) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+    ).run(sessionId, teamId, teamName, 'active', now, now, scratchDir, teamPrompt);
     const insertMember = db.prepare(
       'INSERT INTO room_members (room_id, role_id, snapshot, child_session_id, child_name, member_status, joined_at, last_active_at, dispatch_count) VALUES (?, ?, ?, NULL, NULL, ?, NULL, NULL, 0)',
     );
@@ -507,6 +527,11 @@ export interface DispatchRoom {
   teamName: string | null;
   /** 会话临时目录绝对路径（M8 / D32；null = 未就绪/降级，产物识别按无临时目录处理） */
   scratchDir: string | null;
+  /**
+   * 团队约定快照（M16 / D71）：派发时随成员章程一起注入（`''` = 无约定，零注入）。
+   * 与 rooms.team_prompt 同源，房间内稳定（enable 时固化，D3）。
+   */
+  teamPrompt: string;
   members: DispatchMember[];
 }
 
@@ -518,6 +543,7 @@ export function loadDispatchRoom(db: SqlDatabase, sessionId: string): DispatchRo
     sessionId: row.id,
     teamName: row.team_name,
     scratchDir: row.scratch_dir,
+    teamPrompt: typeof row.team_prompt === 'string' ? row.team_prompt : '',
     members: listRoomMemberRows(db, row.id).map((member) => ({
       roleId: member.role_id,
       ...parseMemberSnapshot(member),
