@@ -48,6 +48,10 @@ interface FakeSubagents extends SubagentsService {
   failStartWith: unknown;
   failStartTimes: number;
   failPromptWith: unknown;
+  /** M21：宿主 catalog 里的历史子代理名（dispatch 前的撞名预置） */
+  catalog: unknown[];
+  listCalls: number;
+  failListWith: unknown;
 }
 
 function fakeSubagents(): FakeSubagents {
@@ -57,6 +61,9 @@ function fakeSubagents(): FakeSubagents {
     failStartWith: undefined,
     failStartTimes: 0,
     failPromptWith: undefined,
+    catalog: [],
+    listCalls: 0,
+    failListWith: undefined,
     async startActivation(spec) {
       fake.starts.push(spec);
       if (fake.failStartWith !== undefined && fake.failStartTimes > 0) {
@@ -70,6 +77,11 @@ function fakeSubagents(): FakeSubagents {
       fake.prompts.push({ request, signal });
       if (fake.failPromptWith !== undefined) throw fake.failPromptWith;
       return { messageId: `msg-p-${fake.prompts.length}` };
+    },
+    async listDescendants() {
+      fake.listCalls += 1;
+      if (fake.failListWith !== undefined) throw fake.failListWith;
+      return fake.catalog;
     },
   };
   return fake;
@@ -424,6 +436,49 @@ describe('派发矩阵：ended 重拉与撞名', () => {
     subagents.failStartWith = Object.assign(new Error('agent name "dev-2" is already used'), { code: 'DUPLICATE_AGENT_NAME' });
     subagents.failStartTimes = 99;
     await expectDispatchError(dispatch(db, roomId, subagents), 'name-conflict', '撞名');
+    db.close();
+  });
+
+  // M21 / D77：名册里的 child_name 每成员只保留最新一个；reset_team 会全部清空。宿主的
+  // subagent catalog 是持久的——重置后旧名仍在。只按名册判重会让 slug 从 dev/member-1
+  // 重来，连续撞名 5 次后硬失败（真实房间实测：catalog 里已有 member-1…member-8）。
+  it('M21：宿主 catalog 的历史同名子代理并入撞名域，首次分配即避开', async () => {
+    const db = openMemoryDb();
+    const { roomId } = await seedRoom(db);
+    const subagents = fakeSubagents();
+    subagents.catalog = ['dev', 'dev-2', 'dev-3', 'dev-4', 'dev-5'].map((name) => ({ kind: 'child', name }));
+    const result = await dispatch(db, roomId, subagents);
+
+    expect(subagents.listCalls).toBe(1);
+    expect(subagents.starts).toHaveLength(1);
+    expect(subagents.starts[0]!.name).toBe('dev-6'); // 跳过 catalog 里全部历史名，不靠撞名重试
+    expect(result.member.childSessionId).toBe('child-1');
+    db.close();
+  });
+
+  it('M21：catalog 里有 diagnostic 行/无名行 → 只取 child.name，不误判', async () => {
+    const db = openMemoryDb();
+    const { roomId } = await seedRoom(db);
+    const subagents = fakeSubagents();
+    subagents.catalog = [
+      { kind: 'diagnostic', id: 'broken' },
+      { kind: 'child', id: 'c1' }, // 无名（外部子代理）
+      { kind: 'child', id: 'c2', name: 'dev' },
+    ];
+    await dispatch(db, roomId, subagents);
+    expect(subagents.starts[0]!.name).toBe('dev-2');
+    db.close();
+  });
+
+  it('M21：catalog 列举失败 → 退回名册口径，派发照常成功', async () => {
+    const db = openMemoryDb();
+    const { roomId } = await seedRoom(db);
+    const subagents = fakeSubagents();
+    subagents.failListWith = new Error('sessionQuery unavailable');
+    const result = await dispatch(db, roomId, subagents);
+
+    expect(result.ok).toBe(true);
+    expect(subagents.starts[0]!.name).toBe('dev'); // 名册无历史名 → 基础名
     db.close();
   });
 });

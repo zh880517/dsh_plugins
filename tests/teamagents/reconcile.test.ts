@@ -499,7 +499,7 @@ describe('deliverToMember：复用判定前自动对账（§24.4 触发点①）
 
     const receipt = await deliver(h, '下一个一次性任务');
 
-    expect(fake.listCalls).toHaveLength(1); // 对账恰好一次
+    expect(fake.listCalls).toHaveLength(2); // 对账 1 次 + 拉起前撞名域预置 1 次（M21 / D77）
     expect(receipt.mode).toBe('spawn'); // task 成员只 running 才复用；纠正后走新会话
     expect(fake.prompts).toHaveLength(0);
     expect(fake.starts).toHaveLength(1);
@@ -648,7 +648,7 @@ describe('dispatchToMember：running 拦截前先对账（F1；§24.4 触发点�
       dispatchDepsOf(fake),
     );
 
-    expect(fake.listCalls).toHaveLength(1); // running 行 → 恰好一次对账
+    expect(fake.listCalls).toHaveLength(2); // 对账 1 次 + 拉起前撞名域预置 1 次（M21 / D77）
     expect(fake.starts).toHaveLength(1); // 按新行（ended）走拉起
     expect(fake.prompts).toHaveLength(0);
     expect(result.member.childSessionId).toBe('child-new-1');
@@ -766,7 +766,7 @@ describe('dispatchToMember：running 拦截前先对账（F1；§24.4 触发点�
     );
 
     expect(result).toMatchObject({ ok: true, target: { name: 'Dev', kind: 'member' }, memberStatus: 'running' });
-    expect(fake.listCalls).toHaveLength(1);
+    expect(fake.listCalls).toHaveLength(2); // 对账 1 次 + 拉起前撞名域预置 1 次（M21 / D77）
     expect(fake.starts).toHaveLength(1); // 目标已 ended → 新子会话
     expect(fake.prompts).toHaveLength(0);
     expect(memberRow(seeded.db, seeded.roomId, seeded.roles.dev).child_session_id).toBe('child-new-1');

@@ -440,12 +440,14 @@ export async function deliverToMember(
     { type: 'text', text: renderMemberCharter(room, member, delivery.spawnTask, delivery.spawnContext, delivery.spawnTaskLabel) },
   ];
   const label = member.description === '' ? member.name : member.description;
-  const taken = room.members
-    .map((entry) => entry.childName)
-    .filter((name): name is string => name !== null);
+  // M21（D77）：撞名域 = 房间名册的当前 child_name ∪ 宿主 subagent catalog 的**全部**子代理名。
+  // 只按名册判重会漏掉两类名字：① 一次性成员退场后旧 child_name 被下一次派发覆盖；
+  // ② reset_team 把 child_name 全清空——而宿主 catalog 是持久的（实测重置后仍有
+  // member-1…member-8），于是 slug 从 member-1 重新开始，连续撞 5 次后硬失败。
+  const taken = await collectTakenChildNames(room, deps, signal);
 
-  // slug 预生成避开房间名册已知名；宿主侧撞名域还含 Lead 原生子代理（名册外）——
-  // DUPLICATE_AGENT_NAME 有界重试（<slug>-2/-3…），耗尽才三段式拒绝。
+  // 宿主侧撞名域还含 Lead 原生子代理（名册外）——DUPLICATE_AGENT_NAME 有界重试
+  // （<slug>-2/-3…），耗尽才三段式拒绝；正常情况下 catalog 已把名字纳入 taken，首次即成功。
   let slug = childSlug(member.name, taken);
   for (let attempt = 0; ; attempt += 1) {
     let activation: SubagentActivationLike;
@@ -537,6 +539,37 @@ async function refreshRunningMember(
     // 对账是兜底增强、不是投递的一部分：任何异常都退回旧矩阵（调用方按原状态走）。
     return member;
   }
+}
+
+/**
+ * 拉起前收集「已被占用的子代理名」（M21 / D77）：房间名册里的**当前** child_name
+ * 只是有损快照（每个成员只存最新一个），而宿主 subagent catalog 是**持久**的——
+ * 一次性成员退场、reset_team 清空名册后，旧名字仍留在 catalog 里。只按名册判重会让
+ * slug 从 `<base>`/`member-1` 重新开始，连续撞满 5 次后抛 DUPLICATE_AGENT_NAME。
+ * 这里把 `listDescendants`（可选服务）里的全部 child 名并入 taken，首次分配即避开历史名。
+ * 目录不可用（旧宿主 / 缺 sessionQuery / 取消 / 列举失败）→ 退回名册口径，不把列举
+ * 失败升级成派发失败（与对账同一条「兜底增强不参与投递成败」纪律）。
+ */
+async function collectTakenChildNames(
+  room: DispatchRoom,
+  deps: MemberDeliveryDeps,
+  signal: AbortSignal,
+): Promise<string[]> {
+  const names = room.members
+    .map((entry) => entry.childName)
+    .filter((name): name is string => name !== null);
+  if (typeof deps.subagents.listDescendants !== 'function') return names;
+  try {
+    // 宿主 service 方法必须方法调用（实现依赖 this）
+    const rows = await deps.subagents.listDescendants(room.sessionId, signal);
+    for (const row of rows) {
+      const entry = row as { kind?: unknown; name?: unknown };
+      if (entry.kind === 'child' && typeof entry.name === 'string' && entry.name !== '') names.push(entry.name);
+    }
+  } catch {
+    // 目录不可用：保留名册口径（旧行为），不阻塞本次派发
+  }
+  return names;
 }
 
 /**

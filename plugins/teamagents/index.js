@@ -3675,7 +3675,7 @@ async function deliverToMember(db, delivery, deps) {
 		text: renderMemberCharter(room, member, delivery.spawnTask, delivery.spawnContext, delivery.spawnTaskLabel)
 	}];
 	const label = member.description === "" ? member.name : member.description;
-	const taken = room.members.map((entry) => entry.childName).filter((name) => name !== null);
+	const taken = await collectTakenChildNames(room, deps, signal);
 	let slug = childSlug(member.name, taken);
 	for (let attempt = 0;; attempt += 1) {
 		let activation;
@@ -3760,6 +3760,27 @@ async function refreshRunningMember(db, sessionId, member, deps, signal) {
 	} catch {
 		return member;
 	}
+}
+/**
+* 拉起前收集「已被占用的子代理名」（M21 / D77）：房间名册里的**当前** child_name
+* 只是有损快照（每个成员只存最新一个），而宿主 subagent catalog 是**持久**的——
+* 一次性成员退场、reset_team 清空名册后，旧名字仍留在 catalog 里。只按名册判重会让
+* slug 从 `<base>`/`member-1` 重新开始，连续撞满 5 次后抛 DUPLICATE_AGENT_NAME。
+* 这里把 `listDescendants`（可选服务）里的全部 child 名并入 taken，首次分配即避开历史名。
+* 目录不可用（旧宿主 / 缺 sessionQuery / 取消 / 列举失败）→ 退回名册口径，不把列举
+* 失败升级成派发失败（与对账同一条「兜底增强不参与投递成败」纪律）。
+*/
+async function collectTakenChildNames(room, deps, signal) {
+	const names = room.members.map((entry) => entry.childName).filter((name) => name !== null);
+	if (typeof deps.subagents.listDescendants !== "function") return names;
+	try {
+		const rows = await deps.subagents.listDescendants(room.sessionId, signal);
+		for (const row of rows) {
+			const entry = row;
+			if (entry.kind === "child" && typeof entry.name === "string" && entry.name !== "") names.push(entry.name);
+		}
+	} catch {}
+	return names;
 }
 /**
 * 子代理名 slug（§7.1）：宿主规则 `^[a-z][a-z0-9-]{0,31}$` 且 ≠ lead
