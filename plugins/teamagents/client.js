@@ -1021,10 +1021,11 @@ var css = `
 .ta-bubble-member{border-bottom-left-radius:4px}
 /* M19：Lead 与用户同侧（右）——气泡尾巴换到右下角（与 user 气泡同口径） */
 .ta-bubble-row-self .ta-bubble-lead{border-bottom-left-radius:12px;border-bottom-right-radius:4px}
-/* M18：长消息默认折叠——正文裁到固定高度 + 底部渐隐，气泡内「展开全文 / 收起」切换 */
-.ta-bubble-clipped .ta-md{max-height:300px;overflow:hidden;
-  -webkit-mask-image:linear-gradient(180deg,#000 calc(100% - 26px),transparent);
-  mask-image:linear-gradient(180deg,#000 calc(100% - 26px),transparent)}
+/* M18/M20：正文最多 3 行（line-height 1.5 × 3 = 4.5em），折叠态夹高；只有真溢出才渐隐，
+   短消息既不被裁也不加渐隐。展开后去掉夹高类，正文完整显示。 */
+.ta-bubble-clamp{max-height:4.5em;overflow:hidden}
+.ta-bubble-clamp.ta-bubble-faded{-webkit-mask-image:linear-gradient(180deg,#000 calc(100% - 14px),transparent);
+  mask-image:linear-gradient(180deg,#000 calc(100% - 14px),transparent)}
 .ta-bubble-toggle{display:inline-flex;align-items:center;margin-top:6px;padding:0;border:none;
   background:none;color:var(--dsw-alias-brand-primary);font-family:inherit;font-size:11.5px;
   line-height:1.4;cursor:pointer}
@@ -6221,10 +6222,10 @@ function PipelineBadge(props) {
 		stage: props.meta.stage
 	}));
 }
-/** 这条正文是否该默认折叠（system 气泡不折叠，由调用方排除） */
-function shouldCollapseContent(content) {
-	if (content.length > 600) return true;
-	return content.replace(/\n$/, "").split("\n").length > 16;
+/** 首帧猜测：这条正文大概会超过 3 行（只影响按钮的初始可见性，最终以测量为准） */
+function isLikelyLongContent(content) {
+	if (content.length > 120) return true;
+	return content.replace(/\n$/, "").split("\n").length > 3;
 }
 /**
 * 一条群消息的气泡。四 kind 布局（设计 §11.3 + §27.4）：user 右侧主色（不署名——就是本用户）；
@@ -6233,12 +6234,30 @@ function shouldCollapseContent(content) {
 * M4-2：正文接 @解析器（文本节点高亮，代码块不解析）。
 * M8：非 system 气泡在 meta 小标之后渲染产物 chip（`meta.artifacts`）。
 * M12：system 播报带 `meta.pipeline` 时在气泡旁渲染「任务 N · stage」徽标。
-* M18：长正文默认折叠（`.ta-bubble-clipped`），气泡内「展开全文 / 收起」切换；状态是本地
-* useState——轮询刷新不会把已展开的消息折回去，切页签重新挂载才复位。
+* M18/M20：正文最多 3 行（`.ta-bubble-clamp`），超出才在气泡内给「展开全文 / 收起」切换；
+* 是否超出按真实渲染高度测量（layout effect + ResizeObserver），`expanded` 与 `overflowing`
+* 都是气泡本地 state——轮询刷新不会把已展开的消息折回去，切页签重新挂载才复位。
 */
 function MessageBubble(props) {
 	const { message, t } = props;
 	const [expanded, setExpanded] = react.useState(false);
+	const [overflowing, setOverflowing] = react.useState(() => isLikelyLongContent(message.content));
+	const bodyRef = react.useRef(null);
+	useIsoLayoutEffect(() => {
+		if (expanded) return;
+		const element = bodyRef.current;
+		if (element === null) return;
+		const measure = () => {
+			setOverflowing(element.scrollHeight - element.clientHeight > 1);
+		};
+		measure();
+		if (typeof ResizeObserver === "undefined") return;
+		const observer = new ResizeObserver(measure);
+		observer.observe(element);
+		return () => {
+			observer.disconnect();
+		};
+	}, [expanded, message.content]);
 	if (message.kind === "system") {
 		const pipeline = message.meta?.pipeline;
 		return /* @__PURE__ */ react.createElement("div", {
@@ -6251,8 +6270,7 @@ function MessageBubble(props) {
 	}
 	const isUser = message.kind === "user";
 	const isRightSide = isUser || message.kind === "lead";
-	const collapsible = shouldCollapseContent(message.content);
-	const clipped = collapsible && !expanded;
+	const showToggle = overflowing || expanded;
 	const authorTarget = message.kind === "member" && props.mentionLookup !== void 0 ? props.mentionLookup(message.authorName) : null;
 	const authorAvatar = authorTarget !== null && authorTarget.kind === "member" ? authorTarget.entry.avatar ?? "" : "";
 	return /* @__PURE__ */ react.createElement("div", {
@@ -6268,19 +6286,22 @@ function MessageBubble(props) {
 		size: 18,
 		title: ""
 	}), /* @__PURE__ */ react.createElement("span", { className: "ta-bubble-author-name" }, message.authorName))), /* @__PURE__ */ react.createElement("div", {
-		className: `ta-bubble ta-bubble-${message.kind}${clipped ? " ta-bubble-clipped" : ""}`,
+		className: `ta-bubble ta-bubble-${message.kind}`,
 		"data-color": message.kind === "member" ? message.authorColor : void 0
+	}, /* @__PURE__ */ react.createElement("div", {
+		ref: bodyRef,
+		className: `ta-bubble-body${expanded ? "" : " ta-bubble-clamp"}${overflowing && !expanded ? " ta-bubble-faded" : ""}`
 	}, /* @__PURE__ */ react.createElement(MessageContent, {
 		content: message.content,
 		mentionLookup: props.mentionLookup,
 		onMentionOpen: props.onMentionOpen,
 		t,
 		onCopyPath: props.onCopyPath
-	}), collapsible && /* @__PURE__ */ react.createElement("button", {
+	})), showToggle && /* @__PURE__ */ react.createElement("button", {
 		type: "button",
 		className: "ta-bubble-toggle",
 		"aria-expanded": expanded,
-		"data-collapsed": clipped ? "true" : "false",
+		"data-collapsed": expanded ? "false" : "true",
 		onClick: () => {
 			setExpanded((current) => !current);
 		}

@@ -269,19 +269,23 @@ export function PipelineBadge(props: { meta: PipelineMeta; t: Translate }): Reac
 }
 
 /**
- * 长消息默认折叠（M18）：超过任一阈值就折到固定高度，气泡底部给「展开全文 / 收起」切换。
- * 按字符数与行数两个维度判——长报告通常是「长段落」或「多行清单/日志」，任一超标都算长。
- * 阈值刻意偏宽松（IM 里 10 行以内保持完整阅读），只把真正的长文（DONE 报告、补丁说明）
- * 收起来。纯函数，静态渲染与单测直接可用。
+ * 长消息折叠（M20）：气泡正文最多显示 **3 行**（CSS `max-height:4.5em`，1.5 行高 × 3），
+ * 超出才在气泡内给「展开全文 / 收起」切换。
+ *
+ * 「是否超出」以**真实渲染高度**判定（layout effect + ResizeObserver 测
+ * `scrollHeight > clientHeight`），不再用字符/行数阈值猜——3 行是视觉口径，窗口宽度、
+ * 代码块行高都会影响实际折行。这里的 `isLikelyLongContent` 只用于首帧/静态渲染的
+ * **初始猜测**：先按「≥120 字符或 >3 行」把切换按钮渲染出来，挂载后的测量会立刻校正
+ * （layout effect 在绘制前跑，按钮不会闪）。短消息测量为不溢出 → 不渲染按钮、不渐隐。
  */
-export const COLLAPSE_CHAR_THRESHOLD = 600;
-export const COLLAPSE_LINE_THRESHOLD = 16;
+export const LIKELY_LONG_CHARS = 120;
+export const LIKELY_LONG_LINES = 3;
 
-/** 这条正文是否该默认折叠（system 气泡不折叠，由调用方排除） */
-export function shouldCollapseContent(content: string): boolean {
-  if (content.length > COLLAPSE_CHAR_THRESHOLD) return true;
-  // 末尾换行不算多一行：assistant 文本常以 '\n' 收尾，直接 split 会把 16 行正文数成 17 行
-  return content.replace(/\n$/, '').split('\n').length > COLLAPSE_LINE_THRESHOLD;
+/** 首帧猜测：这条正文大概会超过 3 行（只影响按钮的初始可见性，最终以测量为准） */
+export function isLikelyLongContent(content: string): boolean {
+  if (content.length > LIKELY_LONG_CHARS) return true;
+  // 末尾换行不算多一行：assistant 文本常以 '\n' 收尾
+  return content.replace(/\n$/, '').split('\n').length > LIKELY_LONG_LINES;
 }
 
 /**
@@ -291,8 +295,9 @@ export function shouldCollapseContent(content: string): boolean {
  * M4-2：正文接 @解析器（文本节点高亮，代码块不解析）。
  * M8：非 system 气泡在 meta 小标之后渲染产物 chip（`meta.artifacts`）。
  * M12：system 播报带 `meta.pipeline` 时在气泡旁渲染「任务 N · stage」徽标。
- * M18：长正文默认折叠（`.ta-bubble-clipped`），气泡内「展开全文 / 收起」切换；状态是本地
- * useState——轮询刷新不会把已展开的消息折回去，切页签重新挂载才复位。
+ * M18/M20：正文最多 3 行（`.ta-bubble-clamp`），超出才在气泡内给「展开全文 / 收起」切换；
+ * 是否超出按真实渲染高度测量（layout effect + ResizeObserver），`expanded` 与 `overflowing`
+ * 都是气泡本地 state——轮询刷新不会把已展开的消息折回去，切页签重新挂载才复位。
  */
 export function MessageBubble(props: {
   message: RoomMessage;
@@ -308,6 +313,23 @@ export function MessageBubble(props: {
   const { message, t } = props;
   // hooks 必须在 system 早退之前：同一实例的 kind 不会变，但钩子顺序不能有条件分支
   const [expanded, setExpanded] = React.useState(false);
+  // 首帧按内容长度猜一次（只决定按钮初始是否渲染），挂载后的测量会在一帧内校正
+  const [overflowing, setOverflowing] = React.useState(() => isLikelyLongContent(message.content));
+  const bodyRef = React.useRef<HTMLDivElement | null>(null);
+  // 折叠态才需要测量；展开态保留上一次的 overflowing（否则量到「不溢出」会把收起按钮弄丢）
+  useIsoLayoutEffect(() => {
+    if (expanded) return;
+    const element = bodyRef.current;
+    if (element === null) return;
+    const measure = (): void => {
+      setOverflowing(element.scrollHeight - element.clientHeight > 1);
+    };
+    measure();
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(element);
+    return () => { observer.disconnect(); };
+  }, [expanded, message.content]);
   if (message.kind === 'system') {
     const pipeline = message.meta?.pipeline;
     return (
@@ -322,8 +344,7 @@ export function MessageBubble(props: {
   // Lead 仍然带 Lead 徽标；row-reverse 下 author 节点排在主轴起点，即徽标在气泡右侧
   // （与 IM「自己这侧头像在最右」一致），与用户气泡的主色填充区分。
   const isRightSide = isUser || message.kind === 'lead';
-  const collapsible = shouldCollapseContent(message.content);
-  const clipped = collapsible && !expanded;
+  const showToggle = overflowing || expanded;
   // M11（D42 展示面④）：成员的快照头像不在消息体里——用 @解析器（同一份 roster 建）按作者名取；
   // 名册里没有该名字（成员被移出/旧快照）→ '' 走自动散列（同名恒定，观感不会跳）。
   const authorTarget =
@@ -347,16 +368,22 @@ export function MessageBubble(props: {
         </span>
       )}
       <div
-        className={`ta-bubble ta-bubble-${message.kind}${clipped ? ' ta-bubble-clipped' : ''}`}
+        className={`ta-bubble ta-bubble-${message.kind}`}
         data-color={message.kind === 'member' ? message.authorColor : undefined}
       >
-        <MessageContent content={message.content} mentionLookup={props.mentionLookup} onMentionOpen={props.onMentionOpen} t={t} onCopyPath={props.onCopyPath} />
-        {collapsible && (
+        {/* 折叠态始终夹到 3 行；只有真溢出时才加渐隐，短消息不受影响 */}
+        <div
+          ref={bodyRef}
+          className={`ta-bubble-body${expanded ? '' : ' ta-bubble-clamp'}${overflowing && !expanded ? ' ta-bubble-faded' : ''}`}
+        >
+          <MessageContent content={message.content} mentionLookup={props.mentionLookup} onMentionOpen={props.onMentionOpen} t={t} onCopyPath={props.onCopyPath} />
+        </div>
+        {showToggle && (
           <button
             type="button"
             className="ta-bubble-toggle"
             aria-expanded={expanded}
-            data-collapsed={clipped ? 'true' : 'false'}
+            data-collapsed={expanded ? 'false' : 'true'}
             onClick={() => { setExpanded((current) => !current); }}
           >
             {expanded ? t('chat.collapse') : t('chat.expand')}

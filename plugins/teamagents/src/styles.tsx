@@ -370,10 +370,11 @@ export const css = `
 .ta-bubble-member{border-bottom-left-radius:4px}
 /* M19：Lead 与用户同侧（右）——气泡尾巴换到右下角（与 user 气泡同口径） */
 .ta-bubble-row-self .ta-bubble-lead{border-bottom-left-radius:12px;border-bottom-right-radius:4px}
-/* M18：长消息默认折叠——正文裁到固定高度 + 底部渐隐，气泡内「展开全文 / 收起」切换 */
-.ta-bubble-clipped .ta-md{max-height:300px;overflow:hidden;
-  -webkit-mask-image:linear-gradient(180deg,#000 calc(100% - 26px),transparent);
-  mask-image:linear-gradient(180deg,#000 calc(100% - 26px),transparent)}
+/* M18/M20：正文最多 3 行（line-height 1.5 × 3 = 4.5em），折叠态夹高；只有真溢出才渐隐，
+   短消息既不被裁也不加渐隐。展开后去掉夹高类，正文完整显示。 */
+.ta-bubble-clamp{max-height:4.5em;overflow:hidden}
+.ta-bubble-clamp.ta-bubble-faded{-webkit-mask-image:linear-gradient(180deg,#000 calc(100% - 14px),transparent);
+  mask-image:linear-gradient(180deg,#000 calc(100% - 14px),transparent)}
 .ta-bubble-toggle{display:inline-flex;align-items:center;margin-top:6px;padding:0;border:none;
   background:none;color:var(--dsw-alias-brand-primary);font-family:inherit;font-size:11.5px;
   line-height:1.4;cursor:pointer}

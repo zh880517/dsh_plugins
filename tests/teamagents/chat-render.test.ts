@@ -14,15 +14,15 @@ import { describe, expect, it } from 'vitest';
 import { TEXTS, interpolate, type Translate } from '../../plugins/teamagents/src/ui/i18n.js';
 import {
   ArtifactChips,
-  COLLAPSE_CHAR_THRESHOLD,
-  COLLAPSE_LINE_THRESHOLD,
+  LIKELY_LONG_CHARS,
+  LIKELY_LONG_LINES,
   MessageBubble,
   MessageContent,
   MessageMetaChips,
   PathToken,
   TeamChatView,
   artifactFileName,
-  shouldCollapseContent,
+  isLikelyLongContent,
 } from '../../plugins/teamagents/src/ui/chat-view.js';
 import { TaHttpError } from '../../plugins/teamagents/src/ui/ta-fetch.js';
 import { createMentionLookup } from '../../plugins/teamagents/src/ui/mention-logic.js';
@@ -350,25 +350,26 @@ describe('页签三态（TeamChatView 静态渲染）', () => {
 
 // ———————————————— M18：长消息折叠 ————————————————
 
-describe('长消息折叠（M18）', () => {
+describe('长消息折叠（M18/M20：最多 3 行）', () => {
   const LONG = 'DONE\n\n' + '这是一段很长的实现报告，需要折叠。\n'.repeat(40);
 
-  it('阈值：字符数或行数任一超标才算长文', () => {
-    expect(shouldCollapseContent('短消息')).toBe(false);
-    expect(shouldCollapseContent('x'.repeat(COLLAPSE_CHAR_THRESHOLD))).toBe(false);
-    expect(shouldCollapseContent('x'.repeat(COLLAPSE_CHAR_THRESHOLD + 1))).toBe(true);
+  it('首帧猜测：超过 120 字符或超过 3 行才预渲染切换按钮（最终以真实渲染高度为准）', () => {
+    expect(isLikelyLongContent('短消息')).toBe(false);
+    expect(isLikelyLongContent('x'.repeat(LIKELY_LONG_CHARS))).toBe(false);
+    expect(isLikelyLongContent('x'.repeat(LIKELY_LONG_CHARS + 1))).toBe(true);
     const lines = (n: number): string => Array.from({ length: n }, () => 'x').join('\n');
-    expect(shouldCollapseContent(lines(COLLAPSE_LINE_THRESHOLD))).toBe(false);
-    expect(shouldCollapseContent(lines(COLLAPSE_LINE_THRESHOLD + 1))).toBe(true);
+    expect(isLikelyLongContent(lines(LIKELY_LONG_LINES))).toBe(false);
+    expect(isLikelyLongContent(lines(LIKELY_LONG_LINES + 1))).toBe(true);
     // 末尾换行不算多一行（assistant 文本常以 '\n' 收尾）
-    expect(shouldCollapseContent(`${lines(COLLAPSE_LINE_THRESHOLD)}\n`)).toBe(false);
+    expect(isLikelyLongContent(`${lines(LIKELY_LONG_LINES)}\n`)).toBe(false);
   });
 
-  it('长消息：默认折叠（ta-bubble-clipped）+ 气泡内「展开全文」按钮（aria-expanded=false）', () => {
+  it('长消息：正文夹到 3 行（ta-bubble-clamp + ta-bubble-faded）+「展开全文」按钮', () => {
     const html = renderToStaticMarkup(
       React.createElement(MessageBubble, { t: tr(), message: message({ kind: 'lead', authorName: 'Lead', content: LONG }) }),
     );
-    expect(html).toContain('class="ta-bubble ta-bubble-lead ta-bubble-clipped"');
+    expect(html).toContain('ta-bubble-clamp');
+    expect(html).toContain('ta-bubble-faded');
     expect(html).toContain('class="ta-bubble-toggle"');
     expect(html).toContain('aria-expanded="false"');
     expect(html).toContain('data-collapsed="true"');
@@ -376,11 +377,12 @@ describe('长消息折叠（M18）', () => {
     expect(html).not.toContain('收起');
   });
 
-  it('短消息：不折叠、不渲染切换按钮', () => {
+  it('短消息：正文同样有夹高类（3 行上限），但没有渐隐、没有切换按钮', () => {
     const html = renderToStaticMarkup(
       React.createElement(MessageBubble, { t: tr(), message: message({ kind: 'member', authorName: 'Dev', authorColor: 'green', content: '改完了' }) }),
     );
-    expect(html).not.toContain('ta-bubble-clipped');
+    expect(html).toContain('ta-bubble-clamp');
+    expect(html).not.toContain('ta-bubble-faded');
     expect(html).not.toContain('ta-bubble-toggle');
     expect(html).not.toContain('展开全文');
   });
@@ -390,7 +392,7 @@ describe('长消息折叠（M18）', () => {
       React.createElement(MessageBubble, { t: tr(), message: message({ kind: 'system', content: LONG }) }),
     );
     expect(html).toContain('ta-bubble-system');
-    expect(html).not.toContain('ta-bubble-clipped');
+    expect(html).not.toContain('ta-bubble-clamp');
     expect(html).not.toContain('ta-bubble-toggle');
   });
 
@@ -399,7 +401,7 @@ describe('长消息折叠（M18）', () => {
       React.createElement(MessageBubble, { t: tr(), message: message({ kind: 'user', content: LONG }) }),
     );
     expect(html).toContain('ta-bubble-row-self');
-    expect(html).toContain('ta-bubble-clipped');
+    expect(html).toContain('ta-bubble-clamp');
     expect(html).toContain('ta-bubble-toggle');
   });
 
@@ -433,9 +435,10 @@ describe('群聊样式护栏（M17/M18/M19）', () => {
     );
   });
 
-  it('长消息折叠：正文 300px 上限 + 切换按钮（展开态不再裁剪）', () => {
-    expect(rule('.ta-bubble-clipped .ta-md')).toContain('max-height:300px');
-    expect(rule('.ta-bubble-clipped .ta-md')).toContain('overflow:hidden');
+  it('长消息折叠：正文最多 3 行（4.5em）+ 真溢出才渐隐 + 切换按钮', () => {
+    expect(rule('.ta-bubble-clamp')).toContain('max-height:4.5em');
+    expect(rule('.ta-bubble-clamp')).toContain('overflow:hidden');
+    expect(rule('.ta-bubble-clamp.ta-bubble-faded')).toContain('mask-image:linear-gradient');
     expect(rule('.ta-bubble-toggle')).toContain('cursor:pointer');
     expect(rule('.ta-bubble-user .ta-bubble-toggle')).toContain('color:var(--dsw-alias-bg-base)');
   });
