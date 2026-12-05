@@ -448,6 +448,12 @@ describe('群聊样式护栏（M17/M18/M19）', () => {
     expect(rule('.ta-bubble-row-self')).toContain('flex-direction:row-reverse');
     expect(rule('.ta-bubble-row-self .ta-bubble-lead')).toContain('border-bottom-right-radius:4px');
   });
+
+  it('M22：角色名/头像与气泡顶部对齐（多行气泡不再贴最后一行）', () => {
+    expect(rule('.ta-bubble-row')).toContain('align-items:flex-start');
+    expect(rule('.ta-bubble-author')).toContain('padding-top:7px');
+    expect(rule('.ta-bubble-author')).not.toContain('padding-bottom');
+  });
 });
 
 // ———————————————— M5 P1-3：meta chip 不再泄漏内部归一 token ————————————————

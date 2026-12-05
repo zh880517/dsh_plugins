@@ -349,10 +349,12 @@ export const css = `
 /* M5 P1-11：路径复制结果提示（复用 NoticeLine 样式，靠主区左缘留白） */
 .ta-chat-notice{flex:none;padding:0 16px 8px;max-width:560px}
 
-/* 气泡行：user 右对齐（不署名——就是本用户），其余左对齐 */
-.ta-bubble-row{display:flex;align-items:flex-end;gap:7px;min-width:0;max-width:min(78%,760px)}
+/* 气泡行：user 右对齐（不署名——就是本用户），其余左对齐。
+   M22：作者列与气泡**顶部**对齐（多行气泡不再让头像/名字贴着最后一行）；7px 与气泡内边距
+   同值，头像/徽标顶边落在正文第一行的上沿。 */
+.ta-bubble-row{display:flex;align-items:flex-start;gap:7px;min-width:0;max-width:min(78%,760px)}
 .ta-bubble-row-self{align-self:flex-end;flex-direction:row-reverse}
-.ta-bubble-author{flex:none;padding-bottom:6px;display:flex;flex-direction:column;gap:3px;max-width:130px}
+.ta-bubble-author{flex:none;padding-top:7px;display:flex;flex-direction:column;gap:3px;max-width:130px}
 .ta-bubble-author-name{font-size:10.5px;line-height:1.3;color:var(--dsw-alias-label-secondary);
   overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 /* M11：成员气泡作者行改成「小头像 + 名字」横排（Lead 仍是竖排徽标；头像与名字同一行才读得顺） */

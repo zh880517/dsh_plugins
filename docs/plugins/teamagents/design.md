@@ -1570,7 +1570,14 @@ ALTER TABLE room_members ADD COLUMN write_scopes TEXT NOT NULL DEFAULT '[]';
 - **测试**：`dispatch.test.ts` 3 例——catalog 预置（`dev…dev-5` → 一次性分配 `dev-6`，不靠重试）、`diagnostic`/无名行忽略、列举失败回退基础名。**真实房间点验**：重置后首次派发应直接拿到 `member-9`（而不是撞 5 次后失败）。
 - **兼容性**：`listDescendants` 是可选方法；旧宿主/测试假件缺失时行为与 v1.10.4 一字不差（仍有重试耗尽风险），但当前 DSH 版本均提供。
 
-## 18. 评审决策点（结论记录；D1–D13 = 2026-12-01 v2 评审，D14–D24 = 实现期决策 / v1.0.0 定稿，D25–D28 = M7 配置管理 / v1.1.x，D29–D34 = M8 一次性成员 / v1.2.0，D35–D38 = M9 角色 Preset / v1.3.0，D39–D42 = M10 数据根 / M11 头像 / v1.4–v1.5，D43–D59 = M12 开发流水线 / v1.6.0 已实施，其中 D57/D58 为修订轮 2、D59 为修订轮 3 按用户反馈新增，D60–D61 = M13 分组级成员会话策略 / v1.7.0 已实施，D62–D68 = M14 宿主能力对齐 / v1.8.0，D69–D70 = M15 复制 / v1.9.0，D71–D72 = M16 团队约定 / v1.10.0，D73–D76 = M17–M20 显示修复、长消息折叠与左右归属 / v1.10.3 已实施、D75 于 v1.10.4 修订，D77 = M21 派发撞名修复 / v1.10.5 已实施）
+## 29. v1.10.6 气泡作者行顶对齐（M22 / D78）
+
+- **需求**：用户原话「角色名和头像应该和聊天气泡上对齐，而不是下对齐」。
+- **原因**：气泡行 `.ta-bubble-row` 用 `align-items:flex-end`，作者列 `.ta-bubble-author` 再用 `padding-bottom:6px` 抬底——多行气泡时头像/名字贴在**最后一行**旁边。
+- **修法**：行对齐改 `align-items:flex-start`；作者列改 `padding-top:7px`（与气泡 7px 内边距同值，头像/徽标顶边落在正文第一行上沿）；左右两侧（`row-reverse`）共用同一套规则，Lead 徽标/成员头像都顶对齐。
+- **测试**：`chat-render.test.ts` 样式护栏断言 `.ta-bubble-row` 含 `align-items:flex-start`、`.ta-bubble-author` 含 `padding-top:7px` 且不再有 `padding-bottom`。
+
+## 18. 评审决策点（结论记录；D1–D13 = 2026-12-01 v2 评审，D14–D24 = 实现期决策 / v1.0.0 定稿，D25–D28 = M7 配置管理 / v1.1.x，D29–D34 = M8 一次性成员 / v1.2.0，D35–D38 = M9 角色 Preset / v1.3.0，D39–D42 = M10 数据根 / M11 头像 / v1.4–v1.5，D43–D59 = M12 开发流水线 / v1.6.0 已实施，其中 D57/D58 为修订轮 2、D59 为修订轮 3 按用户反馈新增，D60–D61 = M13 分组级成员会话策略 / v1.7.0 已实施，D62–D68 = M14 宿主能力对齐 / v1.8.0，D69–D70 = M15 复制 / v1.9.0，D71–D72 = M16 团队约定 / v1.10.0，D73–D76 = M17–M20 显示修复、长消息折叠与左右归属 / v1.10.3 已实施、D75 于 v1.10.4 修订，D77 = M21 派发撞名修复 / v1.10.5 已实施，D78 = M22 气泡作者行顶对齐 / v1.10.6 已实施）
 
 | # | 决策 | 结论 |
 |---|---|---|
@@ -1651,6 +1658,7 @@ ALTER TABLE room_members ADD COLUMN write_scopes TEXT NOT NULL DEFAULT '[]';
 | D75 | 长消息折叠的阈值与状态 | **2026-12-05 用户反馈后拍板、v1.10.3 已实施；v1.10.4 按用户「聊天框按照最多三行显示」修订**：非 system 气泡正文夹到 **3 行**（`max-height:4.5em`，1.5 行高 × 3），**是否超出按真实渲染高度测量**（layout effect + ResizeObserver 的 `scrollHeight - clientHeight`），只有溢出才渐隐并显示「展开全文 / 收起」；状态是气泡本地 `useState`，轮询不重置、切页签重新挂载复位。**v1.10.3 原方案（>600 字符或 >16 行阈值 + 300px 夹高）已废弃**——3 行是视觉口径，字符阈值会随窗口宽度误判；首帧用 `isLikelyLongContent`（>120 字符或 >3 行）预渲染按钮，测量后校正。system 播报不折叠（§27.3） |
 | D76 | 群聊气泡的左右归属 | **2026-12-05 用户反馈后拍板、v1.10.3 已实施（用户原话「我发的消息和leader在右侧显示，其它的成员在左侧显示」）**：`user` 与 `lead` 同属右侧（`ta-bubble-row-self` + `flex-direction:row-reverse`），`member` 左侧，`system` 居中；Lead 保留徽标、用户不署名，右对齐 Lead 气泡尾巴换到右下角。**不**把 Lead 并成用户样式（两者必须可区分：用户主色填充、Lead 常规气泡 + 徽标）（§27.4） |
 | D77 | 子代理名撞名域 | **2026-12-06 真实房间故障后拍板、v1.10.5 已实施**：拉起前以 `subagents.listDescendants(room.sessionId)` 返回的全部 `kind:'child'` 名 ∪ 名册 `child_name` 作为 taken，再分配 slug；目录不可用回退名册口径（不阻塞派发），`-2/-3` 有界重试保留兜底。**不再依赖 `reset_team` 清空 `child_name` 来「收敛重试域」**——宿主 subagent catalog 持久、结束不移除，清空名册只会让 slug 从基础名重来并撞上历史名（真实故障：`member-1…member-8` 已存在，重置后 5 次重试全部撞名，§28） |
+| D78 | 气泡作者行对齐 | **2026-12-06 用户反馈后拍板、v1.10.6 已实施（用户原话「角色名和头像应该和聊天气泡上对齐，而不是下对齐」）**：`.ta-bubble-row` 由 `align-items:flex-end` 改 `flex-start`，`.ta-bubble-author` 由 `padding-bottom:6px` 改 `padding-top:7px`（与气泡内边距同值，头像/徽标顶边落在正文第一行上沿）；左右两侧共用一套规则（§29） |
 
 
 
