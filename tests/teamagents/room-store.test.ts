@@ -412,6 +412,30 @@ describe('M3-2 roster 数据流（成员栏数据源）', () => {
     tracker.dispose();
   });
 
+  it('M23：memberStatus 不变、只有 statusKind 变（not_started → reset）→ 换新引用', async () => {
+    const { tracker, setState } = rig();
+    tracker.subscribe(() => undefined);
+    tracker.setSession('s1');
+    const base = enabledState('G', 2, 'not_started') as { roster: Array<Record<string, unknown>> };
+    base.roster[0]!.statusKind = 'not_started';
+    base.roster[1]!.statusKind = 'not_started';
+    setState(base);
+    await vi.advanceTimersByTimeAsync(0);
+    tracker.setViewOpen(true);
+    await vi.advanceTimersByTimeAsync(2000);
+    const before = tracker.getSnapshot().roster;
+
+    const reset = enabledState('G', 2, 'not_started') as { roster: Array<Record<string, unknown>> };
+    reset.roster[0]!.statusKind = 'reset';
+    reset.roster[1]!.statusKind = 'not_started';
+    setState(reset);
+    await vi.advanceTimersByTimeAsync(2000);
+    const after = tracker.getSnapshot().roster;
+    expect(after).not.toBe(before);
+    expect(after.map((entry) => entry.statusKind)).toEqual(['reset', 'not_started']);
+    tracker.dispose();
+  });
+
   it('M8：成员集合不变、仅 lifecycle 改变 → 换新引用（一次性小标 / 退场文案不滞后一拍）', async () => {
     const { tracker, setState } = rig();
     tracker.subscribe(() => undefined);

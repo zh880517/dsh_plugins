@@ -29,7 +29,7 @@ UI 形态（五个挂点，全部宿主槽位）：
 | 独立页面（纯配置） | `sidebar.panellist` 图标 + `main` keyed 面板 | 角色管理、预分组管理 |
 | 新建会话入口 | `conversation.hero.options`（新建会话行右侧选项区） | 「角色群组」选择按钮：选了分组才会话开启本功能 |
 | 群聊页签 | `conversation.view`（会话页顶部页签，条件注册） | IM 群聊视图：各角色输出、@高亮、文件链接 |
-| 成员列表 | 群聊页签内右侧栏 | 每个成员的状态（空闲 / 执行任务中 / 已结束） |
+| 成员列表 | 群聊页签内右侧栏 | 每个成员的状态（未激活 / 空闲中 / 工作中 / 已重置（还未激活） / 已结束 / 出错） |
 | @按钮 | `conversation.composer.dock`（输入框下方条目区） | 弹成员列表，选一/多/所有人，插入 `@名 ` 到输入框 |
 
 三点边界：
@@ -272,7 +272,7 @@ Lead 章程要点（同 v1：名册 + 派发协议 + room_context/roster 补偿�
 
 ### 7.1 拉起（惰性：首次派发 / 首次 @ 时才创建，D13）
 
-**成员实例惰性创建**：enable 只落名册快照（全员 `not_started`，成员栏显示「未入群」灰点）；子代理在**首次被派发或首次被 @** 时才 `startActivation`——首个 prompt = 成员章程 + 任务/消息（一次模型调用完成入群+开工，无空转确认回合）。拉起时落 system 消息「<角色名> 已入群」。理由：① 容量池默认 8 是**并发**上限（§19.5），入群即全员拉起会瞬间打满并发、连 Lead 原生 subagent 都没了余量；② 未用到的角色零会话零调用；③ @自动拉起即 IM「拉人进群」语义。备选「入群即全员激活」做成预分组可选项（P2，需容量校验提示）。
+**成员实例惰性创建**：enable 只落名册快照（全员 `not_started`，成员栏显示「未激活」灰点（reset_team 清理过的成员显示「已重置（还未激活）」））；子代理在**首次被派发或首次被 @** 时才 `startActivation`——首个 prompt = 成员章程 + 任务/消息（一次模型调用完成入群+开工，无空转确认回合）。拉起时落 system 消息「<角色名> 已入群」。理由：① 容量池默认 8 是**并发**上限（§19.5），入群即全员拉起会瞬间打满并发、连 Lead 原生 subagent 都没了余量；② 未用到的角色零会话零调用；③ @自动拉起即 IM「拉人进群」语义。备选「入群即全员激活」做成预分组可选项（P2，需容量校验提示）。
 
 `ctx.subagents.startActivation({ provider:'spawn', label: 角色描述, name: childName(slug), prompt:[成员章程+任务], parent: leadAgent, signal, delivery:'parent', agentOptions: 角色快照 })` → `{childId, name, messageId?, result, dispose}`。
 
@@ -338,7 +338,7 @@ Lead 章程要点（同 v1：名册 + 派发协议 + room_context/roster 补偿�
 | 成员子会话 | `assistant/message` | kind=member（author=角色快照） |
 | 任一 | `turn/end`，`reason.kind = 'error'` | 落 system 消息（含错误摘要）；成员 `error` 态由 `subagent/end` 状态机置（§8.2），其余 `turn/end` reason 跳过 |
 | 任一 | `compaction/*`、带 replace `surfaceOp` 的表面事件 | 跳过（§5.5；仅落一条 system 压缩提示） |
-| 任一 | `agent/assistant-stream` 等流式事件 | 跳过（v1 无逐 token 流式；成员「执行任务中」由状态徽标体现，P2 流式） |
+| 任一 | `agent/assistant-stream` 等流式事件 | 跳过（v1 无逐 token 流式；成员「工作中」由状态徽标体现，P2 流式） |
 
 去重键 `(source_session, source_seq)`；重放对齐同 v1（Lead 会话最小对齐，成员全量 P2）。
 
@@ -466,7 +466,7 @@ Lead 章程要点（同 v1：名册 + 派发协议 + room_context/roster 补偿�
   - **文件链接**：正文中的路径类 token 渲染为可点按钮（非导航语义）；v1 点击**复制路径**并 3s toast（失败提示手动选中）；识别口径——URL 优先、代码块/行内代码内不识别、Windows 盘符（含 `:行:列`）/中文目录/`./`·`../` 可识别、含分隔符的相对路径要求末段带已知扩展名或尾 `/`（防 `and/or`、`1/2`、域名片段误判）；接宿主右栏文档预览（sidebar-right 资源协议）留 P2（客户端无通用文件打开 API）
   - Markdown 渲染（代码块等宽，对齐宿主会话页行为）
   - **滚动跟随**：贴底（阈值 8px）才跟随新消息；用户上翻时不抢滚动，底部出现「有新消息 ↓」；切会话复位为贴底
-- **成员栏**（右侧）：每行**两行布局**——第一行 `色点 + 角色名`（`title` 全文，截断可找回），第二行 `状态徽标（未入群/空闲/执行任务中/已结束/出错）+ 模型徽标（跟随 Lead 时有语义标注）+ 停止按钮（仅 running/error 显示）`；栏 `overflow-x:hidden` + 第二行 `flex-wrap` 兜底（230px 窄栏不横向溢出）。行点击（Enter/Space 同）→ 插入 `@名 ` 到输入框（快捷 @；@未入群成员即拉起入群，§7.1），插入失败行内提示（不静默）；停止失败行内 `pre-wrap` 两行（summary+hint）、该行下次操作时清除；折叠态用「圆点 + N」显示执行任务中的成员数；Lead 置顶行（状态=会话运行态）。
+- **成员栏**（右侧）：每行**两行布局**——第一行 `色点 + 角色名`（`title` 全文，截断可找回），第二行 `状态徽标（未激活/已重置（还未激活）/空闲中/工作中/已结束/出错）+ 模型徽标（跟随 Lead 时有语义标注）+ 停止按钮（仅 running/error 显示）`；栏 `overflow-x:hidden` + 第二行 `flex-wrap` 兜底（230px 窄栏不横向溢出）。行点击（Enter/Space 同）→ 插入 `@名 ` 到输入框（快捷 @；@未入群成员即拉起入群，§7.1），插入失败行内提示（不静默）；停止失败行内 `pre-wrap` 两行（summary+hint）、该行下次操作时清除；折叠态用「圆点 + N」显示工作中的成员数；Lead 置顶行（状态=会话运行态）。
 - 输入：无独立 composer——用**原生输入框**（页签切换时 composer 常驻，正好形成完整 IM 体验）。
 
 ### 11.4 @按钮（`conversation.composer.dock`）
@@ -592,7 +592,7 @@ sequenceDiagram
 7. **@解析边界**：角色名含空白无法被 @（配置端校验拦截）；围栏代码块与行内代码里的 `@名` 在解析前被剥离（`message-text.stripCodeSpans`），**不路由也不高亮**；`@名，`（标点紧贴）、全角 `＠`、`**@名**`（粗体/强调符包裹）同样不路由也不高亮——展示与路由同边界，用户应直接写 `@名`（名称以特殊字符结尾等极端形态由解析测试矩阵覆盖）。
 8. **成员栏只在群聊页签内**：看普通「对话」页签时看不到成员状态（P2 可加右栏全局页签版）。
 9. **压缩摘要的弱泄漏**：宿主压缩摘要可能转述 @成员 消息进 Lead 上下文（注意力管理而非保密，§5.5 接受）。
-10. **重启后 running 态由活性对账自动校正（M14 / D63）**：插件重启/宿主丢失 `subagent/end` 时，`teamagents_reconcile` 与派发前自动对账会按宿主 `listDescendants` 的 `activity` 把卡住的行收口（§24.4）。**仍存在的边界**：child 被宿主省略、列举抛错/超时、服务缺失时不动状态，仍可能停在「执行任务中」直到人工 `retry`/`rebuild`（§17 局限 41）。
+10. **重启后 running 态由活性对账自动校正（M14 / D63）**：插件重启/宿主丢失 `subagent/end` 时，`teamagents_reconcile` 与派发前自动对账会按宿主 `listDescendants` 的 `activity` 把卡住的行收口（§24.4）。**仍存在的边界**：child 被宿主省略、列举抛错/超时、服务缺失时不动状态，仍可能停在「工作中」直到人工 `retry`/`rebuild`（§17 局限 41）。
 11. **mention 拉起依赖 Lead live**：成员 @ 未入群成员时以 `ctx.agents.get(roomId)` 作 `startActivation` 的 parent；Lead 不在线 → 宿主 `UNAUTHORIZED`，拉起失败走统一三段式（summary「拉起成员 X 失败：…」+ hint「稍后重试；若持续失败，检查角色配置与宿主 subagents 服务状态后重试」），**不引导 @Lead**（该分支未在真机覆盖）。
 12. **折叠态与滚动跟随不持久化**：成员栏折叠状态、滚动跟随标记只存组件 state；`conversation.view` 切页签即卸载，回来复位为展开 / 贴底（P2 可接 localStorage）。
 13. **`@所有人` 撞并发上限**：大房间逐成员拉起，**同一时刻在跑**的子代理超过 `maxActiveSubagents`（默认 8）时，超出的成员逐个落 system 错误、消息不回退 Lead；逃生口是 DSH 设置调高容量或改 @单人（空闲成员不占槽，见 §19.5）。
@@ -1005,7 +1005,7 @@ sequenceDiagram
 - **`dispatch_count` 归零的口径**（D59）：用户口径「从调度管理中清理掉」＝计数也归零（重置后的「任务次数」从下一批重新起算）；备选口径「保留累计计数」**已否决**（A3，§22.15；实现是同一 UPDATE 去掉一列，无结构差异）。
 - **与 pipeline 互斥**：`pipeline_status=running` 时三段式拒绝（流水线拥有阶段角色的派发状态；先 pause/teardown）。**典型用法**：一条流水线跑完 → `teardown` → `reset_team` → 贴下一批任务清单建新流水线——「由主Agent根据任务流程进行」的阶段边界节奏。
 - **收尾播报**（system）：「团队已重置：N 个一次性成员已清理（M 个在跑已中断），@成员 将拉起全新子代理」。回执计数口径：`cleared` = 房间内**全部** task 成员数（含本就 `not_started` 的；幂等重复 reset 仍计全部，不因「本次未改动」而降为 0），`interrupted` = 本次实际中断的在跑成员数。
-- **事实澄清（帮读者理解 delta）**：task 成员 ended 后再派发**本来就开新子会话**（§19.1 已核实投递矩阵）；reset_team 的增量＝阶段边界的**显式簿记清理**——名册回「未入群」（not_started）、`dispatch_count` 归零、清扫残留 idle/error/running 态、`child_name` 置 NULL；清理后 @成员 拉起的是全新子代理（新 childId、重装章程与当前 preset）。**注意（v1.10.5 修订）**：`child_name` 置 NULL **不会**让 slug 撞名域「收敛」——宿主 subagent catalog 是持久的，清空名册只会让 slug 从基础名重来并撞上历史名；撞名域改由 `listDescendants` 预置（§28 / D77）。
+- **事实澄清（帮读者理解 delta）**：task 成员 ended 后再派发**本来就开新子会话**（§19.1 已核实投递矩阵）；reset_team 的增量＝阶段边界的**显式簿记清理**——名册回「已重置（还未激活）」（not_started + joined_at 保留）、`dispatch_count` 归零、清扫残留 idle/error/running 态、`child_name` 置 NULL；清理后 @成员 拉起的是全新子代理（新 childId、重装章程与当前 preset）。**注意（v1.10.5 修订）**：`child_name` 置 NULL **不会**让 slug 撞名域「收敛」——宿主 subagent catalog 是持久的，清空名册只会让 slug 从基础名重来并撞上历史名；撞名域改由 `listDescendants` 预置（§28 / D77）。
 - **触发面**：Lead 工具 `teamagents_reset_team`（when: isRoomLead，主入口——「由主Agent根据任务流程进行」）+ REST `POST /teamagents/sessions/:sessionId/reset-team`（UI 按钮后端）+ 群聊页签/成员栏「重置团队」按钮（带确认弹层，沿用 useOverlayFocus 纪律，§22.9）。无 confirm 参数（破坏面有界：仅调度簿记，会话日志/名册/产物全保留；UI 按钮的确认弹层是人侧护栏）。
 - **不进 pipeline_control 动作表的分工理由**：pipeline_control 的动作都以 taskId 定位、语义是「流水线任务的推进控制」；reset_team 是房间级动作、无任务定位、作用于成员簿记——粒度与语义不同，并入会让「taskId 可选」的契约含糊。独立工具/REST 与 interrupt / rebuild 同构（动作路由风格）。
 
@@ -1063,7 +1063,7 @@ sequenceDiagram
 - **控制按钮**（M12 必须）：进度条右侧 暂停/继续、跳过（带确认弹层——取消该任务）、重试（failed/error/aborted 态出现）、**重建**（当前阶段为 sticky 时出现，D58——换新会话）→ POST control；失败行内三段式提示（与成员栏停止按钮同交互口径）。
 - **播报消息**（M12 必须）：阶段流转 system 文案族（表见 §22.6/§22.7 场景对应），`meta` 带 `{pipeline: {taskId, seq, stage, round}}` → 客户端在 system 气泡旁渲染小徽标 chip「任务 3 · review」（meta 通道既有）；成员最终回复照常 kind=member 气泡（含判定标记行，用户直接看到 verdict）。文案示例：「流水线 · 任务 3「实现登录」：review 阶段判定不通过，回退 dev 重做（第 2 轮 / 上限 3 轮）」「流水线 · 任务 3「实现登录」：test 阶段回复未包含判定标记（PIPELINE_VERDICT），队列已暂停；重跑该阶段用 pipeline_control retry」「发布员 上下文已压缩，建议 rebuild」。
 - **pipeline 派发不落「已入群」**（M12 必须，D55）：`deliverToMember` 每次 spawn 都落「已入群」（dispatch.ts:403-413，M8 现状）——50 任务队列下是刷屏；`MemberDelivery` 增加可选 quiet 标志，pipeline 派发传 true（「阶段开始」播报已含成员名）。成员退场 system（「已完成任务并退场」，member-status 既有）与阶段判定播报并存属不同层语义，合并降噪 P2。
-- **member-bar 除新增「重建」按钮外不动**：阶段成员 running 时照常显示「执行任务中」（member_status 驱动，免费获得）；修订轮 2 在停止按钮旁加「重建」（仅常驻成员行显示，D58 流水线外通用面）→ POST `/teamagents/sessions/:id/rebuild`，交互与停止按钮同口径（失败行内三段式）。
+- **member-bar 除新增「重建」按钮外不动**：阶段成员 running 时照常显示「工作中」（member_status 驱动，免费获得）；修订轮 2 在停止按钮旁加「重建」（仅常驻成员行显示，D58 流水线外通用面）→ POST `/teamagents/sessions/:id/rebuild`，交互与停止按钮同口径（失败行内三段式）。
 - **「重置团队」按钮**（M12 必须，D59 修订轮 3）：群聊页签进度条控制区/成员栏头部，带确认弹层（文案说明只清一次性成员簿记、常驻成员与历史不动；沿用 useOverlayFocus 纪律）→ POST `/teamagents/sessions/:id/reset-team`；pipeline running 时按服务端三段式文案行内提示。
 - **P2**：任务全览浮层（点进度条展开 ≤50 条列表）、阶段时间线视图、进度条常驻「对话」页签、`teamagents_room_context` 行带 pipeline meta、流式阶段进度、流水线外成员重建的 Agent 工具面。
 
@@ -1577,7 +1577,15 @@ ALTER TABLE room_members ADD COLUMN write_scopes TEXT NOT NULL DEFAULT '[]';
 - **修法**：行对齐改 `align-items:flex-start`；作者列改 `padding-top:7px`（与气泡 7px 内边距同值，头像/徽标顶边落在正文第一行上沿）；左右两侧（`row-reverse`）共用同一套规则，Lead 徽标/成员头像都顶对齐。
 - **测试**：`chat-render.test.ts` 样式护栏断言 `.ta-bubble-row` 含 `align-items:flex-start`、`.ta-bubble-author` 含 `padding-top:7px` 且不再有 `padding-bottom`。
 
-## 18. 评审决策点（结论记录；D1–D13 = 2026-12-01 v2 评审，D14–D24 = 实现期决策 / v1.0.0 定稿，D25–D28 = M7 配置管理 / v1.1.x，D29–D34 = M8 一次性成员 / v1.2.0，D35–D38 = M9 角色 Preset / v1.3.0，D39–D42 = M10 数据根 / M11 头像 / v1.4–v1.5，D43–D59 = M12 开发流水线 / v1.6.0 已实施，其中 D57/D58 为修订轮 2、D59 为修订轮 3 按用户反馈新增，D60–D61 = M13 分组级成员会话策略 / v1.7.0 已实施，D62–D68 = M14 宿主能力对齐 / v1.8.0，D69–D70 = M15 复制 / v1.9.0，D71–D72 = M16 团队约定 / v1.10.0，D73–D76 = M17–M20 显示修复、长消息折叠与左右归属 / v1.10.3 已实施、D75 于 v1.10.4 修订，D77 = M21 派发撞名修复 / v1.10.5 已实施，D78 = M22 气泡作者行顶对齐 / v1.10.6 已实施）
+## 30. v1.10.7 成员栏状态词汇：未激活 / 空闲中 / 工作中 / 已重置（M23 / D79）
+
+- **需求**：用户原话「成员列表中要显示他们的状态：未激活、空闲中、工作中、已重置（还未激活）几种状态」。
+- **现状**：状态机五态（`not_started/running/idle/ended/error`）在成员栏显示「未入群 / 执行任务中 / 空闲 / 已结束 / 出错」；`reset_team` 把成员清回 `not_started` 后，与「从未激活」无法区分。
+- **修法**：`GET /teamagents/sessions/:id` 的 roster 行新增**展示态** `statusKind`（六态：`not_started` / `reset` / `running` / `idle` / `ended` / `error`）——`not_started` 且 `joined_at` 非空 → `reset`（reset_team 清理过、尚未重新拉起），其余原样透出；底层 `memberStatus` 不变，派发/停止/重建仍按它判定。Client 只消费 `statusKind`（旧 Host 缺字段回退 `memberStatus`），徽标文案改为：**未激活 / 已重置（还未激活）/ 空闲中 / 工作中 / 已结束 / 出错**；成员卡片、@浮层同口径；折叠栏「N 名成员工作中」。
+- **边界**：`joined_at` 是「曾经入群」的证据，`reset_team` 保留它；重新拉起后 `member_status=running`，展示态自然离开 `reset`。disable/re-enable 重建名册时 `joined_at` 归 NULL → 回到「未激活」。
+- **测试**：`rooms.test.ts`（statusKind 推导 + 契约键）、`room-logic.test.ts`（六态白名单 / 旧 Host 回退）、`member-bar.test.ts`（六个标签 + `data-status=reset`）、mention/chat-render 文案同步。
+
+## 18. 评审决策点（结论记录；D1–D13 = 2026-12-01 v2 评审，D14–D24 = 实现期决策 / v1.0.0 定稿，D25–D28 = M7 配置管理 / v1.1.x，D29–D34 = M8 一次性成员 / v1.2.0，D35–D38 = M9 角色 Preset / v1.3.0，D39–D42 = M10 数据根 / M11 头像 / v1.4–v1.5，D43–D59 = M12 开发流水线 / v1.6.0 已实施，其中 D57/D58 为修订轮 2、D59 为修订轮 3 按用户反馈新增，D60–D61 = M13 分组级成员会话策略 / v1.7.0 已实施，D62–D68 = M14 宿主能力对齐 / v1.8.0，D69–D70 = M15 复制 / v1.9.0，D71–D72 = M16 团队约定 / v1.10.0，D73–D76 = M17–M20 显示修复、长消息折叠与左右归属 / v1.10.3 已实施、D75 于 v1.10.4 修订，D77 = M21 派发撞名修复 / v1.10.5 已实施，D78 = M22 气泡作者行顶对齐 / v1.10.6 已实施，D79 = M23 成员栏状态词汇 / v1.10.7 已实施）
 
 | # | 决策 | 结论 |
 |---|---|---|
@@ -1659,6 +1667,7 @@ ALTER TABLE room_members ADD COLUMN write_scopes TEXT NOT NULL DEFAULT '[]';
 | D76 | 群聊气泡的左右归属 | **2026-12-05 用户反馈后拍板、v1.10.3 已实施（用户原话「我发的消息和leader在右侧显示，其它的成员在左侧显示」）**：`user` 与 `lead` 同属右侧（`ta-bubble-row-self` + `flex-direction:row-reverse`），`member` 左侧，`system` 居中；Lead 保留徽标、用户不署名，右对齐 Lead 气泡尾巴换到右下角。**不**把 Lead 并成用户样式（两者必须可区分：用户主色填充、Lead 常规气泡 + 徽标）（§27.4） |
 | D77 | 子代理名撞名域 | **2026-12-06 真实房间故障后拍板、v1.10.5 已实施**：拉起前以 `subagents.listDescendants(room.sessionId)` 返回的全部 `kind:'child'` 名 ∪ 名册 `child_name` 作为 taken，再分配 slug；目录不可用回退名册口径（不阻塞派发），`-2/-3` 有界重试保留兜底。**不再依赖 `reset_team` 清空 `child_name` 来「收敛重试域」**——宿主 subagent catalog 持久、结束不移除，清空名册只会让 slug 从基础名重来并撞上历史名（真实故障：`member-1…member-8` 已存在，重置后 5 次重试全部撞名，§28） |
 | D78 | 气泡作者行对齐 | **2026-12-06 用户反馈后拍板、v1.10.6 已实施（用户原话「角色名和头像应该和聊天气泡上对齐，而不是下对齐」）**：`.ta-bubble-row` 由 `align-items:flex-end` 改 `flex-start`，`.ta-bubble-author` 由 `padding-bottom:6px` 改 `padding-top:7px`（与气泡内边距同值，头像/徽标顶边落在正文第一行上沿）；左右两侧共用一套规则（§29） |
+| D79 | 成员栏状态词汇与 reset 区分 | **2026-12-06 用户反馈后拍板、v1.10.7 已实施（用户原话「成员列表中要显示他们的状态：未激活、空闲中、工作中、已重置（还未激活）几种状态」）**：REST roster 行加展示态 `statusKind`（六态），`not_started` + `joined_at` 非空 → `reset`；底层 `memberStatus` 与派发/停止判定不变，只换徽标文案（未激活 / 已重置（还未激活）/ 空闲中 / 工作中 / 已结束 / 出错），成员卡片与 @浮层同口径（§30） |
 
 
 

@@ -20,6 +20,14 @@ export type MemberStatus = 'not_started' | 'running' | 'idle' | 'ended' | 'error
 const MEMBER_STATUSES: ReadonlySet<string> = new Set(['not_started', 'running', 'idle', 'ended', 'error']);
 
 /**
+ * 名册展示态（M23 / D79）：五态之外多一个 `reset`（reset_team 清理后尚未重新拉起）。
+ * 只做徽标文案；停止/重建等动作仍按底层 memberStatus 判定。
+ */
+export type MemberDisplayStatus = MemberStatus | 'reset';
+
+const MEMBER_DISPLAY_STATUSES: ReadonlySet<string> = new Set(['not_started', 'reset', 'running', 'idle', 'ended', 'error']);
+
+/**
  * 成员栏名册行（M3-2 消费的 roster 契约形状）：M2 五字段 + `model`（M3-1 起 REST 独有
  * 扩展——`provider/model` 合成行，空串=跟随 Lead）；memberStatus 收敛到五态联合。
  * M8：`lifecycle` 来自 enable 时的成员快照（REST roster 行带出，D29）；旧房间/旧服务端缺字段，
@@ -36,6 +44,11 @@ export interface MemberBarEntry {
    */
   avatar?: string;
   memberStatus: MemberStatus;
+  /**
+   * 展示态（M23 / D79）：Host 在 not_started 上按 joined_at 区分「未激活」与「已重置」；
+   * 旧 Host 缺该字段时由 memberStatus 兜底（不丢行、不误显示 reset）。
+   */
+  statusKind?: MemberDisplayStatus;
   /** `provider/model` 合成显示行；空串 = 跟随 Lead（显示文案在客户端） */
   model: string;
   /** 角色生命周期快照（M8）；undefined = 未提供（按 resident 处理） */
@@ -193,6 +206,11 @@ function parseRosterEntry(raw: unknown): MemberBarEntry | null {
   // 「出错」，用户至少能看到这一行并知道它没在正常工作。
   const rawStatus = readString(raw.memberStatus);
   const memberStatus: MemberStatus = rawStatus !== null && MEMBER_STATUSES.has(rawStatus) ? (rawStatus as MemberStatus) : 'error';
+  // M23：statusKind 只做展示增强；未知/缺失（旧 Host）→ 用 memberStatus 兜底。
+  const rawStatusKind = readString(raw.statusKind);
+  const statusKind: MemberDisplayStatus = rawStatusKind !== null && MEMBER_DISPLAY_STATUSES.has(rawStatusKind)
+    ? (rawStatusKind as MemberDisplayStatus)
+    : memberStatus;
   const model = readString(raw.model);
   // 行数据契约不符（缺 model / 类型不对）：这一行没法如实渲染（不能假装「跟随 Lead」），跳过。
   if (model === null) return null;
@@ -208,7 +226,7 @@ function parseRosterEntry(raw: unknown): MemberBarEntry | null {
   // 非字符串/未知 id 也交给 resolveAvatar 退回自动，这里只保形状（字符串）不做 allowlist 判定。
   const rawAvatar = readString(raw.avatar);
   const avatar = rawAvatar === null || rawAvatar === '' ? undefined : rawAvatar;
-  const entry: MemberBarEntry = { roleId, name, description, color, memberStatus, model };
+  const entry: MemberBarEntry = { roleId, name, description, color, memberStatus, statusKind, model };
   if (avatar !== undefined) entry.avatar = avatar;
   if (lifecycle !== undefined) entry.lifecycle = lifecycle;
   if (agentPreset !== undefined) entry.agentPreset = agentPreset;

@@ -170,10 +170,11 @@ const ZH: Record<string, string> = {
   'members.collapse': '收起成员栏',
   'members.expand': '展开成员栏',
   // M5-2 P2：折叠后仍能看出有人在跑（有 running 时才显示；窄条只画圆点+数字，全文在 title/aria-label）
-  'members.running.count': '{count} 名成员执行任务中',
-  'members.status.not_started': '未入群',
-  'members.status.idle': '空闲',
-  'members.status.running': '执行任务中',
+  'members.running.count': '{count} 名成员工作中',
+  'members.status.not_started': '未激活',
+  'members.status.reset': '已重置（还未激活）',
+  'members.status.idle': '空闲中',
+  'members.status.running': '工作中',
   'members.status.ended': '已结束',
   'members.status.error': '出错',
   // M8（§19.1）：一次性任务成员完成即退场——与常驻成员的「已结束」区分（ended 词表共用）
@@ -235,7 +236,7 @@ const ZH: Record<string, string> = {
   'pipeline.confirm.skip.confirm': '跳过',
   // D59：只清一次性成员簿记，常驻成员与历史不动
   'pipeline.confirm.reset.title': '重置团队？',
-  'pipeline.confirm.reset.body': '只清理一次性（task）成员的调度簿记：子会话记录清空、状态回到「未入群」、派发计数归零；在跑的会被中断。常驻成员、名册、群聊历史与产物目录都不动。',
+  'pipeline.confirm.reset.body': '只清理一次性（task）成员的调度簿记：子会话记录清空、状态回到「已重置（还未激活）」、派发计数归零；在跑的会被中断。常驻成员、名册、群聊历史与产物目录都不动。',
   'pipeline.confirm.reset.confirm': '重置',
   'pipeline.confirm.cancel': '取消',
   'pipeline.notice.paused': '流水线已暂停',
@@ -510,7 +511,8 @@ const EN: Record<string, string> = {
   'members.expand': 'Expand member list',
   // M5-2 P2: stay aware of running members while collapsed (dot + count; full text in title/aria-label)
   'members.running.count': '{count} working',
-  'members.status.not_started': 'Not joined',
+  'members.status.not_started': 'Not activated',
+  'members.status.reset': 'Reset (not activated)',
   'members.status.idle': 'Idle',
   'members.status.running': 'Working',
   'members.status.ended': 'Ended',
@@ -569,7 +571,7 @@ const EN: Record<string, string> = {
   'pipeline.confirm.skip.body': 'The task will be cancelled (a running stage is stopped first) and the queue moves on to the next one.',
   'pipeline.confirm.skip.confirm': 'Skip',
   'pipeline.confirm.reset.title': 'Reset the team?',
-  'pipeline.confirm.reset.body': 'Only the scheduling records of one-shot (task) members are cleared: child-session records wiped, status back to "not joined", dispatch count reset; running ones are interrupted. Resident members, the roster, chat history and artifact directories are untouched.',
+  'pipeline.confirm.reset.body': 'Only the scheduling records of one-shot (task) members are cleared: child-session records wiped, status back to "reset (not activated)", dispatch count reset; running ones are interrupted. Resident members, the roster, chat history and artifact directories are untouched.',
   'pipeline.confirm.reset.confirm': 'Reset',
   'pipeline.confirm.cancel': 'Cancel',
   'pipeline.notice.paused': 'Pipeline paused',

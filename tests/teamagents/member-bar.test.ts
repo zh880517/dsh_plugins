@@ -77,7 +77,7 @@ function renderBar(overrides: Partial<Parameters<typeof MemberBarView>[0]> = {})
 describe('成员栏：名册行', () => {
   it('五态状态徽标各一：文案 + data-status 样式钩子（灰/绿/品牌动态/暗/红）', () => {
     const statuses: MemberStatus[] = ['not_started', 'running', 'idle', 'ended', 'error'];
-    const labels = ['未入群', '执行任务中', '空闲', '已结束', '出错'];
+    const labels = ['未激活', '工作中', '空闲中', '已结束', '出错'];
     const html = renderBar({
       roster: statuses.map((memberStatus, index) => entry({ roleId: `role-${memberStatus}`, name: `N${index}`, memberStatus })),
     });
@@ -85,6 +85,12 @@ describe('成员栏：名册行', () => {
       expect(html).toContain(`data-status="${status}"`);
       expect(html).toContain(labels[index]!);
     }
+  });
+
+  it('M23：statusKind=reset（reset_team 清理后未重新拉起）→ 单独徽标「已重置（还未激活）」', () => {
+    const html = renderBar({ roster: [entry({ roleId: 'role-reset', memberStatus: 'not_started', statusKind: 'reset' })] });
+    expect(html).toContain('data-status="reset"');
+    expect(html).toContain('已重置（还未激活）');
   });
 
   it('头像 + 角色名 + 行 title（角色名——M5 P0-1 名字截断后仍可悬停找回）三件都在行里', () => {
@@ -149,14 +155,14 @@ describe('成员栏：Lead 置顶行状态', () => {
     expect(leadSegment).not.toContain('ta-memberbar-model');
   });
 
-  it('useSession 桥可用：会话 running=true → 执行任务中；running=false → 空闲（优先于消息活跃度）', () => {
+  it('useSession 桥可用：会话 running=true → 工作中；running=false → 空闲中（优先于消息活跃度）', () => {
     const running = renderBar({ useSession: sessionBridge({ running: true }), messages: [leadMessage(60000)] });
     expect(running).toContain('data-status="running"');
     const idle = renderBar({ useSession: sessionBridge({ running: false }), messages: [leadMessage(1000)] });
     expect(idle).toContain('data-status="idle"');
   });
 
-  it('桥缺席或快照形状异常 → 降级消息活跃度推导：<15s 执行任务中，≥15s 空闲', () => {
+  it('桥缺席或快照形状异常 → 降级消息活跃度推导：<15s 工作中，≥15s 空闲中', () => {
     const recent = renderBar({ messages: [leadMessage(3000)] });
     expect(recent).toContain('data-status="running"');
     const stale = renderBar({ messages: [leadMessage(30000)] });
@@ -192,7 +198,7 @@ describe('成员栏：折叠与容器', () => {
     expect(html).toContain('Members');
     expect(html).toContain('Working');
     expect(html).toContain('Follows Lead');
-    expect(html).not.toContain('执行任务中');
+    expect(html).not.toContain('工作中');
   });
 
   it('TeamMemberBar 容器：初始展开（折叠状态由容器持有，视图两形态直测）', () => {
@@ -590,8 +596,8 @@ describe('成员栏折叠态：运行中计数点（M5-2 P2）', () => {
     });
     expect(html).toContain('ta-memberbar-collapsed-running');
     expect(html).toContain('ta-memberbar-collapsed-dot');
-    expect(html).toContain('title="1 名成员执行任务中"');
-    expect(html).toContain('aria-label="1 名成员执行任务中"');
+    expect(html).toContain('title="1 名成员工作中"');
+    expect(html).toContain('aria-label="1 名成员工作中"');
   });
 
   it('无 running（全 idle/ended）→ 不显示计数点；乐观 ended 的 running 行不计入', () => {
@@ -608,7 +614,7 @@ describe('成员栏折叠态：运行中计数点（M5-2 P2）', () => {
       collapsed: true,
       roster: [entry({ roleId: 'role-a', memberStatus: 'running' }), entry({ roleId: 'role-b', memberStatus: 'running' })],
     });
-    expect(two).toContain('aria-label="2 名成员执行任务中"');
+    expect(two).toContain('aria-label="2 名成员工作中"');
   });
 
   it('展开态不渲染折叠计数点（信息由行状态徽标承担）', () => {

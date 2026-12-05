@@ -455,11 +455,13 @@ export const css = `
   border:1px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-layer-1);
   font-size:10px;line-height:1.3;font-weight:600;color:var(--dsw-alias-label-secondary);
   white-space:nowrap}
-/* 状态徽标五态：not_started 灰 / idle 绿 / running 品牌色动态（呼吸）/ ended 暗 / error 红 */
+/* 状态徽标六态：not_started 灰 / reset 灰虚线（重置后未重新拉起）/ idle 绿 / running 品牌色动态（呼吸）/ ended 暗 / error 红 */
 .ta-memberbar-status{flex:none;padding:1px 7px;border-radius:999px;
   border:1px solid var(--dsw-alias-border-l2);font-size:10px;line-height:1.3;
   white-space:nowrap;color:var(--dsw-alias-label-secondary)}
 .ta-memberbar-status[data-status="not_started"]{color:var(--dsw-alias-label-secondary);opacity:.75}
+.ta-memberbar-status[data-status="reset"]{color:var(--dsw-alias-label-secondary);opacity:.75;
+  border-style:dashed}
 .ta-memberbar-status[data-status="idle"]{color:var(--dsw-alias-state-success-primary);
   border-color:var(--dsw-alias-state-success-primary)}
 .ta-memberbar-status[data-status="running"]{color:var(--dsw-alias-brand-primary);

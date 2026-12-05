@@ -200,7 +200,7 @@ describe('成员卡片（MemberCardDialog）', () => {
     expect(html).toContain('class="ta-avatar" data-avatar="cap" data-color="green" style="width:22px;height:22px"');
     expect(html).toContain('>Dev<');
     expect(html).toContain('data-status="running"');
-    expect(html).toContain('执行任务中');
+    expect(html).toContain('工作中');
     expect(html).toContain('改代码');
     expect(html).toContain('deepseek/glm-5');
     expect(html).toContain('关闭');

@@ -877,13 +877,30 @@ function parseMeta(raw: string | null): unknown {
 export type RoomState = { enabled: false } | RoomStateEnabled;
 
 /**
+ * 名册显示态（M23 / D79）：状态机五态之外多一个 `reset`——`not_started` 再按 `joined_at`
+ * 区分「从未激活」与「reset_team 清理后、尚未重新拉起」。**只用于展示**，不参与状态机/派发
+ * 判定（底层仍是 `room_members.member_status`）。
+ */
+export type MemberDisplayStatus = 'not_started' | 'reset' | 'running' | 'idle' | 'ended' | 'error';
+
+const MEMBER_DISPLAY_STATUSES: ReadonlySet<string> = new Set(['not_started', 'reset', 'running', 'idle', 'ended', 'error']);
+
+/** 底层状态 + 入群历史 → 展示态（joined_at 非空的 not_started = 被 reset_team 清理过） */
+export function displayStatusOf(memberStatus: string, joinedAt: string | null): MemberDisplayStatus {
+  if (memberStatus === 'not_started') return joinedAt === null ? 'not_started' : 'reset';
+  return (MEMBER_DISPLAY_STATUSES.has(memberStatus) ? memberStatus : 'error') as MemberDisplayStatus;
+}
+
+/**
  * REST 名册行（M3-1 起多一个 `model` 合成显示行）：快照 provider/model 均非空时
  * `provider/model`，否则空串（「跟随 Lead」语义，显示文案留给客户端）。字段名固定
  * `model`（string，空=跟随）；其余字段与 M2 契约一字不差。teamagents_roster 工具的
  * RosterSummaryEntry 仍用 RoomRosterEntry（不带 model）——REST 契约独有扩展。
+ * M23：再加 `statusKind`（展示态，含 `reset`）。
  */
 export interface RoomStateRosterEntry extends RoomRosterEntry {
   model: string;
+  statusKind: MemberDisplayStatus;
 }
 
 export interface RoomStateEnabled {
@@ -919,6 +936,7 @@ export function getRoomState(db: SqlDatabase, sessionId: string): RoomState {
         color: snapshot.color,
         avatar: snapshot.avatar,
         memberStatus: member.member_status,
+        statusKind: displayStatusOf(member.member_status, member.joined_at),
         lifecycle: snapshot.lifecycle,
         agentPreset: snapshot.agentPreset,
         model: modelBadgeOf(snapshot),

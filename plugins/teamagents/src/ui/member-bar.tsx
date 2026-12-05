@@ -47,6 +47,7 @@ import {
   requestMemberRebuild,
   stoppableStatus,
   type MemberBarEntry,
+  type MemberDisplayStatus,
   type MemberInteractions,
   type MemberInterruptApi,
   type MemberStatus,
@@ -89,7 +90,7 @@ const selectSessionRunning = (state: unknown): unknown => {
  * 上下文不再保留，可再次投递开新子会话），常驻成员仍是「已结束」（中断/结束后可继续复用语境）。
  * 生命周期缺省（旧房间/旧服务端）按 resident 文案。
  */
-export function StatusBadge({ status, t, lifecycle }: { status: MemberStatus; t: Translate; lifecycle?: RoleLifecycle }): React.ReactElement {
+export function StatusBadge({ status, t, lifecycle }: { status: MemberDisplayStatus; t: Translate; lifecycle?: RoleLifecycle }): React.ReactElement {
   const retired = status === 'ended' && lifecycle === 'task';
   return (
     <span className="ta-memberbar-status" data-status={status} data-lifecycle={retired ? 'task' : undefined}>
@@ -122,8 +123,8 @@ export function ModelBadge({ model, t }: { model: string; t: Translate }): React
 export const MemberRow = React.memo(function MemberRow(props: {
   entry: MemberBarEntry;
   t: Translate;
-  /** 展示状态（已应用乐观 ended） */
-  status: MemberStatus;
+  /** 展示状态（已应用乐观 ended，并优先采用 Host 的 statusKind） */
+  status: MemberDisplayStatus;
   /** 该行停止请求在飞 */
   busy: boolean;
   /** M12 / D58：该行显示「重建」按钮（仅常驻成员行 + 容器提供了重建通道） */
@@ -542,7 +543,10 @@ export function MemberBarView(props: {
           error={insertError !== null && insertError.key === 'Lead' ? insertError.message : null}
         />
         {props.roster.map((entry) => {
-          const status = optimisticMemberStatus(entry.memberStatus, interactions.ended.has(entry.roleId));
+          const actual = optimisticMemberStatus(entry.memberStatus, interactions.ended.has(entry.roleId));
+          // M23：没有乐观覆盖时用 Host 的展示态（not_started 再分「未激活 / 已重置」）；
+          // 刚点停止等乐观覆盖以覆盖为准，避免「已结束」被 reset 旧值盖掉。
+          const status: MemberDisplayStatus = actual === entry.memberStatus ? (entry.statusKind ?? actual) : actual;
           // 行内错误两类合并：停止失败（interactions.errors）优先，其次插入失败（P1-2）
           const stopError = interactions.errors.get(entry.roleId) ?? null;
           const rowError = stopError ?? (insertError !== null && insertError.key === entry.roleId ? insertError.message : null);
@@ -556,7 +560,7 @@ export function MemberBarView(props: {
               // M12 / D58：仅常驻成员行给「重建」；一次性（task）成员每派本就新会话，服务端也会 400
               canRebuild={entry.lifecycle !== 'task' && props.onRebuildMember !== undefined}
               error={rowError}
-              canStop={stoppableStatus(status) && props.onStopMember !== undefined}
+              canStop={stoppableStatus(actual) && props.onStopMember !== undefined}
               onInsert={props.onInsertMention}
               onStop={props.onStopMember}
               onRebuild={props.onRebuildMember}

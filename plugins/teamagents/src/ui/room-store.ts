@@ -194,6 +194,9 @@ export function createRoomTracker(options: RoomTrackerOptions): RoomTracker {
         && entry.description === other.description
         && entry.color === other.color
         && entry.memberStatus === other.memberStatus
+        // M23：statusKind 参与比对——reset_team 后 memberStatus 仍是 not_started，只有 statusKind
+        // 从 not_started 变 reset；不比较会让「已重置（还未激活）」徽标滞后到下一次状态变化。
+        && entry.statusKind === other.statusKind
         && entry.model === other.model
         // M8：lifecycle 也参与比对——D3 快照语义下房间内一般不变，但一次探测间隙内
         // disable+enable 改选到生命周期不同的同名册时，不比较会让「一次性」小标/「已退场」文案滞留旧值。

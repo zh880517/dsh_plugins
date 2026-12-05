@@ -298,7 +298,7 @@ describe('页签三态（TeamChatView 静态渲染）', () => {
     expect(html).toContain('ta-memberbar-lead');
     expect(html).toContain('data-role-id="role-a"');
     expect(html).toContain('data-status="running"');
-    expect(html).toContain('执行任务中');
+    expect(html).toContain('工作中');
     expect(html).toContain('deepseek/glm-5');
   });
 
@@ -453,6 +453,10 @@ describe('群聊样式护栏（M17/M18/M19）', () => {
     expect(rule('.ta-bubble-row')).toContain('align-items:flex-start');
     expect(rule('.ta-bubble-author')).toContain('padding-top:7px');
     expect(rule('.ta-bubble-author')).not.toContain('padding-bottom');
+  });
+
+  it('M23：reset 状态徽标有独立样式钩子（灰虚线）', () => {
+    expect(rule('.ta-memberbar-status[data-status="reset"]')).toContain('border-style:dashed');
   });
 });
 

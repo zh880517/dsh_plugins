@@ -112,7 +112,7 @@ describe('@按钮（composer.dock 条目）', () => {
     expect(html).toContain('>Dev<');
     expect(html).toContain('>QA<');
     expect(html).toContain('data-status="running"');
-    expect(html).toContain('执行任务中');
+    expect(html).toContain('工作中');
     expect(html).toContain('插入');
     // 空选中：确认按钮禁用
     expect(html).toMatch(/<button type="button" class="ta-btn ta-btn-primary" disabled=""/);

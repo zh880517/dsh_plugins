@@ -1575,6 +1575,19 @@ function parseMeta(raw) {
 		return null;
 	}
 }
+var MEMBER_DISPLAY_STATUSES = /* @__PURE__ */ new Set([
+	"not_started",
+	"reset",
+	"running",
+	"idle",
+	"ended",
+	"error"
+]);
+/** 底层状态 + 入群历史 → 展示态（joined_at 非空的 not_started = 被 reset_team 清理过） */
+function displayStatusOf(memberStatus, joinedAt) {
+	if (memberStatus === "not_started") return joinedAt === null ? "not_started" : "reset";
+	return MEMBER_DISPLAY_STATUSES.has(memberStatus) ? memberStatus : "error";
+}
 /** 快照模型字段的合成显示行：`provider/model` 或空串（跟随 Lead） */
 function modelBadgeOf(snapshot) {
 	return snapshot.provider !== "" && snapshot.model !== "" ? `${snapshot.provider}/${snapshot.model}` : "";
@@ -1597,6 +1610,7 @@ function getRoomState(db, sessionId) {
 				color: snapshot.color,
 				avatar: snapshot.avatar,
 				memberStatus: member.member_status,
+				statusKind: displayStatusOf(member.member_status, member.joined_at),
 				lifecycle: snapshot.lifecycle,
 				agentPreset: snapshot.agentPreset,
 				model: modelBadgeOf(snapshot)
@@ -2661,7 +2675,7 @@ function renderLeadCharter(room, members) {
 		"",
 		"群成员名册（开启时快照，群内人格稳定；@ 提及按名匹配）：",
 		...rosterLines(members),
-		`（共 ${members.length} 名成员；成员在首次被派发或首次被 @ 时才入群——未入群前显示「未入群」，期间用户消息由你正常应答。）`
+		`（共 ${members.length} 名成员；成员在首次被派发或首次被 @ 时才入群——未入群前成员栏显示「未激活」，reset_team 清理后显示「已重置（还未激活）」；期间用户消息由你正常应答。）`
 	];
 	if (scratchDir !== null) lines.push("", `本会话临时目录（全群共享，产物与中间文件都放这里）：${scratchDir}`, "- 一次性成员（名册里标「（一次性）」）完成即退场：收到它的结算通知后，由你决定下游并 teamagents_dispatch，把产物路径写进 context；不要重复派发已退场的任务。");
 	const teamPrompt = teamPromptOf(room);

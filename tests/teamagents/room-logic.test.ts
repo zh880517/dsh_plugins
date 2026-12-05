@@ -45,7 +45,7 @@ describe('parseRoomState：两态契约', () => {
       enabled: true,
       teamName: null,
       roster: [
-        { roleId: 'role-a', name: 'Reviewer', description: '审查', color: 'blue', memberStatus: 'not_started', model: 'deepseek/glm-5' },
+        { roleId: 'role-a', name: 'Reviewer', description: '审查', color: 'blue', memberStatus: 'not_started', statusKind: 'not_started', model: 'deepseek/glm-5' },
       ],
       locked: false,
       counts: { messages: 3 },
@@ -84,6 +84,20 @@ describe('parseRoomState：两态契约', () => {
       expect(parsed?.enabled === true ? parsed.roster[0]?.memberStatus : undefined).toBe(memberStatus);
       expect(parsed?.enabled === true ? parsed.roster[0]?.model : undefined).toBe('');
     }
+  });
+
+  it('M23：statusKind 六态白名单；缺失/越界 → 用 memberStatus 兜底（旧 Host 不误显示 reset）', () => {
+    const base = { enabled: true, teamName: 'x', locked: false, counts: { messages: 0 } } as const;
+    const entry = { roleId: 'r', name: 'N', description: '', color: 'blue', model: '' };
+    const kindOf = (rosterEntry: Record<string, unknown>): unknown => {
+      const parsed = parseRoomState({ ...base, roster: [rosterEntry] });
+      return parsed?.enabled === true ? parsed.roster[0]?.statusKind : undefined;
+    };
+    expect(kindOf({ ...entry, memberStatus: 'not_started', statusKind: 'reset' })).toBe('reset');
+    // 旧 Host 缺 statusKind → 沿用 memberStatus
+    expect(kindOf({ ...entry, memberStatus: 'idle' })).toBe('idle');
+    // 越界词表 → 沿用 memberStatus（不是 error，也不是 reset）
+    expect(kindOf({ ...entry, memberStatus: 'running', statusKind: 'paused' })).toBe('running');
   });
 
   it('M5-2 #25：坏条目按条跳过（不整包失败）；好坏混排时只丢坏行', () => {

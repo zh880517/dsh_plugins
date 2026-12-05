@@ -196,10 +196,11 @@ var ZH = {
 	"members.count.title": "共 {count} 名成员（不含 Lead）",
 	"members.collapse": "收起成员栏",
 	"members.expand": "展开成员栏",
-	"members.running.count": "{count} 名成员执行任务中",
-	"members.status.not_started": "未入群",
-	"members.status.idle": "空闲",
-	"members.status.running": "执行任务中",
+	"members.running.count": "{count} 名成员工作中",
+	"members.status.not_started": "未激活",
+	"members.status.reset": "已重置（还未激活）",
+	"members.status.idle": "空闲中",
+	"members.status.running": "工作中",
 	"members.status.ended": "已结束",
 	"members.status.error": "出错",
 	"members.status.retired": "已退场",
@@ -248,7 +249,7 @@ var ZH = {
 	"pipeline.confirm.skip.body": "该任务会被取消（在跑阶段先中止），队列继续下一条。",
 	"pipeline.confirm.skip.confirm": "跳过",
 	"pipeline.confirm.reset.title": "重置团队？",
-	"pipeline.confirm.reset.body": "只清理一次性（task）成员的调度簿记：子会话记录清空、状态回到「未入群」、派发计数归零；在跑的会被中断。常驻成员、名册、群聊历史与产物目录都不动。",
+	"pipeline.confirm.reset.body": "只清理一次性（task）成员的调度簿记：子会话记录清空、状态回到「已重置（还未激活）」、派发计数归零；在跑的会被中断。常驻成员、名册、群聊历史与产物目录都不动。",
 	"pipeline.confirm.reset.confirm": "重置",
 	"pipeline.confirm.cancel": "取消",
 	"pipeline.notice.paused": "流水线已暂停",
@@ -461,7 +462,8 @@ var EN = {
 	"members.collapse": "Collapse member list",
 	"members.expand": "Expand member list",
 	"members.running.count": "{count} working",
-	"members.status.not_started": "Not joined",
+	"members.status.not_started": "Not activated",
+	"members.status.reset": "Reset (not activated)",
 	"members.status.idle": "Idle",
 	"members.status.running": "Working",
 	"members.status.ended": "Ended",
@@ -512,7 +514,7 @@ var EN = {
 	"pipeline.confirm.skip.body": "The task will be cancelled (a running stage is stopped first) and the queue moves on to the next one.",
 	"pipeline.confirm.skip.confirm": "Skip",
 	"pipeline.confirm.reset.title": "Reset the team?",
-	"pipeline.confirm.reset.body": "Only the scheduling records of one-shot (task) members are cleared: child-session records wiped, status back to \"not joined\", dispatch count reset; running ones are interrupted. Resident members, the roster, chat history and artifact directories are untouched.",
+	"pipeline.confirm.reset.body": "Only the scheduling records of one-shot (task) members are cleared: child-session records wiped, status back to \"reset (not activated)\", dispatch count reset; running ones are interrupted. Resident members, the roster, chat history and artifact directories are untouched.",
 	"pipeline.confirm.reset.confirm": "Reset",
 	"pipeline.confirm.cancel": "Cancel",
 	"pipeline.notice.paused": "Pipeline paused",
@@ -1106,11 +1108,13 @@ var css = `
   border:1px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-layer-1);
   font-size:10px;line-height:1.3;font-weight:600;color:var(--dsw-alias-label-secondary);
   white-space:nowrap}
-/* 状态徽标五态：not_started 灰 / idle 绿 / running 品牌色动态（呼吸）/ ended 暗 / error 红 */
+/* 状态徽标六态：not_started 灰 / reset 灰虚线（重置后未重新拉起）/ idle 绿 / running 品牌色动态（呼吸）/ ended 暗 / error 红 */
 .ta-memberbar-status{flex:none;padding:1px 7px;border-radius:999px;
   border:1px solid var(--dsw-alias-border-l2);font-size:10px;line-height:1.3;
   white-space:nowrap;color:var(--dsw-alias-label-secondary)}
 .ta-memberbar-status[data-status="not_started"]{color:var(--dsw-alias-label-secondary);opacity:.75}
+.ta-memberbar-status[data-status="reset"]{color:var(--dsw-alias-label-secondary);opacity:.75;
+  border-style:dashed}
 .ta-memberbar-status[data-status="idle"]{color:var(--dsw-alias-state-success-primary);
   border-color:var(--dsw-alias-state-success-primary)}
 .ta-memberbar-status[data-status="running"]{color:var(--dsw-alias-brand-primary);
@@ -4095,6 +4099,14 @@ var MEMBER_STATUSES = /* @__PURE__ */ new Set([
 	"ended",
 	"error"
 ]);
+var MEMBER_DISPLAY_STATUSES = /* @__PURE__ */ new Set([
+	"not_started",
+	"reset",
+	"running",
+	"idle",
+	"ended",
+	"error"
+]);
 var MESSAGE_KINDS = /* @__PURE__ */ new Set([
 	"user",
 	"lead",
@@ -4186,6 +4198,8 @@ function parseRosterEntry(raw) {
 	if (color === null) return null;
 	const rawStatus = readString(raw.memberStatus);
 	const memberStatus = rawStatus !== null && MEMBER_STATUSES.has(rawStatus) ? rawStatus : "error";
+	const rawStatusKind = readString(raw.statusKind);
+	const statusKind = rawStatusKind !== null && MEMBER_DISPLAY_STATUSES.has(rawStatusKind) ? rawStatusKind : memberStatus;
 	const model = readString(raw.model);
 	if (model === null) return null;
 	const rawLifecycle = readString(raw.lifecycle);
@@ -4200,6 +4214,7 @@ function parseRosterEntry(raw) {
 		description,
 		color,
 		memberStatus,
+		statusKind,
 		model
 	};
 	if (avatar !== void 0) entry.avatar = avatar;
@@ -5669,7 +5684,8 @@ function MemberBarView(props) {
 		onInsert: props.onInsertMention,
 		error: insertError !== null && insertError.key === "Lead" ? insertError.message : null
 	}), props.roster.map((entry) => {
-		const status = optimisticMemberStatus(entry.memberStatus, interactions.ended.has(entry.roleId));
+		const actual = optimisticMemberStatus(entry.memberStatus, interactions.ended.has(entry.roleId));
+		const status = actual === entry.memberStatus ? entry.statusKind ?? actual : actual;
 		const rowError = interactions.errors.get(entry.roleId) ?? null ?? (insertError !== null && insertError.key === entry.roleId ? insertError.message : null);
 		return /* @__PURE__ */ react.createElement(MemberRow, {
 			key: entry.roleId,
@@ -5679,7 +5695,7 @@ function MemberBarView(props) {
 			busy: interactions.busy.has(entry.roleId),
 			canRebuild: entry.lifecycle !== "task" && props.onRebuildMember !== void 0,
 			error: rowError,
-			canStop: stoppableStatus(status) && props.onStopMember !== void 0,
+			canStop: stoppableStatus(actual) && props.onStopMember !== void 0,
 			onInsert: props.onInsertMention,
 			onStop: props.onStopMember,
 			onRebuild: props.onRebuildMember
@@ -5829,7 +5845,7 @@ function MemberCardDialog(props) {
 		useSession: props.useSession,
 		messages: props.messages
 	}) : /* @__PURE__ */ react.createElement(StatusBadge, {
-		status: member.memberStatus,
+		status: member.statusKind ?? member.memberStatus,
 		lifecycle: member.lifecycle,
 		t
 	}), /* @__PURE__ */ react.createElement("button", {
@@ -6636,7 +6652,7 @@ function MentionDockView(props) {
 		size: 18,
 		title: ""
 	}), /* @__PURE__ */ react.createElement("span", { className: "ta-composer-picker-name" }, entry.name), /* @__PURE__ */ react.createElement(StatusBadge, {
-		status: entry.memberStatus,
+		status: entry.statusKind ?? entry.memberStatus,
 		lifecycle: entry.lifecycle,
 		t
 	})))), props.insertFailed && /* @__PURE__ */ react.createElement("p", {
@@ -6797,7 +6813,7 @@ function createRoomTracker(options) {
 		if (left.length !== right.length) return false;
 		return left.every((entry, index) => {
 			const other = right[index];
-			return entry.roleId === other.roleId && entry.name === other.name && entry.description === other.description && entry.color === other.color && entry.memberStatus === other.memberStatus && entry.model === other.model && entry.lifecycle === other.lifecycle;
+			return entry.roleId === other.roleId && entry.name === other.name && entry.description === other.description && entry.color === other.color && entry.memberStatus === other.memberStatus && entry.statusKind === other.statusKind && entry.model === other.model && entry.lifecycle === other.lifecycle;
 		});
 	};
 	const applyRoomState = (sessionId, parsed) => {

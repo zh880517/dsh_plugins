@@ -350,7 +350,30 @@ describe('getRoomState 两态', () => {
       'model',
       'name',
       'roleId',
+      'statusKind',
     ]);
+    db.close();
+  });
+
+  // M23 / D79：not_started 再按 joined_at 分「从未激活」与「reset_team 清理后未重新拉起」；
+  // 只影响展示，底层 memberStatus 仍是 not_started（派发/停止逻辑不变）。
+  it('statusKind：not_started + joined_at=null → not_started；joined_at 有值 → reset；其余沿用 memberStatus', async () => {
+    const db = openMemoryDb();
+    const { teamId, roleIds } = seedTeam(db);
+    await enableRoom(db, { sessionId: 's-1', teamId }, ALWAYS);
+    const fresh = getRoomState(db, 's-1');
+    expect(fresh.enabled && fresh.roster.every((entry) => entry.statusKind === 'not_started')).toBe(true);
+
+    // 模拟 reset_team 后：status 回 not_started，但 joined_at 保留
+    db.prepare("UPDATE room_members SET member_status = 'not_started', joined_at = '2026-12-01T00:00:00.0001Z' WHERE room_id = 's-1' AND role_id = ?").run(roleIds[0]);
+    // 其余状态原样透出
+    db.prepare("UPDATE room_members SET member_status = 'running' WHERE room_id = 's-1' AND role_id = ?").run(roleIds[1]);
+    const state = getRoomState(db, 's-1');
+    expect(state.enabled).toBe(true);
+    const byName = new Map(state.enabled ? state.roster.map((entry) => [entry.name, entry]) : []);
+    expect(byName.get('Architect')?.statusKind).toBe('reset');
+    expect(byName.get('Architect')?.memberStatus).toBe('not_started');
+    expect(byName.get('Dev')?.statusKind).toBe('running');
     db.close();
   });
 
