@@ -1655,7 +1655,10 @@ function rosterSummary(db, sessionId) {
 	if (row === void 0) throw new RoomError("room-not-enabled", sessionId, `会话 ${sessionId} 未开启 TeamAgents 群聊`, "只有房间的 Lead 能查看名册；先在该会话上开启群聊。");
 	const lastByRole = /* @__PURE__ */ new Map();
 	const messages = db.prepare("SELECT room_id, seq, kind, author_role_id, author_name, content, ts, source_session, source_seq, meta FROM room_messages WHERE room_id = ? ORDER BY seq ASC").all(sessionId);
-	for (const message of messages) if (message.author_role_id !== null) lastByRole.set(message.author_role_id, message);
+	for (const message of messages) {
+		if (message.author_role_id === null || message.content.trim() === "") continue;
+		lastByRole.set(message.author_role_id, message);
+	}
 	const members = listRoomMemberRows(db, row.id);
 	return {
 		room: {
@@ -1693,7 +1696,7 @@ function rosterSummary(db, sessionId) {
 function roomContext(db, sessionId, limit) {
 	const row = getRoomRow(db, sessionId);
 	if (row === void 0) throw new RoomError("room-not-enabled", sessionId, `会话 ${sessionId} 未开启 TeamAgents 群聊`, "只有房间的 Lead 能读取群上下文；先在该会话上开启群聊。");
-	const rows = db.prepare("SELECT room_id, seq, kind, author_role_id, author_name, content, ts, source_session, source_seq, meta FROM room_messages WHERE room_id = ? ORDER BY seq DESC LIMIT ?").all(sessionId, limit);
+	const rows = db.prepare("SELECT room_id, seq, kind, author_role_id, author_name, content, ts, source_session, source_seq, meta FROM room_messages WHERE room_id = ? AND trim(content, ' ' || char(9) || char(10) || char(13)) <> '' ORDER BY seq DESC LIMIT ?").all(sessionId, limit);
 	return {
 		room: {
 			sessionId: row.id,
@@ -4304,6 +4307,7 @@ function foldEvent(db, input) {
 		if (isLead) {
 			if (USER_SOURCE_KINDS.has(sourceKind)) {
 				const text = textOfMessageContent(data?.content);
+				if (text.trim() === "") return { action: "skipped" };
 				const artifacts = artifactsOf(room, text);
 				return insertProjection(db, room, {
 					roomId: room.sessionId,
@@ -4325,6 +4329,7 @@ function foldEvent(db, input) {
 				const sender = senderSessionId === void 0 ? void 0 : room.members.find((entry) => entry.childSessionId === senderSessionId);
 				if (sender === void 0) return { action: "skipped" };
 				const content = textOfMessageContent(data?.content, { stripRelayPrefix: true });
+				if (content.trim() === "") return { action: "skipped" };
 				const artifacts = artifactsOf(room, content);
 				return insertProjection(db, room, {
 					roomId: room.sessionId,
@@ -4345,6 +4350,7 @@ function foldEvent(db, input) {
 		}
 		if (sourceKind === "agent-message" && senderSessionId === room.sessionId) {
 			const content = textOfMessageContent(data?.content, { stripRelayPrefix: true });
+			if (content.trim() === "") return { action: "skipped" };
 			const artifacts = artifactsOf(room, content);
 			return insertProjection(db, room, {
 				roomId: room.sessionId,
@@ -4367,6 +4373,7 @@ function foldEvent(db, input) {
 		const rawContent = event.data?.message?.content;
 		if (!Array.isArray(rawContent)) return { action: "skipped" };
 		const content = textOfMessageContent(rawContent);
+		if (content.trim() === "") return { action: "skipped" };
 		const artifacts = artifactsOf(room, content);
 		const meta = artifacts.length > 0 ? JSON.stringify({ artifacts }) : null;
 		if (isLead) return insertProjection(db, room, {

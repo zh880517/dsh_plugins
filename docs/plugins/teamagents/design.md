@@ -461,7 +461,7 @@ Lead 章程要点（同 v1：名册 + 派发协议 + room_context/roster 补偿�
 - **条件注册**：当前会话已 enable（sync 模式——会话切换/enable 动作/6s 状态轮询驱动 `GET /teamagents/sessions/:id`，注册/注销页签；aiworkflow 运行图页签同款动态注册范式，client.tsx:56-96）。props 已核实：渲染 props 带 `sessionId`（+ owner props `inspectCall/openView` 等，本插件不用）；注册项 `id/order/label`（label 走 locale）。**conversation.view 区在会话空白时不渲染**（DefaultConversationViews.tsx:32-43 实证）——enable 发生在 hero 相位，首条消息发出后页签/成员栏/@按钮同批出现。
 - 布局：左主区消息流 + 右侧成员栏（可折叠）。
 - **消息流**（IM 气泡，按作者区分样式与署名）：
-  - `user` 右侧主色；`member` 左侧带角色色边；`lead` 左侧带 Lead 标识；`system` 居中灰字；`meta.to_role` 渲染「→ @名」标记（统一用角色名）
+  - `user` 与 `lead` 同侧在右（`lead` 带 Lead 标识，见 §27.4 / D76）；`member` 左侧带角色色边；`system` 居中灰字；`meta.to_role` 渲染「→ @名」标记（统一用角色名）
   - **@处理**：只在 markdown **纯文本段**扫描（围栏代码块 / 行内代码 / 粗体强调符内不解析）；Host 路由解析前同样剥掉围栏与行内代码 span（`message-text.stripCodeSpans`，与 `splitMarkdownBlocks` 同口径）——**代码里的 `@名` 两侧都不路由也不高亮**，粗体因 token 不以 `@` 开头天然两侧一致；成员与 `@Lead` 是可点 chip → 成员卡片浮层（实时状态/描述/模型；随名册轮询更新）；`@所有人` 只高亮（中性静态样式，不可点——组提及没有单人卡片）
   - **文件链接**：正文中的路径类 token 渲染为可点按钮（非导航语义）；v1 点击**复制路径**并 3s toast（失败提示手动选中）；识别口径——URL 优先、代码块/行内代码内不识别、Windows 盘符（含 `:行:列`）/中文目录/`./`·`../` 可识别、含分隔符的相对路径要求末段带已知扩展名或尾 `/`（防 `and/or`、`1/2`、域名片段误判）；接宿主右栏文档预览（sidebar-right 资源协议）留 P2（客户端无通用文件打开 API）
   - Markdown 渲染（代码块等宽，对齐宿主会话页行为）
@@ -1524,7 +1524,43 @@ ALTER TABLE room_members ADD COLUMN write_scopes TEXT NOT NULL DEFAULT '[]';
 - 静态面：typecheck / 全量测试 / build / `check:plugin` / `check:docs`。
 - 真机点验（用户）：配置页给「DSH插件开发组」写一段团队约定 → 开房 → Lead 与成员都看到；改分组约定后已开房间不变；空约定时行为与升级前一致。
 
-## 18. 评审决策点（结论记录；D1–D13 = 2026-12-01 v2 评审，D14–D24 = 实现期决策 / v1.0.0 定稿，D25–D28 = M7 配置管理 / v1.1.x，D29–D34 = M8 一次性成员 / v1.2.0，D35–D38 = M9 角色 Preset / v1.3.0，D39–D42 = M10 数据根 / M11 头像 / v1.4–v1.5，D43–D59 = M12 开发流水线 / v1.6.0 已实施，其中 D57/D58 为修订轮 2、D59 为修订轮 3 按用户反馈新增，D60–D61 = M13 分组级成员会话策略 / v1.7.0 已实施）
+## 27. v1.10.3 显示修复：空气泡、滚动与长消息折叠（M17–M19，已实施）
+
+三处都来自 2026-12-05 对真实房间 `session-ce2537c3…` 的复盘（224 条群消息里 166 条正文为空；群聊页签「每次都要自己从上往下翻」且成员栏跟着一起滚；长报告把消息流淹没）。只改投影与展示层，不动既有表结构、不删任何历史行。
+
+### 27.1 空正文不投影（D73）
+
+- **现象**：房间 224 条消息里 166 条 `content=''`（Lead 55/49、成员 160/117；`代码审查` 40 条里 38 条空）——群里是一墙只有署名的空气泡。
+- **根因**：`assistant/message` 是每个模型 step 一条；工具密集回合、以及「Lead 用 `teamagents_post` 发言」的形态下，绝大多数 step 只有 `reasoning` + `tool-call`，没有 `text`。投影器只守了 `content` 非数组，抽出的空串照样落库（`project.ts:223-259`）。`user/message` 分支同样只守了非数组（M3-1 加固 ①），空数组 / 纯空白 / 只有图片块的用户事件也会落空行——本次两侧一起补。
+- **修法**：`textOfMessageContent()` 结果 `trim() === ''` → `{action:'skipped'}`；同样的守卫对称加到 user / agent-message 三处（空 user 消息还会误锁房间）。**不删数据、不加迁移**：老库已有的空行由展示层过滤（`chat-view` 的 `visibleMessages`）与读取层过滤（`roomContext` 的空白集合判定、`rosterSummary` 的 lastMessage 跳过空行）兜住。`roomContext` 的 SQL 必须用 `trim(content, ' ' || char(9) || char(10) || char(13))`——SQLite 的 `trim(X)` 只去空格，旧投影可能写 `'\n'`/`'\t'`，只写 `trim(content)` 会与 JS 侧口径不一致（M17 审查 A1）。
+- **取舍（图片/文件消息）**：`message-text.ts` 本就丢弃 image/file 块（设计 §17 v1 范围外），因此空正文守卫不会丢可见内容；但「只发图片」的用户消息现在**不落行、也不锁房**（`isRoomLocked` 只看 `kind='user'` 行）——群里零痕迹，这是「空正文 = 不是发言」的推论，记录为已知取舍（若要留占位可后续落一条 `[图片]` system，但会与「不落空气泡」冲突）。
+- **为什么不在 `listRoomMessages` 过滤**：轮询游标 `lastSeq` 必须按原始 `MAX(seq)` 前进，若在列表查询里过滤，游标会卡在空行前反复重取；老房间首屏可能被空行占掉一部分 `MESSAGES_PAGE_LIMIT` 名额，需要多翻一页（一次性代价）。
+- **为什么不合并同回合文本**：先去掉「不是发言的 step」；同回合多段文本仍各自成气泡（IM 语义，与宿主按 step 组织一致），合并留给 P2。
+- **测试**：`project.test.ts` 6 例（Lead / 成员 assistant 只含 reasoning+tool、空白 text、空 user content 且不锁房/不动活跃时间、agent-message 只剩 relay 前缀两条）；`rooms.test.ts` 两处读路径过滤（含 `'\n\t '` 纯空白）；`chat-render.test.ts` 老数据过滤与空态。
+
+### 27.2 群聊页签接管自身滚动（D74）
+
+- **现象**：不自动贴底（每次手动从上往下翻）；聊天区和右侧成员栏一起滚。
+- **根因**：`conversation.view` 默认渲染在宿主 `.scrollBody`（`overflow-y:auto`）里，活跃期 `.viewArea` 是 `flex:1 0 auto; min-height:auto`——视图高度随内容长，滚动发生在宿主而不是 `.ta-chat-list`。于是 ① `element.scrollTop = scrollHeight` 作用在不可滚动的元素上，永远无效；② 成员栏与消息流同属一个滚动区，一起滚。
+- **宿主契约**：视图根节点声明 `data-conversation-composer-overlay` 后，`ConversationRoot.module.css` 把 `.viewArea` 切成 `flex:1 1 0; min-height:0; overflow:hidden`、输入区改为绝对定位浮层；视图必须自己滚动并让出 `--dsh-composer-height`。宿主两个官方视图 `TrajectoryView` / `StatsView` 用的是同一个属性。
+- **修法**：`.ta-chat` 加该属性；`.ta-chat-list` 容器有界（真正可滚）；贴底 effect 改 `useLayoutEffect`（首帧前贴底，不闪）；切房间在 layout 阶段复位跟随并直接贴新房间底部；列表与成员栏各自 `padding-bottom: calc(var(--dsh-composer-height, 152px) + …)` 让开浮层输入区。
+- **兼容性**：依赖宿主支持 `data-conversation-composer-overlay`（当前 DSH 版本；`TrajectoryView`/`StatsView` 同款）。旧宿主会忽略该属性、退回「宿主滚动」的旧行为，而我们自己的 152px 底距照旧生效 → 底部多留白；功能不坏但观感退化，因此最低宿主版本按当前 DSH 记（README 安装说明）。
+- **测试**：`chat-render.test.ts` 断言根节点带该属性 + 样式护栏（两条 `padding-bottom` 规则真实存在）；滚动判定矩阵仍由 `chat-scroll.test.ts` 覆盖（纯逻辑未变）。真机点验：切到群聊页签应直接落底；有新消息时贴底跟随；上翻后出「有新消息 ↓」且不被抢滚动；成员栏与消息流各自滚动。
+
+### 27.3 长消息默认折叠（M18 / D75）
+
+- **现象**：成员回群的 DONE 报告、补丁说明动辄 2000–6000 字符，一屏都是同一条消息，后面的对话被挤走。
+- **修法**：非 system 气泡在正文超过 **600 字符**或 **16 行**任一阈值时默认折叠——正文容器 `.ta-md` 裁到 300px 高、底部 26px 渐隐；气泡内渲染「展开全文 / 收起」切换（`aria-expanded`，`data-collapsed` 供样式与测试定位）。展开状态是气泡本地 `useState`：轮询刷新不折叠已展开的消息，切页签重新挂载才复位（与「页签打开即贴底」同一次挂载周期）。
+- **为什么按字符/行数而不是测量 DOM**：一个房间 200+ 气泡，逐条 `ResizeObserver` 测量代价高且窗口缩放要重算；字符/行数阈值是纯函数、可单测、确定性。代价是极少数「恰好超阈值但屏幕很宽/很窄」的消息折叠得略早或略晚——可接受。
+- **测试**：`shouldCollapseContent` 阈值边界（等值不折、+1 折、行数边界、末尾换行不多算一行）；长/短/system/user 四类静态渲染；英文文案；样式护栏（300px 上限 + 切换按钮）。
+
+### 27.4 用户与 Lead 同侧、成员对侧（M19 / D76）
+
+- **需求**：用户原话「我发的消息和leader在右侧显示，其它的成员在左侧显示」。
+- **修法**：气泡行归属改为 `isRightSide = kind === 'user' || kind === 'lead'` → 行加 `ta-bubble-row-self`（`flex-direction:row-reverse`），member 保持左侧；system 居中不变。Lead 仍渲染 Lead 徽标：`row-reverse` 下 author 节点（DOM 里在气泡前）排到主轴起点，即**徽标在气泡右侧**、气泡在其左——与 IM「自己这侧头像在最右」一致；用户不署名。右对齐 Lead 气泡的尾巴换到右下角（`.ta-bubble-row-self .ta-bubble-lead`），与 user 气泡同口径。
+- **测试**：`chat-render.test.ts` 更新 lead 断言（原「左侧」改为「右侧 + row-self」）并新增 M19「用户/Lead 在右、成员在左」；静态渲染可直接查 `ta-bubble-row-self`；样式护栏断言 `row-self` 是 `align-self:flex-end` + `row-reverse`、右对齐 Lead 尾巴在右下。
+
+## 18. 评审决策点（结论记录；D1–D13 = 2026-12-01 v2 评审，D14–D24 = 实现期决策 / v1.0.0 定稿，D25–D28 = M7 配置管理 / v1.1.x，D29–D34 = M8 一次性成员 / v1.2.0，D35–D38 = M9 角色 Preset / v1.3.0，D39–D42 = M10 数据根 / M11 头像 / v1.4–v1.5，D43–D59 = M12 开发流水线 / v1.6.0 已实施，其中 D57/D58 为修订轮 2、D59 为修订轮 3 按用户反馈新增，D60–D61 = M13 分组级成员会话策略 / v1.7.0 已实施，D62–D68 = M14 宿主能力对齐 / v1.8.0，D69–D70 = M15 复制 / v1.9.0，D71–D72 = M16 团队约定 / v1.10.0，D73–D76 = M17–M19 显示修复、长消息折叠与左右归属 / v1.10.3 已实施）
 
 | # | 决策 | 结论 |
 |---|---|---|
@@ -1600,6 +1636,10 @@ ALTER TABLE room_members ADD COLUMN write_scopes TEXT NOT NULL DEFAULT '[]';
 | D70 | 复制的触发面（三面同源） | **Lead 已拍板（2026-12-03）、已实施 v1.9.0，最终验收由用户确认**：REST `POST /teamagents/roles/duplicate` / `/teams/duplicate`（`{sourceId, name?}`，**立即创建**，单事务）+ 工具 `teamagents_role`/`teamagents_team` 的 `action: 'duplicate'`（立即创建，与 REST 共用服务层实现，不经 HTTP 自调用，M7 纪律）+ Client 角色卡/分组卡「复制」按钮（**预填新建表单、保存才创建**，取消零副作用）。刻意不对称的理由：人侧误点不该产生脏行，Agent 侧没有表单；两者落点仍是同一 create 服务，不新增写路径（§25.3） |
 | D71 | 分组级团队约定 `teams.prompt` | **Lead 已拍板（2026-12-03）、M16 待实施、最终验收由用户确认（用户反馈「是不是缺少了群组默认提示词」）**：迁移 v10 加 `teams.prompt`（≤4000 字符，缺省 `''`）+ `rooms.team_prompt`（enable 快照，D3）；注入 Lead 章程与**每个成员**章程各一段；空串 = **零注入**（旧房间/旧分组章程一字不变）；改分组不影响已开启房间；`duplicateTeam` 一并复制；分组 `description` 维持纯元数据语义（仍不入上下文）。REST/工具 `prompt` 字段 + `changed` 矩阵同步，Client 分组表单多行文本框 + 「含团队约定」提示（§26） |
 | D72 | 团队约定的注入位置与边界 | **Lead 已拍板（2026-12-03）、M16 待实施、最终验收由用户确认**：只拼接进**章程文本**（Lead 章程在派发协议前、成员章程在职责章程后），**不**新增独立 system 段位——章程本身是快照文本、已按 room 渲染，另开段位只会让 system 前缀随分组变化而丢缓存；**不**在流水线阶段简报里重复注入（成员章程已含，每阶段重复占 token）；**不**进 `GET /sessions/:id` 房间视图（避免无谓 payload），成员/Lead 也不新增工具（§26.3） |
+| D73 | 空正文 assistant step 要不要投影 | **2026-12-05 复盘后拍板、v1.10.3 已实施**：不投影——`textOfMessageContent()` 为空（`trim() === ''`）的 `assistant/message` 一律 `skipped`；同一守卫对称加到 user / agent-message 三处。理由：只有 `reasoning` + `tool-call` 的 step 在群里没有可渲染正文，落库就是空气泡，并污染 `room_context` 与 `roster.lastMessage`。**不删历史数据、不加迁移**；老空行由展示层与读取层过滤兜住（§27.1） |
+| D74 | 群聊页签的滚动归属 | **2026-12-05 复盘后拍板、v1.10.3 已实施**：视图根节点声明 `data-conversation-composer-overlay`，由视图自己拥有滚动区（`ConversationRoot.module.css` 据此把 `.viewArea` 切成有界裁剪盒、输入区变浮层；与 TrajectoryView / StatsView 同契约）；贴底用 layout effect，切房间在 layout 阶段复位；消息流与成员栏各自滚动并让出 `--dsh-composer-height`。不自己算 `100dvh`、不依赖宿主 `.scrollBody`（§27.2） |
+| D75 | 长消息折叠的阈值与状态 | **2026-12-05 用户反馈后拍板、v1.10.3 已实施（用户原话「聊天内容过长应该折叠显示一部分，增加展开功能，点击展开，再点击折叠」）**：非 system 气泡正文 **>600 字符或 >16 行**任一超标即默认折叠（`max-height:300px` + 底部渐隐），气泡内「展开全文 / 收起」切换；状态是气泡本地 `useState`，轮询不重置、切页签重新挂载复位。**不**用逐条 DOM 测量（200+ 气泡的 ResizeObserver 代价与缩放重算不划算），阈值判定是纯函数可单测。system 播报不折叠（§27.3） |
+| D76 | 群聊气泡的左右归属 | **2026-12-05 用户反馈后拍板、v1.10.3 已实施（用户原话「我发的消息和leader在右侧显示，其它的成员在左侧显示」）**：`user` 与 `lead` 同属右侧（`ta-bubble-row-self` + `flex-direction:row-reverse`），`member` 左侧，`system` 居中；Lead 保留徽标、用户不署名，右对齐 Lead 气泡尾巴换到右下角。**不**把 Lead 并成用户样式（两者必须可区分：用户主色填充、Lead 常规气泡 + 徽标）（§27.4） |
 
 
 

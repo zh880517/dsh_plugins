@@ -10,8 +10,9 @@
 // - M4-2 @高亮：正文**纯文本节点**里的 @token 按名册解析为 ta-md-mention chip（代码块/行内代码/
 //   粗体/链接文本不解析——Host 路由对原始文本切段，`**@Dev**` 的 token 不以 @ 开头因而不会被
 //   投递，展示必须与路由同边界）；点击成员/Lead chip 弹成员卡片浮层（成员卡片数据来自 roster）；
-// - 气泡：user 右侧主色；lead 左侧带 Lead 标识；member 左侧带角色色边（角色色走 CSS 变量映射）；
-//   system 居中灰字；M11：member 气泡作者行在名字前加角色小头像（快照 avatar，空串按名字自动）；
+// - 气泡：user 与 lead 同侧在右（lead 带 Lead 徽标，M19）；member 左侧带角色色边（角色色走
+//   CSS 变量映射）；system 居中灰字；M11：member 气泡作者行在名字前加角色小头像（快照 avatar，
+//   空串按名字自动）；
 //   meta.to_role → 「→ @名」小标；meta.mentions → @小 chip（M2-3 口径保留，不受 @高亮影响）；
 // - 正文走 markdown.ts 的最小渲染（代码块等宽；行内代码/粗体/链接/路径）；
 // - 滚动（M5 P1-4）：只在「贴着底部」时自动跟随新消息；用户上翻读历史时不抢滚动，
@@ -46,6 +47,13 @@ import {
   type ChatScrollState,
 } from './chat-scroll.js';
 import { copyTextToClipboard, PATH_TOAST_CLEAR_MS, resolveClipboard } from './clipboard.js';
+
+/**
+ * layout effect 的 SSR 安全别名：静态渲染（renderToStaticMarkup，测试里大量使用）没有
+ * window，直接用 useLayoutEffect 会打 React 的落盘警告；浏览器里用 layout effect 才能
+ * 在首帧绘制前贴底——否则会先画在顶部再跳到底，看起来像闪一下。
+ */
+const useIsoLayoutEffect = typeof window === 'undefined' ? React.useEffect : React.useLayoutEffect;
 
 /**
  * 路径 token（M5 P1-11）：<button> 而非 <a>——点击是「复制路径」，不是导航语义。
@@ -261,11 +269,30 @@ export function PipelineBadge(props: { meta: PipelineMeta; t: Translate }): Reac
 }
 
 /**
- * 一条群消息的气泡。四 kind 布局（设计 §11.3）：user 右侧主色（不署名——就是本用户）；
- * lead 左侧带 Lead 徽标；member 左侧带角色色边（角色色走 CSS 变量映射）；system 居中灰字。
+ * 长消息默认折叠（M18）：超过任一阈值就折到固定高度，气泡底部给「展开全文 / 收起」切换。
+ * 按字符数与行数两个维度判——长报告通常是「长段落」或「多行清单/日志」，任一超标都算长。
+ * 阈值刻意偏宽松（IM 里 10 行以内保持完整阅读），只把真正的长文（DONE 报告、补丁说明）
+ * 收起来。纯函数，静态渲染与单测直接可用。
+ */
+export const COLLAPSE_CHAR_THRESHOLD = 600;
+export const COLLAPSE_LINE_THRESHOLD = 16;
+
+/** 这条正文是否该默认折叠（system 气泡不折叠，由调用方排除） */
+export function shouldCollapseContent(content: string): boolean {
+  if (content.length > COLLAPSE_CHAR_THRESHOLD) return true;
+  // 末尾换行不算多一行：assistant 文本常以 '\n' 收尾，直接 split 会把 16 行正文数成 17 行
+  return content.replace(/\n$/, '').split('\n').length > COLLAPSE_LINE_THRESHOLD;
+}
+
+/**
+ * 一条群消息的气泡。四 kind 布局（设计 §11.3 + §27.4）：user 右侧主色（不署名——就是本用户）；
+ * lead 与 user 同侧在右（带 Lead 徽标，徽标落在气泡右侧——row-reverse 下 author 先排到主轴
+ * 起点）；member 左侧带角色色边（角色色走 CSS 变量映射）；system 居中灰字。
  * M4-2：正文接 @解析器（文本节点高亮，代码块不解析）。
  * M8：非 system 气泡在 meta 小标之后渲染产物 chip（`meta.artifacts`）。
  * M12：system 播报带 `meta.pipeline` 时在气泡旁渲染「任务 N · stage」徽标。
+ * M18：长正文默认折叠（`.ta-bubble-clipped`），气泡内「展开全文 / 收起」切换；状态是本地
+ * useState——轮询刷新不会把已展开的消息折回去，切页签重新挂载才复位。
  */
 export function MessageBubble(props: {
   message: RoomMessage;
@@ -279,6 +306,8 @@ export function MessageBubble(props: {
   onCopyPath?: (path: string) => void;
 }): React.ReactElement {
   const { message, t } = props;
+  // hooks 必须在 system 早退之前：同一实例的 kind 不会变，但钩子顺序不能有条件分支
+  const [expanded, setExpanded] = React.useState(false);
   if (message.kind === 'system') {
     const pipeline = message.meta?.pipeline;
     return (
@@ -289,13 +318,19 @@ export function MessageBubble(props: {
     );
   }
   const isUser = message.kind === 'user';
+  // M19：IM 同侧语义——用户与 Lead 都是「这一侧」（右侧），其它成员在左侧。
+  // Lead 仍然带 Lead 徽标；row-reverse 下 author 节点排在主轴起点，即徽标在气泡右侧
+  // （与 IM「自己这侧头像在最右」一致），与用户气泡的主色填充区分。
+  const isRightSide = isUser || message.kind === 'lead';
+  const collapsible = shouldCollapseContent(message.content);
+  const clipped = collapsible && !expanded;
   // M11（D42 展示面④）：成员的快照头像不在消息体里——用 @解析器（同一份 roster 建）按作者名取；
   // 名册里没有该名字（成员被移出/旧快照）→ '' 走自动散列（同名恒定，观感不会跳）。
   const authorTarget =
     message.kind === 'member' && props.mentionLookup !== undefined ? props.mentionLookup(message.authorName) : null;
   const authorAvatar = authorTarget !== null && authorTarget.kind === 'member' ? authorTarget.entry.avatar ?? '' : '';
   return (
-    <div className={`ta-bubble-row${isUser ? ' ta-bubble-row-self' : ''}`} data-seq={message.seq}>
+    <div className={`ta-bubble-row${isRightSide ? ' ta-bubble-row-self' : ''}`} data-seq={message.seq}>
       {!isUser && (
         <span
           className={`ta-bubble-author${message.kind === 'member' ? ' ta-bubble-author-member' : ''}`}
@@ -311,8 +346,22 @@ export function MessageBubble(props: {
           )}
         </span>
       )}
-      <div className={`ta-bubble ta-bubble-${message.kind}`} data-color={message.kind === 'member' ? message.authorColor : undefined}>
+      <div
+        className={`ta-bubble ta-bubble-${message.kind}${clipped ? ' ta-bubble-clipped' : ''}`}
+        data-color={message.kind === 'member' ? message.authorColor : undefined}
+      >
         <MessageContent content={message.content} mentionLookup={props.mentionLookup} onMentionOpen={props.onMentionOpen} t={t} onCopyPath={props.onCopyPath} />
+        {collapsible && (
+          <button
+            type="button"
+            className="ta-bubble-toggle"
+            aria-expanded={expanded}
+            data-collapsed={clipped ? 'true' : 'false'}
+            onClick={() => { setExpanded((current) => !current); }}
+          >
+            {expanded ? t('chat.collapse') : t('chat.expand')}
+          </button>
+        )}
         <MessageMetaChips message={message} t={t} mentionLookup={props.mentionLookup} />
         <ArtifactChips artifacts={message.meta?.artifacts ?? []} t={t} onCopy={props.onCopyPath} />
       </div>
@@ -347,6 +396,12 @@ export function TeamChatView(props: {
   // getSnapshot 兼作 getServerSnapshot：快照恒可同步读取，静态渲染（renderToStaticMarkup）
   // 无订阅语义，直接读当前值（React SSR 要求三参形态）。
   const snapshot = React.useSyncExternalStore(tracker.subscribe, tracker.getSnapshot, tracker.getSnapshot);
+  // M17：老库可能还留着 v1.10.2 及更早投影出的「空正文」行（只有署名的空气泡）。展示层
+  // 兜底过滤，不删除、不改库、不动轮询游标——空正文本来就不该占一个气泡。
+  const visibleMessages = React.useMemo(
+    () => snapshot.messages.filter((message) => message.kind === 'system' || message.content.trim() !== ''),
+    [snapshot.messages],
+  );
   const listRef = React.useRef<HTMLDivElement | null>(null);
   // 成员卡片浮层：{ 原文 token, 解析目标 }；roster 引用随 state 轮刷新，@解析器跟着重建
   const [card, setCard] = React.useState<{ text: string; target: MentionTarget } | null>(null);
@@ -355,6 +410,8 @@ export function TeamChatView(props: {
   // 滚动的 effect 需要同步读「当前是否跟随」，但 state 变化不应重跑 effect——用 ref 镜像
   const scrollStateRef = React.useRef(scrollState);
   scrollStateRef.current = scrollState;
+  // M17：上一次渲染的会话 id——切房间时在 layout 阶段复位跟随状态并贴新房间底部
+  const lastSessionRef = React.useRef(props.sessionId);
   // M5 P1-11：路径复制结果 toast（3s 自动清）
   const [toast, setToast] = React.useState<string | null>(null);
   const mentionLookup = React.useMemo(() => createMentionLookup(snapshot.roster), [snapshot.roster]);
@@ -388,12 +445,11 @@ export function TeamChatView(props: {
     };
   }, [toast]);
 
-  // 会话切换：关掉上一个房间的成员卡片与复制提示；滚动跟随状态复位（M4：否则从 A 房间
-  // 上翻读历史的状态会带到 B 房间——新消息一直不跟随、还挂着「有新消息 ↓」）。
+  // 会话切换：关掉上一个房间的成员卡片与复制提示；滚动跟随状态由下面的贴底 effect
+  // 在 layout 阶段一并复位（M17：切房间要直接落在新房间底部，不能先按旧状态跳过）。
   React.useEffect(() => {
     setCard(null);
     setToast(null);
-    setScrollState(INITIAL_CHAT_SCROLL);
   }, [props.sessionId]);
 
   // 挂载 = 页签被选中（conversation.view 只渲染当前选中页签——DefaultConversationViews.tsx:33-41）；
@@ -421,20 +477,35 @@ export function TeamChatView(props: {
     if (element !== null) element.scrollTop = element.scrollHeight;
     setScrollState(FOLLOWING_CHAT_SCROLL);
   }, []);
-  // 新消息到达：贴底才自动跟随滚到底；否则不抢滚动，只点亮「有新消息 ↓」
-  React.useEffect(() => {
+  // 新消息到达：贴底才自动跟随滚到底；否则不抢滚动，只点亮「有新消息 ↓」。
+  //
+  // M17：这段必须跑在 layout 阶段（DOM 已提交、尚未绘制），并且依赖列表真的成为滚动
+  // 容器——根节点声明 data-conversation-composer-overlay 后，宿主把 viewArea 换成
+  // fixed-height 裁剪盒（ConversationRoot.module.css），.ta-chat-list 才有有界高度、
+  // scrollTop 赋值才生效；否则滚动的是宿主 .scrollBody，本组件怎么设 scrollTop 都无效
+  // （表现为「每次都要自己从上往下翻」）。
+  useIsoLayoutEffect(() => {
     const element = listRef.current;
+    // 会话判定先于 null 早退：列表尚未挂载时也要吃掉这次切换，避免下一次消息到达才复位
+    const sessionChanged = lastSessionRef.current !== props.sessionId;
+    if (sessionChanged) lastSessionRef.current = props.sessionId;
     if (element === null) return;
+    // 切房间：先复位跟随状态并直接贴新房间的底（旧房间可能停在半截）
+    if (sessionChanged) {
+      setScrollState(FOLLOWING_CHAT_SCROLL);
+      element.scrollTop = element.scrollHeight;
+      return;
+    }
     if (scrollStateRef.current.nearBottom) {
       element.scrollTop = element.scrollHeight;
       setScrollState((current) => (current.hasNew ? { ...current, hasNew: false } : current));
       return;
     }
     setScrollState(applyNewMessages);
-  }, [snapshot.messages]);
+  }, [snapshot.messages, props.sessionId]);
 
   return (
-    <div className="ta-chat">
+    <div className="ta-chat" data-conversation-composer-overlay="">
       <Styles />
       <div className="ta-chat-main">
         {/* M12（§22.9）：开发流水线进度条——消息流上方固定条；未声明流水线的房间整个不渲染。
@@ -460,14 +531,14 @@ export function TeamChatView(props: {
         )}
         <section className="ta-chat-stream">
           <div className="ta-chat-list" ref={listRef} onScroll={onListScroll}>
-            {!snapshot.initialLoaded && snapshot.messages.length === 0 && <LoadingState text={t('chat.loading')} />}
-            {snapshot.initialLoaded && snapshot.messages.length === 0 && (
+            {!snapshot.initialLoaded && visibleMessages.length === 0 && <LoadingState text={t('chat.loading')} />}
+            {snapshot.initialLoaded && visibleMessages.length === 0 && (
               <div className="ta-empty ta-chat-empty">
                 <p className="ta-empty-title">{t('chat.empty.title')}</p>
                 <p className="ta-empty-hint">{t('chat.empty.hint')}</p>
               </div>
             )}
-            {snapshot.messages.map((message) => (
+            {visibleMessages.map((message) => (
               <MessageBubble
                 key={message.seq}
                 message={message}

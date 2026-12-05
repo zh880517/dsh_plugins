@@ -8,7 +8,7 @@ import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { NodeSqliteDb } from '../../plugins/teamagents/src/sqlite.js';
 import { createRole, migrateSchema, type IdGen, type SqlWriter } from '../../plugins/teamagents/src/db.js';
-import { enableRoom, loadProjectionRoom } from '../../plugins/teamagents/src/rooms.js';
+import { enableRoom, isRoomLocked, loadProjectionRoom } from '../../plugins/teamagents/src/rooms.js';
 import { foldEvent, type FoldEvent } from '../../plugins/teamagents/src/project.js';
 
 interface MessageRow {
@@ -216,6 +216,55 @@ describe('§8.3 矩阵：Lead 会话行', () => {
     db.close();
   });
 
+  // M17（D73）：只有 reasoning + tool-call 的 step 在群里没有可渲染正文。旧实现照样落库，
+  // 产生「只有署名、没有内容」的空气泡（v1.10.2 实测占该房间消息的 74%），并污染
+  // room_context / roster.lastMessage。
+  it('assistant/message 只含 reasoning + tool-call（无 text 块）→ skipped，不落空气泡', async () => {
+    const db = openMemoryDb();
+    const room0 = await seedRoom(db);
+    const room = loadProjectionRoom(db, room0.roomId)!;
+    const before = rows(db, room0.roomId).length;
+    const outcome = foldEvent(db, {
+      sessionId: room0.roomId,
+      event: ev('assistant/message', 12, {
+        turn: 1,
+        step: 1,
+        message: {
+          content: [
+            { type: 'reasoning', text: '我在想要不要先跑门禁' },
+            { type: 'tool-call', id: 'call-1', name: 'pwsh', arguments: '{}' },
+          ],
+          source: { kind: 'model', provider: 'p', model: 'm' },
+        },
+        stream: [],
+      }),
+      room,
+    });
+    expect(outcome).toEqual({ action: 'skipped' });
+    expect(rows(db, room0.roomId)).toHaveLength(before);
+    db.close();
+  });
+
+  it('assistant/message 只含空白 text（" \\n "）→ skipped', async () => {
+    const db = openMemoryDb();
+    const room0 = await seedRoom(db);
+    const room = loadProjectionRoom(db, room0.roomId)!;
+    const before = rows(db, room0.roomId).length;
+    const outcome = foldEvent(db, {
+      sessionId: room0.roomId,
+      event: ev('assistant/message', 13, {
+        turn: 1,
+        step: 1,
+        message: { content: [{ type: 'text', text: '  \n ' }], source: { kind: 'model', provider: 'p', model: 'm' } },
+        stream: [],
+      }),
+      room,
+    });
+    expect(outcome).toEqual({ action: 'skipped' });
+    expect(rows(db, room0.roomId)).toHaveLength(before);
+    db.close();
+  });
+
   it('tool/call、tool/result、其余事件（request/header、system/message、assistant/attempt…）→ 跳过', async () => {
     const db = openMemoryDb();
     const room0 = await seedRoom(db);
@@ -292,6 +341,32 @@ describe('§8.3 矩阵：成员子会话行（child_session_id 伪造，M3 落�
     expect(outcome).toMatchObject({ action: 'projected', kind: 'member', sourceSession: room0.childArch, sourceSeq: 23 });
     const row = rows(db, room0.roomId).find((r) => r.source_seq === 23)!;
     expect(row).toMatchObject({ kind: 'member', author_role_id: room0.archRoleId, author_name: 'Architect', content: '方案已把关', meta: null });
+    db.close();
+  });
+
+  it('成员子会话 assistant/message 只有 reasoning + tool-call → skipped（M17 同口径）', async () => {
+    const db = openMemoryDb();
+    const room0 = await seedRoom(db);
+    const room = loadProjectionRoom(db, room0.roomId)!;
+    const before = rows(db, room0.roomId).length;
+    const outcome = foldEvent(db, {
+      sessionId: room0.childArch,
+      event: ev('assistant/message', 24, {
+        turn: 1,
+        step: 1,
+        message: {
+          content: [
+            { type: 'reasoning', text: '先看一眼' },
+            { type: 'tool-call', id: 'call-2', name: 'read', arguments: '{}' },
+          ],
+          source: { kind: 'model', provider: 'p', model: 'm' },
+        },
+        stream: [],
+      }),
+      room,
+    });
+    expect(outcome).toEqual({ action: 'skipped' });
+    expect(rows(db, room0.roomId)).toHaveLength(before);
     db.close();
   });
 });
@@ -583,6 +658,55 @@ describe('加固 ①（deferred #16）：畸形 content 归一 skipped', () => {
     }
     expect(rows(db, room0.roomId)).toHaveLength(before); // 零污染
     expect(db.prepare("SELECT COUNT(*) AS n FROM room_messages WHERE room_id = ? AND kind = 'user'").get(room0.roomId)).toEqual({ n: 0 }); // 不锁房
+    db.close();
+  });
+
+  it('user/message content 是空数组 / 只有图片块 → skipped（M17：空正文不锁房、不落空气泡）', async () => {
+    const db = openMemoryDb();
+    const room0 = await seedRoom(db);
+    const room = loadProjectionRoom(db, room0.roomId)!;
+    const before = db.prepare('SELECT last_activity FROM rooms WHERE id = ?').get(room0.roomId) as { last_activity: string };
+    for (const content of [[], [{ type: 'image', mimeType: 'image/png' }], [{ type: 'text', text: '   ' }]]) {
+      const outcome = foldEvent(db, {
+        sessionId: room0.roomId,
+        event: ev('user/message', 12, { content, source: { kind: 'user' } }),
+        room,
+      });
+      expect(outcome).toEqual({ action: 'skipped' });
+    }
+    expect(db.prepare("SELECT COUNT(*) AS n FROM room_messages WHERE room_id = ? AND kind = 'user'").get(room0.roomId)).toEqual({ n: 0 });
+    // 用例名承诺的两个副作用面：不锁房、不推进房间活跃时间
+    expect(isRoomLocked(db, room0.roomId)).toBe(false);
+    const after = db.prepare('SELECT last_activity FROM rooms WHERE id = ?').get(room0.roomId) as { last_activity: string };
+    expect(after.last_activity).toBe(before.last_activity);
+    db.close();
+  });
+
+  it('agent-message 只含 relay 前缀（剥完为空）→ skipped（M17 第 3/4 处守卫）', async () => {
+    const db = openMemoryDb();
+    const room0 = await seedRoom(db);
+    const room = loadProjectionRoom(db, room0.roomId)!;
+    // Lead 会话：成员 → Lead 的原生 relay，正文只有前缀
+    const leadOutcome = foldEvent(db, {
+      sessionId: room0.roomId,
+      event: ev('user/message', 30, {
+        content: [{ type: 'text', text: 'Agent dev sent a message: ' }],
+        source: { kind: 'agent-message', form: 'relay', senderSessionId: room0.childDev },
+      }),
+      room,
+    });
+    expect(leadOutcome).toEqual({ action: 'skipped' });
+    // 成员子会话：Lead → 成员的 relay，正文只有前缀
+    const memberOutcome = foldEvent(db, {
+      sessionId: room0.childDev,
+      event: ev('user/message', 31, {
+        content: [{ type: 'text', text: 'Agent lead sent a message: ' }],
+        source: { kind: 'agent-message', form: 'relay', senderSessionId: room0.roomId },
+      }),
+      room,
+    });
+    expect(memberOutcome).toEqual({ action: 'skipped' });
+    expect(rows(db, room0.roomId)).toHaveLength(1); // 只有 enable 的 system 行
     db.close();
   });
 

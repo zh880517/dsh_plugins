@@ -182,6 +182,8 @@ var ZH = {
 	"chat.empty.title": "群里还没有对话",
 	"chat.empty.hint": "在下方输入框发第一条消息；用户与 Lead 的消息都会出现在这里。",
 	"chat.newMessages": "有新消息 ↓",
+	"chat.expand": "展开全文",
+	"chat.collapse": "收起",
 	"chat.meta.lead": "Lead",
 	"chat.meta.all": "所有人",
 	"chat.path.copy": "复制路径",
@@ -444,6 +446,8 @@ var EN = {
 	"chat.empty.title": "No messages in this group yet",
 	"chat.empty.hint": "Send the first message in the input below; user and Lead messages both appear here.",
 	"chat.newMessages": "New messages ↓",
+	"chat.expand": "Show full message",
+	"chat.collapse": "Collapse",
 	"chat.meta.lead": "Lead",
 	"chat.meta.all": "All members",
 	"chat.path.copy": "Copy path",
@@ -981,8 +985,11 @@ var css = `
 .ta-chat-list{flex:1;min-width:0;display:flex;flex-direction:column;gap:10px;
   overflow-y:auto;padding:2px 16px 14px;scrollbar-gutter:stable}
 .ta-chat-empty{min-height:200px}
-/* M5 P1-4：不在底部时新消息不抢滚动，浮一个「有新消息 ↓」按钮（点击回到底部并恢复跟随） */
-.ta-chat-jump{position:absolute;left:50%;bottom:10px;transform:translateX(-50%);z-index:2;
+/* M5 P1-4：不在底部时新消息不抢滚动，浮一个「有新消息 ↓」按钮（点击回到底部并恢复跟随）。
+   M17：底部让开 composer overlay 的高度（与 ChatView 的 toBottom 同口径），否则按钮会
+   被浮层输入区盖住。 */
+.ta-chat-jump{position:absolute;left:50%;bottom:calc(var(--dsh-composer-height, 152px) + 10px);
+  transform:translateX(-50%);z-index:2;
   display:inline-flex;align-items:center;gap:4px;padding:3px 11px;
   border:1px solid var(--dsw-alias-border-l2);border-radius:999px;
   background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-primary);
@@ -1012,6 +1019,18 @@ var css = `
   color:var(--dsw-alias-bg-base);border-bottom-right-radius:4px}
 .ta-bubble-lead{border-bottom-left-radius:4px}
 .ta-bubble-member{border-bottom-left-radius:4px}
+/* M19：Lead 与用户同侧（右）——气泡尾巴换到右下角（与 user 气泡同口径） */
+.ta-bubble-row-self .ta-bubble-lead{border-bottom-left-radius:12px;border-bottom-right-radius:4px}
+/* M18：长消息默认折叠——正文裁到固定高度 + 底部渐隐，气泡内「展开全文 / 收起」切换 */
+.ta-bubble-clipped .ta-md{max-height:300px;overflow:hidden;
+  -webkit-mask-image:linear-gradient(180deg,#000 calc(100% - 26px),transparent);
+  mask-image:linear-gradient(180deg,#000 calc(100% - 26px),transparent)}
+.ta-bubble-toggle{display:inline-flex;align-items:center;margin-top:6px;padding:0;border:none;
+  background:none;color:var(--dsw-alias-brand-primary);font-family:inherit;font-size:11.5px;
+  line-height:1.4;cursor:pointer}
+.ta-bubble-toggle:hover{text-decoration:underline}
+.ta-bubble-toggle:focus-visible{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:2px}
+.ta-bubble-user .ta-bubble-toggle{color:var(--dsw-alias-bg-base)}
 .ta-bubble-member[data-color="blue"]{border-color:var(--dsw-static-blue-500, #4c8bf5)}
 .ta-bubble-member[data-color="violet"]{border-color:var(--dsw-static-violet-400, #8b5cf6)}
 .ta-bubble-member[data-color="green"]{border-color:var(--dsw-static-green-500, #22a06b)}
@@ -1250,6 +1269,15 @@ button.ta-md-mention:focus-visible{outline:2px solid var(--dsw-alias-brand-prima
   border-radius:999px;border:1px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-base);
   font-size:9.5px;line-height:1.6;color:var(--dsw-alias-label-secondary);white-space:nowrap;
   vertical-align:middle}
+
+/* ---- M17：composer overlay 契约下的底部净空 ----
+   根节点声明 data-conversation-composer-overlay 后，宿主把输入区改成绝对定位的浮层
+   （ConversationRoot.module.css），消息流与成员栏都要自己让出 --dsh-composer-height
+   （宿主 seat 观察器发布；缺省 152px 与 ChatView/Trajectory 同口径），否则最后几条
+   消息/成员行会被浮层永久盖住。这两条放在样式表末尾：成员栏样式护栏测试按「首次出现」
+   取基础规则，覆盖规则不能排在它前面。 */
+.ta-chat[data-conversation-composer-overlay] .ta-chat-list{padding-bottom:calc(var(--dsh-composer-height, 152px) + 14px)}
+.ta-chat[data-conversation-composer-overlay] .ta-memberbar:not([data-collapsed="true"]){padding-bottom:calc(var(--dsh-composer-height, 152px) + 8px)}
 
 /* ---- M5 P2 可访问性：偏好减少动效时关掉 spinner 与 running 呼吸动画 ---- */
 @media (prefers-reduced-motion: reduce){
@@ -6039,6 +6067,12 @@ async function copyTextToClipboard(text, clipboard) {
 //#endregion
 //#region
 /**
+* layout effect 的 SSR 安全别名：静态渲染（renderToStaticMarkup，测试里大量使用）没有
+* window，直接用 useLayoutEffect 会打 React 的落盘警告；浏览器里用 layout effect 才能
+* 在首帧绘制前贴底——否则会先画在顶部再跳到底，看起来像闪一下。
+*/
+var useIsoLayoutEffect = typeof window === "undefined" ? react.useEffect : react.useLayoutEffect;
+/**
 * 路径 token（M5 P1-11）：<button> 而非 <a>——点击是「复制路径」，不是导航语义。
 * onCopy 缺席（孤立静态渲染）时按钮仍渲染（可聚焦），点击无效果。
 */
@@ -6187,15 +6221,24 @@ function PipelineBadge(props) {
 		stage: props.meta.stage
 	}));
 }
+/** 这条正文是否该默认折叠（system 气泡不折叠，由调用方排除） */
+function shouldCollapseContent(content) {
+	if (content.length > 600) return true;
+	return content.replace(/\n$/, "").split("\n").length > 16;
+}
 /**
-* 一条群消息的气泡。四 kind 布局（设计 §11.3）：user 右侧主色（不署名——就是本用户）；
-* lead 左侧带 Lead 徽标；member 左侧带角色色边（角色色走 CSS 变量映射）；system 居中灰字。
+* 一条群消息的气泡。四 kind 布局（设计 §11.3 + §27.4）：user 右侧主色（不署名——就是本用户）；
+* lead 与 user 同侧在右（带 Lead 徽标，徽标落在气泡右侧——row-reverse 下 author 先排到主轴
+* 起点）；member 左侧带角色色边（角色色走 CSS 变量映射）；system 居中灰字。
 * M4-2：正文接 @解析器（文本节点高亮，代码块不解析）。
 * M8：非 system 气泡在 meta 小标之后渲染产物 chip（`meta.artifacts`）。
 * M12：system 播报带 `meta.pipeline` 时在气泡旁渲染「任务 N · stage」徽标。
+* M18：长正文默认折叠（`.ta-bubble-clipped`），气泡内「展开全文 / 收起」切换；状态是本地
+* useState——轮询刷新不会把已展开的消息折回去，切页签重新挂载才复位。
 */
 function MessageBubble(props) {
 	const { message, t } = props;
+	const [expanded, setExpanded] = react.useState(false);
 	if (message.kind === "system") {
 		const pipeline = message.meta?.pipeline;
 		return /* @__PURE__ */ react.createElement("div", {
@@ -6207,10 +6250,13 @@ function MessageBubble(props) {
 		}));
 	}
 	const isUser = message.kind === "user";
+	const isRightSide = isUser || message.kind === "lead";
+	const collapsible = shouldCollapseContent(message.content);
+	const clipped = collapsible && !expanded;
 	const authorTarget = message.kind === "member" && props.mentionLookup !== void 0 ? props.mentionLookup(message.authorName) : null;
 	const authorAvatar = authorTarget !== null && authorTarget.kind === "member" ? authorTarget.entry.avatar ?? "" : "";
 	return /* @__PURE__ */ react.createElement("div", {
-		className: `ta-bubble-row${isUser ? " ta-bubble-row-self" : ""}`,
+		className: `ta-bubble-row${isRightSide ? " ta-bubble-row-self" : ""}`,
 		"data-seq": message.seq
 	}, !isUser && /* @__PURE__ */ react.createElement("span", {
 		className: `ta-bubble-author${message.kind === "member" ? " ta-bubble-author-member" : ""}`,
@@ -6222,7 +6268,7 @@ function MessageBubble(props) {
 		size: 18,
 		title: ""
 	}), /* @__PURE__ */ react.createElement("span", { className: "ta-bubble-author-name" }, message.authorName))), /* @__PURE__ */ react.createElement("div", {
-		className: `ta-bubble ta-bubble-${message.kind}`,
+		className: `ta-bubble ta-bubble-${message.kind}${clipped ? " ta-bubble-clipped" : ""}`,
 		"data-color": message.kind === "member" ? message.authorColor : void 0
 	}, /* @__PURE__ */ react.createElement(MessageContent, {
 		content: message.content,
@@ -6230,7 +6276,15 @@ function MessageBubble(props) {
 		onMentionOpen: props.onMentionOpen,
 		t,
 		onCopyPath: props.onCopyPath
-	}), /* @__PURE__ */ react.createElement(MessageMetaChips, {
+	}), collapsible && /* @__PURE__ */ react.createElement("button", {
+		type: "button",
+		className: "ta-bubble-toggle",
+		"aria-expanded": expanded,
+		"data-collapsed": clipped ? "true" : "false",
+		onClick: () => {
+			setExpanded((current) => !current);
+		}
+	}, expanded ? t("chat.collapse") : t("chat.expand")), /* @__PURE__ */ react.createElement(MessageMetaChips, {
 		message,
 		t,
 		mentionLookup: props.mentionLookup
@@ -6256,11 +6310,13 @@ function MessageBubble(props) {
 function TeamChatView(props) {
 	const { t, tracker } = props;
 	const snapshot = react.useSyncExternalStore(tracker.subscribe, tracker.getSnapshot, tracker.getSnapshot);
+	const visibleMessages = react.useMemo(() => snapshot.messages.filter((message) => message.kind === "system" || message.content.trim() !== ""), [snapshot.messages]);
 	const listRef = react.useRef(null);
 	const [card, setCard] = react.useState(null);
 	const [scrollState, setScrollState] = react.useState(INITIAL_CHAT_SCROLL);
 	const scrollStateRef = react.useRef(scrollState);
 	scrollStateRef.current = scrollState;
+	const lastSessionRef = react.useRef(props.sessionId);
 	const [toast, setToast] = react.useState(null);
 	const mentionLookup = react.useMemo(() => createMentionLookup(snapshot.roster), [snapshot.roster]);
 	const cardTarget = card === null ? null : resolveMentionTarget(card.target, snapshot.roster);
@@ -6295,7 +6351,6 @@ function TeamChatView(props) {
 	react.useEffect(() => {
 		setCard(null);
 		setToast(null);
-		setScrollState(INITIAL_CHAT_SCROLL);
 	}, [props.sessionId]);
 	react.useEffect(() => {
 		if (props.sessionId === void 0) return;
@@ -6318,9 +6373,16 @@ function TeamChatView(props) {
 		if (element !== null) element.scrollTop = element.scrollHeight;
 		setScrollState(FOLLOWING_CHAT_SCROLL);
 	}, []);
-	react.useEffect(() => {
+	useIsoLayoutEffect(() => {
 		const element = listRef.current;
+		const sessionChanged = lastSessionRef.current !== props.sessionId;
+		if (sessionChanged) lastSessionRef.current = props.sessionId;
 		if (element === null) return;
+		if (sessionChanged) {
+			setScrollState(FOLLOWING_CHAT_SCROLL);
+			element.scrollTop = element.scrollHeight;
+			return;
+		}
 		if (scrollStateRef.current.nearBottom) {
 			element.scrollTop = element.scrollHeight;
 			setScrollState((current) => current.hasNew ? {
@@ -6330,8 +6392,11 @@ function TeamChatView(props) {
 			return;
 		}
 		setScrollState(applyNewMessages);
-	}, [snapshot.messages]);
-	return /* @__PURE__ */ react.createElement("div", { className: "ta-chat" }, /* @__PURE__ */ react.createElement(Styles, null), /* @__PURE__ */ react.createElement("div", { className: "ta-chat-main" }, /* @__PURE__ */ react.createElement(PipelineBar, {
+	}, [snapshot.messages, props.sessionId]);
+	return /* @__PURE__ */ react.createElement("div", {
+		className: "ta-chat",
+		"data-conversation-composer-overlay": ""
+	}, /* @__PURE__ */ react.createElement(Styles, null), /* @__PURE__ */ react.createElement("div", { className: "ta-chat-main" }, /* @__PURE__ */ react.createElement(PipelineBar, {
 		t,
 		sessionId: props.sessionId,
 		pipeline: snapshot.pipeline,
@@ -6345,7 +6410,7 @@ function TeamChatView(props) {
 		className: "ta-chat-list",
 		ref: listRef,
 		onScroll: onListScroll
-	}, !snapshot.initialLoaded && snapshot.messages.length === 0 && /* @__PURE__ */ react.createElement(LoadingState, { text: t("chat.loading") }), snapshot.initialLoaded && snapshot.messages.length === 0 && /* @__PURE__ */ react.createElement("div", { className: "ta-empty ta-chat-empty" }, /* @__PURE__ */ react.createElement("p", { className: "ta-empty-title" }, t("chat.empty.title")), /* @__PURE__ */ react.createElement("p", { className: "ta-empty-hint" }, t("chat.empty.hint"))), snapshot.messages.map((message) => /* @__PURE__ */ react.createElement(MessageBubble, {
+	}, !snapshot.initialLoaded && visibleMessages.length === 0 && /* @__PURE__ */ react.createElement(LoadingState, { text: t("chat.loading") }), snapshot.initialLoaded && visibleMessages.length === 0 && /* @__PURE__ */ react.createElement("div", { className: "ta-empty ta-chat-empty" }, /* @__PURE__ */ react.createElement("p", { className: "ta-empty-title" }, t("chat.empty.title")), /* @__PURE__ */ react.createElement("p", { className: "ta-empty-hint" }, t("chat.empty.hint"))), visibleMessages.map((message) => /* @__PURE__ */ react.createElement(MessageBubble, {
 		key: message.seq,
 		message,
 		t,

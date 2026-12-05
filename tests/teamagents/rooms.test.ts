@@ -414,6 +414,13 @@ describe('Lead 三件工具的数据面', () => {
     const b = summary.roster.find((entry) => entry.roleId === roleIds[1])!;
     expect(b.lastMessage).toBeNull();
 
+    // M17：老版本投影留下的空正文行不参与 lastMessage（否则成员「最近说了什么」是空串）
+    db.prepare(
+      "INSERT INTO room_messages (room_id, seq, kind, author_role_id, author_name, content, ts, source_session, source_seq, meta) VALUES ('s-1', 4, 'member', ?, 'A', '', '2026-12-01T00:00:00.0004Z', 'child-1', 12, NULL)",
+    ).run(roleIds[0]);
+    const afterEmpty = rosterSummary(db, 's-1').roster.find((entry) => entry.roleId === roleIds[0])!;
+    expect(afterEmpty.lastMessage).toMatchObject({ seq: 3, content: '长'.repeat(159) + '…' });
+
     expectRoomError(catchError(() => rosterSummary(db, 's-nope')), 'room-not-enabled');
     db.close();
   });
@@ -431,6 +438,21 @@ describe('Lead 三件工具的数据面', () => {
 
     const latest = roomContext(db, 's-1', 1);
     expect(latest.messages.map((message) => message.seq)).toEqual([3]);
+
+    // M17：空正文行不占「最近 N 条」名额——限制前过滤，读到的仍是真实发言
+    db.prepare(
+      "INSERT INTO room_messages (room_id, seq, kind, author_role_id, author_name, content, ts, source_session, source_seq, meta) VALUES ('s-1', 4, 'lead', NULL, 'Lead', '', '2026-12-01T00:00:00.0004Z', 's-1', 40, NULL)",
+    ).run();
+    expect(roomContext(db, 's-1', 20).messages.map((message) => message.seq)).toEqual([1, 2, 3]);
+    expect(roomContext(db, 's-1', 1).messages.map((message) => message.seq)).toEqual([3]);
+
+    // M17 审查 A1：SQLite 的 trim(X) 只去空格，'\n'/'\t' 混排的旧行也必须按空白过滤，
+    // 否则展示层（JS trim）已隐藏、room_context 里却还在，两处口径不一致。
+    db.prepare(
+      "INSERT INTO room_messages (room_id, seq, kind, author_role_id, author_name, content, ts, source_session, source_seq, meta) VALUES ('s-1', 5, 'lead', NULL, 'Lead', ?, '2026-12-01T00:00:00.0005Z', 's-1', 41, NULL)",
+    ).run('\n\t ');
+    expect(roomContext(db, 's-1', 20).messages.map((message) => message.seq)).toEqual([1, 2, 3]);
+    expect(roomContext(db, 's-1', 1).messages.map((message) => message.seq)).toEqual([3]);
 
     expectRoomError(catchError(() => roomContext(db, 's-nope', 20)), 'room-not-enabled');
     db.close();

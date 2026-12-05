@@ -5,6 +5,8 @@
 // 行内 code/bold/link）、页签三态（加载/空态/连续失败 ErrorBanner/消息列表渲染）、
 // M3-2 成员栏接线（右侧 aside + 快照 roster 行）。
 // 注意：vitest 只收 *.test.ts（不收 .tsx），JSX 一律用 React.createElement（handoff 同款）。
+import * as fs from 'node:fs';
+import * as path from 'node:path';
 import * as React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
@@ -12,12 +14,15 @@ import { describe, expect, it } from 'vitest';
 import { TEXTS, interpolate, type Translate } from '../../plugins/teamagents/src/ui/i18n.js';
 import {
   ArtifactChips,
+  COLLAPSE_CHAR_THRESHOLD,
+  COLLAPSE_LINE_THRESHOLD,
   MessageBubble,
   MessageContent,
   MessageMetaChips,
   PathToken,
   TeamChatView,
   artifactFileName,
+  shouldCollapseContent,
 } from '../../plugins/teamagents/src/ui/chat-view.js';
 import { TaHttpError } from '../../plugins/teamagents/src/ui/ta-fetch.js';
 import { createMentionLookup } from '../../plugins/teamagents/src/ui/mention-logic.js';
@@ -82,14 +87,28 @@ describe('四 kind 气泡', () => {
     expect(html).not.toContain('ta-bubble-author');
   });
 
-  it('lead：左侧 + Lead 徽标（气泡不带 data-color）', () => {
+  it('lead：右侧（与用户同侧）+ Lead 徽标（气泡不带 data-color）', () => {
     const html = renderToStaticMarkup(React.createElement(MessageBubble, { t: tr(), message: message({ kind: 'lead', authorName: 'Lead', content: '我来拆解任务' }) }));
-    expect(html).toContain('class="ta-bubble-row"');
-    expect(html).not.toContain('ta-bubble-row-self');
+    expect(html).toContain('class="ta-bubble-row ta-bubble-row-self"');
     expect(html).toContain('class="ta-bubble-lead-badge"');
     expect(html).toContain('Lead');
-    expect(html).toContain('class="ta-bubble ta-bubble-lead"');
+    // 正则而非精确串：以后给 lead 气泡追加 class（如 clipped）不该打碎这条用例
+    expect(html).toMatch(/class="ta-bubble ta-bubble-lead(?:\s[^"]*)?"/);
     expect(html).not.toContain('data-color');
+  });
+
+  it('M19：用户与 Lead 同侧（右），成员对侧（左）', () => {
+    const user = renderToStaticMarkup(React.createElement(MessageBubble, { t: tr(), message: message({ kind: 'user', content: '我发的' }) }));
+    const lead = renderToStaticMarkup(React.createElement(MessageBubble, { t: tr(), message: message({ kind: 'lead', authorName: 'Lead', content: 'Lead 的' }) }));
+    const member = renderToStaticMarkup(React.createElement(MessageBubble, { t: tr(), message: message({ kind: 'member', authorName: 'Dev', content: '成员的' }) }));
+    // 两条右侧消息的 row 都带 row-self（row-reverse），成员没有
+    expect(user).toContain('ta-bubble-row ta-bubble-row-self');
+    expect(lead).toContain('ta-bubble-row ta-bubble-row-self');
+    expect(member).toContain('class="ta-bubble-row"');
+    expect(member).not.toContain('ta-bubble-row-self');
+    // Lead 仍有徽标，用户没有 author 块——同侧但可区分
+    expect(lead).toContain('ta-bubble-lead-badge');
+    expect(user).not.toContain('ta-bubble-author');
   });
 
   it('member：左侧 + 小头像 + 角色名 + 角色色边（data-color=快照色）', () => {
@@ -287,6 +306,144 @@ describe('页签三态（TeamChatView 静态渲染）', () => {
     const html = renderToStaticMarkup(React.createElement(TeamChatView, { t: tr('en'), sessionId: 'session-1', tracker: fakeTracker({}) }));
     expect(html).toContain('No messages in this group yet');
     expect(html).not.toContain('还没有群消息');
+  });
+
+  // M17（D74）：conversation.view 默认被宿主塞进 .scrollBody，列表拿不到有界高度，
+  // 内部 scrollTop 赋值无效（表现为「每次都要自己从上往下翻」且成员栏跟着一起滚）。
+  // 根节点声明 data-conversation-composer-overlay 后，宿主把 viewArea 换成 fixed-height
+  // 裁剪盒（与 TrajectoryView / StatsView 同一个契约），列表才是真正的滚动容器。
+  it('根节点声明 data-conversation-composer-overlay（宿主滚动契约）', () => {
+    const html = renderToStaticMarkup(
+      React.createElement(TeamChatView, { t: tr(), sessionId: 'session-1', tracker: fakeTracker({ messages: [message({ seq: 1 })] }) }),
+    );
+    expect(html).toContain('class="ta-chat" data-conversation-composer-overlay=""');
+  });
+
+  it('M17：老库里的空正文消息不渲染气泡；全部为空时回到空态', () => {
+    const html = renderToStaticMarkup(
+      React.createElement(TeamChatView, {
+        t: tr(),
+        sessionId: 'session-1',
+        tracker: fakeTracker({
+          messages: [
+            message({ seq: 1, kind: 'lead', authorName: 'Lead', content: '' }),
+            message({ seq: 2, kind: 'lead', authorName: 'Lead', content: '收到' }),
+          ],
+        }),
+      }),
+    ).replace(/<style>[\s\S]*?<\/style>/g, '');
+    expect(html.match(/class="ta-bubble ta-bubble-lead"/g)?.length).toBe(1);
+    expect(html).not.toContain('data-seq="1"');
+    expect(html).toContain('data-seq="2"');
+
+    const onlyEmpty = renderToStaticMarkup(
+      React.createElement(TeamChatView, {
+        t: tr(),
+        sessionId: 'session-1',
+        tracker: fakeTracker({ messages: [message({ seq: 1, kind: 'lead', authorName: 'Lead', content: '  ' })] }),
+      }),
+    ).replace(/<style>[\s\S]*?<\/style>/g, '');
+    expect(onlyEmpty).toContain('群里还没有对话');
+    expect(onlyEmpty).not.toContain('ta-bubble-lead');
+  });
+});
+
+// ———————————————— M18：长消息折叠 ————————————————
+
+describe('长消息折叠（M18）', () => {
+  const LONG = 'DONE\n\n' + '这是一段很长的实现报告，需要折叠。\n'.repeat(40);
+
+  it('阈值：字符数或行数任一超标才算长文', () => {
+    expect(shouldCollapseContent('短消息')).toBe(false);
+    expect(shouldCollapseContent('x'.repeat(COLLAPSE_CHAR_THRESHOLD))).toBe(false);
+    expect(shouldCollapseContent('x'.repeat(COLLAPSE_CHAR_THRESHOLD + 1))).toBe(true);
+    const lines = (n: number): string => Array.from({ length: n }, () => 'x').join('\n');
+    expect(shouldCollapseContent(lines(COLLAPSE_LINE_THRESHOLD))).toBe(false);
+    expect(shouldCollapseContent(lines(COLLAPSE_LINE_THRESHOLD + 1))).toBe(true);
+    // 末尾换行不算多一行（assistant 文本常以 '\n' 收尾）
+    expect(shouldCollapseContent(`${lines(COLLAPSE_LINE_THRESHOLD)}\n`)).toBe(false);
+  });
+
+  it('长消息：默认折叠（ta-bubble-clipped）+ 气泡内「展开全文」按钮（aria-expanded=false）', () => {
+    const html = renderToStaticMarkup(
+      React.createElement(MessageBubble, { t: tr(), message: message({ kind: 'lead', authorName: 'Lead', content: LONG }) }),
+    );
+    expect(html).toContain('class="ta-bubble ta-bubble-lead ta-bubble-clipped"');
+    expect(html).toContain('class="ta-bubble-toggle"');
+    expect(html).toContain('aria-expanded="false"');
+    expect(html).toContain('data-collapsed="true"');
+    expect(html).toContain('展开全文');
+    expect(html).not.toContain('收起');
+  });
+
+  it('短消息：不折叠、不渲染切换按钮', () => {
+    const html = renderToStaticMarkup(
+      React.createElement(MessageBubble, { t: tr(), message: message({ kind: 'member', authorName: 'Dev', authorColor: 'green', content: '改完了' }) }),
+    );
+    expect(html).not.toContain('ta-bubble-clipped');
+    expect(html).not.toContain('ta-bubble-toggle');
+    expect(html).not.toContain('展开全文');
+  });
+
+  it('system 气泡永不折叠（哪怕正文很长）', () => {
+    const html = renderToStaticMarkup(
+      React.createElement(MessageBubble, { t: tr(), message: message({ kind: 'system', content: LONG }) }),
+    );
+    expect(html).toContain('ta-bubble-system');
+    expect(html).not.toContain('ta-bubble-clipped');
+    expect(html).not.toContain('ta-bubble-toggle');
+  });
+
+  it('user 长消息同样折叠（展开按钮继承主色气泡底色，不另造样式）', () => {
+    const html = renderToStaticMarkup(
+      React.createElement(MessageBubble, { t: tr(), message: message({ kind: 'user', content: LONG }) }),
+    );
+    expect(html).toContain('ta-bubble-row-self');
+    expect(html).toContain('ta-bubble-clipped');
+    expect(html).toContain('ta-bubble-toggle');
+  });
+
+  it('英文界面：展开/收起走 en 字典', () => {
+    const html = renderToStaticMarkup(
+      React.createElement(MessageBubble, { t: tr('en'), message: message({ kind: 'lead', authorName: 'Lead', content: LONG }) }),
+    );
+    expect(html).toContain('Show full message');
+  });
+});
+
+// ———————————————— 样式护栏（M17/M18/M19，参照 member-bar.test.ts 的 css 字符串断言） ————————————————
+
+describe('群聊样式护栏（M17/M18/M19）', () => {
+  const styles = fs.readFileSync(
+    path.resolve(import.meta.dirname, '..', '..', 'plugins', 'teamagents', 'src', 'styles.tsx'),
+    'utf8',
+  );
+  const rule = (selector: string): string => {
+    const start = styles.indexOf(`${selector}{`);
+    expect(start, selector).toBeGreaterThan(-1);
+    return styles.slice(start, styles.indexOf('}', start) + 1);
+  };
+
+  it('composer overlay 下消息流与成员栏各自让出输入区高度（与会话列不重叠）', () => {
+    expect(rule('.ta-chat[data-conversation-composer-overlay] .ta-chat-list')).toContain(
+      'padding-bottom:calc(var(--dsh-composer-height, 152px) + 14px)',
+    );
+    expect(rule('.ta-chat[data-conversation-composer-overlay] .ta-memberbar:not([data-collapsed="true"])')).toContain(
+      'padding-bottom:calc(var(--dsh-composer-height, 152px) + 8px)',
+    );
+  });
+
+  it('长消息折叠：正文 300px 上限 + 切换按钮（展开态不再裁剪）', () => {
+    expect(rule('.ta-bubble-clipped .ta-md')).toContain('max-height:300px');
+    expect(rule('.ta-bubble-clipped .ta-md')).toContain('overflow:hidden');
+    expect(rule('.ta-bubble-toggle')).toContain('cursor:pointer');
+    expect(rule('.ta-bubble-user .ta-bubble-toggle')).toContain('color:var(--dsw-alias-bg-base)');
+  });
+
+  it('左右归属：row-self 是右对齐 + row-reverse；右对齐 Lead 气泡尾巴在右下', () => {
+    expect(rule('.ta-bubble-row-self')).toContain('align-self:flex-end');
+    expect(rule('.ta-bubble-row-self')).toContain('flex-direction:row-reverse');
+    expect(rule('.ta-bubble-row-self .ta-bubble-lead')).toContain('border-bottom-right-radius:4px');
   });
 });
 

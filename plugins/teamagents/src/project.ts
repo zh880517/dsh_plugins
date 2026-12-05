@@ -154,6 +154,9 @@ export function foldEvent(db: SqlWriter, input: FoldInput): FoldOutcome {
         // A2：meta.mentions 与路由同口径——先剥围栏/行内代码 span 再解析（展示层不扫描
         // 代码段，这里也不能把代码里的 `@Dev` 记成提及）。content 仍保留原文。
         const text = textOfMessageContent(data?.content);
+        // M17 空正文守卫：只有图片/文件等展示层不渲染的块时 text 为空——不落空消息
+        // （空 user 消息会误锁房间，也会在群聊里留一个没有正文的气泡）。
+        if (text.trim() === '') return { action: 'skipped' };
         const artifacts = artifactsOf(room, text);
         return insertProjection(db, room, {
           roomId: room.sessionId,
@@ -176,6 +179,7 @@ export function foldEvent(db: SqlWriter, input: FoldInput): FoldOutcome {
         const sender = senderSessionId === undefined ? undefined : room.members.find((entry) => entry.childSessionId === senderSessionId);
         if (sender === undefined) return { action: 'skipped' };
         const content = textOfMessageContent(data?.content, { stripRelayPrefix: true });
+        if (content.trim() === '') return { action: 'skipped' }; // M17：空正文不落空气泡
         const artifacts = artifactsOf(room, content);
         return insertProjection(db, room, {
           roomId: room.sessionId,
@@ -197,6 +201,7 @@ export function foldEvent(db: SqlWriter, input: FoldInput): FoldOutcome {
     // 成员子会话的 user/message：只有 Lead 的 agent-message（sender=Lead）兜底成 kind=lead
     if (sourceKind === 'agent-message' && senderSessionId === room.sessionId) {
       const content = textOfMessageContent(data?.content, { stripRelayPrefix: true });
+      if (content.trim() === '') return { action: 'skipped' }; // M17：空正文不落空气泡
       const artifacts = artifactsOf(room, content);
       return insertProjection(db, room, {
         roomId: room.sessionId,
@@ -221,6 +226,11 @@ export function foldEvent(db: SqlWriter, input: FoldInput): FoldOutcome {
     const rawContent = (event.data as { message?: { content?: unknown } } | undefined)?.message?.content;
     if (!Array.isArray(rawContent)) return { action: 'skipped' };
     const content = textOfMessageContent(rawContent);
+    // M17 空正文守卫（本场空气泡的根因）：一个模型 step 的 content 可以只有 reasoning +
+    // tool-call（工具密集的回合里是常态，Lead 用 teamagents_post 说话时更是每一步都如此）。
+    // 这类 step 在群里没有可渲染正文——落库就成了「只有署名、没有内容」的空气泡，还会污染
+    // room_context 的最近 N 条与 roster.lastMessage。没有正文 = 不是一次发言，直接跳过。
+    if (content.trim() === '') return { action: 'skipped' };
     const artifacts = artifactsOf(room, content);
     const meta = artifacts.length > 0 ? JSON.stringify({ artifacts }) : null;
     if (isLead) {

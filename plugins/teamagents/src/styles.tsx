@@ -334,8 +334,11 @@ export const css = `
 .ta-chat-list{flex:1;min-width:0;display:flex;flex-direction:column;gap:10px;
   overflow-y:auto;padding:2px 16px 14px;scrollbar-gutter:stable}
 .ta-chat-empty{min-height:200px}
-/* M5 P1-4：不在底部时新消息不抢滚动，浮一个「有新消息 ↓」按钮（点击回到底部并恢复跟随） */
-.ta-chat-jump{position:absolute;left:50%;bottom:10px;transform:translateX(-50%);z-index:2;
+/* M5 P1-4：不在底部时新消息不抢滚动，浮一个「有新消息 ↓」按钮（点击回到底部并恢复跟随）。
+   M17：底部让开 composer overlay 的高度（与 ChatView 的 toBottom 同口径），否则按钮会
+   被浮层输入区盖住。 */
+.ta-chat-jump{position:absolute;left:50%;bottom:calc(var(--dsh-composer-height, 152px) + 10px);
+  transform:translateX(-50%);z-index:2;
   display:inline-flex;align-items:center;gap:4px;padding:3px 11px;
   border:1px solid var(--dsw-alias-border-l2);border-radius:999px;
   background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-primary);
@@ -365,6 +368,18 @@ export const css = `
   color:var(--dsw-alias-bg-base);border-bottom-right-radius:4px}
 .ta-bubble-lead{border-bottom-left-radius:4px}
 .ta-bubble-member{border-bottom-left-radius:4px}
+/* M19：Lead 与用户同侧（右）——气泡尾巴换到右下角（与 user 气泡同口径） */
+.ta-bubble-row-self .ta-bubble-lead{border-bottom-left-radius:12px;border-bottom-right-radius:4px}
+/* M18：长消息默认折叠——正文裁到固定高度 + 底部渐隐，气泡内「展开全文 / 收起」切换 */
+.ta-bubble-clipped .ta-md{max-height:300px;overflow:hidden;
+  -webkit-mask-image:linear-gradient(180deg,#000 calc(100% - 26px),transparent);
+  mask-image:linear-gradient(180deg,#000 calc(100% - 26px),transparent)}
+.ta-bubble-toggle{display:inline-flex;align-items:center;margin-top:6px;padding:0;border:none;
+  background:none;color:var(--dsw-alias-brand-primary);font-family:inherit;font-size:11.5px;
+  line-height:1.4;cursor:pointer}
+.ta-bubble-toggle:hover{text-decoration:underline}
+.ta-bubble-toggle:focus-visible{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:2px}
+.ta-bubble-user .ta-bubble-toggle{color:var(--dsw-alias-bg-base)}
 .ta-bubble-member[data-color="blue"]{border-color:var(--dsw-static-blue-500, #4c8bf5)}
 .ta-bubble-member[data-color="violet"]{border-color:var(--dsw-static-violet-400, #8b5cf6)}
 .ta-bubble-member[data-color="green"]{border-color:var(--dsw-static-green-500, #22a06b)}
@@ -603,6 +618,15 @@ button.ta-md-mention:focus-visible{outline:2px solid var(--dsw-alias-brand-prima
   border-radius:999px;border:1px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-base);
   font-size:9.5px;line-height:1.6;color:var(--dsw-alias-label-secondary);white-space:nowrap;
   vertical-align:middle}
+
+/* ---- M17：composer overlay 契约下的底部净空 ----
+   根节点声明 data-conversation-composer-overlay 后，宿主把输入区改成绝对定位的浮层
+   （ConversationRoot.module.css），消息流与成员栏都要自己让出 --dsh-composer-height
+   （宿主 seat 观察器发布；缺省 152px 与 ChatView/Trajectory 同口径），否则最后几条
+   消息/成员行会被浮层永久盖住。这两条放在样式表末尾：成员栏样式护栏测试按「首次出现」
+   取基础规则，覆盖规则不能排在它前面。 */
+.ta-chat[data-conversation-composer-overlay] .ta-chat-list{padding-bottom:calc(var(--dsh-composer-height, 152px) + 14px)}
+.ta-chat[data-conversation-composer-overlay] .ta-memberbar:not([data-collapsed="true"]){padding-bottom:calc(var(--dsh-composer-height, 152px) + 8px)}
 
 /* ---- M5 P2 可访问性：偏好减少动效时关掉 spinner 与 running 呼吸动画 ---- */
 @media (prefers-reduced-motion: reduce){

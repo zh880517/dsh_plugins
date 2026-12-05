@@ -1046,7 +1046,10 @@ export function rosterSummary(db: SqlDatabase, sessionId: string): {
     .prepare('SELECT room_id, seq, kind, author_role_id, author_name, content, ts, source_session, source_seq, meta FROM room_messages WHERE room_id = ? ORDER BY seq ASC')
     .all(sessionId) as RoomMessageRow[];
   for (const message of messages) {
-    if (message.author_role_id !== null) lastByRole.set(message.author_role_id, message);
+    // M17：空正文行（老版本投影出的空气泡）不参与「最近一条」——否则名册里成员的
+    // lastMessage 是空串，Lead 读不到它真正说过什么。
+    if (message.author_role_id === null || message.content.trim() === '') continue;
+    lastByRole.set(message.author_role_id, message);
   }
   const members = listRoomMemberRows(db, row.id);
   return {
@@ -1102,8 +1105,14 @@ export function roomContext(
       '只有房间的 Lead 能读取群上下文；先在该会话上开启群聊。',
     );
   }
+  // M17（审查 A1）：空白判定必须与 JS 侧 `content.trim() === ''` 同口径。SQLite 的
+  // `trim(X)` 只去 U+0020，旧投影可能写过 '\n' / '\t' / '\r'（多个 text 块用 '\n'
+  // 拼接，单块就是换行时内容即为换行）——只写 trim(content) 会让这类行漏进
+  // 「最近 N 条」，还会占掉 limit 名额；显式给全 ASCII 空白集合。
   const rows = db
-    .prepare('SELECT room_id, seq, kind, author_role_id, author_name, content, ts, source_session, source_seq, meta FROM room_messages WHERE room_id = ? ORDER BY seq DESC LIMIT ?')
+    .prepare(
+      "SELECT room_id, seq, kind, author_role_id, author_name, content, ts, source_session, source_seq, meta FROM room_messages WHERE room_id = ? AND trim(content, ' ' || char(9) || char(10) || char(13)) <> '' ORDER BY seq DESC LIMIT ?",
+    )
     .all(sessionId, limit) as RoomMessageRow[];
   return {
     room: { sessionId: row.id, teamName: row.team_name },

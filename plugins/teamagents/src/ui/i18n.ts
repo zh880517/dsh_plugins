@@ -149,6 +149,9 @@ const ZH: Record<string, string> = {
   'chat.empty.hint': '在下方输入框发第一条消息；用户与 Lead 的消息都会出现在这里。',
   // M5 P1-4：不在底部时新消息不抢滚动，浮出的回到底部入口
   'chat.newMessages': '有新消息 ↓',
+  // M18：长消息默认折叠，气泡内切换
+  'chat.expand': '展开全文',
+  'chat.collapse': '收起',
   // M5 P1-3：meta.mentions 的归一 token（Host 内部值 lead/all）→ 展示文案
   'chat.meta.lead': 'Lead',
   'chat.meta.all': '所有人',
@@ -485,6 +488,9 @@ const EN: Record<string, string> = {
   'chat.empty.hint': 'Send the first message in the input below; user and Lead messages both appear here.',
   // M5 P1-4: jump-to-newest button when the reader has scrolled up
   'chat.newMessages': 'New messages ↓',
+  // M18: long messages collapse to a preview, toggled inside the bubble
+  'chat.expand': 'Show full message',
+  'chat.collapse': 'Collapse',
   // M5 P1-3: normalized meta.mentions tokens (Host-internal lead/all) → display labels
   'chat.meta.lead': 'Lead',
   'chat.meta.all': 'All members',
