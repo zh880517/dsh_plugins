@@ -38,11 +38,11 @@
       "versions": [
         {
           "version": "0.1.5",
-          "publishTimestamp": 1796490730,
+          "publishTimestamp": 1796491115,
           "source": {
             "type": "git",
             "url": "https://github.com/zh880517/dsh_plugins",
-            "commit": "2b55f57551449dbbf2b5f04e0716418c1a773f49",
+            "commit": "8ebfc610f0c2bba89eac39937f2f5c0cefeb5a33",
             "path": "plugins/aiworkflow"
           }
         },
@@ -87,11 +87,11 @@
       "versions": [
         {
           "version": "0.1.2",
-          "publishTimestamp": 1796490730,
+          "publishTimestamp": 1796491115,
           "source": {
             "type": "git",
             "url": "https://github.com/zh880517/dsh_plugins",
-            "commit": "2b55f57551449dbbf2b5f04e0716418c1a773f49",
+            "commit": "8ebfc610f0c2bba89eac39937f2f5c0cefeb5a33",
             "path": "plugins/handoff"
           }
         },
@@ -151,11 +151,11 @@
       "versions": [
         {
           "version": "0.10.5",
-          "publishTimestamp": 1796490730,
+          "publishTimestamp": 1796491115,
           "source": {
             "type": "git",
             "url": "https://github.com/zh880517/dsh_plugins",
-            "commit": "2b55f57551449dbbf2b5f04e0716418c1a773f49",
+            "commit": "8ebfc610f0c2bba89eac39937f2f5c0cefeb5a33",
             "path": "plugins/kinemesh"
           }
         },
@@ -251,11 +251,11 @@
       "versions": [
         {
           "version": "0.3.5",
-          "publishTimestamp": 1796490730,
+          "publishTimestamp": 1796491115,
           "source": {
             "type": "git",
             "url": "https://github.com/zh880517/dsh_plugins",
-            "commit": "2b55f57551449dbbf2b5f04e0716418c1a773f49",
+            "commit": "8ebfc610f0c2bba89eac39937f2f5c0cefeb5a33",
             "path": "plugins/stock-push"
           }
         },
@@ -362,6 +362,16 @@
       },
       "versions": [
         {
+          "version": "1.10.5",
+          "publishTimestamp": 1796491115,
+          "source": {
+            "type": "git",
+            "url": "https://github.com/zh880517/dsh_plugins",
+            "commit": "8ebfc610f0c2bba89eac39937f2f5c0cefeb5a33",
+            "path": "plugins/teamagents"
+          }
+        },
+        {
           "version": "1.10.4",
           "publishTimestamp": 1796490730,
           "source": {
@@ -448,16 +458,6 @@
             "type": "git",
             "url": "https://github.com/zh880517/dsh_plugins",
             "commit": "64cf9b4f7e122ae517cb707d4e6347021da1ea3b",
-            "path": "plugins/teamagents"
-          }
-        },
-        {
-          "version": "1.5.0",
-          "publishTimestamp": 1796217242,
-          "source": {
-            "type": "git",
-            "url": "https://github.com/zh880517/dsh_plugins",
-            "commit": "2ce72f700e6fff87b4a7c415df7d5590bf12c236",
             "path": "plugins/teamagents"
           }
         }
