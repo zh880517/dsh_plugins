@@ -1,6 +1,7 @@
 # delete-guard 的 Python 删除钩子：由 Host 通过 PYTHONPATH 注入 sitecustomize。
 #
-# 只在当前工作目录向上能找到 .delete-guard 时生效；只拦删除/移动源与写保护文件。
+# 工作区根只有一个 .allowlist：`# delete-guard: enabled|disabled` 是启用标记，下面一行一个允许目录。
+# 向上找不到这个文件、或状态是 disabled 时不干预；只拦删除/移动源与写该文件。
 # 注意：python -I / -S 会跳过 site 初始化，不在覆盖范围。
 
 import builtins
@@ -9,15 +10,35 @@ import os
 import shutil
 import sys
 
-MARKER = '.delete-guard'
 ALLOWLIST = '.allowlist'
+STATE_PREFIX = '# delete-guard:'
 
 
-def _find_root(start):
+def _read_guard(directory):
+    path = os.path.join(directory, ALLOWLIST)
+    try:
+        with open(path, 'r', encoding='utf-8') as handle:
+            text = handle.read()
+    except OSError:
+        return None
+    for line in text.splitlines():
+        line = line.strip().lower()
+        if not line.startswith(STATE_PREFIX):
+            continue
+        value = line[len(STATE_PREFIX):].strip()
+        return {'file': path, 'text': text, 'enabled': value.startswith('enabled')}
+    return None
+
+
+def _find_guard(start):
     directory = os.path.abspath(start)
     while True:
-        if os.path.exists(os.path.join(directory, MARKER)):
-            return directory
+        guard = _read_guard(directory)
+        if guard is not None:
+            if not guard['enabled']:
+                return None
+            guard['root'] = directory
+            return guard
         parent = os.path.dirname(directory)
         if parent == directory:
             return None
@@ -36,15 +57,9 @@ def _inside(root, target):
     return target.startswith(root + os.sep)
 
 
-def _read_allowlist(root):
-    path = os.path.join(root, ALLOWLIST)
-    try:
-        with open(path, 'r', encoding='utf-8') as handle:
-            lines = handle.read().splitlines()
-    except OSError:
-        return []
+def _read_allowlist(root, text):
     result = []
-    for line in lines:
+    for line in text.splitlines():
         line = line.strip()
         if not line or line.startswith('#'):
             continue
@@ -52,15 +67,14 @@ def _read_allowlist(root):
     return result
 
 
-_ROOT = _find_root(os.getcwd())
-if _ROOT is not None:
-    _ALLOW = _read_allowlist(_ROOT)
-    _MARKER = os.path.join(_ROOT, MARKER)
-    _ALLOWLIST = os.path.join(_ROOT, ALLOWLIST)
+_GUARD = _find_guard(os.getcwd())
+if _GUARD is not None:
+    _ROOT = _GUARD['root']
+    _ALLOW = _read_allowlist(_ROOT, _GUARD['text'])
+    _ALLOWLIST = _GUARD['file']
 
     def _protected(target):
-        target = _compare(os.path.abspath(target))
-        return target == _compare(_MARKER) or target == _compare(_ALLOWLIST)
+        return _compare(os.path.abspath(target)) == _compare(_ALLOWLIST)
 
     def _allowed(target):
         return _inside(_ROOT, target) or any(_inside(entry, target) for entry in _ALLOW)

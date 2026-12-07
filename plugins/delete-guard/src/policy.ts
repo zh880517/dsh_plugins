@@ -7,10 +7,17 @@ import path from 'node:path';
 
 /** 权限菜单里的预设名；与 cordis.patch.yml 中的 key 一致。 */
 export const PRESET = 'delete-guard';
-/** 工作区根的守卫标记；脚本钩子靠它判断该目录是否启用删除守卫。 */
-export const MARKER_FILE = '.delete-guard';
-/** 工作区根的目录白名单；审批通过后追加目录。 */
+/** 工作区根唯一的守卫文件：既是“已启用”标记，也是允许删除的目录清单。 */
 export const ALLOWLIST_FILE = '.allowlist';
+/** 0.1.0 用过的独立标记文件；升级后遇到就顺手删掉，避免两个文件并存。 */
+const LEGACY_MARKER_FILE = '.delete-guard';
+
+/** 状态行前缀；Host 与脚本钩子都按同一份文件判断守卫是否生效。 */
+const STATE_PREFIX = '# delete-guard:';
+const STORAGE_NOTE = '# 一行一个目录（绝对路径或相对工作区根）；这些目录下的删除不再需要审批。';
+
+/** 守卫状态：missing=文件不存在；foreign=有同名文件但不是 delete-guard 的。 */
+export type GuardState = 'enabled' | 'disabled' | 'missing' | 'foreign';
 
 const DELETE_COMMANDS = new Set([
   'remove-item',
@@ -74,21 +81,21 @@ const READ_ONLY_COMMANDS = new Set([
 
 export interface WorkspacePaths {
   readonly root: string;
-  readonly marker: string;
-  readonly allowlist: string;
+  /** 守卫文件（= 启用标记 + 目录白名单），工作区根下只有这一个。 */
+  readonly guardFile: string;
 }
 
 export interface DeleteParseResult {
   /** 工作区外、且不在 .allowlist 里的删除目标。 */
   readonly outside: string[];
-  /** 试图写/删 .allowlist 或 .delete-guard 本身。 */
+  /** 试图写/删 .allowlist 本身。 */
   readonly protectedHits: string[];
 }
 
-/** 工作区根下的两个守卫文件路径。 */
+/** 工作区根下的守卫文件路径。 */
 export function workspacePaths(root: string): WorkspacePaths {
   const resolved = path.resolve(root);
-  return { root: resolved, marker: path.join(resolved, MARKER_FILE), allowlist: path.join(resolved, ALLOWLIST_FILE) };
+  return { root: resolved, guardFile: path.join(resolved, ALLOWLIST_FILE) };
 }
 
 /** 工作区根是否适合放守卫文件；拒绝用户目录本身、盘根、Windows 目录。 */
@@ -103,15 +110,10 @@ export function isSafeWorkspace(root: string): boolean {
   return true;
 }
 
-/** 读取 .allowlist：一行一个目录，支持 # 注释与相对路径（相对工作区根）。 */
+/** 读取 .allowlist 里的目录：一行一个，支持 # 注释与相对路径（相对工作区根）。 */
 export function readAllowlist(root: string): string[] {
-  const { allowlist } = workspacePaths(root);
-  let text: string;
-  try {
-    text = fs.readFileSync(allowlist, 'utf8');
-  } catch {
-    return [];
-  }
+  const text = readGuardText(root);
+  if (text === undefined) return [];
   const result: string[] = [];
   for (const rawLine of text.split(/\r?\n/)) {
     const line = rawLine.trim();
@@ -121,38 +123,62 @@ export function readAllowlist(root: string): string[] {
   return dedupe(result);
 }
 
-/** 确保标记与 allowlist 文件存在；不覆盖已有 allowlist。 */
-export function ensureGuardFiles(root: string): void {
-  const { marker, allowlist } = workspacePaths(root);
-  fs.mkdirSync(path.dirname(marker), { recursive: true });
-  try {
-    fs.writeFileSync(marker, 'enabled\n', { encoding: 'utf8', flag: 'wx' });
-  } catch {
-    // 已存在。
+/** 从文件内容读状态行；没有状态行说明这文件不是 delete-guard 的。 */
+export function guardStateFromText(text: string): 'enabled' | 'disabled' | undefined {
+  for (const rawLine of text.split(/\r?\n/)) {
+    const line = rawLine.trim().toLowerCase();
+    if (!line.startsWith(STATE_PREFIX)) continue;
+    const value = line.slice(STATE_PREFIX.length).trim();
+    if (value.startsWith('enabled')) return 'enabled';
+    if (value.startsWith('disabled')) return 'disabled';
+    return undefined;
   }
-  try {
-    fs.writeFileSync(allowlist, '# delete-guard allowlist: directories whose deletions outside the workspace are allowed\n', {
-      encoding: 'utf8',
-      flag: 'wx',
-    });
-  } catch {
-    // 已存在。
-  }
+  return undefined;
 }
 
-/** 没有活跃的 delete-guard 会话时移除标记；保留用户维护的 .allowlist。 */
-export function removeMarkerIfIdle(root: string): void {
-  const { marker } = workspacePaths(root);
-  try {
-    fs.rmSync(marker, { force: true });
-  } catch {
-    // 删除失败不影响主流程。
+/** 读守卫状态。 */
+export function readGuardState(root: string): GuardState {
+  const text = readGuardText(root);
+  if (text === undefined) return 'missing';
+  return guardStateFromText(text) ?? 'foreign';
+}
+
+/** 该工作区的守卫是否生效（脚本钩子用同一份文件、同一口径）。 */
+export function isGuardEnabled(root: string): boolean {
+  return readGuardState(root) === 'enabled';
+}
+
+/**
+ * 确保守卫文件存在且状态是 enabled；已启用时不动文件，避免每次工具调用都重写。
+ * 顺手清掉 0.1.0 留下的独立标记 `.delete-guard`。
+ */
+export function ensureGuardEnabled(root: string): void {
+  removeLegacyMarker(root);
+  if (readGuardState(root) === 'enabled') return;
+  writeGuard(root, 'enabled', readAllowlist(root));
+}
+
+/**
+ * 没有活跃会话时把状态改成 disabled：已批准的目录保留，下次启用直接复用。
+ * 一条目录都没有时直接删文件，避免工作区里留一个空壳。
+ */
+export function disableGuardIfIdle(root: string): void {
+  removeLegacyMarker(root);
+  if (readGuardState(root) !== 'enabled') return;
+  const entries = readAllowlist(root);
+  if (entries.length === 0) {
+    try {
+      fs.rmSync(workspacePaths(root).guardFile, { force: true });
+    } catch {
+      // 删不掉不影响主流程。
+    }
+    return;
   }
+  writeGuard(root, 'disabled', entries);
 }
 
 /** 把目录追加到 .allowlist（去重、原子替换）；返回实际新增的目录。 */
 export function appendAllowlist(root: string, directories: readonly string[]): string[] {
-  const { allowlist } = workspacePaths(root);
   const existing = readAllowlist(root);
   const known = new Set(existing.map(comparePath));
   const added: string[] = [];
@@ -165,12 +191,7 @@ export function appendAllowlist(root: string, directories: readonly string[]): s
     added.push(normalized);
   }
   if (added.length === 0) return [];
-  ensureGuardFiles(root);
-  const header = '# delete-guard allowlist: directories whose deletions outside the workspace are allowed\n';
-  const body = existing.map((entry) => entry.replaceAll('\\', '\\')).join('\n');
-  const temp = `${allowlist}.tmp-${process.pid}`;
-  fs.writeFileSync(temp, `${header}${body}\n`, 'utf8');
-  fs.renameSync(temp, allowlist);
+  writeGuard(root, 'enabled', existing);
   return added;
 }
 
@@ -180,11 +201,10 @@ export function isInside(root: string, target: string): boolean {
   return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel));
 }
 
-/** 目标是否是 .allowlist / .delete-guard 本身。 */
+/** 目标是否是 .allowlist（守卫文件）本身。 */
 export function isProtectedPath(root: string, target: string): boolean {
-  const { marker, allowlist } = workspacePaths(root);
-  const normalized = comparePath(path.resolve(target));
-  return normalized === comparePath(marker) || normalized === comparePath(allowlist);
+  const { guardFile } = workspacePaths(root);
+  return comparePath(path.resolve(target)) === comparePath(guardFile);
 }
 
 /** 目标是否允许删除：工作区内，或在 allowlist 的某个目录内。 */
@@ -457,6 +477,34 @@ function isCmdSwitch(value: string): boolean {
 
 function comparePath(value: string): string {
   return process.platform === 'win32' ? value.toLowerCase() : value;
+}
+
+/** 读守卫文件原文；不存在时 undefined。 */
+function readGuardText(root: string): string | undefined {
+  try {
+    return fs.readFileSync(workspacePaths(root).guardFile, 'utf8');
+  } catch {
+    return undefined;
+  }
+}
+
+/** 全量重写守卫文件：状态行 + 说明 + 目录行；临时文件 + rename 保证原子。 */
+function writeGuard(root: string, state: 'enabled' | 'disabled', entries: readonly string[]): void {
+  const { guardFile } = workspacePaths(root);
+  fs.mkdirSync(path.dirname(guardFile), { recursive: true });
+  const content = [`${STATE_PREFIX} ${state}`, STORAGE_NOTE, ...entries].join('\n');
+  const temp = `${guardFile}.tmp-${process.pid}`;
+  fs.writeFileSync(temp, `${content}\n`, 'utf8');
+  fs.renameSync(temp, guardFile);
+}
+
+/** 清掉 0.1.0 的独立标记文件；不存在时是 no-op。 */
+function removeLegacyMarker(root: string): void {
+  try {
+    fs.rmSync(path.join(path.resolve(root), LEGACY_MARKER_FILE), { force: true });
+  } catch {
+    // 旧文件删不掉不影响主流程。
+  }
 }
 
 function dedupe(values: readonly string[]): string[] {

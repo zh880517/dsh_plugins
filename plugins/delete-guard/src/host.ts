@@ -12,14 +12,15 @@ import {
   PRESET,
   appendAllowlist,
   directoryOfTarget,
-  ensureGuardFiles,
+  disableGuardIfIdle,
+  ensureGuardEnabled,
   isDeletionAllowed,
+  isGuardEnabled,
   isInside,
   isProtectedPath,
   isSafeWorkspace,
   parseDeleteCommand,
   readAllowlist,
-  removeMarkerIfIdle,
   workspacePaths,
 } from './policy.js';
 
@@ -33,7 +34,7 @@ interface GuardState {
 export function apply(ctx: any): void {
   const state: GuardState = { ctx, activeByWorkspace: new Map() };
 
-  // 1) 环境钩子：所有子进程继承；钩子自己在没有 .delete-guard 的工作区里是 no-op。
+  // 1) 环境钩子：所有子进程继承；钩子在没有启用守卫的工作区里是 no-op。
   ctx.effect(() => installHooks(), 'delete-guard hooks');
 
   // 2) 预执行判定。
@@ -166,7 +167,7 @@ function approveTool(state: GuardState): any {
       const approved = await askApproval(ctx, exec, [resolved], 'delete_guard_approve');
       if (!approved) throw new Error(`delete-guard: 用户未批准目录 ${resolved}`);
       const added = appendAllowlist(root, [resolved]);
-      return { ok: true, added, allowlist: workspacePaths(root).allowlist };
+      return { ok: true, added, guardFile: workspacePaths(root).guardFile };
     },
   };
 }
@@ -199,8 +200,8 @@ function statusTool(state: GuardState): any {
         preset: session === undefined ? undefined : currentPreset(ctx, session),
         catalog,
         workspace: root,
-        marker: root === undefined ? undefined : workspacePaths(root).marker,
-        allowlist: root === undefined ? undefined : workspacePaths(root).allowlist,
+        guardFile: root === undefined ? undefined : workspacePaths(root).guardFile,
+        enabled: root === undefined ? false : isGuardEnabled(root),
         allowlistEntries: root === undefined ? [] : readAllowlist(root),
         activeSessions: root === undefined ? 0 : (state.activeByWorkspace.get(root)?.size ?? 0),
         hooks: {
@@ -250,7 +251,7 @@ function workspaceRoot(ctx: any, session: any): string | undefined {
   return typeof cwd === 'string' && cwd !== '' ? path.resolve(cwd) : undefined;
 }
 
-/** 会话进入/离开 delete-guard 时维护工作区标记。 */
+/** 会话进入/离开 delete-guard 时维护工作区守卫文件。 */
 function syncSession(state: GuardState, session: any): void {
   const root = workspaceRoot(state.ctx, session);
   if (root === undefined || !isSafeWorkspace(root)) return;
@@ -263,7 +264,7 @@ function syncSession(state: GuardState, session: any): void {
     }
     set.add(session.id);
     try {
-      ensureGuardFiles(root);
+      ensureGuardEnabled(root);
     } catch {
       // 工作区不可写时不要阻断工具调用；命令级删除仍会判定，脚本钩子只是不启用。
     }
@@ -273,7 +274,7 @@ function syncSession(state: GuardState, session: any): void {
     set.delete(session.id);
     if (set.size === 0) {
       state.activeByWorkspace.delete(root);
-      removeMarkerIfIdle(root);
+      disableGuardIfIdle(root);
     }
   }
 }
@@ -283,7 +284,7 @@ function detachSession(state: GuardState, sessionId: string): void {
     if (!set.delete(sessionId)) continue;
     if (set.size === 0) {
       state.activeByWorkspace.delete(root);
-      removeMarkerIfIdle(root);
+      disableGuardIfIdle(root);
     }
   }
 }
@@ -296,7 +297,7 @@ function currentPreset(ctx: any, session: any): string {
   }
 }
 
-/** Node/Python 删除钩子的环境变量注入；没有 .delete-guard 的工作区里钩子自行 no-op。 */
+/** Node/Python 删除钩子的环境变量注入；没有启用守卫的工作区里钩子自行 no-op。 */
 function installHooks(): () => void {
   const packageRoot = path.dirname(fileURLToPath(import.meta.url));
   const hooksDir = path.join(packageRoot, 'hooks');

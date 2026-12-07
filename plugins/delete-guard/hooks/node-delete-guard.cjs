@@ -1,37 +1,53 @@
 // delete-guard 的 Node 删除钩子：由 Host 通过 NODE_OPTIONS=--require 注入。
 //
-// 只在“当前工作目录向上能找到 .delete-guard”时生效；没有标记的工程完全不干预。
-// 只拦删除/移动源，以及写 .allowlist/.delete-guard 本身；普通写入、git、npm 不受影响。
+// 工作区根只有一个 .allowlist：`# delete-guard: enabled|disabled` 是启用标记，下面一行一个允许目录。
+// 向上找不到这个文件、或状态是 disabled 时完全不干预。
+// 只拦删除/移动源，以及写 .allowlist 本身；普通写入、git、npm 不受影响。
 
 'use strict';
 
 const fs = require('node:fs');
 const path = require('node:path');
 
-const MARKER = '.delete-guard';
 const ALLOWLIST = '.allowlist';
+const STATE_PREFIX = '# delete-guard:';
 
-function findRoot(start) {
+/** 读某个目录下的守卫文件；没有状态行说明不是 delete-guard 的文件。 */
+function readGuard(directory) {
+  const file = path.join(directory, ALLOWLIST);
+  let text;
+  try {
+    text = fs.readFileSync(file, 'utf8');
+  } catch {
+    return undefined;
+  }
+  for (const rawLine of text.split(/\r?\n/)) {
+    const line = rawLine.trim().toLowerCase();
+    if (!line.startsWith(STATE_PREFIX)) continue;
+    const value = line.slice(STATE_PREFIX.length).trim();
+    return { file, text, enabled: value.startsWith('enabled') };
+  }
+  return undefined;
+}
+
+/** 向上找最近的守卫文件；找到了但状态是 disabled 时视为未启用。 */
+function findGuard(start) {
   let directory = path.resolve(start);
   for (;;) {
-    if (fs.existsSync(path.join(directory, MARKER))) return directory;
+    const guard = readGuard(directory);
+    if (guard !== undefined) return guard.enabled ? Object.assign(guard, { root: directory }) : undefined;
     const parent = path.dirname(directory);
     if (parent === directory) return undefined;
     directory = parent;
   }
 }
 
-function readAllowlist(root) {
-  try {
-    return fs
-      .readFileSync(path.join(root, ALLOWLIST), 'utf8')
-      .split(/\r?\n/)
-      .map((line) => line.trim())
-      .filter((line) => line !== '' && !line.startsWith('#'))
-      .map((line) => (path.isAbsolute(line) ? path.normalize(line) : path.resolve(root, line)));
-  } catch {
-    return [];
-  }
+function readAllowlist(root, text) {
+  return text
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) => line !== '' && !line.startsWith('#'))
+    .map((line) => (path.isAbsolute(line) ? path.normalize(line) : path.resolve(root, line)));
 }
 
 function compare(value) {
@@ -50,16 +66,13 @@ function toPath(value) {
   return undefined;
 }
 
-const root = findRoot(process.cwd());
-if (root !== undefined) {
-  const allow = readAllowlist(root);
-  const marker = path.join(root, MARKER);
-  const allowlist = path.join(root, ALLOWLIST);
+const found = findGuard(process.cwd());
+if (found !== undefined) {
+  const root = found.root;
+  const allow = readAllowlist(root, found.text);
+  const guardFile = path.join(root, ALLOWLIST);
 
-  const protectedPath = (target) => {
-    const resolved = compare(path.resolve(target));
-    return resolved === compare(marker) || resolved === compare(allowlist);
-  };
+  const protectedPath = (target) => compare(path.resolve(target)) === compare(guardFile);
 
   const allowed = (target) => inside(root, target) || allow.some((entry) => inside(entry, target));
 
