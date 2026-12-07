@@ -4,7 +4,7 @@
 // 已 ended 再停 = 竞态下的不可停（幂等语义）。
 import { describe, expect, it } from 'vitest';
 import { NodeSqliteDb } from '../../plugins/teamagents/src/sqlite.js';
-import { createRole, migrateSchema, type IdGen } from '../../plugins/teamagents/src/db.js';
+import { createRole, createTeam, migrateSchema, type IdGen } from '../../plugins/teamagents/src/db.js';
 import { enableRoom, RoomError, type RoomEnableDeps } from '../../plugins/teamagents/src/rooms.js';
 import {
   describeInterruptError,
@@ -234,9 +234,9 @@ describe('interruptMember：running / error 收口到 ended', () => {
   });
 });
 
-// ---- M8：task 成员的停止语义与 state 文案（D30：ended = 退场） ------------------------------
+// ---- M8：task 成员的停止语义与 state 文案（D30：ended = 退场；M24 / D80 收口） ---------------
 
-describe('M8：一次性成员被停止后退场', () => {
+describe('M8：单任务成员被停止后退场', () => {
   /** 捕获 InterruptError（三段式断言用） */
   async function catchInterrupt(promise: () => Promise<unknown> | unknown): Promise<InterruptError> {
     const error = await Promise.resolve()
@@ -254,10 +254,16 @@ describe('M8：一次性成员被停止后退场', () => {
   it('task 成员停止 → ended + system「已停止」；再停（已退场）state 段写「已退场」，resident 仍「已结束」', async () => {
     const db = openMemoryDb();
     const gen = makeIdGen();
-    const tasker = createRole(db, { name: 'Tasker', description: '一次性干活', lifecycle: 'task' }, gen);
+    const tasker = createRole(db, { name: 'Tasker', description: '单任务干活' }, gen);
     const resident = createRole(db, { name: 'Helper', description: '常驻' }, gen);
+    // 会话策略只能由预分组设置（M24 / D80：角色库已无 lifecycle）
+    const team = createTeam(
+      db,
+      { name: '混合阵容', members: [{ roleId: tasker.id, lifecycle: 'task' }, { roleId: resident.id, lifecycle: 'resident' }] },
+      gen,
+    );
     const roomId = 'room-life';
-    await enableRoom(db, { sessionId: roomId, roleIds: [tasker.id, resident.id] }, ALWAYS);
+    await enableRoom(db, { sessionId: roomId, teamId: team.id }, ALWAYS);
     setMember(db, roomId, tasker.id, 'child-task', 'running');
 
     const result = interruptMember(

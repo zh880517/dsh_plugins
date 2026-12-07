@@ -2,11 +2,12 @@
 // `agentPreset` 原样交给 `startActivation`（未绑定 = 不传键，绝不传空串）；宿主侧 preset
 // 参考失败（`agent-preset/not-found` / `PRESET_UNAVAILABLE` / `agent-preset/invalid`）映射
 // 成三段式 `agent-preset`（summary=错在哪、hint=配置页重选/继承 Lead/重启 DSH、state=名册+
-// 当前绑定）；一次性（task）成员每次新子会话仍带同一 preset（装备稳定）。纯逻辑直测：
-// 内存 node:sqlite + fake subagents 服务（设计 §14「不真拉 Agent」）。
+// 当前绑定）；单任务（task）成员每次**新**子会话仍带同一 preset（装备稳定；M24 / D80 起本轮内
+// 走 prompt 复用，不重拉也就无需重传）。会话策略只能由预分组设置（角色库已无 lifecycle）。
+// 纯逻辑直测：内存 node:sqlite + fake subagents 服务（设计 §14「不真拉 Agent」）。
 import { describe, expect, it } from 'vitest';
 import { NodeSqliteDb } from '../../plugins/teamagents/src/sqlite.js';
-import { createRole, migrateSchema, type IdGen } from '../../plugins/teamagents/src/db.js';
+import { createRole, createTeam, migrateSchema, type IdGen } from '../../plugins/teamagents/src/db.js';
 import { enableRoom, loadDispatchRoom, type RoomEnableDeps } from '../../plugins/teamagents/src/rooms.js';
 import {
   DispatchError,
@@ -82,21 +83,34 @@ interface Seeded {
   boundRoleId: string;
   /** 未绑 preset 的常驻角色 */
   plainRoleId: string;
-  /** 绑了 preset 的一次性（task）角色 */
+  /** 绑了 preset 的单任务（task）角色 */
   taskRoleId: string;
 }
 
 /**
  * 建房间：Bound（agentPreset=cordis）+ Plain（未绑定）+ Tasker（task + cordis），
  * 三名成员 not_started —— 房间开启时 preset 进快照（D36：房间内稳定）。
+ * 会话策略由预分组设定（M24 / D80：只有 Tasker 是 task，其余常驻）。
  */
 async function seedPresetRoom(): Promise<Seeded> {
   const db = openMemoryDb();
   const gen = makeIdGen();
   const bound = createRole(db, { name: 'Bound', description: '绑了组合', prompt: '你是绑定组合的成员。', agentPreset: PRESET }, gen);
   const plain = createRole(db, { name: 'Plain', description: '继承组合' }, gen);
-  const tasker = createRole(db, { name: 'Tasker', description: '一次性干活', lifecycle: 'task', agentPreset: PRESET }, gen);
-  await enableRoom(db, { sessionId: 'room-preset', roleIds: [bound.id, plain.id, tasker.id] }, ALWAYS);
+  const tasker = createRole(db, { name: 'Tasker', description: '单任务干活', agentPreset: PRESET }, gen);
+  const team = createTeam(
+    db,
+    {
+      name: 'preset 阵容',
+      members: [
+        { roleId: bound.id, lifecycle: 'resident' },
+        { roleId: plain.id, lifecycle: '' },
+        { roleId: tasker.id, lifecycle: 'task' },
+      ],
+    },
+    gen,
+  );
+  await enableRoom(db, { sessionId: 'room-preset', teamId: team.id }, ALWAYS);
   return { db, boundRoleId: bound.id, plainRoleId: plain.id, taskRoleId: tasker.id };
 }
 
@@ -206,8 +220,8 @@ describe('拉起路径：透传 agentPreset', () => {
   });
 });
 
-describe('一次性（task）成员：每次新子会话都带同一 preset', () => {
-  it('task + preset：首次拉起带 agentPreset；退场后再派（新子会话）仍带', async () => {
+describe('单任务（task）成员：新子会话都带同一 preset，本轮内复用不重拉', () => {
+  it('task + preset：首次拉起带 agentPreset；本轮内再派走 prompt 复用（不重拉）；本轮结束退场后新子会话仍带', async () => {
     const seeded = await seedPresetRoom();
     const subagents = fakeSubagents();
 
@@ -216,14 +230,21 @@ describe('一次性（task）成员：每次新子会话都带同一 preset', ()
     expect(subagents.starts[0]!.agentPreset).toBe(PRESET);
     expect(subagents.prompts).toHaveLength(0);
 
-    // 宿主 subagent/end(completed) → 一次性成员退场（ended）
+    // 宿主 subagent/end(completed) → 单任务成员回 idle（会话保留到本轮结束）
     expect(applySubagentEnd(seeded.db, { id: 'child-1', stopReason: 'completed' }, 't-end')).toBe('updated');
-    expect(memberRow(seeded, seeded.taskRoleId).member_status).toBe('ended');
+    expect(memberRow(seeded, seeded.taskRoleId).member_status).toBe('idle');
 
     const second = await dispatch(seeded, subagents, { role: 'Tasker', task: '第二个任务' });
-    expect(second.member.childSessionId).toBe('child-2'); // 上下文不跨任务
+    expect(second.member.childSessionId).toBe('child-1'); // 本轮内复用同一子会话
+    expect(subagents.starts).toHaveLength(1); // 不重拉 → preset 由既有子会话保持
+    expect(subagents.prompts).toHaveLength(1);
+
+    // 本轮结束（reset_team / 流水线结算）→ 行置 ended，下一轮派发拉起新子会话
+    setMember(seeded, seeded.taskRoleId, 'child-1', 'ended');
+    const third = await dispatch(seeded, subagents, { role: 'Tasker', task: '下一轮任务' });
+    expect(third.member.childSessionId).toBe('child-2'); // 新会话
     expect(subagents.starts.map((spec) => spec.agentPreset)).toEqual([PRESET, PRESET]); // 装备稳定
-    expect(subagents.prompts).toHaveLength(0);
+    expect(subagents.prompts).toHaveLength(1);
     seeded.db.close();
   });
 
@@ -261,7 +282,7 @@ describe('preset 校验失败 → 三段式 agent-preset', () => {
       '继承 Lead', // hint：可行动的降级路径
       'GET /teamagents/presets',
       `agentPreset=${PRESET}`, // state：当前绑定（照着实名改）
-      'Bound（未入群）', // state：名册照旧
+      'Bound（未激活）', // state：名册照旧（M24 / D80 中文标签）
     );
     // 三段式各自独立成立（不是只靠拼串碰巧包含）
     expect(error.summary).toContain(PRESET);

@@ -1,12 +1,16 @@
-// M13 / T2：分组成员级「会话策略」三态（跟随角色 / 单任务 / 常驻）的 Client 面守门（设计 §23 / D60）。
-// 覆盖四块：
-// ① 纯逻辑——lifecycleOverride 读形状归一（旧后端缺字段降级为「跟随角色」）、生效值派生、
-//    三态选项与副标题文案、表单初值/脏检查、teamDraftOf 提交 payload（members: [{roleId, lifecycle}]）；
-// ② 渲染——成员行三态下拉 +「跟随角色（当前：…）」副标题 + 覆盖态「已覆盖」徽标、
-//    候选下拉带角色库里默认策略、预分组卡片上的覆盖计数与色点 title；
-// ③ 提交端到端——表单 state → onSubmit 收到的 payload 形状（members 有序、无 roleIds）；
-// ④ i18n 与样式护栏——新 key 的 zh/en 对齐、新类名都有 CSS 规则。
-// 手法同 roles-view-lifecycle.test.ts：renderToStaticMarkup + 真字典 t，不引入 jsdom。
+// M24 / D80（设计 §31.2）：预分组里的「会话策略」收敛为**两态**——常驻（缺省）/ 单任务。
+//
+// 本文件由 M13 的「三态（跟随角色 / 单任务 / 常驻）」改写而来（文件名沿用 teams-view-lifecycle.test.ts，
+// 便于对照旧用例）。核心变化：角色库不再提供生命周期默认值，`''` 的语义从「跟随角色」变成
+// 「未覆盖（按常驻生效）」；**表单状态只持有两态 `'resident'` / `'task'`**——旧数据 `''` / 缺字段
+// 在 teamFormValues 装载时归一成 `'resident'`，比较与提交也先归一（`teamDraftOf` 恒写显式
+// `'resident'` / `'task'`，不再把 `''` 写进请求体）。下拉只列两态；成员行删掉「角色默认：…」「已覆盖」
+// 两套派生展示；卡片计数从「N 名成员覆盖会话策略」改成「N 名单任务成员」。覆盖：
+// ① 纯逻辑——覆盖值/生效值归一（不再读角色库默认值）、表单初值/脏检查、提交 payload；
+// ② 变更路径——切换策略 / 加人 / 减人的纯函数 + select onChange 接线；
+// ③ 渲染——成员行两态下拉 + 副标题、候选下拉只显示角色名、卡片单任务计数与色点 title；
+// ④ i18n 与样式护栏——新两态文案 zh/en 对齐、已删 key 两侧都不再残留。
+// 手法同 panel-render.test.ts：renderToStaticMarkup + 真字典 t，不引入 jsdom。
 // 注意：vitest 只收 *.test.ts（不收 .tsx），JSX 一律用 React.createElement。
 import * as React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
@@ -16,19 +20,18 @@ import { describe, expect, it } from 'vitest';
 
 import type { Role, Team, TeamRoleEntry } from '../../plugins/teamagents/src/db.js';
 import { TEXTS, interpolate, type Translate } from '../../plugins/teamagents/src/ui/i18n.js';
+import * as logic from '../../plugins/teamagents/src/ui/logic.js';
 import {
   addTeamMember,
   isTeamFormDirty,
+  lifecycleSelectValue,
   memberEffectiveLifecycle,
   memberLifecycleHint,
   memberLifecycleLabel,
   memberLifecycleOverride,
   moveMember,
   normalizeLifecycleOverride,
-  normalizeMemberLifecycle,
   removeTeamMember,
-  roleCandidateLabel,
-  roleDefaultLifecycle,
   teamDraftOf,
   teamFormValues,
   teamLifecycleOverrideOptions,
@@ -43,6 +46,7 @@ function tr(locale: 'zh' | 'en' = 'zh'): Translate {
   return (key, params) => interpolate(TEXTS[locale][key] ?? key, params);
 }
 
+/** M24：角色不再有 lifecycle（角色只描述「是谁、怎么干活」） */
 function role(overrides: Partial<Role> = {}): Role {
   return {
     id: 'role-a',
@@ -56,7 +60,6 @@ function role(overrides: Partial<Role> = {}): Role {
     avatar: '',
     sort: 10,
     enabled: true,
-    lifecycle: 'resident',
     agentPreset: '',
     createdAt: '2026-12-01T00:00:00.000Z',
     updatedAt: '2026-12-01T00:00:00.000Z',
@@ -64,14 +67,17 @@ function role(overrides: Partial<Role> = {}): Role {
   };
 }
 
-/** 成员条目构造器：TeamRoleEntry 已含 M13 的 lifecycleOverride（O1：不再冗余交叉类型） */
+/**
+ * 成员条目构造器：`lifecycle` 是**生效值**（服务端给），`lifecycleOverride` 是覆盖值（`''` = 未覆盖）。
+ * M24 起客户端只读覆盖值派生，生效值仅供 Host 侧展示口径参考。
+ */
 type MemberEntry = TeamRoleEntry;
 
 function member(
   roleId: string,
   name: string,
   sort: number,
-  lifecycle: Role['lifecycle'] = 'resident',
+  lifecycle: MemberEntry['lifecycle'] = 'resident',
   lifecycleOverride: TeamLifecycleOverride = '',
   color = 'blue',
 ): MemberEntry {
@@ -83,7 +89,7 @@ function team(overrides: Partial<Team> = {}): Team {
     id: 'team-1',
     name: '评审组',
     description: '代码评审阵容',
-    roles: [member('role-a', 'Reviewer', 0, 'resident', ''), member('role-b', 'OneShot', 1, 'task', '')],
+    roles: [member('role-a', 'Reviewer', 0, 'resident', ''), member('role-b', 'OneShot', 1, 'resident', '')],
     ...overrides,
   };
 }
@@ -111,52 +117,67 @@ function memberRow(html: string, name: string): string {
 
 // ———————————————— ① 读形状归一与旧后端降级 ————————————————
 
-describe('lifecycleOverride 读形状归一（M13 / D60）', () => {
-  it('normalizeLifecycleOverride：只认三态字面量，缺字段/脏值降级为「跟随角色」', () => {
+describe('lifecycleOverride 读形状归一（M13 取值域不变，M24 语义收口）', () => {
+  it('normalizeLifecycleOverride：只认三态字面量，缺字段/脏值降级为「未覆盖」', () => {
     expect(normalizeLifecycleOverride('')).toBe('');
     expect(normalizeLifecycleOverride('task')).toBe('task');
     expect(normalizeLifecycleOverride('resident')).toBe('resident');
-    // 旧后端缺字段 / null / 历史脏值 / 大小写不匹配 → 跟随角色
+    // 旧后端缺字段 / null / 历史脏值 / 大小写不匹配 → 未覆盖
     expect(normalizeLifecycleOverride(undefined)).toBe('');
     expect(normalizeLifecycleOverride(null)).toBe('');
     expect(normalizeLifecycleOverride('TASK')).toBe('');
     expect(normalizeLifecycleOverride('none')).toBe('');
   });
 
-  it('normalizeMemberLifecycle：只认 task，其余（含缺字段）→ resident', () => {
-    expect(normalizeMemberLifecycle('task')).toBe('task');
-    expect(normalizeMemberLifecycle('resident')).toBe('resident');
-    expect(normalizeMemberLifecycle(undefined)).toBe('resident');
-    expect(normalizeMemberLifecycle('bogus')).toBe('resident');
+  it('normalizeMemberLifecycle 已随「生效值不参与展示」移除（logic 不再导出该函数）', () => {
+    // M24 / D80：生效策略只看覆盖值（memberEffectiveLifecycle），不再需要「生效值归一」这个独立口径；
+    // 该函数已删除，防止有人把「服务端生效值」重新接进展示链。
+    const source = fs.readFileSync(new URL('../../plugins/teamagents/src/ui/logic.ts', import.meta.url), 'utf8');
+    expect(source).not.toContain('export function normalizeMemberLifecycle');
   });
 
-  it('memberLifecycleOverride：旧数据（只有 roleIds/roleId，无 lifecycleOverride）→ 全部按「跟随角色」', () => {
+  it('memberLifecycleOverride：旧数据（只有 roleId，无 lifecycleOverride）→ 全部按「未覆盖」', () => {
     // 旧后端 GET /teams 的成员条目形状（没有 lifecycleOverride，甚至可能没有 lifecycle）
     expect(memberLifecycleOverride({ roleId: 'role-a' })).toBe('');
     expect(memberLifecycleOverride({ roleId: 'role-a', lifecycle: 'task' })).toBe('');
     expect(memberLifecycleOverride({ roleId: 'role-a', lifecycleOverride: 'resident' })).toBe('resident');
   });
 
-  it('memberEffectiveLifecycle：覆盖优先，否则取服务端生效值；都缺 → 常驻', () => {
-    expect(memberEffectiveLifecycle({ roleId: 'r', lifecycle: 'task' })).toBe('task');
-    expect(memberEffectiveLifecycle({ roleId: 'r', lifecycle: 'resident', lifecycleOverride: 'task' })).toBe('task');
-    expect(memberEffectiveLifecycle({ roleId: 'r', lifecycle: 'task', lifecycleOverride: 'resident' })).toBe('resident');
+  it('memberEffectiveLifecycle：覆盖优先，否则常驻——**不再**读角色库/服务端生效值（M24）', () => {
+    // 关键收口：只有生效值、没有覆盖值的旧条目按常驻（旧角色库的 task 默认值不再生效）
+    expect(memberEffectiveLifecycle({ roleId: 'r', lifecycle: 'task' })).toBe('resident');
+    expect(memberEffectiveLifecycle({ roleId: 'r', lifecycle: 'resident' })).toBe('resident');
     expect(memberEffectiveLifecycle({ roleId: 'r' })).toBe('resident');
+    // 覆盖值优先
+    expect(memberEffectiveLifecycle({ roleId: 'r', lifecycle: 'task', lifecycleOverride: 'task' })).toBe('task');
+    expect(memberEffectiveLifecycle({ roleId: 'r', lifecycle: 'task', lifecycleOverride: 'resident' })).toBe('resident');
+    expect(memberEffectiveLifecycle({ roleId: 'r', lifecycleOverride: 'task' })).toBe('task');
+    // 脏覆盖值 → 未覆盖 → 常驻
+    expect(memberEffectiveLifecycle({ roleId: 'r', lifecycleOverride: 'weird' })).toBe('resident');
   });
 
-  it('roleDefaultLifecycle：角色缺失/非法 → 常驻（与 Host 缺省同口径）', () => {
-    expect(roleDefaultLifecycle({ lifecycle: 'task' })).toBe('task');
-    expect(roleDefaultLifecycle({ lifecycle: 'resident' })).toBe('resident');
-    expect(roleDefaultLifecycle({})).toBe('resident');
-    expect(roleDefaultLifecycle(null)).toBe('resident');
-    expect(roleDefaultLifecycle(undefined)).toBe('resident');
+  it('lifecycleSelectValue：空串 / resident / 脏值 → resident；task → task（下拉回显口径）', () => {
+    expect(lifecycleSelectValue('')).toBe('resident');
+    expect(lifecycleSelectValue('resident')).toBe('resident');
+    expect(lifecycleSelectValue('task')).toBe('task');
+    expect(lifecycleSelectValue('weird' as TeamLifecycleOverride)).toBe('resident');
+    expect(lifecycleSelectValue(null as unknown as TeamLifecycleOverride)).toBe('resident');
+  });
+
+  it('角色库默认值相关的派生函数已移除（roleDefaultLifecycle / roleCandidateLabel 不再导出）', () => {
+    expect('roleDefaultLifecycle' in logic).toBe(false);
+    expect('roleCandidateLabel' in logic).toBe(false);
+    // 角色生命周期那套（表单 radio 选项）也一并删掉
+    expect('ROLE_LIFECYCLES' in logic).toBe(false);
+    expect('lifecycleOptions' in logic).toBe(false);
+    expect('lifecycleLabel' in logic).toBe(false);
   });
 });
 
 // ———————————————— ① 初值 / 脏检查 ————————————————
 
-describe('teamFormValues：成员覆盖策略随初值带出（旧数据降级为跟随角色）', () => {
-  it('读 API 的 lifecycleOverride 逐人带出；旧的裸成员形状 → 全部跟随角色', () => {
+describe('teamFormValues：成员覆盖策略随初值带出（旧数据空串归一成常驻）', () => {
+  it('读 API 的 lifecycleOverride 逐人带出；旧数据空串 / 缺字段 → 装载即归一成 resident', () => {
     const values = teamFormValues(
       team({
         roles: [
@@ -167,46 +188,68 @@ describe('teamFormValues：成员覆盖策略随初值带出（旧数据降级�
       }),
     );
     expect(values.memberIds).toEqual(['role-a', 'role-b', 'role-c']);
-    expect(values.memberLifecycles).toEqual({ 'role-a': 'task', 'role-b': '', 'role-c': 'resident' });
+    // M24 / D80：表单状态只持有两态——'' （未覆盖）在装载时按常驻归一，不进 state
+    expect(values.memberLifecycles).toEqual({ 'role-a': 'task', 'role-b': 'resident', 'role-c': 'resident' });
+    expect(Object.values(values.memberLifecycles).every((value) => value === 'resident' || value === 'task')).toBe(true);
 
-    // 旧后端：成员条目只有 roleId/name/lifecycle（无 lifecycleOverride）
+    // 旧后端：成员条目只有 roleId/name/lifecycle（无 lifecycleOverride）→ 未覆盖 → resident。
+    // 注意服务端生效值仍是 task：M24 起客户端只认覆盖值，不跟角色库/旧默认值走。
     const legacy = teamFormValues(
       team({ roles: [{ roleId: 'role-a', name: 'Reviewer', description: '', color: 'blue', sort: 0, lifecycle: 'task' }] }),
     );
-    expect(legacy.memberLifecycles).toEqual({ 'role-a': '' });
+    expect(legacy.memberLifecycles).toEqual({ 'role-a': 'resident' });
+
+    // 历史脏覆盖值同样归一到常驻（下拉里只有两态，不能出现第三态）
+    const dirty = teamFormValues(
+      team({ roles: [member('role-a', 'Reviewer', 0, 'resident', 'weird' as TeamLifecycleOverride)] }),
+    );
+    expect(dirty.memberLifecycles).toEqual({ 'role-a': 'resident' });
   });
 
   it('新建表单：无成员、无覆盖值、无团队约定', () => {
-    // M16：prompt 是新增字段，缺省空串（'' = 不注入，§26.5）
+    // M16：prompt 是 M16 字段，缺省空串（'' = 不注入，§26.5）
     expect(teamFormValues(null)).toEqual({ name: '', description: '', prompt: '', memberIds: [], memberLifecycles: {} });
     expect(teamFormValues(undefined)).toEqual({ name: '', description: '', prompt: '', memberIds: [], memberLifecycles: {} });
   });
 });
 
-describe('isTeamFormDirty：只改成员会话策略也算未保存修改', () => {
+describe('isTeamFormDirty：只改成员会话策略才算未保存修改（旧值不再假脏）', () => {
   const initial = team({
-    roles: [member('role-a', 'Reviewer', 0, 'resident', ''), member('role-b', 'Dev', 1, 'resident', 'resident')],
+    roles: [member('role-a', 'Reviewer', 0, 'resident', ''), member('role-b', 'Dev', 1, 'resident', '')],
   });
 
-  it('初值不脏；覆盖值改成 task / 改回跟随、顺序/名称/描述改动都算脏', () => {
+  it('初值不脏；旧值空串与 resident 视为同一策略（不假脏）；换成单任务才算脏', () => {
     const base = teamFormValues(initial);
+    // 旧数据（无覆盖）装载后全是 resident
+    expect(base.memberLifecycles).toEqual({ 'role-a': 'resident', 'role-b': 'resident' });
     expect(isTeamFormDirty(initial, base)).toBe(false);
-    // 只改一个人的策略（跟随角色 → 单任务）
+    // 只改一个人的策略（常驻 → 单任务）
     expect(isTeamFormDirty(initial, { ...base, memberLifecycles: { ...base.memberLifecycles, 'role-a': 'task' } })).toBe(true);
-    // 把已有的 resident 覆盖改回「跟随角色」
-    expect(isTeamFormDirty(initial, { ...base, memberLifecycles: { ...base.memberLifecycles, 'role-b': '' } })).toBe(true);
+    // 旧值 '' 与 'resident' 是同一策略 → 不算改动（归一前的「假脏」场景）
+    expect(isTeamFormDirty(initial, { ...base, memberLifecycles: { ...base.memberLifecycles, 'role-b': '' } })).toBe(false);
+    // 单任务 → 常驻 是真改动
+    const withTask = teamFormValues(
+      team({ roles: [member('role-a', 'Reviewer', 0, 'resident', ''), member('role-b', 'Dev', 1, 'resident', 'task')] }),
+    );
+    expect(isTeamFormDirty(initial, { ...base, memberLifecycles: { ...withTask.memberLifecycles } })).toBe(true);
     // 顺序 / 名称 / 描述
     expect(isTeamFormDirty(initial, { ...base, memberIds: ['role-b', 'role-a'] })).toBe(true);
     expect(isTeamFormDirty(initial, { ...base, name: 'x' })).toBe(true);
     expect(isTeamFormDirty(initial, { ...base, description: 'x' })).toBe(true);
   });
 
-  it('移除成员本身算改动（成员集合变化），无论其覆盖值是否清理', () => {
-    const base = teamFormValues(initial);
+  it('移除成员本身算改动（成员集合变化），清掉其覆盖值也仍是改动', () => {
+    const withTask = team({
+      roles: [member('role-a', 'Reviewer', 0, 'resident', ''), member('role-b', 'Dev', 1, 'resident', 'task')],
+    });
+    const base = teamFormValues(withTask);
+    expect(base.memberLifecycles).toEqual({ 'role-a': 'resident', 'role-b': 'task' });
     // 移除 role-b（连带删掉它的覆盖值）→ memberIds 变短 = 脏
-    expect(isTeamFormDirty(initial, { ...base, memberIds: ['role-a'], memberLifecycles: { 'role-a': '' } })).toBe(true);
-    // 只删覆盖值、成员集合没变（覆盖值从 resident → 跟随角色）也是脏
-    expect(isTeamFormDirty(initial, { ...base, memberLifecycles: { 'role-a': '', 'role-b': '' } })).toBe(true);
+    expect(isTeamFormDirty(withTask, { ...base, memberIds: ['role-a'], memberLifecycles: { 'role-a': 'resident' } })).toBe(true);
+    // 成员集合没变、只把 role-b 从单任务改回常驻 = 脏（策略真的变了）
+    expect(
+      isTeamFormDirty(withTask, { ...base, memberLifecycles: { 'role-a': 'resident', 'role-b': 'resident' } }),
+    ).toBe(true);
   });
 
   it('成员集合与顺序都没变时，已不在名册的残留覆盖值键不参与比较（不把表单标脏）', () => {
@@ -248,12 +291,21 @@ describe('teamDraftOf：保存 payload = members: [{roleId, lifecycle}]', () => 
     expect(Object.keys(draft.members[0]!).sort()).toEqual(['lifecycle', 'roleId']);
   });
 
-  it('缺覆盖值的成员按「跟随角色」输出空串（不会漏字段/写 undefined）', () => {
-    const draft = teamDraftOf({ name: 't', description: '', prompt: '', memberIds: ['role-a'], memberLifecycles: {} });
-    expect(draft.members).toEqual([{ roleId: 'role-a', lifecycle: '' }]);
+  it('提交恒为两态：缺值 / 旧值空串 / 脏值都由 teamDraftOf 归一成显式 resident（设计 §31.2）', () => {
+    const draftOf = (memberLifecycles: Record<string, TeamLifecycleOverride>) =>
+      teamDraftOf({ name: 't', description: '', prompt: '', memberIds: ['role-a'], memberLifecycles });
+    // 缺覆盖值 / 旧值空串 → 显式 resident（不再把 '' 写进请求体）
+    expect(draftOf({}).members).toEqual([{ roleId: 'role-a', lifecycle: 'resident' }]);
+    expect(draftOf({ 'role-a': '' }).members).toEqual([{ roleId: 'role-a', lifecycle: 'resident' }]);
+    expect(draftOf({ 'role-a': 'resident' }).members).toEqual([{ roleId: 'role-a', lifecycle: 'resident' }]);
+    expect(draftOf({ 'role-a': 'task' }).members).toEqual([{ roleId: 'role-a', lifecycle: 'task' }]);
+    // 脏值同样收敛成常驻：请求体只出现 resident / task 两个字面量
+    expect(draftOf({ 'role-a': 'weird' as TeamLifecycleOverride }).members).toEqual([
+      { roleId: 'role-a', lifecycle: 'resident' },
+    ]);
   });
 
-  it('上移/下移后的顺序原样进 payload（成员顺序不被三态控件破坏）', () => {
+  it('上移/下移后的顺序原样进 payload（成员顺序不被两态控件破坏）', () => {
     const moved = moveMember(['role-a', 'role-b', 'role-c'], 0, 1);
     const draft = teamDraftOf({ name: 't', description: '', prompt: '', memberIds: moved, memberLifecycles: {} });
     expect(draft.members.map((entry) => entry.roleId)).toEqual(['role-b', 'role-a', 'role-c']);
@@ -262,56 +314,71 @@ describe('teamDraftOf：保存 payload = members: [{roleId, lifecycle}]', () => 
   });
 });
 
-// ———————————————— ① 变更路径：切换策略 / 加人 / 减人（M1） ————————————————
+// ———————————————— ② 变更路径：切换策略 / 加人 / 减人（M1） ————————————————
 //
 // 无 DOM 渲染器：把成员行的 onChange、加人、减人规则抽成纯函数直测，再用 teamDraftOf
 // 断言「变更 → 提交 payload」的语义（审查要求的最低价路径，不引入 jsdom）。
 
 describe('成员选择状态变更的纯函数路径（M1）', () => {
+  // M24：选择状态也只持有两态（旧数据在装载/切换时都已归一，不再有 ''）
   const base = {
     memberIds: ['role-a', 'role-b'],
-    memberLifecycles: { 'role-a': '', 'role-b': 'resident' },
+    memberLifecycles: { 'role-a': 'resident', 'role-b': 'resident' },
   } as const;
 
-  it('withMemberLifecycle：切换覆盖值并归一脏值；返回新对象、不改入参', () => {
+  it('withMemberLifecycle：切换覆盖值并归一成两态；返回新对象、不改入参', () => {
     const next = withMemberLifecycle(base, 'role-a', 'task');
     expect(next.memberLifecycles).toEqual({ 'role-a': 'task', 'role-b': 'resident' });
     expect(next.memberIds).toEqual(['role-a', 'role-b']); // 顺序不受策略切换影响
     // 参数未被改动（React 之外直接调用也安全）
-    expect(base.memberLifecycles).toEqual({ 'role-a': '', 'role-b': 'resident' });
+    expect(base.memberLifecycles).toEqual({ 'role-a': 'resident', 'role-b': 'resident' });
 
-    // 脏值/非法值一律收敛为「跟随角色」
-    expect(withMemberLifecycle(base, 'role-b', 'bogus').memberLifecycles['role-b']).toBe('');
-    expect(withMemberLifecycle(base, 'role-b', null).memberLifecycles['role-b']).toBe('');
+    // 脏值/非法值（含空串）一律收敛为常驻——状态里不允许出现第三态
+    expect(withMemberLifecycle(base, 'role-b', 'bogus').memberLifecycles['role-b']).toBe('resident');
+    expect(withMemberLifecycle(base, 'role-b', null).memberLifecycles['role-b']).toBe('resident');
+    expect(withMemberLifecycle(base, 'role-b', '').memberLifecycles['role-b']).toBe('resident');
+    expect(withMemberLifecycle(base, 'role-b', 123).memberLifecycles['role-b']).toBe('resident');
     // task ↔ resident 双向切换
     expect(withMemberLifecycle(base, 'role-b', 'task').memberLifecycles['role-b']).toBe('task');
+    expect(withMemberLifecycle(withMemberLifecycle(base, 'role-b', 'task'), 'role-b', 'resident').memberLifecycles['role-b']).toBe(
+      'resident',
+    );
   });
 
-  it('addTeamMember：追加末尾、覆盖值重置为跟随角色（清残留）、空 id/重复 no-op', () => {
-    // role-c 之前被移除过、残留了 task 覆盖值 → 重新加入必须回到「跟随角色」
-    const withResidual = { ...base, memberLifecycles: { 'role-a': '', 'role-b': 'resident', 'role-c': 'task' } };
+  it('addTeamMember：追加末尾、覆盖值重置为常驻（清残留）、空 id/重复 no-op', () => {
+    // role-c 之前被移除过、残留了 task 覆盖值 → 重新加入必须回到「常驻」
+    const withResidual = { ...base, memberLifecycles: { 'role-a': 'resident', 'role-b': 'resident', 'role-c': 'task' } };
     const added = addTeamMember(withResidual, 'role-c');
     expect(added.memberIds).toEqual(['role-a', 'role-b', 'role-c']);
-    expect(added.memberLifecycles['role-c']).toBe('');
+    expect(added.memberLifecycles['role-c']).toBe('resident');
     expect(added.memberLifecycles['role-b']).toBe('resident'); // 其它成员覆盖值不动
 
     // 重复加入 / 空 id → 原样返回（去重，不新增成员）
-    expect(addTeamMember(base, 'role-a')).toEqual({ memberIds: ['role-a', 'role-b'], memberLifecycles: { 'role-a': '', 'role-b': 'resident' } });
-    expect(addTeamMember(base, '')).toEqual({ memberIds: ['role-a', 'role-b'], memberLifecycles: { 'role-a': '', 'role-b': 'resident' } });
+    expect(addTeamMember(base, 'role-a')).toEqual({
+      memberIds: ['role-a', 'role-b'],
+      memberLifecycles: { 'role-a': 'resident', 'role-b': 'resident' },
+    });
+    expect(addTeamMember(base, '')).toEqual({
+      memberIds: ['role-a', 'role-b'],
+      memberLifecycles: { 'role-a': 'resident', 'role-b': 'resident' },
+    });
     expect(base.memberIds).toEqual(['role-a', 'role-b']);
   });
 
   it('removeTeamMember：连带删除该成员的覆盖值；其它成员与顺序不变；未知 id no-op', () => {
     const removed = removeTeamMember(base, 'role-b');
     expect(removed.memberIds).toEqual(['role-a']);
-    expect(removed.memberLifecycles).toEqual({ 'role-a': '' }); // role-b 的 resident 一并清掉
-    expect(base.memberLifecycles).toEqual({ 'role-a': '', 'role-b': 'resident' }); // 入参未改
+    expect(removed.memberLifecycles).toEqual({ 'role-a': 'resident' }); // role-b 的策略一并清掉
+    expect(base.memberLifecycles).toEqual({ 'role-a': 'resident', 'role-b': 'resident' }); // 入参未改
 
-    expect(removeTeamMember(base, 'role-x')).toEqual({ memberIds: ['role-a', 'role-b'], memberLifecycles: { 'role-a': '', 'role-b': 'resident' } });
+    expect(removeTeamMember(base, 'role-x')).toEqual({
+      memberIds: ['role-a', 'role-b'],
+      memberLifecycles: { 'role-a': 'resident', 'role-b': 'resident' },
+    });
   });
 
   it('变更 → payload：切换/新增/移除后的 members 形状正确（onChange 语义的落点）', () => {
-    // 1) 把 Reviewer 从跟随角色切成单任务（成员行 onChange 的语义）
+    // 1) 把 Reviewer 从常驻切成单任务（成员行 onChange 的语义）
     const switched = withMemberLifecycle(base, 'role-a', 'task');
     expect(
       teamDraftOf({ name: 't', description: '', prompt: '', memberIds: switched.memberIds, memberLifecycles: switched.memberLifecycles }).members,
@@ -320,14 +387,14 @@ describe('成员选择状态变更的纯函数路径（M1）', () => {
       { roleId: 'role-b', lifecycle: 'resident' },
     ]);
 
-    // 2) 新增成员默认跟随角色（空串），追加在末尾
+    // 2) 新增成员默认常驻，追加在末尾
     const added = addTeamMember(switched, 'role-c');
     expect(
       teamDraftOf({ name: 't', description: '', prompt: '', memberIds: added.memberIds, memberLifecycles: added.memberLifecycles }).members,
     ).toEqual([
       { roleId: 'role-a', lifecycle: 'task' },
       { roleId: 'role-b', lifecycle: 'resident' },
-      { roleId: 'role-c', lifecycle: '' },
+      { roleId: 'role-c', lifecycle: 'resident' },
     ]);
 
     // 3) 移除成员后既不出现在 payload，也不再带其覆盖值
@@ -336,13 +403,13 @@ describe('成员选择状态变更的纯函数路径（M1）', () => {
       teamDraftOf({ name: 't', description: '', prompt: '', memberIds: removed.memberIds, memberLifecycles: removed.memberLifecycles }).members,
     ).toEqual([
       { roleId: 'role-b', lifecycle: 'resident' },
-      { roleId: 'role-c', lifecycle: '' },
+      { roleId: 'role-c', lifecycle: 'resident' },
     ]);
     expect(removed.memberLifecycles).not.toHaveProperty('role-a');
   });
 });
 
-// ———————————————— ① F3：select onChange 接线（组件层 handler 直调） ————————————————
+// ———————————————— ② F3：select onChange 接线（组件层 handler 直调） ————————————————
 //
 // 仓库无 DOM 渲染器：用组件层导出的 applyMemberLifecycleChange（TeamForm 的 select.onChange
 // 实际调用的同一个函数）直调，沿「事件 raw 值 → 归一 → 组件状态 → teamDraftOf payload」整链断言；
@@ -368,45 +435,50 @@ describe('F3：成员策略 select 的 onChange 接线（切换 → 状态 → p
     return { base, next, values, draft: teamDraftOf(values), dirty: isTeamFormDirty(initial, values) };
   }
 
-  it('方向 1「跟随 → 覆盖」：onChange 直调后组件状态与提交 payload 都变成 task', () => {
+  it('方向 1「常驻 → 单任务」：onChange 直调后组件状态与提交 payload 都变成 task', () => {
     const changed = applyChange(FORM_TEAM, 'role-a', 'task');
-    // 状态：覆盖值落库（两个 useState 的合并状态）
+    // 状态：两态策略落库（两个 useState 的合并状态）
     expect(changed.next.memberLifecycles['role-a']).toBe('task');
     expect(changed.values.memberLifecycles['role-a']).toBe('task');
     // 表单变脏（父层据此弹「放弃修改？」）
     expect(changed.dirty).toBe(true);
-    // 提交 payload 同步变化
+    // 提交 payload 同步变化（未改动的成员由 teamDraftOf 归一成显式 resident）
     expect(changed.draft.members).toEqual([
       { roleId: 'role-a', lifecycle: 'task' },
-      { roleId: 'role-b', lifecycle: '' },
+      { roleId: 'role-b', lifecycle: 'resident' },
       { roleId: 'role-c', lifecycle: 'task' },
     ]);
   });
 
-  it('方向 2「覆盖 → 跟随」：raw "" 清空覆盖值，payload 回落到空串', () => {
-    const changed = applyChange(FORM_TEAM, 'role-c', '');
-    expect(changed.next.memberLifecycles['role-c']).toBe('');
+  it('方向 2「单任务 → 常驻」：onChange raw "resident" 落成显式常驻（payload 恒带两态字面量）', () => {
+    const changed = applyChange(FORM_TEAM, 'role-c', 'resident');
+    expect(changed.next.memberLifecycles['role-c']).toBe('resident');
     expect(changed.dirty).toBe(true);
     expect(changed.draft.members.map((entry) => [entry.roleId, entry.lifecycle])).toEqual([
-      ['role-a', ''],
-      ['role-b', ''],
-      ['role-c', ''],
+      ['role-a', 'resident'],
+      ['role-b', 'resident'],
+      ['role-c', 'resident'],
     ]);
   });
 
-  it('三态往返回到初值 → 不脏（handler 不产生幽灵状态）', () => {
-    const first = applyChange(FORM_TEAM, 'role-c', '');
-    const back = applyChange(FORM_TEAM, 'role-c', 'task');
-    expect(first.dirty).toBe(true); // 初始 role-c 是 task 覆盖，切到跟随 = 脏
-    expect(back.dirty).toBe(false); // 再切回 task = 与初值一致
+  it('切回初值策略 → 不脏（空串归一成 resident，与初值同一策略，不再假脏）', () => {
+    // role-a 装载后就是 resident：事件给 '' 也归一成 resident，不产生改动
+    const same = applyChange(FORM_TEAM, 'role-a', '');
+    expect(same.next.memberLifecycles['role-a']).toBe('resident');
+    expect(same.dirty).toBe(false);
+    // resident → 单任务（脏） → 再切回常驻（与初值一致，不脏）
+    const task = applyChange(FORM_TEAM, 'role-a', 'task');
+    expect(task.dirty).toBe(true);
+    const back = applyChange(FORM_TEAM, 'role-a', 'resident');
+    expect(back.dirty).toBe(false);
     expect(back.draft).toEqual(teamDraftOf(teamFormValues(FORM_TEAM)));
   });
 
-  it('接线层归一事件 raw 脏值（"bogus" / null → 跟随角色），不会把脏值写进 payload', () => {
-    for (const raw of ['bogus', null, undefined, 123]) {
+  it('接线层把事件 raw 脏值归一成常驻（bogus / null / 数字 / 空串），不会把第三态写进 payload', () => {
+    for (const raw of ['bogus', null, undefined, 123, '']) {
       const changed = applyChange(FORM_TEAM, 'role-c', raw);
-      expect(changed.values.memberLifecycles['role-c'], String(raw)).toBe('');
-      expect(changed.draft.members.find((entry) => entry.roleId === 'role-c')?.lifecycle).toBe('');
+      expect(changed.values.memberLifecycles['role-c'], String(raw)).toBe('resident');
+      expect(changed.draft.members.find((entry) => entry.roleId === 'role-c')?.lifecycle).toBe('resident');
     }
   });
 
@@ -416,6 +488,151 @@ describe('F3：成员策略 select 的 onChange 接线（切换 → 状态 → p
     expect(changed.draft.members.map((entry) => entry.roleId)).toEqual(['role-a', 'role-b', 'role-c']);
   });
 });
+
+// ———————————————— ② 选项与文案 ————————————————
+
+describe('两态选项与副标题文案（常驻 / 单任务）', () => {
+  it('选项只有两态、顺序固定（常驻在前 = 缺省在前），zh/en 文案齐平', () => {
+    expect(teamLifecycleOverrideOptions(tr())).toEqual([
+      { value: 'resident', label: '常驻' },
+      { value: 'task', label: '单任务' },
+    ]);
+    expect(teamLifecycleOverrideOptions(tr('en'))).toEqual([
+      { value: 'resident', label: 'Resident' },
+      { value: 'task', label: 'One-shot' },
+    ]);
+    // 不再有「跟随角色」选项（空串）：下拉只列两个提交值
+    expect(teamLifecycleOverrideOptions(tr())).toHaveLength(2);
+    expect(teamLifecycleOverrideOptions(tr()).map((option) => option.value)).not.toContain('');
+  });
+
+  it('副标题只剩两个参数：task 走 taskHint，其余（含未覆盖）走 residentHint', () => {
+    // 函数元数锁死：M13 的第三个参数 roleDefault 已删（回退会在这里先红）
+    expect(memberLifecycleHint.length).toBe(2);
+    expect(memberLifecycleHint('', tr())).toBe('跨轮复用同一会话，保留长期上下文');
+    expect(memberLifecycleHint('resident', tr())).toBe('跨轮复用同一会话，保留长期上下文');
+    expect(memberLifecycleHint('task', tr())).toBe('本轮任务内复用；本轮结束退场，下一轮新会话');
+    expect(memberLifecycleHint('', tr('en'))).toBe('One session reused across rounds, keeping long-term context');
+    expect(memberLifecycleHint('task', tr('en'))).toBe(
+      'Reused within this task round; retires when the round ends, fresh session next round',
+    );
+  });
+
+  it('短标签走 team.members.lifecycle.<value>（值域只有常驻 / 单任务）', () => {
+    expect(memberLifecycleLabel('resident', tr())).toBe('常驻');
+    expect(memberLifecycleLabel('task', tr())).toBe('单任务');
+    expect(memberLifecycleLabel('resident', tr('en'))).toBe('Resident');
+    expect(memberLifecycleLabel('task', tr('en'))).toBe('One-shot');
+  });
+});
+
+// ———————————————— ③ 渲染：成员行两态控件 ————————————————
+
+const ROLES: Role[] = [
+  role({ id: 'role-a', name: 'Reviewer', color: 'blue', sort: 0 }),
+  role({ id: 'role-b', name: 'OneShot', color: 'amber', sort: 1 }),
+  role({ id: 'role-c', name: 'Dev', color: 'green', sort: 2 }),
+  role({ id: 'role-d', name: 'QA', color: 'red', sort: 3 }),
+];
+
+/**
+ * 表单初值：role-a / role-b 的覆盖值在库里是空串（旧数据），装载后归一成 resident；
+ * role-c 显式单任务。role-b 的服务端生效值故意留 task，验证客户端不读它。
+ */
+const FORM_TEAM = team({
+  roles: [
+    member('role-a', 'Reviewer', 0, 'resident', ''),
+    member('role-b', 'OneShot', 1, 'task', ''),
+    member('role-c', 'Dev', 2, 'resident', 'task'),
+  ],
+});
+
+function renderForm(t: Translate = tr(), initial: Team = FORM_TEAM): string {
+  return render(React.createElement(TeamForm, { t, roles: ROLES, initial, onSubmit: async () => true, onCancel: () => undefined }));
+}
+
+describe('预分组表单：成员行两态「会话策略」控件（M24）', () => {
+  it('每个成员行都有一个两态下拉（常驻 / 单任务）+ 含生效值的可读 aria-label', () => {
+    const html = renderForm();
+    expect(html.match(/class="ta-select ta-select-mini"/g)?.length).toBe(3);
+    // M2：aria-label 带成员名 + 生效策略（读屏在选中项之外也能感知逐人策略）
+    expect(html).toContain('aria-label="Reviewer 的会话策略，当前常驻"');
+    // role-b 服务端生效值是 task，但覆盖值为空 → 装载归一成常驻（M24：不再跟角色库走）
+    expect(html).toContain('aria-label="OneShot 的会话策略，当前常驻"');
+    expect(html).toContain('aria-label="Dev 的会话策略，当前单任务"');
+    // 选项两态、常驻在前
+    expect(html.match(/<option value="resident"/g)?.length).toBe(3);
+    expect(html.match(/<option value="task"/g)?.length).toBe(3);
+    // 成员行的下拉里不再有「跟随角色」空值项（添加候选下拉的 placeholder 不受影响）
+    const lifecycleSelects = [...html.matchAll(/<select class="ta-select ta-select-mini"[\s\S]*?<\/select>/g)].map(
+      (match) => match[0],
+    );
+    expect(lifecycleSelects).toHaveLength(3);
+    for (const select of lifecycleSelects) {
+      expect(select).not.toContain('<option value=""');
+    }
+    // 控件标题与区块 hint 也在（新文案讲常驻 / 单任务语义）
+    expect(html).toContain('>会话策略<');
+    expect(html).toContain('常驻：跨轮一直复用同一会话；单任务：');
+  });
+
+  it('旧数据空串装载后按常驻回显：选中 resident、副标题走 residentHint、不带「已覆盖」徽标', () => {
+    const html = renderForm();
+    const reviewer = memberRow(html, 'Reviewer');
+    expect(reviewer).toContain('data-lifecycle="resident"');
+    expect(reviewer).toContain('value="resident" selected=""');
+    expect(reviewer).toContain('>常驻</option><option value="task">单任务</option>');
+    expect(reviewer).toContain('跨轮复用同一会话，保留长期上下文');
+    expect(reviewer).not.toContain('已覆盖');
+    expect(reviewer).not.toContain('跟随角色');
+    expect(reviewer).not.toContain('角色默认：');
+    // 旧字段 data-lifecycle-override 已删（三态派生展示的样式钩子）
+    expect(html).not.toContain('data-lifecycle-override');
+
+    const oneShot = memberRow(html, 'OneShot');
+    expect(oneShot).toContain('value="resident" selected=""');
+    expect(oneShot).toContain('data-lifecycle="resident"');
+    // M24：角色库默认 task 的旧数据也不再显示「角色默认：单任务」徽标
+    expect(oneShot).not.toContain('角色默认');
+    expect(oneShot).not.toContain('data-source="role-default"');
+    expect(oneShot).not.toContain('一次性');
+  });
+
+  it('显式单任务的行：选中 task、副标题说明本轮结束退场、data-lifecycle=task', () => {
+    const html = renderForm();
+    const dev = memberRow(html, 'Dev');
+    expect(dev).toContain('value="task" selected=""');
+    expect(dev).toContain('本轮任务内复用；本轮结束退场，下一轮新会话');
+    expect(dev).toContain('data-lifecycle="task"');
+    // 两态后不再有「已覆盖」徽标（常驻/单任务都是本分组的正式设置）
+    expect(dev).not.toContain('data-kind="override"');
+    expect(dev).not.toContain('已覆盖');
+  });
+
+  it('候选下拉只显示角色名（不再带角色库默认策略）', () => {
+    const html = renderForm();
+    // QA 未加入分组 → 候选只有名字，没有「（角色默认：…）」后缀
+    expect(html).toContain('<option value="role-d">QA</option>');
+    expect(html).not.toContain('角色默认');
+    expect(html).not.toContain('QA（');
+    expect(html).not.toContain('QA (');
+  });
+
+  it('英文界面：两态控件与副标题走 en 字典，旧的「跟随角色 / 已覆盖」文案不出现', () => {
+    const html = renderForm(tr('en'));
+    expect(html).toContain('Session policy');
+    expect(html).toContain('<option value="resident" selected="">Resident</option>');
+    expect(html).toContain('<option value="task">One-shot</option>');
+    expect(html).toContain('One session reused across rounds, keeping long-term context');
+    expect(html).toContain('Reused within this task round; retires when the round ends, fresh session next round');
+    expect(html).not.toContain('Follow role');
+    expect(html).not.toContain('Role default');
+    expect(html).not.toContain('Overridden');
+    expect(html).not.toContain('会话策略');
+  });
+});
+
+// ———————————————— ② F3：渲染出的 select 接线存在性 ————————————————
 
 describe('F3：渲染出的每个成员 select 都挂着 onChange（接线存在性 + 当前值绑定）', () => {
   type TreeElement = React.ReactElement<Record<string, unknown>>;
@@ -455,198 +672,66 @@ describe('F3：渲染出的每个成员 select 都挂着 onChange（接线存在
     });
   }
 
-  it('每个成员 select 的 onChange 都是函数（接线被删会红），且 value 绑定当前覆盖值', () => {
+  it('每个成员 select 的 onChange 都是函数（接线被删会红），value 绑定下拉回显值（两态）', () => {
     const selects = memberSelects(captureFormTree(FORM_TEAM));
     expect(selects).toHaveLength(3);
     for (const select of selects) {
       expect(typeof select.props['onChange'], String(select.props['aria-label'])).toBe('function');
     }
     const byLabel = new Map(selects.map((select) => [String(select.props['aria-label']), select]));
-    // 跟随态：value 为空串（''=跟随角色）；覆盖态：value 为覆盖值
-    expect(byLabel.get('Reviewer 的会话策略，当前常驻')?.props['value']).toBe('');
-    expect(byLabel.get('OneShot 的会话策略，当前单任务')?.props['value']).toBe('');
+    // M24：value 取 lifecycleSelectValue（'' → 'resident'），不再是空串（否则下拉选中项对不上）
+    expect(byLabel.get('Reviewer 的会话策略，当前常驻')?.props['value']).toBe('resident');
+    expect(byLabel.get('OneShot 的会话策略，当前常驻')?.props['value']).toBe('resident');
     expect(byLabel.get('Dev 的会话策略，当前单任务')?.props['value']).toBe('task');
-    // 三态选项齐全（value = 提交值）
+    // 选项只有两态（value = 提交值）
     const devOptions = collectElements(byLabel.get('Dev 的会话策略，当前单任务'))
       .filter((element) => element.type === 'option')
       .map((element) => element.props['value']);
-    expect(devOptions).toEqual(['', 'task', 'resident']);
+    expect(devOptions).toEqual(['resident', 'task']);
   });
 });
 
-// ———————————————— ① 选项与文案 ————————————————
+// ———————————————— ③ 渲染：预分组卡片上的单任务计数 ————————————————
 
-describe('三态选项与副标题文案（跟随角色 / 单任务 / 常驻）', () => {
-  it('选项顺序固定（跟随角色在前 = 缺省），zh/en 文案齐平', () => {
-    expect(teamLifecycleOverrideOptions(tr())).toEqual([
-      { value: '', label: '跟随角色' },
-      { value: 'task', label: '单任务' },
-      { value: 'resident', label: '常驻' },
-    ]);
-    expect(teamLifecycleOverrideOptions(tr('en'))).toEqual([
-      { value: '', label: 'Follow role' },
-      { value: 'task', label: 'One-shot' },
-      { value: 'resident', label: 'Resident' },
-    ]);
-  });
+describe('预分组列表卡片：单任务计数与色点 title（M24）', () => {
+  function renderTeams(teams: readonly Team[], roles: readonly Role[], t: Translate = tr()): string {
+    return render(React.createElement(TeamsView, { t, roles, teams, api: noopApi }));
+  }
 
-  it('副标题：跟随角色显示角色库当前默认值；覆盖时说明运行语义', () => {
-    expect(memberLifecycleHint('', 'resident', tr())).toBe('跟随角色（当前：常驻）');
-    expect(memberLifecycleHint('', 'task', tr())).toBe('跟随角色（当前：单任务）');
-    expect(memberLifecycleHint('task', 'resident', tr())).toBe('每轮任务完成后重建新 Agent');
-    expect(memberLifecycleHint('resident', 'task', tr())).toBe('全程复用同一会话');
-    expect(memberLifecycleHint('', 'task', tr('en'))).toBe('Follows the role (currently: One-shot)');
-    expect(memberLifecycleHint('task', 'resident', tr('en'))).toBe('A fresh agent is created after each task round');
-  });
-
-  it('短标签与候选默认值文案（候选与成员行共用 roles.lifecycle.short / roleDefault 措辞）', () => {
-    expect(memberLifecycleLabel('resident', tr())).toBe('常驻');
-    expect(memberLifecycleLabel('task', tr())).toBe('单任务');
-    expect(roleCandidateLabel({ name: 'QA', lifecycle: 'task' }, tr())).toBe('QA（角色默认：单任务）');
-    expect(roleCandidateLabel({ name: 'QA', lifecycle: 'resident' }, tr('en'))).toBe('QA (Role default: Resident)');
-    expect(roleCandidateLabel({ name: 'QA' }, tr())).toBe('QA（角色默认：常驻）');
-  });
-});
-
-// ———————————————— ② 渲染：成员行三态控件 ————————————————
-
-const ROLES: Role[] = [
-  role({ id: 'role-a', name: 'Reviewer', color: 'blue', sort: 0, lifecycle: 'resident' }),
-  role({ id: 'role-b', name: 'OneShot', color: 'amber', sort: 1, lifecycle: 'task' }),
-  role({ id: 'role-c', name: 'Dev', color: 'green', sort: 2, lifecycle: 'resident' }),
-  role({ id: 'role-d', name: 'QA', color: 'red', sort: 3, lifecycle: 'task' }),
-];
-
-const FORM_TEAM = team({
-  roles: [
-    member('role-a', 'Reviewer', 0, 'resident', ''),
-    member('role-b', 'OneShot', 1, 'task', ''),
-    member('role-c', 'Dev', 2, 'resident', 'task'),
-  ],
-});
-
-function renderForm(t: Translate = tr(), initial: Team = FORM_TEAM): string {
-  return render(React.createElement(TeamForm, { t, roles: ROLES, initial, onSubmit: async () => true, onCancel: () => undefined }));
-}
-
-describe('预分组表单：成员行三态「会话策略」控件（M13）', () => {
-  it('每个成员行都有一个三态下拉（跟随角色 / 单任务 / 常驻）+ 含生效值的可读 aria-label', () => {
-    const html = renderForm();
-    expect(html.match(/class="ta-select ta-select-mini"/g)?.length).toBe(3);
-    // M2：aria-label 带成员名 + 生效策略（读屏在选中项之外也能感知逐人策略）
-    expect(html).toContain('aria-label="Reviewer 的会话策略，当前常驻"');
-    expect(html).toContain('aria-label="OneShot 的会话策略，当前单任务"');
-    expect(html).toContain('aria-label="Dev 的会话策略，当前单任务"');
-    expect(html).toContain('>跟随角色<');
-    expect(html).toContain('>单任务<');
-    expect(html).toContain('>常驻<');
-    // 控件标题与区块 hint 也在
-    expect(html).toContain('>会话策略<');
-    expect(html).toContain('默认跟随角色库的生命周期');
-  });
-
-  it('「跟随角色」行显示角色库当前默认值，且不带「已覆盖」徽标；角色默认标签措辞弱化', () => {
-    const html = renderForm();
-    const reviewer = memberRow(html, 'Reviewer');
-    expect(reviewer).toContain('跟随角色（当前：常驻）');
-    expect(reviewer).toContain('data-lifecycle="resident"');
-    expect(reviewer).not.toContain('已覆盖');
-    expect(reviewer).toContain('value="" selected=""');
-    // 常驻是缺省语义：不占角色默认徽标（M8 缺省不占位）
-    expect(reviewer).not.toContain('角色默认：');
-
-    const oneShot = memberRow(html, 'OneShot');
-    expect(oneShot).toContain('跟随角色（当前：单任务）');
-    // M3：角色库默认的 task 不再用「一次性」强措辞，改为弱化的「角色默认：单任务」
-    expect(oneShot).toContain('data-kind="task"');
-    expect(oneShot).toContain('data-source="role-default"');
-    expect(oneShot).toContain('角色默认：单任务');
-    expect(oneShot).not.toContain('一次性');
-    expect(oneShot).not.toContain('已覆盖');
-  });
-
-  it('角色默认 task 被覆盖为 resident：不再同时出现「一次性」徽标与选中「常驻」（M3）', () => {
-    // 审查指出的同屏语义相左场景：OneShot 角色库默认 task，本分组覆盖 resident
-    const conflict = renderForm(tr(), team({ roles: [member('role-b', 'OneShot', 0, 'task', 'resident')] }));
-    const row = memberRow(conflict, 'OneShot');
-    expect(row).toContain('value="resident" selected=""');
-    expect(row).toContain('全程复用同一会话');
-    expect(row).toContain('已覆盖');
-    expect(row).toContain('data-lifecycle="resident"');
-    // 覆盖态不显示按角色默认判定的强措辞/角色默认徽标（语义冲突来源）
-    expect(row).not.toContain('一次性');
-    expect(row).not.toContain('data-kind="task"');
-    expect(row).not.toContain('data-source="role-default"');
-    // 「已覆盖」徽标的 title 仍告知被覆盖的角色默认值（可发现性）
-    expect(row).toContain('title="已覆盖角色库默认（单任务）"');
-  });
-
-  it('覆盖为单任务的行：选中 task、副标题说明每轮重建、带「已覆盖」徽标', () => {
-    const html = renderForm();
-    const dev = memberRow(html, 'Dev');
-    expect(dev).toContain('value="task" selected=""');
-    expect(dev).toContain('每轮任务完成后重建新 Agent');
-    expect(dev).toContain('data-kind="override"');
-    expect(dev).toContain('已覆盖');
-    expect(dev).toContain('data-lifecycle="task"');
-    expect(dev).toContain('data-lifecycle-override="true"');
-  });
-
-  it('候选下拉带角色库默认策略（措辞与成员行「角色默认」统一）', () => {
-    const html = renderForm();
-    // QA 未加入分组、角色库默认 task → 候选文案「QA（角色默认：单任务）」
-    expect(html).toContain('QA（角色默认：单任务）');
-    expect(html).toContain('value="role-d"');
-  });
-
-  it('英文界面：控件、角色默认标签与副标题走 en 字典', () => {
-    const html = renderForm(tr('en'));
-    expect(html).toContain('Session policy');
-    expect(html).toContain('Follow role');
-    expect(html).toContain('Follows the role (currently: One-shot)');
-    expect(html).toContain('Role default: One-shot');
-    expect(html).toContain('Overridden');
-    expect(html).not.toContain('会话策略');
-  });
-});
-
-// ———————————————— ② 渲染：预分组卡片上的覆盖标记 ————————————————
-
-describe('预分组列表卡片：覆盖计数与色点 title（M13）', () => {
-  it('覆盖人数 > 0 时标注；色点 title 带「名字 · 生效策略」', () => {
-    const html = render(
-      React.createElement(TeamsView, { t: tr(), roles: ROLES, teams: [FORM_TEAM], api: noopApi }),
-    );
-    expect(html).toContain('1 名成员覆盖会话策略');
+  it('单任务人数 > 0 时标注；色点 title 带「名字 · 生效策略」', () => {
+    const html = renderTeams([FORM_TEAM], ROLES);
+    expect(html).toContain('1 名单任务成员');
     expect(html).toContain('title="Reviewer · 常驻"');
-    expect(html).toContain('title="OneShot · 单任务"');
+    expect(html).toContain('title="OneShot · 常驻"'); // 服务端 lifecycle=task 也不影响（不读它）
     expect(html).toContain('title="Dev · 单任务"');
+    // 旧的「覆盖会话策略」计数已删
+    expect(html).not.toContain('名成员覆盖会话策略');
   });
 
-  it('没有覆盖时不占位（缺省语义不标注）', () => {
-    const plain = render(
-      React.createElement(TeamsView, {
-        t: tr(),
-        roles: ROLES,
-        teams: [team({ roles: [member('role-a', 'Reviewer', 0, 'resident', '')] })],
-        api: noopApi,
-      }),
-    );
-    expect(plain).not.toContain('名成员覆盖会话策略');
+  it('全员常驻 → 不显示单任务计数（缺省语义不占位）', () => {
+    const plain = renderTeams([team({ roles: [member('role-a', 'Reviewer', 0, 'resident', '')] })], ROLES);
+    expect(plain).not.toContain('名单任务成员');
     expect(plain).toContain('title="Reviewer · 常驻"');
   });
 
-  it('英文界面：覆盖计数走 en 字典', () => {
-    const html = render(
-      React.createElement(TeamsView, { t: tr('en'), roles: ROLES, teams: [FORM_TEAM], api: noopApi }),
-    );
-    expect(html).toContain('Overridden session policies: 1');
+  it('停用成员不编入 → 也不计入单任务人数（与「N 名成员」同口径）', () => {
+    const rolesWithDisabledDev = ROLES.map((entry) => (entry.id === 'role-c' ? { ...entry, enabled: false } : entry));
+    const html = renderTeams([FORM_TEAM], rolesWithDisabledDev);
+    expect(html).toContain('1 名已停用（开启时跳过）');
+    expect(html).not.toContain('名单任务成员');
+  });
+
+  it('英文界面：单任务计数与色点 title 走 en 字典', () => {
+    const html = renderTeams([FORM_TEAM], ROLES, tr('en'));
+    expect(html).toContain('1 one-shot');
+    expect(html).toContain('title="Dev · One-shot"');
+    expect(html).not.toContain('Overridden session policies');
   });
 });
 
-// ———————————————— ③ 提交端到端：表单 state → payload ————————————————
+// ———————————————— ④ 提交端到端：表单 state → payload ————————————————
 
-describe('TeamForm 提交端到端：onSubmit 收到的 payload（M13 字段接线）', () => {
+describe('TeamForm 提交端到端：onSubmit 收到的 payload（M24 字段接线）', () => {
   type SubmitEvent = { preventDefault: () => void };
   type FormElement = React.ReactElement<{ onSubmit: (event: SubmitEvent) => Promise<void> }>;
 
@@ -680,7 +765,7 @@ describe('TeamForm 提交端到端：onSubmit 收到的 payload（M13 字段接�
     return draft;
   }
 
-  it('编辑已有分组：members 带每个成员的覆盖值，顺序与名册一致，且不发 roleIds', async () => {
+  it('编辑已有分组：members 恒为两态字面量（旧数据空串 → resident），顺序与名册一致，且不发 roleIds', async () => {
     const draft = await submitPayload(FORM_TEAM);
     expect(draft).toEqual({
       name: '评审组',
@@ -688,87 +773,100 @@ describe('TeamForm 提交端到端：onSubmit 收到的 payload（M13 字段接�
       // M16：编辑态也会带上团队约定（此处源分组没有约定 → 空串，不会写 undefined）
       prompt: '',
       members: [
-        { roleId: 'role-a', lifecycle: '' },
-        { roleId: 'role-b', lifecycle: '' },
+        { roleId: 'role-a', lifecycle: 'resident' },
+        { roleId: 'role-b', lifecycle: 'resident' },
         { roleId: 'role-c', lifecycle: 'task' },
       ],
     });
     expect(draft).not.toHaveProperty('roleIds');
+    // 请求体里只出现两态字面量（设计 §31.2：旧数据 '' 回显常驻、保存后写成显式 resident）
+    expect(draft.members.every((entry) => entry.lifecycle === 'resident' || entry.lifecycle === 'task')).toBe(true);
   });
 
   it('成员顺序按 team_members.sort 归一后提交（roleIds 数组乱序不影响结果）', async () => {
     const draft = await submitPayload(
       team({
-        roles: [member('role-b', 'OneShot', 1, 'task', ''), member('role-a', 'Reviewer', 0, 'resident', 'resident')],
+        roles: [member('role-b', 'OneShot', 1, 'resident', ''), member('role-a', 'Reviewer', 0, 'resident', 'resident')],
       }),
     );
     expect(draft.members.map((entry) => entry.roleId)).toEqual(['role-a', 'role-b']);
-    expect(draft.members.map((entry) => entry.lifecycle)).toEqual(['resident', '']);
+    expect(draft.members.map((entry) => entry.lifecycle)).toEqual(['resident', 'resident']);
   });
 
-  it('旧数据（无 lifecycleOverride）提交时全部按跟随角色（空串），不崩', async () => {
+  it('旧数据（无 lifecycleOverride）提交时全部按显式常驻（resident），不崩', async () => {
     const draft = await submitPayload(
       team({ roles: [{ roleId: 'role-a', name: 'Reviewer', description: '', color: 'blue', sort: 0, lifecycle: 'task' }] }),
     );
-    expect(draft.members).toEqual([{ roleId: 'role-a', lifecycle: '' }]);
+    expect(draft.members).toEqual([{ roleId: 'role-a', lifecycle: 'resident' }]);
   });
 });
 
 // ———————————————— ④ i18n 与样式护栏 ————————————————
 
-describe('M13 客户端新增文案（zh/en 双字典）', () => {
-  it('静态 key 两侧都有且非空', () => {
+describe('M24 客户端文案（zh/en 双字典）', () => {
+  it('两态静态 key 两侧都有且非空', () => {
     const keys = [
       'team.members.lifecycle',
       'team.members.lifecycle.hint',
-      'team.members.lifecycle.follow',
       'team.members.lifecycle.task',
       'team.members.lifecycle.resident',
-      'team.members.lifecycle.followHint',
       'team.members.lifecycle.taskHint',
       'team.members.lifecycle.residentHint',
-      'team.members.lifecycle.overridden',
-      'team.members.lifecycle.overriddenHint',
-      'team.members.lifecycle.roleDefault',
-      'team.members.lifecycle.roleDefaultHint',
       'team.members.lifecycle.aria',
-      'team.members.lifecycle.candidate',
-      'teams.members.lifecycleOverridden',
+      'teams.members.task',
     ];
     for (const key of keys) {
       expect(TEXTS.zh[key]?.trim(), `zh:${key}`).not.toBe('');
       expect(TEXTS.en[key]?.trim(), `en:${key}`).not.toBe('');
     }
-    expect(TEXTS.zh['team.members.lifecycle.follow']).toBe('跟随角色');
     expect(TEXTS.zh['team.members.lifecycle.task']).toBe('单任务');
     expect(TEXTS.zh['team.members.lifecycle.resident']).toBe('常驻');
-    expect(TEXTS.zh['team.members.lifecycle.overridden']).toBe('已覆盖');
-    // M3：角色默认用统一的弱化措辞（成员行徽标与候选下拉共用同一个 key）
-    expect(TEXTS.zh['team.members.lifecycle.roleDefault']).toBe('角色默认：{lifecycle}');
-    expect(TEXTS.zh['team.members.lifecycle.candidate']).toBe('{name}（{roleDefault}）');
+    expect(TEXTS.zh['team.members.lifecycle.taskHint']).toBe('本轮任务内复用；本轮结束退场，下一轮新会话');
+    expect(TEXTS.zh['team.members.lifecycle.residentHint']).toBe('跨轮复用同一会话，保留长期上下文');
+    // 卡片计数文案（M24 更正：不是「名一次性成员」，en 是 one-shot）
+    expect(TEXTS.zh['teams.members.task']).toBe('{count} 名单任务成员');
+    expect(TEXTS.en['teams.members.task']).toBe('{count} one-shot');
     // M2：aria-label 带生效值
     expect(TEXTS.zh['team.members.lifecycle.aria']).toContain('{current}');
     expect(TEXTS.en['team.members.lifecycle.aria']).toContain('{current}');
+    // 区块 hint 讲清两种语义（常驻跨轮复用 / 单任务本轮结束退场）
+    expect(TEXTS.zh['team.members.lifecycle.hint']).toContain('常驻');
+    expect(TEXTS.zh['team.members.lifecycle.hint']).toContain('单任务');
+    expect(TEXTS.zh['team.members.lifecycle.hint']).toContain('本轮结束');
   });
 
-  it('动态拼出的 roles.lifecycle.short.<value> 两侧都有', () => {
-    for (const lifecycle of ['resident', 'task'] as const) {
-      expect(TEXTS.zh[`roles.lifecycle.short.${lifecycle}`], lifecycle).toBeTruthy();
-      expect(TEXTS.en[`roles.lifecycle.short.${lifecycle}`], lifecycle).toBeTruthy();
+  it('三态/角色默认相关的 key 已从两侧字典删除', () => {
+    const removed = [
+      'team.members.lifecycle.follow',
+      'team.members.lifecycle.followHint',
+      'team.members.lifecycle.overridden',
+      'team.members.lifecycle.overriddenHint',
+      'team.members.lifecycle.roleDefault',
+      'team.members.lifecycle.roleDefaultHint',
+      'team.members.lifecycle.candidate',
+      'teams.members.lifecycleOverridden',
+      'roles.lifecycle.short.resident',
+      'roles.lifecycle.short.task',
+    ];
+    for (const locale of ['zh', 'en'] as const) {
+      for (const key of removed) {
+        expect(TEXTS[locale][key], `${locale}:${key}`).toBeUndefined();
+      }
     }
   });
 });
 
-describe('M13 样式护栏（styles.tsx）', () => {
-  it('成员行策略块 / 迷你下拉 / 覆盖徽标都有 CSS 规则，成员行允许换行', () => {
-    const styles = fs.readFileSync(path.resolve(import.meta.dirname, '..', '..', 'plugins', 'teamagents', 'src', 'styles.tsx'), 'utf8');
+describe('M24 样式护栏（styles.tsx）', () => {
+  it('成员行策略块 / 迷你下拉仍有 CSS 规则，成员行允许换行', () => {
+    const styles = fs.readFileSync(
+      path.resolve(import.meta.dirname, '..', '..', 'plugins', 'teamagents', 'src', 'styles.tsx'),
+      'utf8',
+    );
     for (const selector of [
       '.ta-member-lifecycle{',
       '.ta-member-lifecycle-field{',
       '.ta-member-lifecycle-hint{',
       '.ta-select-mini{',
-      '.ta-badge[data-kind="override"]{',
-      '.ta-badge[data-kind="task"][data-source="role-default"]{',
     ]) {
       expect(styles, selector).toContain(selector);
     }

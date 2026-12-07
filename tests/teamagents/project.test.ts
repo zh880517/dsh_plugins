@@ -7,7 +7,7 @@
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { NodeSqliteDb } from '../../plugins/teamagents/src/sqlite.js';
-import { createRole, migrateSchema, type IdGen, type SqlWriter } from '../../plugins/teamagents/src/db.js';
+import { createRole, createTeam, migrateSchema, type IdGen, type SqlWriter } from '../../plugins/teamagents/src/db.js';
 import { enableRoom, isRoomLocked, loadProjectionRoom } from '../../plugins/teamagents/src/rooms.js';
 import { foldEvent, type FoldEvent } from '../../plugins/teamagents/src/project.js';
 
@@ -63,13 +63,19 @@ async function seedRoom(
   return { roomId, devRoleId: dev.id, archRoleId: arch.id, childDev, childArch };
 }
 
-/** D58 用：resident + task 各一的房间（区分压缩播报是否追加「建议 rebuild」行） */
+/** D58 用：resident + task 各一的房间（M24 / D80 起压缩提示对**全体成员**都追加「建议 rebuild」） */
 async function seedLifecycleRoom(db: NodeSqliteDb): Promise<{ roomId: string; residentChild: string; taskChild: string }> {
   const gen = makeIdGen();
-  const resident = createRole(db, { name: 'Resident', description: '常驻', lifecycle: 'resident' }, gen);
-  const task = createRole(db, { name: 'Tasker', description: '一次性', lifecycle: 'task' }, gen);
+  const resident = createRole(db, { name: 'Resident', description: '常驻' }, gen);
+  const task = createRole(db, { name: 'Tasker', description: '单任务' }, gen);
+  // 会话策略只能由预分组设置（M24 / D80：角色库已无 lifecycle）
+  const team = createTeam(
+    db,
+    { name: '混合阵容', members: [{ roleId: resident.id, lifecycle: 'resident' }, { roleId: task.id, lifecycle: 'task' }] },
+    gen,
+  );
   const roomId = 'room-life';
-  await enableRoom(db, { sessionId: roomId, roleIds: [resident.id, task.id] }, ALWAYS);
+  await enableRoom(db, { sessionId: roomId, teamId: team.id }, ALWAYS);
   db.prepare('UPDATE room_members SET child_session_id = ? WHERE room_id = ? AND role_id = ?').run('child-res', roomId, resident.id);
   db.prepare('UPDATE room_members SET child_session_id = ? WHERE room_id = ? AND role_id = ?').run('child-task', roomId, task.id);
   return { roomId, residentChild: 'child-res', taskChild: 'child-task' };
@@ -447,7 +453,7 @@ describe('§8.3 矩阵：任一会话的系统事件行', () => {
       foldEvent(db, { sessionId: room0.roomId, event: ev('compaction/prune', 45, { shadowedRange: { start: 1, end: 5 }, shadowedSeqs: [], shadowedTokenCount: 3 }), room }),
     ).toEqual({ action: 'skipped' });
     // 成员子会话的压缩 end：一条以成员名起头的 system；Dev 是常驻（resident）成员 →
-    // D58 追加「建议 rebuild」句（task 成员与 Lead 不追加，见下一条用例）
+    // D58 追加「建议 rebuild」句（M24 / D80 起所有成员都追加，Lead 不追加，见下一条用例）
     const outcome = foldEvent(db, { sessionId: room0.childDev, event: ev('compaction/end', 46, { compactionId: 'c3', turn: null }), room });
     expect(outcome).toMatchObject({ action: 'projected', kind: 'system' });
     const row = rows(db, room0.roomId).find((r) => r.source_seq === 46)!;
@@ -458,7 +464,7 @@ describe('§8.3 矩阵：任一会话的系统事件行', () => {
     db.close();
   });
 
-  it('D58：resident 成员压缩追加建议 rebuild 行；task 成员与 Lead 保持既有文案', async () => {
+  it('M24 / D80：压缩提示对全体成员（resident 与 task）都追加建议 rebuild；Lead 保持既有文案', async () => {
     const db = openMemoryDb();
     const room0 = await seedLifecycleRoom(db);
     const room = loadProjectionRoom(db, room0.roomId)!;
@@ -478,7 +484,7 @@ describe('§8.3 矩阵：任一会话的系统事件行', () => {
     expect(residentRow.content).not.toContain('\n');
     expect(residentRow.content.match(/上下文已压缩/g)).toHaveLength(1);
 
-    // task 成员：每阶段/每轮本就是新会话 → 不追加建议（保持既有单行文案）
+    // task 成员：本轮内同样复用会话（M24 / D80）→ 同样追加建议 rebuild，不再「本来就是新会话」
     const task = foldEvent(db, {
       sessionId: room0.taskChild,
       event: ev('compaction/end', 61, { compactionId: 't1', turn: null }),
@@ -486,10 +492,11 @@ describe('§8.3 矩阵：任一会话的系统事件行', () => {
     });
     expect(task).toMatchObject({ action: 'projected', kind: 'system' });
     const taskRow = rows(db, room0.roomId).find((r) => r.source_seq === 61)!;
-    expect(taskRow.content).toBe('Tasker 上下文已压缩（群聊记录不受影响）');
-    expect(taskRow.content).not.toContain('建议 rebuild');
+    expect(taskRow.content).toBe('Tasker 上下文已压缩（群聊记录不受影响）；建议 rebuild 换新会话以重装章程与技能面');
+    expect(taskRow.content.match(/上下文已压缩/g)).toHaveLength(1);
+    expect(taskRow.content).not.toContain('\n');
 
-    // Lead：既有文案不变
+    // Lead：不是成员会话，既有文案不变（不追加 rebuild）
     const lead = foldEvent(db, {
       sessionId: room0.roomId,
       event: ev('compaction/end', 62, { compactionId: 'l1', turn: null }),

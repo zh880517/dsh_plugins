@@ -1,10 +1,13 @@
-// M8 / T5：角色生命周期（常驻成员 / 一次性任务成员）的 Client 面守门（设计 §19.1、D29）。
-// 覆盖三块：
-// ① 纯逻辑——roleFormValues 缺省 resident、isRoleFormDirty 把 lifecycle 算进改动、选项派生、
-//    roleDraftOf 的提交 payload 逐字段不漏（含 trim 口径与 lifecycle）；
-// ② 渲染——角色卡「一次性」徽标只在 task 角色出现；角色表单生命周期 radio 组（缺省选中常驻、
-//    编辑 task 角色选中一次性、radio 有可读文案与 hint）；
-// ③ i18n——新增 key 的 zh/en 对齐（两字典都加，缺一个就是 bug）。
+// M24 / D80（设计 §31.1–31.2）：角色库**不再有生命周期**——常驻 / 单任务是预分组里的会话策略。
+//
+// 本文件由 M8 的「角色生命周期守门」改写而来（文件名沿用 roles-view-lifecycle.test.ts，便于对照旧用例；
+// 内容是**反向守门**：角色面上不该再有生命周期的任何痕迹）。覆盖四块：
+// ① 纯逻辑——RoleDraft / RoleFormValues / roleFormValues / roleDraftOf 都没有 lifecycle 字段，
+//    旧服务端多给一个 lifecycle 也不进表单、不进脏检查、不进提交 payload；
+// ② 渲染——角色卡片没有「一次性」徽标、角色表单没有生命周期 radio 组（连文案都不出现）；
+// ③ 提交端到端——onSubmit 收到的 payload 不带 lifecycle（初值/state/values/草稿四段都没有）；
+// ④ i18n 与样式护栏——roles.lifecycle* / roles.task.badge 已从 zh/en 双字典删除，
+//    角色面仍在用的类名仍有 CSS 规则。
 // 手法同 panel-render.test.ts：renderToStaticMarkup + 真字典 t，不引入 jsdom。
 // 注意：vitest 只收 *.test.ts（不收 .tsx），JSX 一律用 React.createElement。
 import * as React from 'react';
@@ -16,15 +19,13 @@ import { describe, expect, it } from 'vitest';
 import type { Role } from '../../plugins/teamagents/src/db.js';
 import { TEXTS, interpolate, type Translate } from '../../plugins/teamagents/src/ui/i18n.js';
 import {
-  ROLE_LIFECYCLES,
   isRoleFormDirty,
-  lifecycleLabel,
-  lifecycleOptions,
   roleDraftOf,
   roleFormValues,
   type ConfigApi,
   type ModelCatalogEntry,
   type RoleDraft,
+  type RoleFormValues,
 } from '../../plugins/teamagents/src/ui/logic.js';
 import { RoleForm, RolesView } from '../../plugins/teamagents/src/ui/roles-view.js';
 
@@ -32,6 +33,7 @@ function tr(locale: 'zh' | 'en' = 'zh'): Translate {
   return (key, params) => interpolate(TEXTS[locale][key] ?? key, params);
 }
 
+/** M24：角色行**不带** lifecycle（角色类型已删该字段；这里只构造现存字段） */
 function role(overrides: Partial<Role> = {}): Role {
   return {
     id: 'role-a',
@@ -46,12 +48,16 @@ function role(overrides: Partial<Role> = {}): Role {
     avatar: '',
     sort: 10,
     enabled: true,
-    lifecycle: 'resident',
     agentPreset: '',
     createdAt: '2026-12-01T00:00:00.000Z',
     updatedAt: '2026-12-01T00:00:00.000Z',
     ...overrides,
   };
+}
+
+/** 旧服务端 / 旧库 JSON 里仍可能带 lifecycle：按「多传字段」构造，验证读路径彻底不消费它 */
+function legacyRole(overrides: Partial<Role> & { lifecycle?: string } = {}): Role {
+  return { ...role(), lifecycle: 'task', ...overrides } as unknown as Role;
 }
 
 const CATALOG: ModelCatalogEntry[] = [
@@ -67,12 +73,48 @@ const noopApi: ConfigApi = {
   deleteTeam: async () => ({ ok: true }),
 };
 
+/** 表单值字段集合（角色面无 lifecycle：字段清单在这里显式锁死） */
+const ROLE_FORM_KEYS = [
+  'agentPreset',
+  'avatar',
+  'color',
+  'description',
+  'enabled',
+  'model',
+  'name',
+  'prompt',
+  'provider',
+  'reasoningEffort',
+  'sortText',
+].sort();
+
+/** 提交草稿字段集合（= RoleDraft 的全部字段） */
+const ROLE_DRAFT_KEYS = [
+  'agentPreset',
+  'avatar',
+  'color',
+  'description',
+  'enabled',
+  'model',
+  'name',
+  'prompt',
+  'provider',
+  'reasoningEffort',
+  'sort',
+].sort();
+
 function render(element: React.ReactElement): string {
   return renderToStaticMarkup(element);
 }
 
 function renderRoles(roles: readonly Role[], t: Translate = tr()): string {
   return render(React.createElement(RolesView, { t, roles, models: CATALOG, api: noopApi }));
+}
+
+function renderRoleForm(initial: Role | null | undefined, t: Translate = tr()): string {
+  return render(
+    React.createElement(RoleForm, { t, models: CATALOG, initial, onSubmit: async () => true, onCancel: () => undefined }),
+  );
 }
 
 /** 取某角色卡片段（<li class="ta-card" …> 按 data-enabled 起头切段，到下一个卡片前） */
@@ -85,49 +127,49 @@ function cardSegment(html: string, roleName: string): string {
   return html.slice(start, next === -1 ? undefined : next);
 }
 
-// ———————————————— ① 纯逻辑：表单值 / 脏检查 / 选项 / 草稿 ————————————————
+// ———————————————— ① 纯逻辑：表单值 / 脏检查 / 提交草稿 ————————————————
 
-describe('角色生命周期的表单值（M8）', () => {
-  it('roleFormValues：缺省 resident（新建）；编辑 task 角色带出 task', () => {
-    expect(roleFormValues(null).lifecycle).toBe('resident');
-    expect(roleFormValues(undefined).lifecycle).toBe('resident');
-    expect(roleFormValues(role({ lifecycle: 'task' })).lifecycle).toBe('task');
-    expect(roleFormValues(role({ lifecycle: 'resident' })).lifecycle).toBe('resident');
+describe('角色表单值不再携带 lifecycle（M24 / D80）', () => {
+  it('roleFormValues：新建/编辑都不含 lifecycle 键（字段集合锁死）', () => {
+    const fresh = roleFormValues(null);
+    expect(Object.keys(fresh).sort()).toEqual(ROLE_FORM_KEYS);
+    expect(fresh).not.toHaveProperty('lifecycle');
+    expect(roleFormValues(undefined)).toEqual(fresh);
+
+    const editing = roleFormValues(role());
+    expect(Object.keys(editing).sort()).toEqual(ROLE_FORM_KEYS);
+    expect(editing).not.toHaveProperty('lifecycle');
   });
 
-  it('isRoleFormDirty：只改 lifecycle 也算未保存修改（切换编辑对象前会先确认）', () => {
-    const initial = role({ lifecycle: 'resident' });
-    const base = roleFormValues(initial);
-    expect(isRoleFormDirty(initial, base)).toBe(false);
-    expect(isRoleFormDirty(initial, { ...base, lifecycle: 'task' })).toBe(true);
-    // 反向：task 角色改回 resident 同样算改动
-    const taskRole = role({ lifecycle: 'task' });
-    const taskBase = roleFormValues(taskRole);
-    expect(isRoleFormDirty(taskRole, taskBase)).toBe(false);
-    expect(isRoleFormDirty(taskRole, { ...taskBase, lifecycle: 'resident' })).toBe(true);
-  });
-});
-
-describe('生命周期选项派生（lifecycleOptions / lifecycleLabel）', () => {
-  it('两个选项、顺序固定（常驻在前 = 缺省在前），文案走 roles.lifecycle.<value>', () => {
-    expect(ROLE_LIFECYCLES).toEqual(['resident', 'task']);
-    expect(lifecycleOptions(tr())).toEqual([
-      { value: 'resident', label: '常驻成员' },
-      { value: 'task', label: '一次性任务成员' },
-    ]);
-    expect(lifecycleOptions(tr('en')).map((option) => option.label)).toEqual(['Resident member', 'One-shot task member']);
+  it('旧数据带 lifecycle=task → 也不被读进表单（读路径不再引用该字段）', () => {
+    const legacy = legacyRole({ lifecycle: 'task' });
+    const values = roleFormValues(legacy);
+    expect(values).not.toHaveProperty('lifecycle');
+    expect(Object.keys(values).sort()).toEqual(ROLE_FORM_KEYS);
+    // 其余字段照常带出（不是整份降级成空表单）
+    expect(values.name).toBe('Reviewer');
+    expect(values.provider).toBe('deepseek');
+    expect(values.model).toBe('glm-5');
   });
 
-  it('lifecycleLabel 与选项同源（表单/卡片/成员栏复用同一套 key）', () => {
-    expect(lifecycleLabel('resident', tr())).toBe('常驻成员');
-    expect(lifecycleLabel('task', tr())).toBe('一次性任务成员');
-    expect(lifecycleLabel('task', tr('en'))).toBe('One-shot task member');
+  it('isRoleFormDirty：旧数据的 lifecycle 不参与脏检查（打开表单不该立刻「有未保存修改」）', () => {
+    const legacy = legacyRole({ lifecycle: 'task' });
+    const base = roleFormValues(legacy);
+    expect(isRoleFormDirty(legacy, base)).toBe(false);
+    // 表单值里凭空多出的 lifecycle 键也不影响判定（脏检查只比对 RoleFormValues 的字段）
+    const withGhost = { ...base, lifecycle: 'resident' } as unknown as RoleFormValues;
+    expect(isRoleFormDirty(legacy, withGhost)).toBe(false);
+    // 真实字段改动仍然生效（脏检查没被削弱）
+    expect(isRoleFormDirty(legacy, { ...base, name: 'Reviewer2' })).toBe(true);
   });
 });
 
-describe('roleDraftOf：提交草稿（含 lifecycle，字段不漏）', () => {
-  it('默认表单值 → 全字段草稿：生命周期缺省 resident、模型三项 trim、sort 用解析后的数字', () => {
-    const draft = roleDraftOf({ ...roleFormValues(null), name: 'OneShot', provider: ' deepseek ', model: ' glm-5 ', reasoningEffort: ' high ' }, 7);
+describe('roleDraftOf：提交草稿字段不漏也不多（无 lifecycle）', () => {
+  it('默认表单值 → 全字段草稿：模型三项 trim、sort 用解析后的数字、无生命周期', () => {
+    const draft = roleDraftOf(
+      { ...roleFormValues(null), name: 'OneShot', provider: ' deepseek ', model: ' glm-5 ', reasoningEffort: ' high ' },
+      7,
+    );
     expect(draft).toEqual({
       name: 'OneShot',
       description: '',
@@ -139,110 +181,86 @@ describe('roleDraftOf：提交草稿（含 lifecycle，字段不漏）', () => {
       avatar: '',
       sort: 7,
       enabled: true,
-      lifecycle: 'resident',
       agentPreset: '',
     });
-    // 字段集合显式锁死：表单加字段忘了带进提交 payload 时这里先红
-    expect(Object.keys(draft).sort()).toEqual(
-      ['agentPreset', 'avatar', 'color', 'description', 'enabled', 'lifecycle', 'model', 'name', 'prompt', 'provider', 'reasoningEffort', 'sort'].sort(),
-    );
+    // 字段集合显式锁死：表单加字段忘了带进提交 payload（或把删掉的字段又带回来）时这里先红
+    expect(Object.keys(draft).sort()).toEqual(ROLE_DRAFT_KEYS);
+    expect(draft).not.toHaveProperty('lifecycle');
   });
 
-  it('一次性任务成员：草稿带 task（POST/PUT 全量提交时生命周期一并保存）', () => {
-    const values = { ...roleFormValues(role({ lifecycle: 'task' })), lifecycle: 'task' as const };
-    expect(roleDraftOf(values, 0).lifecycle).toBe('task');
-    expect(roleDraftOf({ ...values, lifecycle: 'resident' }, 0).lifecycle).toBe('resident');
+  it('表单值里残留 lifecycle（旧本地状态/旧服务端回包）也不会被写进 payload', () => {
+    const dirtyValues = { ...roleFormValues(role()), lifecycle: 'task' } as unknown as RoleFormValues;
+    const draft = roleDraftOf(dirtyValues, 10);
+    expect(draft).not.toHaveProperty('lifecycle');
+    expect(Object.keys(draft).sort()).toEqual(ROLE_DRAFT_KEYS);
   });
 });
 
-// ———————————————— ② 渲染：卡片徽标 ————————————————
+// ———————————————— ② 渲染：角色卡无「一次性」徽标 ————————————————
 
-describe('角色卡「一次性」徽标（M8）', () => {
-  it('task 角色卡有「一次性」徽标（data-kind=task），resident 卡片没有', () => {
-    const html = renderRoles([role({ id: 'role-r', name: 'Reviewer' }), role({ id: 'role-t', name: 'OneShot', lifecycle: 'task' })]);
-    expect(html.match(/data-kind="task"/g)?.length).toBe(1);
-    const taskCard = cardSegment(html, 'OneShot');
-    expect(taskCard).toContain('data-kind="task"');
-    expect(taskCard).toContain('一次性');
-    const residentCard = cardSegment(html, 'Reviewer');
-    expect(residentCard).not.toContain('data-kind="task"');
-    // resident 的启用徽标照旧（生命周期不占用 enabled 徽标槽位）
-    expect(residentCard).toContain('data-kind="enabled"');
-  });
-
-  it('英文界面：徽标文案走 en 字典（One-shot）', () => {
-    const html = renderRoles([role({ name: 'OneShot', lifecycle: 'task' })], tr('en'));
-    expect(html).toContain('One-shot');
+describe('角色卡：没有「一次性」徽标（M24 / D80）', () => {
+  it('任意角色卡都没有 data-kind="task"、也没有「一次性」文案；启用/停用徽标照旧', () => {
+    const html = renderRoles([role({ id: 'role-r', name: 'Reviewer' }), role({ id: 'role-t', name: 'OneShot' })]);
+    expect(html).not.toContain('data-kind="task"');
     expect(html).not.toContain('一次性');
+    // 生命周期不占用 enabled 徽标槽位：两种卡片的启用态徽标都在
+    expect(cardSegment(html, 'Reviewer')).toContain('data-kind="enabled"');
+    expect(cardSegment(html, 'OneShot')).toContain('data-kind="enabled"');
+    expect(cardSegment(html, 'OneShot')).toContain('复制');
+  });
+
+  it('旧数据残留 lifecycle=task → 渲染层不读该字段，不产生徽标', () => {
+    const html = renderRoles([legacyRole({ id: 'role-t', name: 'OneShot', lifecycle: 'task' })]);
+    expect(html).not.toContain('data-kind="task"');
+    expect(html).not.toContain('一次性');
+    expect(cardSegment(html, 'OneShot')).toContain('data-kind="enabled"');
+  });
+
+  it('英文界面同样没有生命周期徽标（en 字典也没有 One-shot 角色徽标）', () => {
+    const html = renderRoles([legacyRole({ id: 'role-t', name: 'OneShot', lifecycle: 'task' })], tr('en'));
+    expect(html).not.toContain('data-kind="task"');
+    expect(html).not.toContain('One-shot');
+    expect(html).toContain('Enabled');
   });
 });
 
-// ———————————————— ② 渲染：表单生命周期 radio ————————————————
+// ———————————————— ② 渲染：角色表单无生命周期 radio 组 ————————————————
 
-describe('角色表单生命周期选择（M8）', () => {
-  it('radio 组：两个选项 + 可读 label + hint；新建缺省选中常驻成员', () => {
-    const html = render(React.createElement(RoleForm, { t: tr(), models: CATALOG, onSubmit: async () => true, onCancel: () => undefined }));
-    expect(html).toContain('role="radiogroup"');
-    expect(html).toContain('aria-label="生命周期"');
-    expect(html).toContain('>常驻成员<');
-    expect(html).toContain('>一次性任务成员<');
-    expect(html).toContain('checked="" value="resident"');
-    expect(html).not.toContain('checked="" value="task"');
-    // hint 说明语义（生成给用户读的那一行，不是内部词表）
-    expect(html).toContain('常驻成员跨任务复用同一子会话');
-    expect(html).not.toContain('resident（');
-  });
-
-  it('编辑 task 角色：选中一次性任务成员（初值同源，不被重置成 resident）', () => {
-    const html = render(
-      React.createElement(RoleForm, { t: tr(), models: CATALOG, initial: role({ lifecycle: 'task' }), onSubmit: async () => true, onCancel: () => undefined }),
-    );
-    expect(html).toContain('checked="" value="task"');
-    expect(html).not.toContain('checked="" value="resident"');
-  });
-
-  it('英文界面：radio 文案走 en 字典', () => {
-    const html = render(
-      React.createElement(RoleForm, { t: tr('en'), models: CATALOG, initial: role({ lifecycle: 'task' }), onSubmit: async () => true, onCancel: () => undefined }),
-    );
-    expect(html).toContain('Lifecycle');
-    expect(html).toContain('One-shot task member');
+describe('角色表单：没有生命周期选择（M24 / D80）', () => {
+  it('新建表单：无 ta-role-lifecycle、无「生命周期」文案、无生命周期选项', () => {
+    const html = renderRoleForm(null);
+    expect(html).not.toContain('ta-role-lifecycle');
+    expect(html).not.toContain('生命周期');
     expect(html).not.toContain('一次性任务成员');
+    expect(html).not.toContain('role="radiogroup" aria-label="生命周期"');
+    // 表单其它区块仍在（删控件时别把整个表单删空）：名称/颜色/头像三块都在
+    expect(html).toContain('class="ta-form"');
+    expect(html).toContain('name="ta-role-color"');
+    expect(html).toContain('name="ta-role-avatar"');
+    expect(html).toContain('>名称 *<');
+  });
+
+  it('编辑旧数据（带 lifecycle）仍不渲染生命周期控件，其余字段照常回填', () => {
+    const html = renderRoleForm(legacyRole({ lifecycle: 'task' }));
+    expect(html).not.toContain('生命周期');
+    expect(html).not.toContain('ta-role-lifecycle');
+    expect(html).toContain('value="Reviewer"');
+    expect(html).toContain('value="glm-5" selected=""');
+    expect(html).toContain('编辑角色');
+  });
+
+  it('英文界面：没有 Lifecycle 区块（控件与文案一起消失，不是只改文案）', () => {
+    const html = renderRoleForm(legacyRole({ lifecycle: 'task' }), tr('en'));
+    expect(html).not.toContain('Lifecycle');
+    expect(html).not.toContain('One-shot task member');
+    expect(html).toContain('Edit role');
+    expect(html).toContain('Duty prompt');
   });
 });
 
-// ———————————————— ③ i18n：新增 key 的 zh/en 对齐 ————————————————
+// ———————————————— ③ 提交端到端：payload 不带 lifecycle ————————————————
 
-describe('M8 客户端新增文案（zh/en 双字典）', () => {
-  it('静态 key 两侧都有且非空', () => {
-    const keys = [
-      'roles.lifecycle',
-      'roles.lifecycle.hint',
-      'roles.task.badge',
-      'members.status.retired',
-      'members.task.badge',
-      'members.task.badgeHint',
-      'chat.artifacts.label',
-      'chat.artifact.copyAria',
-    ];
-    for (const key of keys) {
-      expect(TEXTS.zh[key]?.trim(), `zh:${key}`).not.toBe('');
-      expect(TEXTS.en[key]?.trim(), `en:${key}`).not.toBe('');
-    }
-    expect(TEXTS.zh['members.status.retired']).toBe('已退场');
-    // 与常驻成员的「已结束」是两个 key（ended 词表共用、文案按生命周期分叉）
-    expect(TEXTS.zh['members.status.retired']).not.toBe(TEXTS.zh['members.status.ended']);
-  });
-
-  it('动态拼出的 roles.lifecycle.<value> 两侧都有（表单/列表复用同一套 key）', () => {
-    for (const lifecycle of ROLE_LIFECYCLES) {
-      expect(TEXTS.zh[`roles.lifecycle.${lifecycle}`], lifecycle).toBeTruthy();
-      expect(TEXTS.en[`roles.lifecycle.${lifecycle}`], lifecycle).toBeTruthy();
-    }
-  });
-});
-
-describe('RoleForm 提交端到端：onSubmit 收到的 payload 带 lifecycle（M8 字段接线）', () => {
+describe('RoleForm 提交端到端：payload 无 lifecycle（M24 字段接线）', () => {
   type SubmitEvent = { preventDefault: () => void };
   type FormElement = React.ReactElement<{ onSubmit: (event: SubmitEvent) => Promise<void> }>;
 
@@ -277,38 +295,61 @@ describe('RoleForm 提交端到端：onSubmit 收到的 payload 带 lifecycle（
     return draft;
   }
 
-  it('编辑一次性任务成员 → 提交 payload.lifecycle = task（初值/state/values/草稿四段接线都在）', async () => {
-    const draft = await submitPayload(role({ lifecycle: 'task' }));
-    expect(draft.lifecycle).toBe('task');
-    // 其余字段同步在（不是只带 lifecycle 的半截 payload）
+  it('编辑角色 → payload 不带 lifecycle，字段集合与 RoleDraft 一致', async () => {
+    const draft = await submitPayload(role());
+    expect(draft).not.toHaveProperty('lifecycle');
+    expect(Object.keys(draft).sort()).toEqual(ROLE_DRAFT_KEYS);
     expect(draft).toMatchObject({ name: 'Reviewer', provider: 'deepseek', model: 'glm-5', sort: 10, enabled: true });
   });
 
-  it('编辑常驻成员 → 提交 payload.lifecycle = resident（缺省值随提交落到服务端）', async () => {
-    // 新建态名称为空会被同步校验拦住（不发请求），故这里用「编辑常驻成员」走同一条提交路径：
-    // resident 是缺省值，与新建表单的 useState 初值同源（roleFormValues(null).lifecycle = 'resident'）。
-    const draft = await submitPayload(role({ lifecycle: 'resident' }));
-    expect(draft.lifecycle).toBe('resident');
+  it('编辑旧数据（带 lifecycle=task）→ payload 也不带 lifecycle（初始值不泄漏进请求体）', async () => {
+    const draft = await submitPayload(legacyRole({ lifecycle: 'task' }));
+    expect(draft).not.toHaveProperty('lifecycle');
+    expect(Object.keys(draft).sort()).toEqual(ROLE_DRAFT_KEYS);
     expect(draft.name).toBe('Reviewer');
   });
 });
 
-// ———————————————— ④ 样式护栏：新类名都有对应 CSS（改名忘改样式会静默丢样式） ————————————————
+// ———————————————— ④ i18n：角色生命周期文案已收口 ————————————————
 
-describe('M8 样式护栏（styles.tsx）', () => {
-  it('生命周期 radio / 卡片徽标 / 成员栏小标 / 产物 chip 的类名都有 CSS 规则', () => {
-    const styles = fs.readFileSync(path.resolve(import.meta.dirname, '..', '..', 'plugins', 'teamagents', 'src', 'styles.tsx'), 'utf8');
-    for (const selector of [
-      '.ta-radios{',
-      '.ta-radio{',
-      '.ta-badge[data-kind="task"]{',
-      '.ta-memberbar-task-badge{',
-      '.ta-artifacts{',
-      '.ta-artifact-chip{',
-    ]) {
+describe('M24 文案收口（zh/en 双字典）', () => {
+  it('roles.lifecycle* / roles.task.badge 已从两侧字典删除（不再有死文案）', () => {
+    const removed = [
+      'roles.lifecycle',
+      'roles.lifecycle.hint',
+      'roles.lifecycle.resident',
+      'roles.lifecycle.task',
+      'roles.lifecycle.short.resident',
+      'roles.lifecycle.short.task',
+      'roles.task.badge',
+    ];
+    for (const locale of ['zh', 'en'] as const) {
+      for (const key of removed) {
+        expect(TEXTS[locale][key], `${locale}:${key}`).toBeUndefined();
+      }
+    }
+  });
+
+  it('成员侧文案仍在（角色面删除不等于把成员面一起删掉）', () => {
+    expect(TEXTS.zh['members.status.retired']).toBe('已退场');
+    expect(TEXTS.zh['members.task.badge']).toBe('单任务');
+    expect(TEXTS.zh['members.task.badgeHint']).toContain('本轮结束退场');
+    expect(TEXTS.en['members.task.badge']).toBe('One-shot');
+    // 与常驻成员的「已结束」仍是两个 key（ended 词表共用、文案按会话策略分叉）
+    expect(TEXTS.zh['members.status.retired']).not.toBe(TEXTS.zh['members.status.ended']);
+  });
+});
+
+// ———————————————— ⑤ 样式护栏：角色面仍在用的类名都有 CSS ————————————————
+
+describe('M24 样式护栏（styles.tsx）', () => {
+  it('角色卡片 / 颜色色板 / 头像网格的类名都有 CSS 规则', () => {
+    const styles = fs.readFileSync(
+      path.resolve(import.meta.dirname, '..', '..', 'plugins', 'teamagents', 'src', 'styles.tsx'),
+      'utf8',
+    );
+    for (const selector of ['.ta-card{', '.ta-badge{', '.ta-swatches{', '.ta-swatch{', '.ta-avatar-grid{']) {
       expect(styles, selector).toContain(selector);
     }
-    // 用户气泡是主色底：chip 有一份「底色描边 + 底色文字」的覆写，否则品牌色叠品牌色不可读
-    expect(styles).toContain('.ta-bubble-user .ta-artifact-chip{');
   });
 });

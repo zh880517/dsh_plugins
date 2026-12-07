@@ -89,11 +89,11 @@ afterAll(() => {
 });
 
 describe('迁移 v7（M12：room_tasks + rooms.pipeline 两列，只追加）', () => {
-  it('MIGRATIONS 追加到 10 段；新库 user_version=10、迁移记录 [1..10]', () => {
-    expect(MIGRATIONS).toHaveLength(10);
+  it('MIGRATIONS 追加到 11 段；新库 user_version=11、迁移记录 [1..11]', () => {
+    expect(MIGRATIONS).toHaveLength(11);
     const db = openMemoryDb();
-    expect(db.userVersion()).toBe(10);
-    expect(migrationVersions(db)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+    expect(db.userVersion()).toBe(11);
+    expect(migrationVersions(db)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
     db.close();
   });
 
@@ -138,23 +138,24 @@ describe('迁移 v7（M12：room_tasks + rooms.pipeline 两列，只追加）', 
     db.close();
   });
 
-  it('v6 库升级到 v10：老角色/房间/成员/消息全保留，rooms 新列缺省（pipeline NULL / pipeline_status running），room_tasks 为空；重开幂等', () => {
+  it('v6 库升级到 v11：老角色/房间/成员/消息全保留，rooms 新列缺省（pipeline NULL / pipeline_status running），room_tasks 为空、roles 不再有 lifecycle；重开幂等', () => {
     const file = path.join(tmp, 'v6-upgrade.db');
     seedV6Database(file);
 
     const db = new NodeSqliteDb(file);
     migrateSchema(db);
-    expect(db.userVersion()).toBe(10);
-    expect(migrationVersions(db)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]); // v7–v9 各只追加一条记录
+    expect(db.userVersion()).toBe(11);
+    expect(migrationVersions(db)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]); // v7–v11 各只追加一条记录
 
-    // 老数据零损失
-    const role = db.prepare('SELECT name, lifecycle, agent_preset, avatar FROM roles WHERE id = ?').get('role-old') as {
+    // 老数据零损失（v11 只删 roles.lifecycle 列：角色其余字段逐字保留）
+    const role = db.prepare('SELECT name, agent_preset, avatar FROM roles WHERE id = ?').get('role-old') as {
       name: string;
-      lifecycle: string;
       agent_preset: string;
       avatar: string;
     };
-    expect(role).toEqual({ name: 'OldDev', lifecycle: 'task', agent_preset: 'cordis', avatar: 'bun' });
+    expect(role).toEqual({ name: 'OldDev', agent_preset: 'cordis', avatar: 'bun' });
+    const roleColumns = db.prepare('PRAGMA table_info(roles)').all() as Array<{ name: string }>;
+    expect(roleColumns.map((column) => column.name)).not.toContain('lifecycle');
     const member = db
       .prepare('SELECT child_session_id, child_name, member_status, dispatch_count FROM room_members WHERE room_id = ?')
       .get('s-old') as { child_session_id: string; child_name: string; member_status: string; dispatch_count: number };
@@ -188,8 +189,8 @@ describe('迁移 v7（M12：room_tasks + rooms.pipeline 两列，只追加）', 
     // 重开幂等：不重复追加迁移记录
     const reopened = new NodeSqliteDb(file);
     migrateSchema(reopened);
-    expect(reopened.userVersion()).toBe(10);
-    expect(migrationVersions(reopened)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+    expect(reopened.userVersion()).toBe(11);
+    expect(migrationVersions(reopened)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
     reopened.close();
   });
 

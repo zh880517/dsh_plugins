@@ -52,7 +52,7 @@ function role(overrides: Partial<Role> = {}): Role {
     avatar: '',
     sort: 0,
     enabled: true,
-    lifecycle: 'resident',
+    // M24（D80）：角色不再有 lifecycle —— 角色只描述「是谁、怎么干活」
     agentPreset: '',
     createdAt: '2026-12-01T00:00:00.000Z',
     updatedAt: '2026-12-01T00:00:00.000Z',
@@ -422,7 +422,7 @@ describe('splitEnabledMembers（I2：卡片计数与 enable 实际编入一致�
 // ———————————————— M5-2 P1-7：切换编辑对象前的脏检查 ————————————————
 
 describe('角色表单脏检查（P1-7）', () => {
-  it('初值：新建/编辑两形态与 RoleForm 的 useState 初值同源（排序是字符串、颜色有缺省、生命周期缺省 resident、头像缺省自动）', () => {
+  it('初值：新建/编辑两形态与 RoleForm 的 useState 初值同源（排序是字符串、颜色有缺省、头像缺省自动、无生命周期字段）', () => {
     expect(roleFormValues(null)).toEqual({
       name: '',
       description: '',
@@ -434,7 +434,6 @@ describe('角色表单脏检查（P1-7）', () => {
       avatar: '',
       sortText: '0',
       enabled: true,
-      lifecycle: 'resident',
       agentPreset: '',
     });
     expect(roleFormValues(role())).toEqual({
@@ -448,20 +447,18 @@ describe('角色表单脏检查（P1-7）', () => {
       avatar: '',
       sortText: '0',
       enabled: true,
-      lifecycle: 'resident',
       agentPreset: '',
     });
-    // M8：编辑一次性任务成员时初值带出 task（脏检查不会把它当「改动」）
-    const oneShot = role({ lifecycle: 'task' });
-    expect(roleFormValues(oneShot).lifecycle).toBe('task');
-    expect(isRoleFormDirty(oneShot, roleFormValues(oneShot))).toBe(false);
+    // M24（D80）：角色不再有 lifecycle —— 表单值里没有该键（旧服务端多传一个也不读）
+    expect(roleFormValues(null)).not.toHaveProperty('lifecycle');
+    expect(roleFormValues(role())).not.toHaveProperty('lifecycle');
     // M9：绑定了 Agent preset 的角色初值带出 preset id（空串/缺省 = 继承 Lead）
     const presetBound = role({ agentPreset: 'cordis' });
     expect(roleFormValues(presetBound).agentPreset).toBe('cordis');
     expect(roleFormValues(role({ agentPreset: undefined })).agentPreset).toBe('');
   });
 
-  it('逐字段判定：名称/描述/提示词/模型三项/颜色/排序文本/启用开关/生命周期/Agent 组合任一改动即脏', () => {
+  it('逐字段判定：名称/描述/提示词/模型三项/颜色/排序文本/启用开关/Agent 组合任一改动即脏', () => {
     const initial = role();
     const base = roleFormValues(initial);
     expect(isRoleFormDirty(initial, base)).toBe(false);
@@ -475,7 +472,6 @@ describe('角色表单脏检查（P1-7）', () => {
       { color: 'red' },
       { sortText: '10' },
       { enabled: false },
-      { lifecycle: 'task' },
       { agentPreset: 'cordis' },
     ];
     for (const change of changes) {
@@ -515,12 +511,13 @@ describe('预分组表单脏检查（P1-7）', () => {
     expect(isTeamFormDirty(initial, { ...base, memberIds: ['role-a', 'role-b'] })).toBe(false);
   });
 
-  // M13：分组成员级会话策略覆盖——旧数据全部跟随角色（''），单独改一个人的策略也算改动
-  it('成员会话策略：旧数据初值全为跟随角色；只改一个成员的覆盖值即脏', () => {
+  // M24：表单只持有两态——旧数据（无覆盖）装载即归一成 resident；只有真正换了策略才算脏
+  it('成员会话策略：旧数据初值归一成 resident；换成单任务才算改动（旧值空串不假脏）', () => {
     const base = teamFormValues(initial);
-    expect(base.memberLifecycles).toEqual({ 'role-a': '', 'role-b': '' });
+    expect(base.memberLifecycles).toEqual({ 'role-a': 'resident', 'role-b': 'resident' });
     expect(isTeamFormDirty(initial, { ...base, memberLifecycles: { ...base.memberLifecycles, 'role-a': 'task' } })).toBe(true);
-    expect(isTeamFormDirty(initial, { ...base, memberLifecycles: { ...base.memberLifecycles, 'role-b': 'resident' } })).toBe(true);
+    // 旧值 '' 与 'resident' 是同一策略：写成空串不产生假脏
+    expect(isTeamFormDirty(initial, { ...base, memberLifecycles: { ...base.memberLifecycles, 'role-b': '' } })).toBe(false);
   });
 });
 

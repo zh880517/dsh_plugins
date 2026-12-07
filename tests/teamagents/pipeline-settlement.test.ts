@@ -1,8 +1,10 @@
-// 开发流水线结算收口守门（M12 / T2，设计 §22.4 / §22.5 / §22.6）：
+// 开发流水线结算收口守门（M12 / T2，设计 §22.4 / §22.5 / §22.6；M24 / D80 口径）：
 // - settlement 守卫：stage_child 不匹配忽略、重复 end 幂等、终态冻结、无关 ad-hoc child 互不干扰
 // - 档案归档（<scratch>/pipeline/<taskId>/<dispatch_no>-<round>-<stage>.md）+ handoff ≤40 行预算 +
 //   scratch 缺失降级（只存摘要 + 播报警告，不阻塞）
-// - sticky 的 completed/error/aborted 语义（D57：aborted 后粘滞会话失效，retry 开新会话）
+// - 成员行收口（M24）：completed 两种策略都回 idle（会话保留到本轮结束）；aborted 置 ended
+// - **本轮任务结算进终态（passed / failed）→ retireTaskMembers**：单任务成员 idle/error → ended
+//   并播报「流水线 · 本轮任务结束：… 已退场（下一轮重新拉起）」，在跑/未激活跳过、常驻不动
 // - paused / manual 模式台账保真（结算照常推进、只是不派发）
 // - kickAll 跨房间容量释放、监听器纪律（绝不抛错）
 // 纯逻辑直测：内存 node:sqlite + 假 subagents + 临时目录（档案落盘）。
@@ -10,7 +12,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
-import { createRole, migrateSchema, type IdGen } from '../../plugins/teamagents/src/db.js';
+import { createRole, createTeam, migrateSchema, type IdGen } from '../../plugins/teamagents/src/db.js';
 import { enableRoom, type RoomEnableDeps } from '../../plugins/teamagents/src/rooms.js';
 import { applySubagentEnd } from '../../plugins/teamagents/src/member-status.js';
 import {
@@ -112,6 +114,7 @@ interface SeedOptions {
   maxAttempts?: number;
   taskCount?: number;
   scratchDir?: string | null;
+  /** 角色名 + 该成员在预分组里的会话策略（M24：生命周期只存在于分组，角色库没有） */
   roles?: Array<{ name: string; lifecycle: 'task' | 'resident' }>;
 }
 
@@ -136,11 +139,18 @@ async function seed(options: SeedOptions = {}): Promise<Seeded> {
     { name: 'Reviewer', lifecycle: 'task' as const },
     { name: 'Push', lifecycle: 'resident' as const },
   ];
-  const roles = roleSpecs.map((spec) =>
-    createRole(db, { name: spec.name, description: `${spec.name} 角色`, lifecycle: spec.lifecycle }, gen),
+  // M24 / D80：角色库没有 lifecycle——单任务只在预分组里设置，enableRoom 把它固化进房间快照。
+  const roles = roleSpecs.map((spec) => createRole(db, { name: spec.name, description: `${spec.name} 角色` }, gen));
+  const team = createTeam(
+    db,
+    {
+      name: '流水线结算测试组',
+      members: roleSpecs.map((spec, index) => ({ roleId: roles[index]!.id, lifecycle: spec.lifecycle })),
+    },
+    gen,
   );
   const scratchDir = options.scratchDir ?? null;
-  await enableRoom(db, { sessionId: roomId, roleIds: roles.map((role) => role.id), scratchDir }, ALWAYS);
+  await enableRoom(db, { sessionId: roomId, teamId: team.id, scratchDir }, ALWAYS);
   let taskSeq = 0;
   createPipeline(db, {
     roomId,
@@ -223,6 +233,38 @@ function messages(db: NodeSqliteDb, roomId: string): MessageRow[] {
 
 function systems(db: NodeSqliteDb, roomId: string): MessageRow[] {
   return messages(db, roomId).filter((message) => message.kind === 'system');
+}
+
+function metaOf(message: MessageRow | undefined): any {
+  return message?.meta === null || message?.meta === undefined ? null : JSON.parse(message.meta);
+}
+
+interface MemberRow {
+  status: string;
+  child: string | null;
+  count: number;
+}
+
+/** 成员行（按名册快照名反查；名册顺序 = rowid 顺序） */
+function memberOf(db: NodeSqliteDb, roomId: string, name: string): MemberRow {
+  const rows = db
+    .prepare(
+      'SELECT snapshot, child_session_id, member_status, dispatch_count FROM room_members WHERE room_id = ? ORDER BY rowid ASC',
+    )
+    .all(roomId) as Array<{
+    snapshot: string;
+    child_session_id: string | null;
+    member_status: string;
+    dispatch_count: number;
+  }>;
+  const row = rows.find((entry) => (JSON.parse(entry.snapshot) as { name?: string }).name === name);
+  if (row === undefined) throw new Error(`成员 ${name} 不在名册`);
+  return { status: row.member_status, child: row.child_session_id, count: row.dispatch_count };
+}
+
+/** 「本轮任务结束：… 已退场」播报（M24 / D80 的成员收尾） */
+function retireMessage(db: NodeSqliteDb, roomId: string): MessageRow | undefined {
+  return systems(db, roomId).find((message) => message.content.includes('流水线 · 本轮任务结束：'));
 }
 
 /** 派发 active 任务首阶段并返回 childId */
@@ -551,6 +593,132 @@ describe('sticky 语义（resident）', () => {
   });
 });
 
+// ---- 本轮任务结束：单任务成员收尾（M24 / D80，设计 §31.3） --------------------------
+
+describe('本轮任务结束：单任务成员收尾（retireTaskMembers）', () => {
+  it('任务未结束（还有后续阶段）→ 单任务成员只回 idle，不退场、不播报退场', async () => {
+    const seeded = await seed(); // dev → review(gate) → push
+    const fake = fakeSubagents();
+    const deps = depsOf(seeded.db, fake);
+    const { child } = await dispatchFirst(seeded, deps);
+    // 暂停闸门：观察成员行收口，不让下一阶段派发改写这一行
+    setPipelineStatus(seeded.db, seeded.roomId, 'paused');
+    const settled = await settle(seeded.db, deps, child, 'completed', 'dev 完成');
+    expect(settled.outcome).toBe('passed'); // 阶段通过 ≠ 本轮结束
+    expect(memberOf(seeded.db, seeded.roomId, 'Dev')).toMatchObject({ status: 'idle', child, count: 1 });
+    // M24 文案：单任务成员完成一步 → 会话保留到本轮结束（不是「已完成任务并退场」）
+    expect(
+      systems(seeded.db, seeded.roomId).some((message) => message.content === 'Dev 已完成本轮这一步（会话保留到本轮结束）'),
+    ).toBe(true);
+    expect(systems(seeded.db, seeded.roomId).some((message) => message.content.includes('已完成任务并退场'))).toBe(false);
+    expect(retireMessage(seeded.db, seeded.roomId)).toBeUndefined();
+  });
+
+  it('passed → 单任务成员置 ended（child 保留）+ 播报；常驻成员不动；下一轮重新拉起新会话', async () => {
+    const seeded = await seed({ stages: [{ id: 'dev', role: 'Dev', kind: 'work' }], taskCount: 2 });
+    const fake = fakeSubagents();
+    const deps = depsOf(seeded.db, fake);
+    const { taskId, child } = await dispatchFirst(seeded, deps);
+    expect(memberOf(seeded.db, seeded.roomId, 'Dev')).toMatchObject({ status: 'running', child, count: 1 });
+
+    // 先暂停闸门：结算照常推进台账并收尾成员，但不自动派发下一条（否则行会被下一轮重拉覆盖成 running）
+    setPipelineStatus(seeded.db, seeded.roomId, 'paused');
+    const settled = await settle(seeded.db, deps, child, 'completed');
+    expect(settled).toMatchObject({ outcome: 'passed', taskId });
+
+    // 结算先把成员行回 idle，任务进终态时再收尾成 ended（本轮退场；子会话记录保留到 reset/重派）
+    expect(memberOf(seeded.db, seeded.roomId, 'Dev')).toMatchObject({ status: 'ended', child, count: 1 });
+    // 播报（同一事务，名单按名册顺序；只有真正退场的成员上榜）
+    const retire = retireMessage(seeded.db, seeded.roomId);
+    expect(retire?.content).toBe('流水线 · 本轮任务结束：Dev 已退场（下一轮重新拉起）');
+    expect(metaOf(retire)).toEqual({ pipeline: { taskId, seq: 1, stage: 'dev', round: 1 } });
+
+    // 常驻成员（Push）没被收尾——它还没激活（not_started 也不进播报名单）
+    expect(memberOf(seeded.db, seeded.roomId, 'Push')).toMatchObject({ status: 'not_started', child: null });
+    expect(retire!.content).not.toContain('Push');
+    // 下一条任务已激活、停在 pending（paused 不派发）
+    expect(taskRow(seeded.db, seeded.roomId, seeded.tasks[1]!.taskId)).toMatchObject({
+      stage: 'dev',
+      stageStatus: 'pending',
+      stageChild: null,
+    });
+    expect(fake.starts).toHaveLength(1);
+
+    // 下一轮重新拉起：ended → startActivation 全新子会话（绝不复用 child-1）
+    setPipelineStatus(seeded.db, seeded.roomId, 'running');
+    await pipelineKick(seeded.roomId, deps);
+    expect(fake.starts).toHaveLength(2);
+    expect(fake.prompts).toHaveLength(0);
+    expect(taskRow(seeded.db, seeded.roomId, seeded.tasks[1]!.taskId)).toMatchObject({
+      stageStatus: 'running',
+      stageChild: 'child-2',
+    });
+    expect(memberOf(seeded.db, seeded.roomId, 'Dev')).toMatchObject({ status: 'running', child: 'child-2' });
+  });
+
+  it('failed（耗尽）→ 本轮不收尾：单任务成员保持 idle，retry 复用同一批会话（§31.4）', async () => {
+    const seeded = await seed({ maxAttempts: 1 }); // dev → review(gate) → push；review fail 即耗尽
+    const fake = fakeSubagents();
+    const deps = depsOf(seeded.db, fake);
+    const { child } = await dispatchFirst(seeded, deps);
+    await settle(seeded.db, deps, child, 'completed'); // dev 完成 → review 派发
+    const reviewChild = taskRow(seeded.db, seeded.roomId, seeded.tasks[0]!.taskId).stageChild!;
+    const settled = await settle(seeded.db, deps, reviewChild, 'completed', 'PIPELINE_VERDICT: fail');
+    expect(settled.outcome).toBe('exhausted');
+
+    // 失败是「暂停等人工裁决」，不是「本轮结束」：成员保持 idle，retry 重开同一任务时继续用同一会话
+    expect(memberOf(seeded.db, seeded.roomId, 'Dev').status).toBe('idle');
+    expect(memberOf(seeded.db, seeded.roomId, 'Reviewer').status).toBe('idle');
+    expect(retireMessage(seeded.db, seeded.roomId)).toBeUndefined();
+    expect(memberOf(seeded.db, seeded.roomId, 'Push').status).toBe('not_started');
+  });
+
+  it('在跑的成员跳过（不中断、不改行）；只有可收尾成员才播报', async () => {
+    const seeded = await seed({ stages: [{ id: 'dev', role: 'Dev', kind: 'work' }], taskCount: 2 });
+    // 合成：Reviewer（同为单任务）正 running 于本轮之外的 ad-hoc child
+    seeded.db
+      .prepare(
+        "UPDATE room_members SET child_session_id = 'child-review-adhoc', member_status = 'running', dispatch_count = 2 WHERE room_id = ? AND snapshot LIKE '%Reviewer%'",
+      )
+      .run(seeded.roomId);
+    const fake = fakeSubagents();
+    const deps = depsOf(seeded.db, fake);
+    const { child } = await dispatchFirst(seeded, deps);
+    // 派发后暂停：观察结算中的收尾结果，不让下一轮派发覆盖成员行
+    setPipelineStatus(seeded.db, seeded.roomId, 'paused');
+    await settle(seeded.db, deps, child, 'completed');
+
+    // Dev 退场；Reviewer 仍在跑 → 跳过（不替用户中断，不动这一行）。
+    // 假 subagents 根本没有 interrupt 通道：若收尾误走中断实现会直接抛错、本用例即红。
+    expect(memberOf(seeded.db, seeded.roomId, 'Dev').status).toBe('ended');
+    expect(memberOf(seeded.db, seeded.roomId, 'Reviewer')).toMatchObject({
+      status: 'running',
+      child: 'child-review-adhoc',
+      count: 2,
+    });
+    expect(retireMessage(seeded.db, seeded.roomId)?.content).toBe('流水线 · 本轮任务结束：Dev 已退场（下一轮重新拉起）');
+  });
+
+  it('没有可收尾的单任务成员 → 不播报（全常驻房间零副作用）', async () => {
+    const seeded = await seed({
+      stages: [{ id: 'dev', role: 'Dev', kind: 'work' }],
+      roles: [{ name: 'Dev', lifecycle: 'resident' }],
+      taskCount: 2,
+    });
+    const fake = fakeSubagents();
+    const deps = depsOf(seeded.db, fake);
+    const { child } = await dispatchFirst(seeded, deps);
+    const before = systems(seeded.db, seeded.roomId).length;
+    setPipelineStatus(seeded.db, seeded.roomId, 'paused');
+    const settled = await settle(seeded.db, deps, child, 'completed');
+    expect(settled.outcome).toBe('passed');
+    // 常驻成员照旧 idle（跨轮复用），且没有「本轮任务结束」播报
+    expect(memberOf(seeded.db, seeded.roomId, 'Dev')).toMatchObject({ status: 'idle', child });
+    expect(retireMessage(seeded.db, seeded.roomId)).toBeUndefined();
+    expect(systems(seeded.db, seeded.roomId).length).toBeGreaterThan(before); // 仍照常播报任务通过
+  });
+});
+
 // ---- paused / manual 模式台账保真 --------------------------------------------------
 
 describe('paused / manual 模式', () => {
@@ -598,7 +766,7 @@ describe('kickAll', () => {
     // 两个房间必须在同一个库（Host 单连接）：手工在同一 DB 建两个流水线房间
     const db = openMemoryDb();
     const gen = makeIdGen();
-    const role = createRole(db, { name: 'Dev', description: '开发', lifecycle: 'task' }, gen);
+    const role = createRole(db, { name: 'Dev', description: '开发' }, gen);
     await enableRoom(db, { sessionId: 'room-a', roleIds: [role.id] }, ALWAYS);
     await enableRoom(db, { sessionId: 'room-b', roleIds: [role.id] }, ALWAYS);
     const definition: PipelineDefinition = { stages: [{ id: 'dev', role: 'Dev', kind: 'work' }], autoAdvance: true, maxAttempts: 3 };

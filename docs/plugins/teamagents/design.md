@@ -118,7 +118,7 @@ flowchart LR
 | `provider` / `model` / `reasoningEffort` | string? | 默认模型与强度；空 = 跟随 Lead 当前路由（子代理 options 合并语义，child-agent.ts:98-119） |
 | `color` | string | 头像/气泡色（主题 token 索引；头像染色用它） |
 | `avatar` | string | 内置卡通人头像 id（`short/long/bun/curly/cap/glasses/beard/headset`）；空串 = 按角色名稳定散列自动（§21.2，迁移 v6） |
-| `lifecycle` | `resident` \| `task` | 成员生命周期：常驻成员 / 一次性任务成员（§19.1，D29）；缺省 `resident` |
+| ~~`lifecycle`~~ | — | **已移除（M24 / D80，迁移 v11 删列）**：会话策略只在预分组里逐成员设置（§31） |
 | `agentPreset` | string | 绑定的 Agent preset id（§20，D35）；空 = 继承 Lead 组合。preset 承载角色专属技能与工具集 |
 | `sort` / `enabled` | number / bool | 排序与停用 |
 
@@ -126,7 +126,7 @@ flowchart LR
 
 `teams(id, name, description)` + `team_members(team_id, role_id, sort, lifecycle)`。纯编排引用；enable 时对组内角色做快照。
 
-- **`team_members.lifecycle`**（迁移 v8，§23 / D60）：成员在本分组里的会话策略**覆盖值**，三态 `''` = 未覆盖（跟随角色库 `roles.lifecycle`）/ `task` = 单任务 / `resident` = 常驻。**生效值 = `lifecycle_override || roles.lifecycle`**（`''` 回落角色默认）。
+- **`team_members.lifecycle`**（迁移 v8，§23 / D60；M24 / D80 起是**唯一**设置位置）：成员在本分组里的会话策略，三态 `''` = 未覆盖（按常驻生效）/ `task` = 单任务 / `resident` = 常驻。**生效值 = `lifecycle_override || 'resident'`**。
 - 主键 `(team_id, role_id)` 结构性保证「同一角色在不同预分组可有不同策略」；改分组覆盖不改角色库、也不影响其它分组。
 - enable 时成员快照取**生效值**（§23.5）；旧库升级后既有成员行由 `DEFAULT ''` 回填 = 未覆盖，行为与升级前一致。
 
@@ -619,7 +619,7 @@ sequenceDiagram
 34. **Client 对缺字段/脏值的降级是一等公民（M13）**：`lifecycleOverride` 缺失/`null`/未知值 → `''`（跟随角色）；`lifecycle`（生效值）缺失/非法 → `resident`；旧后端/旧数据不崩，但**策略显示会按降级值**（可能显示「跟随角色」而实际库里有覆盖——只有 Host 读到脏值时才发生，正常库不可达）（§23.7）。
 35. **Client 无真实 DOM 事件派发测试（M13 / F3）**：仓库无 jsdom / react-test-renderer 且不新增依赖；覆盖边界＝「元素树上 `select.onChange` 存在且选项正确」+「组件层 handler `applyMemberLifecycleChange` 直调（归一/落 state/payload）」两段夹住中间，**React 事件系统 → setState → 重渲染这一跳无自动化覆盖**，由代码审查兜底（§23.8）。
 36. **有数据的真实库升级面依赖合成 seed 测试（M13 / F8）**：M13 审查时本机真实库为空库（0 角色/0 分组/0 房间），v7→v8 在真实库副本上只验证了「版本号 + 列形状 + integrity ok + 表计数不变」；「既有成员行回填 `''`、旧分组行为不变」由合成 v7 seed（临时文件 + 手工 apply 前 7 段迁移 + 真实 v7 数据）用例保证，有数据的真实库升级待用户真机确认（§23.8）。
-37. **Client/Host 双份三态归一 + `LifecycleOverride` 类型单源位置（M13 / rev-t2 O2 + rev-t1 F2）**：Host（`db.ts` 的 `toLifecycleOverride` / `toLifecycle`）与 Client（`ui/logic.ts` 的 `normalizeLifecycleOverride` / `normalizeMemberLifecycle`）各实现一份，当前口径一致但未抽公共模块；`LifecycleOverride` 定义在 Host `db.ts`，`validation.ts` 以 type-only 反向依赖（与既有校验层纪律的妥协），未抽 constants 层——均按已接受债务保留（§23.8）。
+37. **Client/Host 双份三态归一 + `LifecycleOverride` 类型单源位置（M13 / rev-t2 O2 + rev-t1 F2）**：Host（`db.ts` 的 `toLifecycleOverride`）与 Client（`ui/logic.ts` 的 `normalizeLifecycleOverride`）各实现一份，当前口径一致但未抽公共模块；`LifecycleOverride` 定义在 Host `db.ts`，`validation.ts` 以 type-only 反向依赖（与既有校验层纪律的妥协），未抽 constants 层——均按已接受债务保留（§23.8）。**M24 / D80 更新**：`toLifecycle` 与 Client 的 `normalizeMemberLifecycle` 已删除（角色库不再有生命周期、展示只读覆盖值），双份归一收敛为「Host 覆盖值 / Client 覆盖值」两处。
 38. **hero 开房浮层不显示逐人策略（M13 / F6）**：配置页列表卡片有「N 名成员覆盖会话策略」计数与色点 title「名字 · 生效策略」，但 hero 选组浮层只有 task 计数；卡片色点容器 `.ta-team-dots` 保留既有 `aria-hidden`，读屏拿不到逐人策略（成员名另有可见行）。要精确核对请去配置页（§23.7）。
 39. **`roleIds` 入口的覆盖语义是迁移提示（M13）**：旧脚本/旧 Client 用 `roleIds` 重排 → 覆盖按 roleId 保留（安全）；但经 `roleIds` **新增**的成员覆盖恒为 `''`（跟随角色），要非默认策略必须改用 `members`。反过来 `members` 是全量替换：未列出的成员连同覆盖一起移除。两条入口不要混用（同时给 → 400 三段式）（§23.4）。
 40. **`room_tasks` 容量上限结构性不可达（M14 / rev-t2 I2）**：单次 `pipeline_create` ≤50 条 × 一房一流水线 × `teardown` 同事务删全部行 ⇒ 正常流程峰值 50 行，`ROOM_TASK_LIMIT=200` 只是防御性护栏；验收用合成状态（测试 direct INSERT），**不要**为让它可达而放宽约束（§24.5）。
@@ -629,6 +629,9 @@ sequenceDiagram
 ## 19. 一次性（任务型）成员与会话临时目录（v1.2.0 / M8）
 
 ### 19.1 角色生命周期：`resident` / `task`
+
+> **已被 §31（M24 / D80，v1.11.0）取代**：`lifecycle` 不再是角色字段（迁移 v11 删列），只在预分组里逐成员设置；
+> `task` 的语义也从「一次派发一个会话」改为「本轮任务内常驻、本轮结束退场」。本节保留为 M8 的历史结论。
 
 | 值 | 语义 | 子会话复用 | 完成后状态 |
 |---|---|---|---|
@@ -1585,7 +1588,57 @@ ALTER TABLE room_members ADD COLUMN write_scopes TEXT NOT NULL DEFAULT '[]';
 - **边界**：`joined_at` 是「曾经入群」的证据，`reset_team` 保留它；重新拉起后 `member_status=running`，展示态自然离开 `reset`。disable/re-enable 重建名册时 `joined_at` 归 NULL → 回到「未激活」。
 - **测试**：`rooms.test.ts`（statusKind 推导 + 契约键）、`room-logic.test.ts`（六态白名单 / 旧 Host 回退）、`member-bar.test.ts`（六个标签 + `data-status=reset`）、mention/chat-render 文案同步。
 
-## 18. 评审决策点（结论记录；D1–D13 = 2026-12-01 v2 评审，D14–D24 = 实现期决策 / v1.0.0 定稿，D25–D28 = M7 配置管理 / v1.1.x，D29–D34 = M8 一次性成员 / v1.2.0，D35–D38 = M9 角色 Preset / v1.3.0，D39–D42 = M10 数据根 / M11 头像 / v1.4–v1.5，D43–D59 = M12 开发流水线 / v1.6.0 已实施，其中 D57/D58 为修订轮 2、D59 为修订轮 3 按用户反馈新增，D60–D61 = M13 分组级成员会话策略 / v1.7.0 已实施，D62–D68 = M14 宿主能力对齐 / v1.8.0，D69–D70 = M15 复制 / v1.9.0，D71–D72 = M16 团队约定 / v1.10.0，D73–D76 = M17–M20 显示修复、长消息折叠与左右归属 / v1.10.3 已实施、D75 于 v1.10.4 修订，D77 = M21 派发撞名修复 / v1.10.5 已实施，D78 = M22 气泡作者行顶对齐 / v1.10.6 已实施，D79 = M23 成员栏状态词汇 / v1.10.7 已实施）
+## 31. v1.11.0 会话策略归位：角色库去掉生命周期，单任务改为「本轮任务内常驻」（M24 / D80）
+
+- **需求**：用户原话「去掉一次性角色的设计，保留群组中的会话策略设置」+「单任务的意思是在单个任务中一直存在直到任务结束，不是用一次就一定结束这个子Agent」+「一个长会话中会有多个任务（比如我提供一个任务开发清单），每一轮算一个任务」。
+- **问题一（配置面错位）**：M8 把 `lifecycle` 放在**角色库**（`roles.lifecycle`），M13 又在分组加了逐成员覆盖，于是同一个语义有两处入口、两套默认值，配置者要记「角色默认 + 分组覆盖」两层推导。角色是人格与职责（谁、怎么干活），「这一轮要不要重建会话」是编队决策，不该挂在角色上。
+- **问题二（运行语义错位）**：原 `task` 是**一次派发一个会话**——`deliverToMember` 只允许 running 复用，`subagent/end(completed)` 直接置 `ended` 并播报「已完成任务并退场」。真实使用里一轮任务往往要派同一个成员多次（开发 → 审出问题 → 回来修 → 再验），第二次派发就拿不到上下文，与「单任务」的字面意思相反。
+
+### 31.1 契约变更（角色库）
+
+- `Role` / `roleView()` / `readRoleInput` / `readRolePatch` / `RoleDraft` / `RoleFormValues` 全部去掉 `lifecycle`；角色表单删掉生命周期 radio 组，角色卡片删掉「一次性」徽标，`hero` 手选列表去掉该徽标。
+- 迁移 **v11**：`ALTER TABLE roles DROP COLUMN lifecycle;`（只追加：v4 的加列文本保持原样不动）。旧库升级后角色行不带该列，读写路径不再引用它；`MIGRATIONS.length === 11`、新库 `user_version === 11`。
+- 角色输入里出现 `lifecycle` 不报错（`pickFields` 过滤未知字段，保持「多传字段不惩罚」的既有口径），只是不生效。
+- `duplicateRole` 不再搬运 lifecycle；`duplicateTeam` 仍逐成员复制覆盖值。
+
+### 31.2 契约变更（分组会话策略）
+
+- `team_members.lifecycle` 成为**唯一**设置位置，三态不变：`''` = 未覆盖（按常驻生效）/ `'task'` = 单任务 / `'resident'` = 常驻；生效值 = `lifecycleOverride || 'resident'`。
+- 手选角色开启房间（`roleIds`）没有分组策略可继承 → 全员 `resident`；要用单任务成员必须按预分组开启。
+- Client 成员行下拉由三态收敛为**两态**（常驻 / 单任务，常驻在前），旧数据 `''` 回显为常驻、保存后写成显式 `'resident'`；删掉「跟随角色 / 角色默认 / 已覆盖」三套派生展示与对应 i18n 键。
+
+### 31.3 运行语义（单任务 = 本轮任务内常驻）
+
+- **投递矩阵合并**：`deliverToMember` 的复用条件对两种策略统一为 `childSessionId !== null && memberStatus ∉ {not_started, ended}`。命中走 `subagents.prompt`（`mode:'prompt'`），否则 `startActivation`（`mode:'spawn'`）。两种策略的差别**只剩退场时机**。
+- **完成不再退场**：`applySubagentEnd(completed)` 一律回 `idle`；播报按策略区分——单任务「已完成本轮这一步（会话保留到本轮结束）」，常驻「已完成当前任务」。`aborted` → `ended`、错误族 → `error` 不变。
+- **对账不再替用户裁决**：`markMemberInactive` 一律置 `idle`（对账不是用户动作，不能替用户结束一轮）。
+- **退场只由「本轮结束」触发**：
+  - 流水线：本轮**成功结束**（任务 `passed`）时 `retireTaskMembers()` 收尾——本房间内 lifecycle=`task` 且状态为 `idle` / `error` 的成员置 `ended`，`running` / `not_started` / `ended` 跳过（不中断在跑），并播报 `流水线 · 本轮任务结束：<名单> 已退场（下一轮重新拉起）`（无可收尾成员则不播报），随后才播报下一条任务的「开始」；常驻成员不动。
+  - **失败（`failed` / 重做耗尽）不收了**：失败是「暂停等人工裁决」，`retry` 重开的是**同一条任务**，成员会话继续复用（§31.4）；用户用 `skip` 放弃该条或 `teardown` 拆除流水线时，同样按「本轮结束」收尾。
+  - 普通群聊由 Lead 调 `teamagents_reset_team`（语义即「结束本轮」）：收尾全部单任务成员并清簿记，播报改为「本轮结束：N 个单任务成员已收尾（M 个在跑已中断），下一轮 @/派发将拉起全新子代理」。
+- **rebuild 解禁**：单任务成员的会话在本轮内同样复用，`POST /teamagents/sessions/:id/members/:roleId/rebuild`、`teamagents_pipeline_control({action:'rebuild'})` 与成员栏「重建」按钮对两种策略都可用（删除 `member-is-task` / `rebuild-fresh-stage` 两个 400 分支）。
+- **阶段图形由成员行派生**：`GET` 的 `stages[].fresh` = 该角色下一次派发是否会新开会话（`childSessionId === null || status ∈ {not_started, ended}`），不再由角色 lifecycle 派生——同一任务内先 ○ 后 ◇ 是真实状态。
+- **章程与文案**：名册行尾标「（单任务）」；单任务成员章程句改为「本轮任务内会一直复用本会话（可被反复派发，上下文保留）；本轮任务结束时退场，下一轮重新拉起」；Lead 章程临时目录段同步；compaction 完成提示对所有成员都给「建议 rebuild」；状态标签 `未激活 / 工作中 / 空闲 / 已退场 / 已结束 / 出错`。
+
+### 31.4 兼容与边界
+
+- 已开启房间不受影响：生命周期来自 `room_members.snapshot`（enable 快照，D3），迁移只删 `roles.lifecycle`。
+- 旧分组里 `''` 覆盖语义从「跟随角色」变成「缺省常驻」——对曾经被角色库标成 task 的角色，行为会从「每次新会话」变为「常驻」，这正是本次要的收口（用户已确认单任务只在分组里设置）。
+- 单任务成员在一个任务里最多一条子会话；任务失败重试（retry）属同一任务，继续复用；换任务（成功结算 / skip / teardown / reset_team）才换会话。
+- **已知边界**：收尾时若该成员正 `running`（流水线房间允许 ad-hoc 派发），不替用户中断——它可能在做本轮外的临时工作。这一行会保持 `running` 到自然结束，回 `idle` 后由**下一轮结束时的收尾**统一处理（本轮内可能被短暂复用一次，属可接受泄漏，不建议为此引入新状态）。
+- **终态守卫**：`ended` 是终态——同一 child 迟到 / 排队的 `subagent/start` 或任何 `subagent/end`（completed / aborted / error 族）都不会把它翻回 `running` / `idle` / `error`。否则「error + child」会被投递矩阵判为可复用，让 rebuild / 退场静默失效（v1.11.0 审查 F1/F2）。
+
+### 31.5 验收标准（M24）
+
+- 迁移：v10 库升到 v11 后 `roles` 无 `lifecycle` 列、其余数据不丢；新库 `user_version=11`、迁移记录 [1..11]。
+- 角色：`POST/PUT /teamagents/roles` 不带 lifecycle 也能建/改；带 lifecycle 被忽略；工具角色视图无该键；表单/卡片无生命周期 UI。
+- 分组：`GET /teamagents/teams` 成员行给 `lifecycle`（生效值）+ `lifecycleOverride`（覆盖值）；`''` 生效为常驻；两种策略都出现在成员行下拉。
+- 运行：单任务成员第二次派发（idle）走 `prompt` 复用同一 child；`subagent/end(completed)` 后为 `idle`；`reset_team` 后为 `not_started` 且播报新文案；流水线任务 `passed` / `skip` / `teardown` 后 task 成员为 `ended` 且播报本轮结束行（`failed` 不收尾，留给 retry）；`ended` 不因迟到事件回退；常驻成员全程不动。
+- 回归：`npm run check` 四门通过；v1.10.7 的显示修复（气泡、滚动、折叠、状态词汇）逐条仍绿。
+
+
+
+## 18. 评审决策点（结论记录；D1–D13 = 2026-12-01 v2 评审，D14–D24 = 实现期决策 / v1.0.0 定稿，D25–D28 = M7 配置管理 / v1.1.x，D29–D34 = M8 一次性成员 / v1.2.0，D35–D38 = M9 角色 Preset / v1.3.0，D39–D42 = M10 数据根 / M11 头像 / v1.4–v1.5，D43–D59 = M12 开发流水线 / v1.6.0 已实施，其中 D57/D58 为修订轮 2、D59 为修订轮 3 按用户反馈新增，D60–D61 = M13 分组级成员会话策略 / v1.7.0 已实施，D62–D68 = M14 宿主能力对齐 / v1.8.0，D69–D70 = M15 复制 / v1.9.0，D71–D72 = M16 团队约定 / v1.10.0，D73–D76 = M17–M20 显示修复、长消息折叠与左右归属 / v1.10.3 已实施、D75 于 v1.10.4 修订，D77 = M21 派发撞名修复 / v1.10.5 已实施，D78 = M22 气泡作者行顶对齐 / v1.10.6 已实施，D79 = M23 成员栏状态词汇 / v1.10.7 已实施，D80 = M24 会话策略归位与单任务语义修正 / v1.11.0 已实施）
 
 | # | 决策 | 结论 |
 |---|---|---|
@@ -1668,6 +1721,7 @@ ALTER TABLE room_members ADD COLUMN write_scopes TEXT NOT NULL DEFAULT '[]';
 | D77 | 子代理名撞名域 | **2026-12-06 真实房间故障后拍板、v1.10.5 已实施**：拉起前以 `subagents.listDescendants(room.sessionId)` 返回的全部 `kind:'child'` 名 ∪ 名册 `child_name` 作为 taken，再分配 slug；目录不可用回退名册口径（不阻塞派发），`-2/-3` 有界重试保留兜底。**不再依赖 `reset_team` 清空 `child_name` 来「收敛重试域」**——宿主 subagent catalog 持久、结束不移除，清空名册只会让 slug 从基础名重来并撞上历史名（真实故障：`member-1…member-8` 已存在，重置后 5 次重试全部撞名，§28） |
 | D78 | 气泡作者行对齐 | **2026-12-06 用户反馈后拍板、v1.10.6 已实施（用户原话「角色名和头像应该和聊天气泡上对齐，而不是下对齐」）**：`.ta-bubble-row` 由 `align-items:flex-end` 改 `flex-start`，`.ta-bubble-author` 由 `padding-bottom:6px` 改 `padding-top:7px`（与气泡内边距同值，头像/徽标顶边落在正文第一行上沿）；左右两侧共用一套规则（§29） |
 | D79 | 成员栏状态词汇与 reset 区分 | **2026-12-06 用户反馈后拍板、v1.10.7 已实施（用户原话「成员列表中要显示他们的状态：未激活、空闲中、工作中、已重置（还未激活）几种状态」）**：REST roster 行加展示态 `statusKind`（六态），`not_started` + `joined_at` 非空 → `reset`；底层 `memberStatus` 与派发/停止判定不变，只换徽标文案（未激活 / 已重置（还未激活）/ 空闲中 / 工作中 / 已结束 / 出错），成员卡片与 @浮层同口径（§30） |
+| D80 | 会话策略归位 + 单任务语义 | **2026-12-07 用户拍板、v1.11.0 已实施（用户原话「去掉一次性角色的设计，保留群组中的会话策略设置」「单任务的意思是在单个任务中一直存在直到任务结束，不是用一次就一定结束这个子Agent」「一个长会话中会有多个任务，每一轮算一个任务」）**：① 角色库删 `lifecycle`（迁移 v11 `DROP COLUMN`），会话策略只在 `team_members.lifecycle`；② 投递矩阵对两种策略合并为同一复用条件，`completed` 一律回 `idle`，`task` 的退场只由「本轮结束」触发（流水线本轮成功结束 / skip / teardown 收尾；失败不收了、留给 retry 复用，`reset_team` 为通用出口）；③ `rebuild` 对单任务成员解禁；④ 流水线 `stages[].fresh` 改由成员行派生。理由：角色是人格，重建时机是编队决策；「一次派发一个会话」会让开发-审查-返修这类同轮多派丢失上下文（§31） |
 
 
 

@@ -2,12 +2,12 @@
 // §7 拉起/投递 + §9.4 投递矩阵 + §10 契约）。纯逻辑（零 node:）：subagents 服务与 llm
 // 预检由外部注入（host.ts 用 ctx.subagents / ctx.get('llm') 装配，测试给假件——设计 §14
 // 「不真拉 Agent」）。矩阵（deliverToMember，dispatch / pre-step @ 路由 / mention 共用）：
-// - resident（缺省）：idle / error（子会话仍在）→ 复用 subagents.prompt（delivery:'queue'）；
-//   not_started / ended（及 child 缺失的自愈）→ startActivation 拉起（新 childId 覆盖）。
-// - task（一次性任务成员，M8 / D29-D30）：仅 running 复用 prompt（同一 run 内追加，IM 语义），
-//   其余任何状态（not_started / ended / error / 残留 idle）一律 startActivation 新子会话——
-//   上下文不跨任务；completed 由 member-status.ts 置 ended（退场）后可再派。
-// dispatch 额外先拦 running（三段式：等完成通知或稍后重试；一次性成员文案专表「上一个一次性任务」）。
+// - resident（缺省）与 task（单任务）**共用同一条复用规则**（M24 / D80 收口）：idle / running /
+//   error（子会话仍在）→ 复用 subagents.prompt（delivery:'queue'）；not_started / ended（及 child
+//   缺失的自愈）→ startActivation 拉起（新 childId 覆盖）。
+// - 两者差别只在退场时机：resident 跨轮一直复用；task 的本轮任务结束（流水线任务结算 /
+//   reset_team）时被置 ended，于是下一轮自然拉起全新子会话——本轮内仍可反复派发、上下文不丢。
+// dispatch 额外先拦 running（三段式：等完成通知或稍后重试；单任务成员文案专表「本轮内可反复派」）。
 // dispatch 成功统一落：成员行（child/状态/计数）+ 拉起时的「已入群」system 消息 + lead
 // 定向气泡（meta.to_role，正文 @<名> <task>），后两者与成员行同事务。
 // M9 / D36：拉起路径把角色快照的 `agentPreset` 透传给 `startActivation`（宿主写进子会话
@@ -295,15 +295,14 @@ export async function dispatchToMember(db: SqlWriter, input: DispatchInput, deps
     // code/summary/hint/rosterState 都不改）。
     const refreshed = await refreshRunningMember(db, input.sessionId, member, deliveryDepsOf(deps), input.signal);
     if (refreshed.memberStatus === 'running') {
-      // M8 / D30：一次性任务成员每个 run 都是独立任务——拒绝文案要说明「等它退场」而不是
-      // 「等状态回空闲」（task 完成后是 ended 退场，不会回 idle）。
+      // M24 / D80：单任务成员本轮内可反复派发——拒绝文案只要求「等这一轮跑完」，不再说退场。
       const oneShot = member.lifecycle === 'task';
       throw new DispatchError(
         'member-running',
         input.sessionId,
-        oneShot ? `成员 ${member.name} 正在执行上一个一次性任务` : `成员 ${member.name} 当前正在执行任务`,
+        oneShot ? `成员 ${member.name} 正在执行本轮任务` : `成员 ${member.name} 当前正在执行任务`,
         oneShot
-          ? '等它退场（完成通知会发到群里）后再派，或先派发其他成员；一次性成员每次派发都是新的子会话，不要重复派同一个任务。'
+          ? '等它这一轮结束（完成通知会发到群里）后再派；它的会话在本轮内保持不变，不等它退场——退场只发生在本轮任务结束时。'
           : '等待它的完成通知（任务结束后状态回空闲并在群里提示）或稍后重试；期间可先派发其他成员或自己推进。',
         rosterState(room),
       );
@@ -382,13 +381,12 @@ export type MemberDeliveryDeps = Pick<DispatchDeps, 'subagents' | 'gen' | 'reque
 
 /**
  * 成员投递矩阵（M4 三处共用；§9.4 统一视图 + M8/D30 生命周期分支）：
- * - resident（缺省）：子会话在群且状态可续投（idle / running / error）→ 复用 `subagents.prompt`
- *   （delivery:'queue'；running 成员本轮忙，queue 天然排到它下一回合；error 可重试→running）；
- *   not_started / ended（及 child 缺失的自愈兜底）→ `startActivation` 拉起（ended 重拉 =
- *   新 childId 覆盖），首 prompt = 成员章程 + 任务；拉起成功落「已入群」system 消息。
- * - task（一次性任务成员）：**只有 running 复用** prompt（同一 run 内追加）；其余任何状态
- *   （not_started / ended / error / 残留 idle）都 `startActivation` 新开子会话——上下文不跨
- *   任务，`ended` 是对外可见的「已退场」终态，再投递即下一轮任务。
+ * - resident（缺省）与 task（单任务）共用同一条复用规则（M24 / D80 收口）：子会话在群且状态
+ *   可续投（idle / running / error）→ 复用 `subagents.prompt`（delivery:'queue'；running 成员
+ *   本轮忙，queue 天然排到它下一回合；error 可重试→running）；not_started / ended →
+ *   `startActivation` 拉起（ended 重拉 = 新 childId 覆盖），首 prompt = 成员章程 + 任务。
+ *   两者差别只在**退场时机**：resident 跨轮一直复用；task 的本轮任务结束（流水线任务结算 /
+ *   reset_team）时被置 `ended`，于是下一轮自然拉起全新子会话——任务内仍可反复派发、上下文不丢。
  * dispatch 工具在调用本函数前先拦 running（M14 / D63 起先对账再拦：真 running 才三段式
  * 「等完成通知或稍后重试」）——那是「派任务」的编排语义；用户 @ 与成员 @ 走同一矩阵的 queue
  * 语义（设计 §9.2「忙碌排队下一回合」）。
@@ -405,10 +403,7 @@ export async function deliverToMember(
 ): Promise<MemberDeliveryReceipt> {
   const { room, signal } = delivery;
   const member = await refreshRunningMember(db, room.sessionId, delivery.member, deps, signal);
-  const reusable =
-    member.lifecycle === 'task'
-      ? member.memberStatus === 'running' && member.childSessionId !== null
-      : member.childSessionId !== null && member.memberStatus !== 'not_started' && member.memberStatus !== 'ended';
+  const reusable = member.childSessionId !== null && member.memberStatus !== 'not_started' && member.memberStatus !== 'ended';
   if (reusable) {
     const childSessionId = member.childSessionId!;
     try {
@@ -441,7 +436,7 @@ export async function deliverToMember(
   ];
   const label = member.description === '' ? member.name : member.description;
   // M21（D77）：撞名域 = 房间名册的当前 child_name ∪ 宿主 subagent catalog 的**全部**子代理名。
-  // 只按名册判重会漏掉两类名字：① 一次性成员退场后旧 child_name 被下一次派发覆盖；
+  // 只按名册判重会漏掉两类名字：① 单任务成员本轮退场后旧 child_name 被下一次派发覆盖；
   // ② reset_team 把 child_name 全清空——而宿主 catalog 是持久的（实测重置后仍有
   // member-1…member-8），于是 slug 从 member-1 重新开始，连续撞 5 次后硬失败。
   const taken = await collectTakenChildNames(room, deps, signal);
@@ -462,7 +457,7 @@ export async function deliverToMember(
         delivery: 'parent',
         ...(agentOptions === undefined ? {} : { agentOptions }),
         // M9 / D36：绑定 preset 的角色按该组合拉起；未绑定（''）不传键，空串会被宿主当成
-        // 「选择了一个叫空串的 preset」。一次性（task）成员每次新子会话走同一分支，装备稳定。
+        // 「选择了一个叫空串的 preset」。单任务（task）成员每轮新子会话走同一分支，装备稳定。
         ...(member.agentPreset === '' ? {} : { agentPreset: member.agentPreset }),
       });
     } catch (error) {
@@ -510,7 +505,7 @@ export async function deliverToMember(
  * running 行的活性对账助手（M14 / D63，设计 §24.4 触发点①②）：**只在目标成员行 running
  * 时**触发一次房间对账（内部 ≤1 次 `listDescendants`，5s 超时），把「漏 subagent/end →
  * 卡 running」的行按强证据纠正后重新读该成员行；调用方按返回行继续判定/投递
- * （resident 回 idle → 复用 prompt；task 回 ended → 拉起新子会话）。
+ * （completed / 对账都回 idle → 复用 prompt；只有 ended 才拉起新子会话——本轮结束 / 停止 / rebuild）。
  *
  * 两个调用方共用这一份实现：`deliverToMember`（@ 路由 / 成员 mention 的复用判定前）与
  * `dispatchToMember`（Lead 重派前的 running 拦截）。成本与保守边界：非 running 行零开销
@@ -544,7 +539,7 @@ async function refreshRunningMember(
 /**
  * 拉起前收集「已被占用的子代理名」（M21 / D77）：房间名册里的**当前** child_name
  * 只是有损快照（每个成员只存最新一个），而宿主 subagent catalog 是**持久**的——
- * 一次性成员退场、reset_team 清空名册后，旧名字仍留在 catalog 里。只按名册判重会让
+ * 单任务成员本轮退场、reset_team 清空名册后，旧名字仍留在 catalog 里。只按名册判重会让
  * slug 从 `<base>`/`member-1` 重新开始，连续撞满 5 次后抛 DUPLICATE_AGENT_NAME。
  * 这里把 `listDescendants`（可选服务）里的全部 child 名并入 taken，首次分配即避开历史名。
  * 目录不可用（旧宿主 / 缺 sessionQuery / 取消 / 列举失败）→ 退回名册口径，不把列举
@@ -732,8 +727,8 @@ function dispatchSpawnFailure(error: unknown, room: DispatchRoom, member: Dispat
 
 /** 投递失败 → 三段式映射（prompt 通道：冷恢复不可达/权限/容量等 RemoteError 家族） */
 function dispatchFailure(error: unknown, sessionId: string, member: DispatchMember): DispatchError {
-  // 一次性成员（task）的 prompt 通道只出现在「同一个 run 内追加」（用户 @ 忙碌成员）；
-  // 失败后的正解是等它退场再派（会新开子会话），而不是「等它置已结束后重拉」的常驻说法。
+  // 单任务成员（task）的失败路径与常驻一致：子会话本轮内可复用，等它回空闲即可重派；
+  // 本轮结束（reset_team / 流水线结算）后行会置 ended，重派自然新开子会话。
   const oneShot = member.lifecycle === 'task';
   return new DispatchError(
     'subagent-failed',
@@ -742,7 +737,7 @@ function dispatchFailure(error: unknown, sessionId: string, member: DispatchMemb
     // M3-1 审查 Minor#21：旧指引「先 disable 再 enable」对已锁定房间是死路（disableRoom 对
     // locked 返回 400）——改为不依赖 disable 的逃生口，并注明 disable 仅未锁定时可用。
     oneShot
-      ? '稍后重试；若持续失败，等它退场（完成通知）后用 teamagents_dispatch 重新派发（一次性成员会新开子会话），或用 teamagents_roster 查看成员状态；房间尚未锁定时也可 disable 后重新 enable 重建名册。'
+      ? '稍后重试；若持续失败，用 teamagents_roster 查看成员状态。单任务成员的会话在本轮内可复用：等它回空闲后重新派发即可；确需换新会话就等本轮结束（reset_team）或对它用 rebuild。房间尚未锁定时也可 disable 后重新 enable 重建名册。'
       : '稍后重试；若持续失败，用 teamagents_roster 查看成员状态。子会话可能已失效：在群里 @ 该成员触发重新拉起，或等其置「已结束」后重新派发（ended 会重拉新子会话）；房间尚未锁定时也可 disable 后重新 enable 重建名册。',
     '请求未被处理，成员状态未改动。',
   );
@@ -783,15 +778,15 @@ function presetState(room: DispatchRoom, member: DispatchMember): string {
 }
 
 /**
- * member_status 的中文标签（state 段可读性）。M8/D30：一次性成员的 `ended` 是「退场」
- * 而不是「已结束」——它还能再投递（下一轮新子会话），与常驻成员的停止语义不同。
+ * member_status 的中文标签（state 段可读性）。M8/D30；M24/D80：单任务成员的 `ended` 是
+ * 「退场」（本轮任务结束，可在下一轮再投递），与常驻成员的「已结束」区分为不同措辞。
  */
 function memberStatusText(status: string, lifecycle: string): string {
   switch (status) {
     case 'not_started':
-      return '未入群';
+      return '未激活';
     case 'running':
-      return '执行任务中';
+      return '工作中';
     case 'idle':
       return '空闲';
     case 'ended':

@@ -81,7 +81,7 @@ export function interruptMember(db: SqlWriter, input: InterruptInput, deps: Inte
     throw new InterruptError(
       'member-not-stoppable',
       `成员 ${member.name} 当前状态是「${memberStatusText(member.memberStatus, member.lifecycle)}」，不可停止`,
-      '只有「执行任务中」或「出错」的成员可停止；未入群成员尚未拉起，空闲成员无需停止。',
+      '只有「工作中」或「出错」的成员可停止；「未激活」成员尚未拉起，空闲成员无需停止。',
       roomState(room),
     );
   }
@@ -133,16 +133,16 @@ function roomState(room: { members: readonly DispatchMember[] }): string {
 
 /**
  * member_status 的中文标签（state 段可读性；与 dispatch.ts/mention.ts 同口径）。
- * M8/D30：一次性任务成员（快照 lifecycle='task'）的 `ended` 是「退场」——它还能再投递
- * （下一轮新子会话），与常驻成员的停止语义不同。调用点都从成员快照拿 lifecycle；拿不到
+ * M8/D30；M24/D80：单任务成员（快照 lifecycle='task'）的 `ended` 是「退场」（本轮任务结束，
+ * 下一轮可再投递），与常驻成员的「已结束」区分。调用点都从成员快照拿 lifecycle；拿不到
  * lifecycle（如未来新增的弱形态调用）按常驻语义显示「已结束」，不猜测。
  */
 function memberStatusText(status: string, lifecycle?: string): string {
   switch (status) {
     case 'not_started':
-      return '未入群';
+      return '未激活';
     case 'running':
-      return '执行任务中';
+      return '工作中';
     case 'idle':
       return '空闲';
     case 'ended':

@@ -3,6 +3,8 @@
 // 拒绝 / ended 重拉新 childId / 名册未命中 / 限值错误映射 / 上下文可选拼装 / slug
 // 规则 / 模型配置与预检 / 撞名重试。纯逻辑直测：内存 node:sqlite + fake subagents
 // 服务（设计 §14「不真拉 Agent」——真实成员验收是实机项）。
+// M24 / D80：这里都是常驻（手选 roleIds 开启 = 全员 resident）成员；状态段文案用新标签
+// 「未激活 / 工作中 / 空闲 / 已结束」。
 import { describe, expect, it } from 'vitest';
 import { NodeSqliteDb } from '../../plugins/teamagents/src/sqlite.js';
 import { createRole, migrateSchema, type IdGen, type SqlWriter } from '../../plugins/teamagents/src/db.js';
@@ -331,7 +333,8 @@ describe('派发矩阵：拒绝与限值', () => {
     db.prepare("UPDATE room_members SET child_session_id = 'child-1', member_status = 'running' WHERE room_id = ? AND role_id = ?").run(roomId, devRoleId);
     const subagents = fakeSubagents();
     const error = await expectDispatchError(dispatch(db, roomId, subagents), 'member-running', '正在执行任务', '等待', '名册');
-    expect(error.state).toContain('Dev（执行任务中）');
+    expect(error.state).toContain('Dev（工作中）'); // M24 / D80 中文状态标签
+    expect(error.state).toContain('Architect（未激活）');
     expect(subagents.starts).toHaveLength(0);
     db.close();
   });
@@ -343,6 +346,23 @@ describe('派发矩阵：拒绝与限值', () => {
     const error = await expectDispatchError(dispatch(db, roomId, subagents, { role: 'Nobody' }), 'member-not-found', '名册里没有角色', 'roster');
     expect(error.state).toContain('Dev');
     expect(error.state).toContain('Architect');
+    expect(error.state).toContain('Dev（未激活）'); // M24 / D80 中文状态标签
+    expect(error.state).toContain('Architect（未激活）');
+    db.close();
+  });
+
+  it('state 段中文状态标签：idle=空闲 / error=出错 / ended(resident)=已结束', async () => {
+    const db = openMemoryDb();
+    const { roomId, devRoleId, archRoleId } = await seedRoom(db);
+    db.prepare("UPDATE room_members SET child_session_id = 'child-dev', member_status = 'idle' WHERE room_id = ? AND role_id = ?").run(roomId, devRoleId);
+    db.prepare("UPDATE room_members SET child_session_id = 'child-arch', member_status = 'error' WHERE room_id = ? AND role_id = ?").run(roomId, archRoleId);
+    const first = await expectDispatchError(dispatch(db, roomId, fakeSubagents(), { role: 'Nobody' }), 'member-not-found');
+    expect(first.state).toContain('Dev（空闲）');
+    expect(first.state).toContain('Architect（出错）');
+
+    db.prepare("UPDATE room_members SET member_status = 'ended' WHERE room_id = ? AND role_id = ?").run(roomId, archRoleId);
+    const second = await expectDispatchError(dispatch(db, roomId, fakeSubagents(), { role: 'Nobody' }), 'member-not-found');
+    expect(second.state).toContain('Architect（已结束）'); // 常驻成员的 ended
     db.close();
   });
 

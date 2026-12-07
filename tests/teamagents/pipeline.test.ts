@@ -1,5 +1,7 @@
-// 开发流水线状态机守门（M12 / T2，设计 §22.3–§22.6）：
-// - dispatchStage 双路径（fresh = task 角色新会话 / sticky = resident 复用 prompt；D57）
+// 开发流水线状态机守门（M12 / T2，设计 §22.3–§22.6；M24 / D80 重构后口径）：
+// - dispatchStage 双路径（M24）：两种会话策略共用一张投递矩阵——成员行还有可复用会话
+//   （child + idle/running/error）→ prompt 续派（sticky）；无 child 或 not_started/ended →
+//   startActivation 新会话（fresh）。差别只在退场时机（task 在本轮任务结算时收尾）。
 // - 状态机全分支：work completed 视同通过、gate pass/fail、末段通过 → 任务 passed + 激活下一条、
 //   fail 回退 failTo（attempts+1）、耗尽 → failed + paused、error 族 / aborted / 判定缺失 → paused
 // - 判定解析矩阵、简报组装预算、产物整行识别
@@ -8,7 +10,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
-import { createRole, migrateSchema, type IdGen } from '../../plugins/teamagents/src/db.js';
+import { createRole, createTeam, migrateSchema, type IdGen } from '../../plugins/teamagents/src/db.js';
 import { enableRoom, type RoomEnableDeps } from '../../plugins/teamagents/src/rooms.js';
 import { applySubagentEnd } from '../../plugins/teamagents/src/member-status.js';
 import {
@@ -132,6 +134,7 @@ interface SeedOptions {
   scratchDir?: string | null;
   /** 首条任务的 detail（预算/简报用例；缺省「详情N」） */
   firstDetail?: string;
+  /** 角色名 + 该成员在预分组里的会话策略（M24：生命周期只存在于分组，角色库没有） */
   roles?: Array<{ name: string; lifecycle: 'task' | 'resident' }>;
 }
 
@@ -156,11 +159,19 @@ async function seed(options: SeedOptions = {}): Promise<Seeded> {
     { name: 'Reviewer', lifecycle: 'task' as const },
     { name: 'Push', lifecycle: 'resident' as const },
   ];
-  const roles = roleSpecs.map((spec) =>
-    createRole(db, { name: spec.name, description: `${spec.name} 角色`, lifecycle: spec.lifecycle }, gen),
+  // M24 / D80：角色库不再有 lifecycle——「单任务」只能在预分组里设置，再由 enableRoom 把
+  // 生效值固化进房间成员快照（手选 roleIds 开启一律常驻）。
+  const roles = roleSpecs.map((spec) => createRole(db, { name: spec.name, description: `${spec.name} 角色` }, gen));
+  const team = createTeam(
+    db,
+    {
+      name: '流水线测试组',
+      members: roleSpecs.map((spec, index) => ({ roleId: roles[index]!.id, lifecycle: spec.lifecycle })),
+    },
+    gen,
   );
   const scratchDir = options.scratchDir ?? null;
-  await enableRoom(db, { sessionId: ROOM_ID, roleIds: roles.map((role) => role.id), scratchDir }, ALWAYS);
+  await enableRoom(db, { sessionId: ROOM_ID, teamId: team.id, scratchDir }, ALWAYS);
   const definition = defaultDefinition(options);
   const taskCount = options.taskCount ?? 1;
   let taskSeq = 0;
@@ -421,7 +432,7 @@ describe('handoff 摘要预算（truncateHandoff）', () => {
 
 // ---- dispatchStage 双路径 -----------------------------------------------------------
 
-describe('dispatchStage：fresh 路径（task 角色新会话）', () => {
+describe('dispatchStage：fresh 路径（成员行无可用会话 → 拉起新子会话）', () => {
   it('拉起新子会话 + 首 prompt = 章程 + 简报；落库 running/child/dispatch_no/attempts', async () => {
     const seeded = await seed();
     const fake = fakeSubagents();
@@ -483,7 +494,7 @@ describe('dispatchStage：fresh 路径（task 角色新会话）', () => {
   });
 });
 
-describe('dispatchStage：sticky 路径（resident 复用）', () => {
+describe('dispatchStage：sticky 路径（沿用同一子会话续派；M24 起两种策略共用）', () => {
   it('首次拉起（spawn）后结算回 idle；下一轮走 prompt 紧凑续派（同一 childId、正文头 + 简报，不含章程）', async () => {
     const seeded = await seed({ stages: [{ id: 'push', role: 'Push', kind: 'work' }], taskCount: 2 });
     const fake = fakeSubagents();
@@ -533,10 +544,10 @@ describe('dispatchStage：sticky 路径（resident 复用）', () => {
     const reviewChild = taskRow(seeded.db, seeded.roomId, taskId).stageChild!;
     expect(reviewChild).toBe('child-2');
 
-    // review 通过（末段）→ 任务 1 passed → 任务 2 的 dev 新会话
+    // review 通过（末段）→ 任务 1 passed → 单任务成员 Dev 被本轮收尾（ended）→ 任务 2 的 dev 重新拉起
     await settle(seeded.db, deps, reviewChild, 'completed', '审查通过\nPIPELINE_VERDICT: pass');
     expect(taskRow(seeded.db, seeded.roomId, taskId).status).toBe('passed');
-    expect(fake.starts).toHaveLength(3); // 任务 2 的 dev（task 角色新会话）
+    expect(fake.starts).toHaveLength(3); // 任务 2 的 dev：退场后下一轮重新拉起（child-3）
 
     // 任务 2 dev 完成 → review 复用 Reviewer 的粘滞会话（prompt，child-2）
     const devChild2 = taskRow(seeded.db, seeded.roomId, seeded.tasks[1]!.taskId).stageChild!;
@@ -556,7 +567,7 @@ describe('dispatchStage：闸门与边界', () => {
   it('未声明流水线的房间 → no-pipeline', async () => {
     const db = openMemoryDb();
     const gen = makeIdGen();
-    const role = createRole(db, { name: 'Dev', description: '开发', lifecycle: 'task' }, gen);
+    const role = createRole(db, { name: 'Dev', description: '开发' }, gen);
     await enableRoom(db, { sessionId: ROOM_ID, roleIds: [role.id] }, ALWAYS);
     const fake = fakeSubagents();
     const deps = depsOf(db, fake);
@@ -771,7 +782,7 @@ describe('状态机：失败分支（设计 §22.3 ③–⑥）', () => {
     return { seeded, fake, deps, reviewChild: passed.child!, taskId: passed.taskId };
   }
 
-  it('gate fail 且 attempts<max → 回 failTo pending、attempts+1、失败结论在 handoff，自动重派', async () => {
+  it('gate fail 且 attempts<max → 回 failTo pending、attempts+1、失败结论在 handoff，重派复用同一子会话', async () => {
     const { seeded, fake, deps, reviewChild, taskId } = await seededGateFailure();
     const settled = await settle(seeded.db, deps, reviewChild, 'completed', '缺少空密码校验\nPIPELINE_VERDICT: fail');
     expect(settled).toMatchObject({ outcome: 'redo', round: 2 });
@@ -779,9 +790,18 @@ describe('状态机：失败分支（设计 §22.3 ③–⑥）', () => {
     expect(row).toMatchObject({ stage: 'dev', stageStatus: 'running', attempts: 2, status: 'active' });
     expect(row.handoff).toContain('缺少空密码校验');
     expect(systems(seeded.db, seeded.roomId).some((message) => message.content.includes('回退 dev 重做（第 2 轮 / 上限 3 轮）'))).toBe(true);
-    // 自动重派：回退目标是 task 角色 → 新会话
-    expect(fake.starts).toHaveLength(3);
-    expect(row.stageChild).toBe('child-3');
+    // M24 / D80：回退目标是单任务成员，它在本轮里已回 idle（child-1 仍在）→ 重派走 prompt 复用同一子会话，
+    // 不再每阶段 spawn 新会话（重做轮上下文不丢）。只新增 review 的 1 次 spawn。
+    expect(fake.starts).toHaveLength(2);
+    expect(fake.prompts).toHaveLength(1);
+    expect(fake.prompts[0]!.request.childSessionId).toBe('child-1');
+    expect(fake.prompts[0]!.request.delivery).toBe('queue');
+    expect(row.stageChild).toBe('child-1');
+    // 续派简报带第 2 轮与上游失败结论（sticky 不带章程）
+    const text = fake.prompts[0]!.request.content[0]!.text;
+    expect(text).toContain('dev 阶段（第 2 轮）');
+    expect(text).toContain('缺少空密码校验');
+    expect(text).not.toContain('[TeamAgents 成员章程');
   });
 
   it('gate fail 耗尽（attempts>=max）→ 任务 failed + 队列 paused', async () => {
@@ -906,8 +926,16 @@ describe('状态机：失败分支（设计 §22.3 ③–⑥）', () => {
     expect(exhausted.outcome).toBe('exhausted');
     expect(row()).toMatchObject({ status: 'failed', stage: 'review', stageStatus: 'failed', attempts: 3 });
     expect(loadPipeline(seeded.db, seeded.roomId)!.status).toBe('paused');
-    // 恰 6 次派发（dev/review × 3 轮）；耗尽后不再派发
-    expect(fake.starts).toHaveLength(6);
+    // M24 / D80：6 次派发 = dev/review 各 1 次 spawn（本轮内一直复用同一 child）+ 4 次 prompt 续派
+    // （第 2 轮起 dev/review 各 2 次）；耗尽后不再派发。
+    expect(fake.starts).toHaveLength(2);
+    expect(fake.starts.map((spec) => spec.label)).toEqual(['Dev 角色', 'Reviewer 角色']);
+    expect(fake.prompts.map((entry) => entry.request.childSessionId)).toEqual([
+      'child-1',
+      'child-2',
+      'child-1',
+      'child-2',
+    ]);
   });
 
   it('failTo 脏数据指向 gate → 回退首个 work 段（M3 兜底，不放任 gate 重入）', async () => {

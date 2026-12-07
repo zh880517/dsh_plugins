@@ -1,7 +1,8 @@
 // M16 / D71–D72 分组级团队约定（Host 面）守门：设计 §26 + §26.6 验收逐条。
 // 覆盖：
-// ① 迁移 v10——只追加 `teams.prompt` / `rooms.team_prompt`（NOT NULL DEFAULT ''），user_version=10、
-//    迁移记录 [1..10]；v9 库原地升级：既有数据零损失、两列由 DEFAULT 回填空串、重开幂等；
+// ① 迁移 v10——只追加 `teams.prompt` / `rooms.team_prompt`（NOT NULL DEFAULT ''），且 v11（M24/D80
+//    删 roles.lifecycle）之后 user_version=11、迁移记录 [1..11]；v9 库原地升级：既有数据零损失、
+//    两列由 DEFAULT 回填空串、roles 不再有 lifecycle 列、重开幂等；
 // ② 校验——create 缺省 ''、null/纯空白归一 ''、trim 后 ≤4000（边界 4000 过 / 4001 三段式拒绝）、
 //    非字符串拒绝；update 省略 = 不改、null = 置空；
 // ③ 存储与读回——getTeam/listTeams 带 prompt，update 落库；duplicateTeam 一并复制（faithful copy）；
@@ -12,7 +13,7 @@
 // ⑥ 工具面——`teamagents_team` create/update/list 的 prompt 往返、input/output schema 声明、
 //    `changed` 含 prompt（M16 审查修订：list 默认只给 hasPrompt、includePrompt 才给全文）；
 // ⑦ 流水线边界（D72）——阶段简报 fresh/sticky 两条源文本都不重复注入约定，约定只在成员章程里。
-// 纯逻辑直测：内存 node:sqlite（v9→v10 升级用临时文件 + 手工 apply 前 9 段迁移），不碰 TEAMAGENTS_HOME。
+// 纯逻辑直测：内存 node:sqlite（v9→v11 升级用临时文件 + 手工 apply 前 9 段迁移），不碰 TEAMAGENTS_HOME。
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -142,24 +143,24 @@ function seedV9Database(file: string): void {
 }
 
 describe('迁移 v10（M16：teams.prompt + rooms.team_prompt，只追加）', () => {
-  it('MIGRATIONS 追加到 10 段；新库 user_version=10、迁移记录 [1..10]；两列 NOT NULL DEFAULT 空串', () => {
-    expect(MIGRATIONS).toHaveLength(10);
+  it('MIGRATIONS 追加到 11 段；新库 user_version=11、迁移记录 [1..11]；两列 NOT NULL DEFAULT 空串', () => {
+    expect(MIGRATIONS).toHaveLength(11);
     const db = openMemoryDb();
-    expect(db.userVersion()).toBe(10);
-    expect(migrationVersions(db)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+    expect(db.userVersion()).toBe(11);
+    expect(migrationVersions(db)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
     expect(columnInfo(db, 'teams', 'prompt')).toEqual({ notnull: 1, dflt_value: "''" });
     expect(columnInfo(db, 'rooms', 'team_prompt')).toEqual({ notnull: 1, dflt_value: "''" });
     db.close();
   });
 
-  it('v9 库升级到 v10：既有分组/房间/成员全保留，两列由 DEFAULT 回填空串（无回填）、重开幂等', () => {
+  it('v9 库升级到 v11：既有分组/房间/成员全保留，两列由 DEFAULT 回填空串（无回填）、roles 无 lifecycle 列、重开幂等', () => {
     const file = path.join(tmp, 'v9-upgrade.db');
     seedV9Database(file);
 
     const db = new NodeSqliteDb(file);
     migrateSchema(db);
-    expect(db.userVersion()).toBe(10);
-    expect(migrationVersions(db)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]); // v10 只追加一条记录
+    expect(db.userVersion()).toBe(11);
+    expect(migrationVersions(db)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]); // v10 / v11 各只追加一条记录
 
     // 旧分组行原样保留，prompt 由 DEFAULT 回填 ''
     const team = getTeam(db, 'team-old')!;
@@ -175,13 +176,17 @@ describe('迁移 v10（M16：teams.prompt + rooms.team_prompt，只追加）', (
     expect(loadDispatchRoom(db, 'room-old')?.teamPrompt).toBe('');
     const rawRoom = db.prepare('SELECT team_prompt FROM rooms WHERE id = ?').get('room-old') as { team_prompt: string };
     expect(rawRoom.team_prompt).toBe('');
+    // v11（M24 / D80）：roles.lifecycle 已被删列——升级后角色行不再带生命周期
+    const roleColumns = db.prepare('PRAGMA table_info(roles)').all() as Array<{ name: string }>;
+    expect(roleColumns.map((column) => column.name)).not.toContain('lifecycle');
+    expect(getRole(db, 'role-old-dev')).not.toHaveProperty('lifecycle');
     db.close();
 
     // 重开幂等：再次 migrate 不重复追加迁移记录、数据不丢
     const reopened = new NodeSqliteDb(file);
     migrateSchema(reopened);
-    expect(reopened.userVersion()).toBe(10);
-    expect(migrationVersions(reopened)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+    expect(reopened.userVersion()).toBe(11);
+    expect(migrationVersions(reopened)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
     expect(getTeam(reopened, 'team-old')?.prompt).toBe('');
     reopened.close();
   });

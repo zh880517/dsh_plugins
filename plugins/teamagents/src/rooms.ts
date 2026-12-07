@@ -170,10 +170,10 @@ interface RoomMessageRow {
 
 /**
  * 快照列的 json 键序与 Role 字段一一对应（camelCase 出接口，设计 §4.3）。
- * `lifecycle`（M13 / D60）：按分组开启时传**生效值**（分组覆盖 ?? 角色默认），手选角色
- * 开启时省略参数 = 角色库默认——房间快照始终固化生效值，房间内语义稳定（D3）。
+ * `lifecycle`（M13 / D60；M24 / D80 收口）：按分组开启时传**分组生效值**，手选角色开启时
+ * 取缺省 `resident`——房间快照始终固化生效值，房间内语义稳定（D3）。
  */
-function snapshotOfRole(role: Role, lifecycle: RoleLifecycle = role.lifecycle): string {
+function snapshotOfRole(role: Role, lifecycle: RoleLifecycle = 'resident'): string {
   return JSON.stringify({
     name: role.name,
     description: role.description,
@@ -319,8 +319,8 @@ function raiseAlreadyEnabled(sessionId: string): never {
  * M8：成员快照同时固化角色的 `lifecycle`（D29，房间内稳定）；`scratchDir` 由 Host 解析并传入
  * （D32，本层只落库；未传/创建失败 = NULL，开启照常成功）。
  * M9：快照同时固化角色的 `agentPreset`（D36，房间内稳定）；空串照原样落库 = 继承 Lead 组合。
- * M13 / D60：按分组开启时 `lifecycle` 固化**生效值**（分组覆盖 ?? 角色默认）；手选 roleIds
- * 开启不受分组覆盖影响（仍取角色库默认）。成员快照结构与语义不变。
+ * M13 / D60；M24 / D80 收口：按分组开启时 `lifecycle` 固化**分组生效值**（覆盖 ?? 常驻）；
+ * 手选 roleIds 开启没有分组会话策略可继承，一律 `resident`。成员快照结构与语义不变。
  * M16 / D71：按分组开启时同时快照 `teams.prompt` 到 `rooms.team_prompt`（手选 roleIds → `''`）；
  * 此后改分组不影响已开启房间（D3），章程注入读的是快照。
  * 动作（单事务）：插 rooms 行 + room_members 快照（全员 not_started，**不拉起任何子代理**，
@@ -358,8 +358,8 @@ export async function enableRoom(
   let teamName: string | null;
   let roleIds: readonly string[];
   /**
-   * 按分组开启时的生效生命周期（M13 / D60）：`member.lifecycleOverride || role.lifecycle`
-   * 由 db 层派生进 `TeamRoleEntry.lifecycle`。手选 roleIds 路径保持 null —— 快照取角色默认。
+   * 按分组开启时的生效会话策略（M13 / D60；M24 / D80）：`member.lifecycleOverride || 'resident'`
+   * 由 db 层派生进 `TeamRoleEntry.lifecycle`。手选 roleIds 路径保持 null —— 快照取缺省常驻。
    */
   let lifecycleByRole: Map<string, RoleLifecycle> | null = null;
   /**
@@ -457,8 +457,8 @@ export async function enableRoom(
     );
     for (const roleId of roleIds) {
       const role = getRole(db, roleId)!;
-      // 按分组开启：取该成员在分组里的生效值（含覆盖）；手选开启：lifecycleByRole 为 null → 角色默认
-      insertMember.run(sessionId, roleId, snapshotOfRole(role, lifecycleByRole?.get(roleId) ?? role.lifecycle), 'not_started');
+      // 按分组开启：取该成员在分组里的生效值（含覆盖）；手选开启：lifecycleByRole 为 null → 常驻
+      insertMember.run(sessionId, roleId, snapshotOfRole(role, lifecycleByRole?.get(roleId) ?? 'resident'), 'not_started');
     }
     insertRoomMessage(db, {
       roomId: sessionId,
@@ -781,13 +781,11 @@ export function markMemberEnded(
 }
 
 /**
- * 活性对账的成员行收口（M14 / D63，设计 §24.4）：把「running 但其实已不在运行」的行按
- * **未知结束原因**迁移到该生命周期的正常收口态——task 成员置 `ended`（退场，再派即下一轮
- * 新子会话；与 member-status.ts 的 completed+task 口径一致），resident 成员置 `idle`
- * （子会话可继续复用；与 completed+resident 口径一致）。
+ * 活性对账的成员行收口（M14 / D63，设计 §24.4）：把「running 但其实已不在运行」的行迁移到
+ * **可复用态 `idle`**——M24 / D80 起 resident 与 task 同口径：对账不是用户动作，不能替用户做
+ * 「本轮结束」的裁决，所以单任务成员也不在这里退场（退场只由流水线任务结算 / reset_team 触发）。
  *
- * 与 {@link markMemberEnded} 的差别：那是用户主动中断（一律 ended）且无生命周期分叉；
- * 对账不是用户动作，常驻成员必须回到可复用态。
+ * 与 {@link markMemberEnded} 的差别：那是用户主动中断（一律 ended）且无生命周期分叉。
  *
  * 守卫口径：`child_session_id` + `member_status='running'` 双条件——成员重拉后旧 child 的
  * 迟到事件/并发状态变化不会覆盖新行；对账可重复调用（第二次 changes=0）。
@@ -795,15 +793,42 @@ export function markMemberEnded(
  */
 export function markMemberInactive(
   db: SqlWriter,
-  input: { roomId: string; roleId: string; childSessionId: string; lifecycle: RoleLifecycle },
+  input: { roomId: string; roleId: string; childSessionId: string },
 ): boolean {
-  const target = input.lifecycle === 'task' ? 'ended' : 'idle';
   const result = db
     .prepare(
-      "UPDATE room_members SET member_status = ? WHERE room_id = ? AND role_id = ? AND child_session_id = ? AND member_status = 'running'",
+      "UPDATE room_members SET member_status = 'idle' WHERE room_id = ? AND role_id = ? AND child_session_id = ? AND member_status = 'running'",
     )
-    .run(target, input.roomId, input.roleId, input.childSessionId);
+    .run(input.roomId, input.roleId, input.childSessionId);
   return Number(result.changes) > 0;
+}
+
+/**
+ * 本轮任务结束的成员收尾（M24 / D80，设计 §31.3）：把房间内**单任务**成员置 `ended`，
+ * 下一轮派发自然拉起全新子会话；常驻成员一律不动。
+ *
+ * 收尾口径（只改成员行，**不中断任何在跑的会话**）：
+ * - `not_started` / `ended`：本就是未激活 / 已退场，跳过（幂等，重复调用零动作）；
+ * - `running`：跳过——它可能在做本轮之外的临时工作（流水线房间允许 ad-hoc 派发），替用户中断
+ *   会吞掉正在产出的结果；这一行等它自己结束（回 idle）后，由**下一轮结束时的收尾**统一处理
+ *   （本轮内可能被短暂复用，属已知边界，见设计 §31.4）。
+ * - `idle` / `error`：置 `ended`（退场），并返回名字供调用方播报。
+ *
+ * @returns 本次被收尾的成员名（按名册 rowid 顺序；空数组 = 没有可收尾的单任务成员）
+ */
+export function retireTaskMembers(db: SqlWriter, roomId: string): string[] {
+  const rows = db
+    .prepare('SELECT role_id, snapshot, member_status FROM room_members WHERE room_id = ? ORDER BY rowid ASC')
+    .all(roomId) as Array<{ role_id: string; snapshot: string; member_status: string }>;
+  const retired: string[] = [];
+  for (const row of rows) {
+    const snapshot = parseMemberSnapshot(row);
+    if (snapshot.lifecycle !== 'task') continue;
+    if (row.member_status === 'not_started' || row.member_status === 'ended' || row.member_status === 'running') continue;
+    db.prepare("UPDATE room_members SET member_status = 'ended' WHERE room_id = ? AND role_id = ?").run(roomId, row.role_id);
+    retired.push(snapshot.name);
+  }
+  return retired;
 }
 
 /** 全部房间 id（重放对齐遍历用，按 id 升序稳定） */

@@ -56,7 +56,7 @@ function countRows(db: NodeSqliteDb, table: 'rooms' | 'room_members' | 'room_mes
   return (db.prepare(`SELECT COUNT(*) AS n FROM ${table}`).get() as { n: number }).n;
 }
 
-/** 角色「除 id/name/创建时间」外的复制面（§25.1 的逐字段矩阵） */
+/** 角色「除 id/name/创建时间」外的复制面（§25.1 的逐字段矩阵；M24 / D80：角色已无 lifecycle） */
 function roleCopyFields(role: ReturnType<typeof createRole>): Record<string, unknown> {
   return {
     description: role.description,
@@ -68,7 +68,6 @@ function roleCopyFields(role: ReturnType<typeof createRole>): Record<string, unk
     avatar: role.avatar,
     sort: role.sort,
     enabled: role.enabled,
-    lifecycle: role.lifecycle,
     agentPreset: role.agentPreset,
   };
 }
@@ -133,7 +132,7 @@ describe('服务层：duplicateRole（§25.1 / §25.2）', () => {
 
   afterEach(() => db.close());
 
-  it('逐字段复制：除 id/name/创建时间外原样照抄（含 task / disabled / 绑定 preset / sort 7）', () => {
+  it('逐字段复制：除 id/name/创建时间外原样照抄（含 disabled / 绑定 preset / sort 7）', () => {
     const source = createRole(
       db,
       {
@@ -147,7 +146,6 @@ describe('服务层：duplicateRole（§25.1 / §25.2）', () => {
         avatar: 'curly',
         sort: 7,
         enabled: false,
-        lifecycle: 'task',
         agentPreset: 'cordis',
       },
       gen,
@@ -157,6 +155,8 @@ describe('服务层：duplicateRole（§25.1 / §25.2）', () => {
     expect(copy!.id).not.toBe(source.id);
     expect(copy!.name).toBe('Dev-副本');
     expect(roleCopyFields(copy!)).toEqual(roleCopyFields(source));
+    // M24 / D80：角色没有生命周期字段，复制体自然也没有
+    expect(copy).not.toHaveProperty('lifecycle');
     // 时间戳是新实体的（不是照抄源角色的创建时间）
     expect(copy!.createdAt).not.toBe(source.createdAt);
     expect(copy!.updatedAt).toBe(copy!.createdAt);
@@ -177,9 +177,9 @@ describe('服务层：duplicateRole（§25.1 / §25.2）', () => {
       avatar: '',
       sort: 0,
       enabled: true,
-      lifecycle: 'resident',
       agentPreset: '',
     });
+    expect(copy).not.toHaveProperty('lifecycle');
   });
 
   it('名字递增 1→2→3：<原名>-副本、-副本2、-副本3，再复制副本得到 -副本-副本', () => {
@@ -303,8 +303,8 @@ describe('服务层：duplicateTeam（§25.1 / §25.2）', () => {
 
   it('复制 description + 成员顺序 + 逐成员会话策略覆盖三态（task / resident / 未覆盖原样保留）', () => {
     const resident = createRole(db, { name: 'Resident' }, gen);
-    const task = createRole(db, { name: 'Task', lifecycle: 'task' }, gen);
-    const follow = createRole(db, { name: 'Follow', lifecycle: 'task' }, gen);
+    const task = createRole(db, { name: 'Task' }, gen);
+    const follow = createRole(db, { name: 'Follow' }, gen);
     const source = createTeam(
       db,
       {
@@ -322,7 +322,7 @@ describe('服务层：duplicateTeam（§25.1 / §25.2）', () => {
     expect(copy.id).not.toBe(source.id);
     expect(copy.name).toBe('评审组-副本');
     expect(copy.description).toBe('三人评审');
-    // 成员顺序与覆盖值逐位一致（lifecycle 生效值来自角色库，也一致）
+    // 成员顺序与覆盖值逐位一致（生效值只由覆盖决定，复制体与源完全一致）
     expect(copy.roles.map((entry) => ({ roleId: entry.roleId, lifecycleOverride: entry.lifecycleOverride }))).toEqual([
       { roleId: task.id, lifecycleOverride: 'task' },
       { roleId: resident.id, lifecycleOverride: 'resident' },
@@ -334,7 +334,7 @@ describe('服务层：duplicateTeam（§25.1 / §25.2）', () => {
   });
 
   it('disabled 成员照原样复制（§25.4）：成员仍在、顺序与 lifecycle 覆盖逐字段保留，角色库停用标记不变', () => {
-    const disabled = createRole(db, { name: 'OffMember', enabled: false, lifecycle: 'task' }, gen);
+    const disabled = createRole(db, { name: 'OffMember', enabled: false }, gen);
     const active = createRole(db, { name: 'OnMember' }, gen);
     const source = createTeam(
       db,
@@ -406,7 +406,7 @@ describe('复制不改引用：已开启房间名册快照与房间数据零变�
 
   it('复制角色/分组后：房间名册快照、rooms/room_members/room_messages/room_tasks 行数与源分组全部不变', async () => {
     const dev = createRole(db, { name: 'Dev' }, gen);
-    const qa = createRole(db, { name: 'QA', lifecycle: 'task' }, gen);
+    const qa = createRole(db, { name: 'QA' }, gen);
     const source = createTeam(
       db,
       {
@@ -455,19 +455,19 @@ describe('复制不改引用：已开启房间名册快照与房间数据零变�
 
 // ————————————————————————— 迁移无关 —————————————————————————
 
-describe('迁移无关（§25.4：M15 只增内容、无新迁移）', () => {
-  it('MIGRATIONS 仍是 10 段；复制前后 user_version / ta_migrations 不变', () => {
+describe('迁移无关（§25.4：M15 只增内容、无新迁移；v11 之后再无新增）', () => {
+  it('MIGRATIONS 仍是 11 段（v11 只删列）；复制前后 user_version / ta_migrations 不变', () => {
     const db = openMemoryDb();
     const gen = makeIdGen();
     try {
-      expect(MIGRATIONS).toHaveLength(10);
-      expect(db.userVersion()).toBe(10);
+      expect(MIGRATIONS).toHaveLength(11);
+      expect(db.userVersion()).toBe(11);
       const source = createRole(db, { name: 'Dev' }, gen);
       duplicateRole(db, { sourceId: source.id }, gen);
       const team = createTeam(db, { name: '组', members: [{ roleId: source.id }] }, gen);
       duplicateTeam(db, { sourceId: team.id }, gen);
-      expect(db.userVersion()).toBe(10);
-      expect((db.prepare('SELECT COUNT(*) AS n FROM ta_migrations').get() as { n: number }).n).toBe(10);
+      expect(db.userVersion()).toBe(11);
+      expect((db.prepare('SELECT COUNT(*) AS n FROM ta_migrations').get() as { n: number }).n).toBe(11);
     } finally {
       db.close();
     }
@@ -594,7 +594,6 @@ describe('工具层：duplicate 动作（与 REST 共用服务层，不绕 HTTP�
         avatar: 'curly',
         sort: 4,
         enabled: false,
-        lifecycle: 'task',
         agentPreset: 'cordis',
       },
       gen,
@@ -612,7 +611,8 @@ describe('工具层：duplicate 动作（与 REST 共用服务层，不绕 HTTP�
     expect(value.role.avatar).toBe('curly');
     expect(value.role.sort).toBe(4);
     expect(value.role.enabled).toBe(false);
-    expect(value.role.lifecycle).toBe('task');
+    // M24 / D80：角色视图不再有 lifecycle 键（schema 也不声明，多键会被 schemaProblems 抓到）
+    expect(value.role).not.toHaveProperty('lifecycle');
     expect(value.role.agentPreset).toBe('cordis');
     expect(value.role.teams).toEqual([]); // 复制不继承源角色的入组引用
     expect(listRoles(db)).toHaveLength(2);
@@ -647,7 +647,7 @@ describe('工具层：duplicate 动作（与 REST 共用服务层，不绕 HTTP�
 
   it('team.duplicate：成员顺序 + 逐成员覆盖三态原样复制，输出对齐 output.schema', async () => {
     const resident = createRole(db, { name: 'Resident' }, gen);
-    const task = createRole(db, { name: 'Task', lifecycle: 'task' }, gen);
+    const task = createRole(db, { name: 'Task' }, gen);
     const source = createTeam(
       db,
       {
@@ -687,7 +687,7 @@ describe('工具层：duplicate 动作（与 REST 共用服务层，不绕 HTTP�
   });
 
   it('team.duplicate：disabled 成员照原样复制（成员仍在、顺序/覆盖保留、视图 enabled=false）', async () => {
-    const disabled = createRole(db, { name: 'OffMember', enabled: false, lifecycle: 'task' }, gen);
+    const disabled = createRole(db, { name: 'OffMember', enabled: false }, gen);
     const active = createRole(db, { name: 'OnMember' }, gen);
     const source = createTeam(
       db,
@@ -879,7 +879,6 @@ describe('REST：POST /teamagents/{roles,teams}/duplicate', () => {
       avatar: 'curly',
       sort: 6,
       enabled: false,
-      lifecycle: 'task',
       agentPreset: 'cordis',
     });
     const response = await call('POST', '/teamagents/roles/duplicate', { sourceId: source.id });
@@ -935,8 +934,8 @@ describe('REST：POST /teamagents/{roles,teams}/duplicate', () => {
 
   it('POST /teams/duplicate：复制 description + 成员顺序 + 逐成员会话策略覆盖三态；空分组也可复制', async () => {
     const resident = await seedRole({ name: 'RestResident' });
-    const task = await seedRole({ name: 'RestTask', lifecycle: 'task' });
-    const follow = await seedRole({ name: 'RestFollow', lifecycle: 'task' });
+    const task = await seedRole({ name: 'RestTask' });
+    const follow = await seedRole({ name: 'RestFollow' });
     const created = await call('POST', '/teamagents/teams', {
       name: 'Rest评审组',
       description: '三人评审',
@@ -961,7 +960,7 @@ describe('REST：POST /teamagents/{roles,teams}/duplicate', () => {
     expect(roster(copy)).toEqual([
       { roleId: task.id, lifecycle: 'task', lifecycleOverride: 'task' },
       { roleId: resident.id, lifecycle: 'resident', lifecycleOverride: 'resident' },
-      { roleId: follow.id, lifecycle: 'task', lifecycleOverride: '' },
+      { roleId: follow.id, lifecycle: 'resident', lifecycleOverride: '' },
     ]);
 
     const empty = (await call('POST', '/teamagents/teams', { name: 'Rest空组' })).json.team;
@@ -981,7 +980,7 @@ describe('REST：POST /teamagents/{roles,teams}/duplicate', () => {
   });
 
   it('teams 复制保留 disabled 成员（REST 端到端）：成员仍在、顺序/覆盖不变、角色库停用标记不变', async () => {
-    const off = await seedRole({ name: 'RestOffMember', enabled: false, lifecycle: 'task' });
+    const off = await seedRole({ name: 'RestOffMember', enabled: false });
     const on = await seedRole({ name: 'RestOnMember' });
     const source = (
       await call('POST', '/teamagents/teams', {
@@ -1030,15 +1029,15 @@ describe('REST：POST /teamagents/{roles,teams}/duplicate', () => {
     }
   });
 
-  it('state 计数随复制增长；db.version 仍 9（无新迁移）', async () => {
+  it('state 计数随复制增长；db.version 仍是 11（复制不新增迁移）', async () => {
     const before = await call('GET', '/teamagents/state');
-    expect(before.json.db.version).toBe(10);
+    expect(before.json.db.version).toBe(11);
     const role = await seedRole({ name: 'RestStateRole' });
     await call('POST', '/teamagents/roles/duplicate', { sourceId: role.id });
     const team = (await call('POST', '/teamagents/teams', { name: 'RestStateTeam', members: [{ roleId: role.id }] })).json.team;
     await call('POST', '/teamagents/teams/duplicate', { sourceId: team.id });
     const after = await call('GET', '/teamagents/state');
     expect(after.json.counts).toEqual({ roles: before.json.counts.roles + 2, teams: before.json.counts.teams + 2 });
-    expect(after.json.db.version).toBe(10);
+    expect(after.json.db.version).toBe(11);
   });
 });

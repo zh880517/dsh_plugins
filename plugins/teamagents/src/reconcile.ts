@@ -7,8 +7,9 @@
 //   忽略，未知 activity 形态也不猜。
 // - 只有 `activity === 'inactive'` 算有效证据，其口径是「**未在运行（非驻留）**」——只说明
 //   当下没有在跑的 run，不保证会话已结束、更不携带结束原因（收口按「未知结束原因」处理）：
-//   成员行 `running` 且 child 命中 → task 生命周期置 `ended`（退场，可再派）/ resident 置
-//   `idle`，并播报一条 system「<名> 已失联（对账纠正）：按结束处理」。
+//   成员行 `running` 且 child 命中 → 一律置 `idle`（M24 / D80：两种会话策略同口径——对账不是
+//   用户动作，不能替用户结束一轮，所以单任务成员也不在这里退场），并播报一条 system
+//   「<名> 已失联（对账纠正）：按结束处理」。
 // - child **不在列表里**（宿主明确「缺失的 Session 被省略」）→ 不作为证据，状态不动
 //   （目录不可达 / 宿主版本差异都会造成缺失，避免误杀）。
 // - 列举抛错 / 服务缺失 / 超时 / 调用取消 → 整体 `unavailable`，**零写入**。
@@ -76,7 +77,7 @@ export type ReconcileStatus = 'ok' | 'unavailable';
 /** 对账结果（Lead 工具的三态计数直接由此投影） */
 export interface ReconcileResult {
   readonly status: ReconcileStatus;
-  /** 被纠正的成员行数（resident→idle / task→ended） */
+  /** 被纠正的成员行数（一律置回 idle） */
   readonly correctedMembers: number;
   /** 被暂停的流水线阶段数（一房最多一个 active 任务，因此只可能是 0 或 1） */
   readonly correctedStages: number;
@@ -255,7 +256,6 @@ export async function reconcileRoom(
         roomId,
         roleId: member.roleId,
         childSessionId: member.childSessionId!,
-        lifecycle: member.lifecycle,
       });
       if (!changed) continue;
       correctedMembers += 1;

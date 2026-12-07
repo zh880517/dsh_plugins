@@ -71,7 +71,7 @@ function stage(
   return { id, role: `${id}-role`, kind, fresh, failTo };
 }
 
-/** 默认四段（与契约示例同形）：dev/review/test 一次性，push 粘滞 */
+/** 默认四段（与契约示例同形）：dev/review/test fresh（下次派发新会话），push sticky（复用会话） */
 function defaultStages(): PipelineStageDefinition[] {
   return [stage('dev'), stage('review', 'gate', true, 'dev'), stage('test', 'gate', true, 'dev'), stage('push', 'work', false)];
 }
@@ -183,7 +183,7 @@ describe('parsePipelineSnapshot：GET /pipeline 防御解析', () => {
     ]);
   });
 
-  it('fresh 缺省 / 非布尔按 true（一次性）降级；kind 未知按 work；failTo 缺失按 null', () => {
+  it('fresh 缺省 / 非布尔按 true（新会话）降级；kind 未知按 work；failTo 缺失按 null', () => {
     const parsed = parsePipelineSnapshot({
       enabled: true,
       pipeline: { stages: [{ id: 's1', role: 'r', kind: 'weird' }, { id: 's2', role: 'r', fresh: 'no' }] },
@@ -739,7 +739,7 @@ describe('runPipelineAction / runResetTeamAction：请求折叠 + 落地判定�
 
   it('reset-team 成功：本地提示带服务端计数（M4）；切会话 → stale', async () => {
     const ok = await runResetTeamAction({ api: io, sessionId: 's1', t: tr(), isCurrentSession: () => true });
-    expect(ok).toEqual({ kind: 'ok', notice: '团队已重置：清理 5 个一次性成员，中断 1 个' });
+    expect(ok).toEqual({ kind: 'ok', notice: '本轮结束：收尾 5 个单任务成员，中断 1 个' });
     const stale = await runResetTeamAction({ api: io, sessionId: 's1', t: tr(), isCurrentSession: () => false });
     expect(stale).toEqual({ kind: 'stale' });
   });
@@ -777,10 +777,10 @@ describe('D58 成员重建：回执解析 + 请求折叠（与停止同交互口
     expect(noChannel).toEqual({ kind: 'failed', message: tr()('members.rebuildFailed') });
   });
 
-  it('服务端三段式（对 task 成员的 400）/ 网络失败 → 与停止按钮同口径行内文案', async () => {
+  it('服务端三段式 400（如阶段已通过）/ 网络失败 → 与停止按钮同口径行内文案', async () => {
     const triple = new TaHttpError(400, {
-      summary: '「Dev」是一次性任务成员，每阶段本就新会话，无需重建。',
-      hint: '直接重派或重试即可。',
+      summary: '任务 #1 的 dev 阶段已通过，等待推进即可',
+      hint: '阶段已通过时不需要 retry；auto 模式会自动派发下一阶段。',
       state: '请求未被处理。',
     });
     const tripleOutcome = await requestMemberRebuild(
@@ -791,7 +791,7 @@ describe('D58 成员重建：回执解析 + 请求折叠（与停止同交互口
     );
     expect(tripleOutcome).toEqual({
       kind: 'failed',
-      message: '「Dev」是一次性任务成员，每阶段本就新会话，无需重建。\n直接重派或重试即可。',
+      message: '任务 #1 的 dev 阶段已通过，等待推进即可\n阶段已通过时不需要 retry；auto 模式会自动派发下一阶段。',
     });
     const network = await requestMemberRebuild(
       memberApi({ rebuild: async () => { throw new TaHttpError(0, NO_TRIPLE); } }),
@@ -803,7 +803,7 @@ describe('D58 成员重建：回执解析 + 请求折叠（与停止同交互口
   });
 });
 
-// ———————————————— 4d. 成员栏「重建」按钮渲染（D58：仅常驻成员行） ————————————————
+// ———————————————— 4d. 成员栏「重建」按钮渲染（M24：两种会话策略都有会话可换） ————————————————
 
 function memberEntry(overrides: Partial<MemberBarEntry> = {}): MemberBarEntry {
   return {
@@ -839,8 +839,8 @@ function renderMemberBar(options: {
   return renderToStaticMarkup(React.createElement(MemberBarView, props));
 }
 
-describe('成员栏「重建」按钮渲染（D58：仅常驻成员行，与停止按钮同交互口径）', () => {
-  it('常驻成员行显示「重建」；一次性（task）成员行不显示（服务端也会 400）', () => {
+describe('成员栏「重建」按钮渲染（M24：两种会话策略都可重建，与停止按钮同交互口径）', () => {
+  it('常驻与单任务成员行都显示「重建」（M24：单任务成员的会话在本轮内同样复用）', () => {
     const resident = renderMemberBar({ roster: [memberEntry()], onRebuildMember: () => undefined });
     expect(resident).toContain('ta-memberbar-rebuild');
     expect(resident).toContain('>重建<');
@@ -850,7 +850,11 @@ describe('成员栏「重建」按钮渲染（D58：仅常驻成员行，与停�
       roster: [memberEntry({ roleId: 'role-t', name: 'Runner', lifecycle: 'task' })],
       onRebuildMember: () => undefined,
     });
-    expect(taskMember).not.toContain('ta-memberbar-rebuild');
+    expect(taskMember).toContain('ta-memberbar-rebuild');
+    expect(taskMember).toContain('title="重建 Runner：');
+    // 单任务小标与重建按钮共存：策略标签不因按钮出现而消失
+    expect(taskMember).toContain('ta-memberbar-task-badge');
+    expect(taskMember).toContain('>单任务<');
   });
 
   it('向后兼容：没有重建通道（老调用方/静态渲染）时不渲染按钮', () => {
@@ -869,14 +873,15 @@ describe('成员栏「重建」按钮渲染（D58：仅常驻成员行，与停�
 // ———————————————— 5. 文案（确认弹层 / 成功提示 / i18n 齐平） ————————————————
 
 describe('确认弹层与成功提示文案', () => {
-  it('skip 确认带任务标题；reset 确认说明「只清一次性成员簿记、常驻与历史不动」', () => {
+  it('skip 确认带任务标题；reset 确认说明「结束本轮、只收尾单任务成员，常驻与历史不动」', () => {
     const skip = pipelineConfirmCopy('skip', '实现登录', tr());
     expect(skip.title).toContain('实现登录');
     expect(skip.confirmLabel).toBe('跳过');
     expect(skip.cancelLabel).toBe('取消');
     const reset = pipelineConfirmCopy('reset', '', tr());
-    expect(reset.title).toBe('重置团队？');
-    expect(reset.body).toContain('一次性');
+    expect(reset.title).toBe('结束本轮并重置团队？');
+    expect(reset.body).toContain('单任务');
+    expect(reset.body).toContain('下一轮');
     expect(reset.body).toContain('常驻成员');
     expect(reset.confirmLabel).toBe('重置');
   });
@@ -889,7 +894,7 @@ describe('确认弹层与成功提示文案', () => {
     expect(pipelineNoticeText('rebuild', 5, tr())).toContain('任务 5');
     expect(pipelineNoticeText('advance', 6, tr())).toContain('任务 6');
     expect(pipelineNoticeText('teardown', null, tr())).toBe('流水线已拆除');
-    expect(pipelineResetNoticeText({ cleared: 5, interrupted: 1 }, tr())).toBe('团队已重置：清理 5 个一次性成员，中断 1 个');
+    expect(pipelineResetNoticeText({ cleared: 5, interrupted: 1 }, tr())).toBe('本轮结束：收尾 5 个单任务成员，中断 1 个');
   });
 
   it('新增 key 中英双语齐全、无空文案（全局 key 齐平由 client-logic 测试守，这里点名新增组）', () => {
@@ -902,7 +907,8 @@ describe('确认弹层与成功提示文案', () => {
     // 关键文案点名（防止被误改成内部词表/英文漏译）
     expect(TEXTS.zh['pipeline.bar.task']).toContain('任务');
     expect(TEXTS.en['pipeline.bar.task']).toContain('Task');
-    expect(TEXTS.en['pipeline.stage.stickyTitle']).toContain('Sticky');
+    // M24 / D80：标题不再绑定「常驻角色」，改为描述「复用已有会话」
+    expect(TEXTS.en['pipeline.stage.stickyTitle']).toContain('Reuse');
   });
 });
 
@@ -965,17 +971,17 @@ describe('进度条渲染（PipelineBarView 静态断言）', () => {
     expect(html).toContain('>○<');
     // push 是 sticky 且未到：◇ + title 提示（fresh 阶段点不带该提示）
     expect(html).toContain('>◇<');
-    expect(html).toContain('title="粘滞：常驻角色，全程同一会话"');
+    expect(html).toContain(`title="${TEXTS.zh['pipeline.stage.stickyTitle']}"`);
     expect(html).toContain('data-current="true"');
     // 未暂停：不出现暂停 chip
     expect(html).not.toContain('已暂停');
   });
 
-  it('sticky 当前阶段：◆ + title 提示「粘滞：常驻角色，全程同一会话」', () => {
+  it('sticky 当前阶段：◆ + 粘滞 title 提示', () => {
     const model = buildPipelineBar(enabledSnapshot({ tasks: [task({ stage: 'push', stageStatus: 'running' })] }))!;
     const html = renderToStaticMarkup(React.createElement(PipelineBarView, { t: tr(), model }));
     expect(html).toContain('>◆<');
-    expect(html).toContain('title="粘滞：常驻角色，全程同一会话"');
+    expect(html).toContain(`title="${TEXTS.zh['pipeline.stage.stickyTitle']}"`);
     expect(html).toContain('data-fresh="false"');
   });
 
@@ -1198,9 +1204,10 @@ describe('「重置团队」按钮（D59：成员栏头部，对普通房间也�
     expect(withoutApi).not.toContain('>重置团队<');
   });
 
-  it('确认弹层文案走 D59 口径（只清一次性成员簿记）', () => {
+  it('确认弹层文案走 D59 / M24 口径（结束本轮：只收尾单任务成员簿记）', () => {
     const copy = pipelineConfirmCopy('reset', '', tr());
-    expect(copy.body).toContain('一次性');
+    expect(copy.body).toContain('单任务');
+    expect(copy.body).toContain('本轮');
     expect(copy.body).toContain('常驻成员');
   });
 });

@@ -82,7 +82,6 @@ const ROLE_INPUT_FIELDS = [
   'avatar',
   'sort',
   'enabled',
-  'lifecycle',
   'agentPreset',
 ] as const;
 
@@ -107,11 +106,6 @@ const ROLE_VIEW_SCHEMA = {
     },
     sort: { type: 'integer' },
     enabled: { type: 'boolean' },
-    lifecycle: {
-      type: 'string',
-      enum: ['resident', 'task'],
-      description: '角色生命周期：resident 常驻成员（跨任务保留上下文）/ task 一次性任务成员（每次投递新开子会话，完成即退场）',
-    },
     agentPreset: {
       type: 'string',
       description: '绑定的 Agent preset id（该 preset 的 persona/工具/技能集）；空串 = 继承 Lead 组合',
@@ -138,7 +132,6 @@ const ROLE_VIEW_SCHEMA = {
     'avatar',
     'sort',
     'enabled',
-    'lifecycle',
     'agentPreset',
     'provider',
     'modelId',
@@ -179,12 +172,12 @@ const TEAM_VIEW_SCHEMA = {
           lifecycle: {
             type: 'string',
             enum: ['resident', 'task'],
-            description: '成员的**生效**生命周期：分组有覆盖时取覆盖，否则取角色库默认（展示用）',
+            description: '成员的**生效**会话策略（展示用）：resident 常驻 / task 单任务（本轮任务内复用会话，本轮结束退场）',
           },
           lifecycleOverride: {
             type: 'string',
             enum: ['', 'resident', 'task'],
-            description: '分组级覆盖值："" = 跟随角色库（未覆盖），task / resident = 本分组对该成员的覆盖（M13 / D60）',
+            description: '分组级覆盖值："" = 未覆盖（按常驻生效），task / resident = 本分组对该成员的覆盖（M13 / D60；M24 起是唯一设置位置）',
           },
         },
         required: ['id', 'name', 'color', 'enabled', 'lifecycle', 'lifecycleOverride'],
@@ -452,7 +445,6 @@ function roleView(role: Role, withPrompt: boolean, teams: readonly string[]): Re
     avatar: role.avatar,
     sort: role.sort,
     enabled: role.enabled,
-    lifecycle: role.lifecycle,
     agentPreset: role.agentPreset,
     provider: role.provider,
     modelId: role.model,
@@ -553,7 +545,6 @@ function roleFields(role: Role): Record<string, unknown> {
     avatar: role.avatar,
     sort: role.sort,
     enabled: role.enabled,
-    lifecycle: role.lifecycle,
     agentPreset: role.agentPreset,
   };
 }
@@ -630,12 +621,6 @@ function roleTool(deps: ConfigToolsDeps): ConfigToolDefinition {
         },
         sort: { type: 'integer', description: '列表排序值（小的在前，缺省 0）' },
         enabled: { type: 'boolean', description: '停用后不出现在选择器、不能编入新房间（已开启房间不受影响）' },
-        lifecycle: {
-          type: 'string',
-          enum: ['resident', 'task'],
-          description:
-            '角色生命周期：resident（常驻成员，缺省；跨任务复用同一子会话、保留上下文）/ task（一次性任务成员；每次投递新开子会话，任务完成即退场）',
-        },
         agentPreset: {
           type: 'string',
           description:
@@ -731,7 +716,7 @@ function teamTool(deps: ConfigToolsDeps): ConfigToolDefinition {
   return {
     name: 'teamagents_team',
     description:
-      '管理预分组（新建/修改/删除/查看/复制）。预分组=开房时选用的角色阵容，成员顺序即群内顺序。可带分组级团队约定（prompt：≤4000 字符，开房时快照进房间、注入 Lead 与每个成员的章程；空=不注入，改它不影响已开启房间）。list 默认只给 hasPrompt（省上下文），要读约定全文加 includePrompt:true；create/update/duplicate 回执恒带全文。成员可逐人覆盖会话策略（members[].lifecycle：省略=跟随角色库，task=单任务每轮新会话，resident=常驻全程复用）。用法：action 选 list/create/update/delete/duplicate；update/delete/duplicate 传 id，delete 还要 confirm: true。duplicate 复制说明、团队约定、成员顺序与逐成员会话策略覆盖，不碰既有房间（快照语义不变）。',
+      '管理预分组（新建/修改/删除/查看/复制）。预分组=开房时选用的角色阵容，成员顺序即群内顺序。可带分组级团队约定（prompt：≤4000 字符，开房时快照进房间、注入 Lead 与每个成员的章程；空=不注入，改它不影响已开启房间）。list 默认只给 hasPrompt（省上下文），要读约定全文加 includePrompt:true；create/update/duplicate 回执恒带全文。成员可逐人设置会话策略（members[].lifecycle：省略或 "" = 常驻（缺省），task = 单任务（本轮任务内复用同一子会话，本轮结束退场），resident = 常驻（跨轮复用））。用法：action 选 list/create/update/delete/duplicate；update/delete/duplicate 传 id，delete 还要 confirm: true。duplicate 复制说明、团队约定、成员顺序与逐成员会话策略覆盖，不碰既有房间（快照语义不变）。',
     parameters: {
       type: 'object',
       properties: {
@@ -760,7 +745,7 @@ function teamTool(deps: ConfigToolsDeps): ConfigToolDefinition {
         members: {
           type: 'array',
           description:
-            '成员数组（与 roleIds 二选一，不能同时给）：每项 { roleId, lifecycle? }；lifecycle 省略或 "" = 跟随角色库，task = 覆盖为单任务（每轮新会话），resident = 覆盖为常驻（全程复用）。数组顺序即群内成员顺序',
+            '成员数组（与 roleIds 二选一，不能同时给）：每项 { roleId, lifecycle? }；lifecycle 省略或 "" = 常驻（缺省），task = 单任务（本轮任务内复用会话，本轮结束退场），resident = 常驻（跨轮复用）。数组顺序即群内成员顺序',
           items: {
             type: 'object',
             properties: {
@@ -768,7 +753,7 @@ function teamTool(deps: ConfigToolsDeps): ConfigToolDefinition {
               lifecycle: {
                 type: 'string',
                 enum: ['', 'resident', 'task'],
-                description: '该成员在本分组里的会话策略覆盖："" 或省略 = 跟随角色库；task = 单任务（每轮新会话）；resident = 常驻（全程复用）',
+                description: '该成员在本分组里的会话策略："" 或省略 = 常驻（缺省）；task = 单任务（本轮任务内复用同一子会话，本轮结束退场）；resident = 常驻（跨轮复用）',
               },
             },
             required: ['roleId'],

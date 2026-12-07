@@ -42,17 +42,19 @@ export interface IdGen {
 }
 
 /**
- * 角色生命周期（M8，设计 §19.1 / D29）：
- * - `resident`（缺省）= 常驻对话成员：@ / 派发即答，跨任务复用同一子会话保留上下文；
- * - `task` = 一次性任务成员：每次投递新开子会话，任务完成即退场（上下文不跨任务）。
+ * 成员会话策略（M8 引入，M24 / D80 收口为**纯分组级**设置）：
+ * - `resident`（缺省）= 常驻成员：@ / 派发即答，跨任务复用同一子会话保留上下文；
+ * - `task` = 单任务成员：生命周期绑定「一轮任务」——这一轮内可被反复派发、始终同一个子会话；
+ *   本轮结束（流水线任务结算 / Lead 调 reset_team）才退场，下一轮重新拉起。
  * enable 时固化进房间成员快照（房间内稳定，同 D3 快照语义）。
  */
 export type RoleLifecycle = 'resident' | 'task';
 
 /**
- * 分组级生命周期覆盖值（M13 / D60）：`''` = **未覆盖**（跟随角色库的 lifecycle），
- * `'task'` / `'resident'` = 该分组对这个成员的覆盖。空串不是合法覆盖值，只是「未覆盖」标记；
- * 生效值 = `lifecycleOverride || role.lifecycle`。
+ * 分组级会话策略覆盖值（M13 / D60，M24 / D80 起是**唯一**的设置位置）：
+ * `''` = 未覆盖（按 `resident` 生效，旧分组升级后的默认值），
+ * `'task'` / `'resident'` = 该分组对这个成员的覆盖。
+ * 生效值 = `lifecycleOverride || 'resident'`。
  */
 export type LifecycleOverride = '' | RoleLifecycle;
 
@@ -73,7 +75,6 @@ export interface Role {
   avatar: string;
   sort: number;
   enabled: boolean;
-  lifecycle: RoleLifecycle;
   /**
    * 绑定的 Agent preset id（M9，设计 §20 / D36）：承载角色专属技能与工具集（persona/工具/技能），
    * 派发时透传给子会话（`startActivation({agentPreset})`）。空串 = 继承 Lead 的组合（现状）。
@@ -92,12 +93,12 @@ export interface TeamRoleEntry {
   color: string;
   sort: number;
   /**
-   * 生效的生命周期（M8 / M13 / D60）：`lifecycleOverride` 非空取覆盖，否则取角色库实时值。
-   * 选阵容时据此区分常驻 / 一次性任务成员（名册不是快照，enable 时才固化进房间）。
+   * 生效的会话策略（M8 / M13 / D60；M24 / D80 收口）：`lifecycleOverride` 非空取覆盖，
+   * 否则 `resident`。选阵容时据此区分常驻 / 单任务成员（名册不是快照，enable 时才固化进房间）。
    */
   lifecycle: RoleLifecycle;
   /**
-   * 分组级生命周期覆盖（M13 / D60）：`''` = 未覆盖（跟随角色库，旧分组升级后的默认值），
+   * 分组级会话策略覆盖（M13 / D60）：`''` = 未覆盖（按常驻生效），
    * `'task'` / `'resident'` = 本分组对这个成员的覆盖。
    */
   lifecycleOverride: LifecycleOverride;
@@ -308,6 +309,13 @@ export const MIGRATIONS: readonly string[] = [
   ALTER TABLE teams ADD COLUMN prompt TEXT NOT NULL DEFAULT '';
   ALTER TABLE rooms ADD COLUMN team_prompt TEXT NOT NULL DEFAULT '';
   `,
+  `
+  -- v11（M24 / D80）：角色库不再有生命周期设置（设计 §31.2）。lifecycle 从「角色属性」降级为
+  -- 纯分组级会话策略（team_members.lifecycle）——角色只描述「是谁 / 怎么干活」，常驻还是单任务
+  -- 由分组在开房前逐成员决定。roles.lifecycle 已无读写方（v4 增列），直接删列，避免库里留一份
+  -- 会误导配置者的僵尸字段。旧分组与已开启房间不受影响：房间生命周期来自 room_members.snapshot。
+  ALTER TABLE roles DROP COLUMN lifecycle;
+  `,
 ];
 
 /**
@@ -339,7 +347,6 @@ interface RoleRow {
   color: string;
   sort: number;
   enabled: number;
-  lifecycle: string;
   agent_preset: string;
   avatar: string;
   created_at: string;
@@ -347,11 +354,22 @@ interface RoleRow {
 }
 
 const ROLE_COLUMNS =
-  'id, name, description, prompt, provider, model, reasoning_effort, color, sort, enabled, created_at, updated_at, lifecycle, agent_preset, avatar';
+  'id, name, description, prompt, provider, model, reasoning_effort, color, sort, enabled, created_at, updated_at, agent_preset, avatar';
 
-/** 库列 → lifecycle：只认两个字面量，其它值（历史脏数据）退回缺省 resident，读路径不崩 */
-function toLifecycle(raw: string): RoleLifecycle {
-  return raw === 'task' ? 'task' : 'resident';
+/** `team_members.lifecycle` 原始值 → 覆盖值：只认两个生命周期字面量，其它（脏数据）按未覆盖 */
+function toLifecycleOverride(raw: string): LifecycleOverride {
+  return raw === 'task' || raw === 'resident' ? raw : '';
+}
+
+interface MemberRow {
+  team_id: string;
+  role_id: string;
+  sort: number;
+  name: string;
+  description: string;
+  color: string;
+  /** team_members.lifecycle（M13 覆盖值；'' = 未覆盖） */
+  member_lifecycle: string;
 }
 
 function toRole(row: RoleRow): Role {
@@ -367,29 +385,10 @@ function toRole(row: RoleRow): Role {
     avatar: row.avatar,
     sort: row.sort,
     enabled: row.enabled === 1,
-    lifecycle: toLifecycle(row.lifecycle),
     agentPreset: row.agent_preset,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
-}
-
-interface MemberRow {
-  team_id: string;
-  role_id: string;
-  sort: number;
-  name: string;
-  description: string;
-  color: string;
-  /** 角色库的 lifecycle（未覆盖时的生效值来源，M13 起查询别名） */
-  role_lifecycle: string;
-  /** team_members.lifecycle（M13 覆盖值；'' = 未覆盖） */
-  member_lifecycle: string;
-}
-
-/** `team_members.lifecycle` 原始值 → 覆盖值：只认两个生命周期字面量，其它（脏数据）按未覆盖 */
-function toLifecycleOverride(raw: string): LifecycleOverride {
-  return raw === 'task' || raw === 'resident' ? raw : '';
 }
 
 function toTeam(
@@ -409,8 +408,8 @@ function toTeam(
         description: member.description,
         color: member.color,
         sort: member.sort,
-        // 生效值 = 覆盖值 || 角色库实时值（空串走角色）
-        lifecycle: lifecycleOverride === '' ? toLifecycle(member.role_lifecycle) : lifecycleOverride,
+        // 生效值 = 覆盖值 || 缺省常驻（M24 / D80：角色库不再提供生命周期默认值）
+        lifecycle: lifecycleOverride === '' ? 'resident' : lifecycleOverride,
         lifecycleOverride,
       };
     }),
@@ -454,9 +453,7 @@ export function createRole(db: SqlWriter, input: unknown, gen: IdGen): Role {
   assertNameAvailable(db, fields.name, null);
   const id = gen.roleId();
   const now = gen.now();
-  db.prepare(
-    `INSERT INTO roles (${ROLE_COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-  ).run(
+  db.prepare(`INSERT INTO roles (${ROLE_COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
     id,
     fields.name,
     fields.description,
@@ -469,7 +466,6 @@ export function createRole(db: SqlWriter, input: unknown, gen: IdGen): Role {
     fields.enabled ? 1 : 0,
     now,
     now,
-    fields.lifecycle,
     fields.agentPreset,
     fields.avatar,
   );
@@ -489,7 +485,7 @@ export function updateRole(db: SqlWriter, id: string, input: unknown, gen: IdGen
   const next: Role = { ...current, ...patch };
   const now = gen.now();
   db.prepare(
-    `UPDATE roles SET name = ?, description = ?, prompt = ?, provider = ?, model = ?, reasoning_effort = ?, color = ?, sort = ?, enabled = ?, updated_at = ?, lifecycle = ?, agent_preset = ?, avatar = ? WHERE id = ?`,
+    `UPDATE roles SET name = ?, description = ?, prompt = ?, provider = ?, model = ?, reasoning_effort = ?, color = ?, sort = ?, enabled = ?, updated_at = ?, agent_preset = ?, avatar = ? WHERE id = ?`,
   ).run(
     next.name,
     next.description,
@@ -501,7 +497,6 @@ export function updateRole(db: SqlWriter, id: string, input: unknown, gen: IdGen
     next.sort,
     next.enabled ? 1 : 0,
     now,
-    next.lifecycle,
     next.agentPreset,
     next.avatar,
     id,
@@ -537,7 +532,7 @@ export function listTeams(db: SqlDatabase): Team[] {
   const members = db
     .prepare(
       `SELECT m.team_id, m.role_id, m.sort, r.name, r.description, r.color,
-              r.lifecycle AS role_lifecycle, m.lifecycle AS member_lifecycle
+              m.lifecycle AS member_lifecycle
        FROM team_members m JOIN roles r ON r.id = m.role_id
        ORDER BY m.sort ASC, m.role_id ASC`,
     )
@@ -570,7 +565,7 @@ export function getTeam(db: SqlDatabase, id: string): Team | undefined {
   const members = db
     .prepare(
       `SELECT m.team_id, m.role_id, m.sort, r.name, r.description, r.color,
-              r.lifecycle AS role_lifecycle, m.lifecycle AS member_lifecycle
+              m.lifecycle AS member_lifecycle
        FROM team_members m JOIN roles r ON r.id = m.role_id
        WHERE m.team_id = ?
        ORDER BY m.sort ASC, m.role_id ASC`,

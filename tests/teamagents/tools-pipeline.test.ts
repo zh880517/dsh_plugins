@@ -2,7 +2,7 @@
 // 真行为直测（不 mock theater）：内存 node:sqlite + 真实迁移 + 真实房间/流水线数据层；
 // subagents 给假件（不真拉 Agent）——契约逐字段对齐 pipeline-api-contract.md §1/§2/§6。
 import { describe, expect, it } from 'vitest';
-import { createRole, migrateSchema, type IdGen } from '../../plugins/teamagents/src/db.js';
+import { createRole, createTeam, migrateSchema, type IdGen } from '../../plugins/teamagents/src/db.js';
 import type {
   SubagentActivationLike,
   SubagentPromptRequestLike,
@@ -104,13 +104,27 @@ async function setup(options: { interrupt?: boolean; interruptError?: Error; sta
   const db = new NodeSqliteDb(':memory:');
   migrateSchema(db);
   const gen = makeGen();
-  const dev = createRole(db, { name: 'Dev', description: '写代码', lifecycle: 'task' }, gen);
-  const reviewer = createRole(db, { name: 'Reviewer', description: '审查实现', lifecycle: 'task' }, gen);
-  const publisher = createRole(db, { name: 'Publisher', description: '推送部署', lifecycle: 'resident' }, gen);
-  const architect = createRole(db, { name: 'Architect', description: '把关方案', lifecycle: 'resident' }, gen);
+  // M24 / D80：角色库不再有 lifecycle——单任务只是预分组里的会话策略，enable 时固化进房间快照。
+  const dev = createRole(db, { name: 'Dev', description: '写代码' }, gen);
+  const reviewer = createRole(db, { name: 'Reviewer', description: '审查实现' }, gen);
+  const publisher = createRole(db, { name: 'Publisher', description: '推送部署' }, gen);
+  const architect = createRole(db, { name: 'Architect', description: '把关方案' }, gen);
+  const team = createTeam(
+    db,
+    {
+      name: '流水线工具组',
+      members: [
+        { roleId: dev.id, lifecycle: 'task' },
+        { roleId: reviewer.id, lifecycle: 'task' },
+        { roleId: publisher.id, lifecycle: 'resident' },
+        { roleId: architect.id, lifecycle: 'resident' },
+      ],
+    },
+    gen,
+  );
   await enableRoom(
     db,
-    { sessionId: ROOM, roleIds: [dev.id, reviewer.id, publisher.id, architect.id] },
+    { sessionId: ROOM, teamId: team.id },
     { sessionCheck: async () => ({ exists: true, blank: true }), gen },
   );
   const subagents = fakeSubagents({ interruptError: options.interruptError, startError: options.startError });
@@ -347,7 +361,7 @@ describe('teamagents_pipeline_status（契约 §6 逐字段）', () => {
     h.dispose();
   });
 
-  it('已声明：enabled/pipeline（fresh 派生 + failTo:null）/pipelineStatus/progress/tasks/activeHandoff', async () => {
+  it('已声明：enabled/pipeline（fresh 由成员行派生 + failTo:null）/pipelineStatus/progress/tasks/activeHandoff', async () => {
     const h = await setup();
     await createPipeline(h);
     const payload = (await toolOf(h, 'teamagents_pipeline_status').execute({}, EXEC)) as any;
@@ -367,10 +381,15 @@ describe('teamagents_pipeline_status（契约 §6 逐字段）', () => {
     expect(payload.enabled).toBe(true);
     expect(payload.pipeline.autoAdvance).toBe(true);
     expect(payload.pipeline.maxAttempts).toBe(3);
+    // M24 / D80：fresh 由成员行派生——create 已把 dev 拉起（running + child-1）→ sticky(false)；
+    // review/push 还没被拉起（not_started + 无 child）→ 下一次派发会新开会话 = fresh(true)。
+    expect(memberRow(h, 'Dev')).toMatchObject({ member_status: 'running', child_session_id: 'child-1' });
+    expect(memberRow(h, 'Reviewer')).toMatchObject({ member_status: 'not_started', child_session_id: null });
+    expect(memberRow(h, 'Publisher')).toMatchObject({ member_status: 'not_started', child_session_id: null });
     expect(payload.pipeline.stages.map((stage: any) => [stage.id, stage.fresh, stage.failTo])).toEqual([
-      ['dev', true, null],
+      ['dev', false, null],
       ['review', true, 'dev'],
-      ['push', false, null],
+      ['push', true, null],
     ]);
     expect(payload.pipelineStatus).toBe('running');
     expect(payload.progress).toEqual({ total: 2, done: 0, activeSeq: 1 });
@@ -460,6 +479,57 @@ describe('teamagents_pipeline_control：七动作矩阵', () => {
     h.dispose();
   });
 
+  it('skip 即「本轮结束」（M24）：本轮用过的单任务成员收尾为 ended 并播报，常驻成员不动', async () => {
+    const h = await setup();
+    // 只有一条任务：skip 后没有下一条会被激活，能直接观察成员行（有多条时下一条会立刻派发覆盖行）
+    await createPipeline(h, { tasks: [{ title: '唯一任务' }] });
+    const target = activeTask(h);
+    // 造本轮状态：Dev 已跑完一步（idle，有 child）、Reviewer 也 idle；Publisher 是常驻，保持 idle
+    h.db
+      .prepare("UPDATE room_members SET child_session_id = 'child-dev', member_status = 'idle', dispatch_count = 1 WHERE room_id = ? AND role_id = ?")
+      .run(ROOM, h.roleIds.Dev);
+    h.db
+      .prepare("UPDATE room_members SET child_session_id = 'child-rev', member_status = 'idle', dispatch_count = 1 WHERE room_id = ? AND role_id = ?")
+      .run(ROOM, h.roleIds.Reviewer);
+    h.db
+      .prepare("UPDATE room_members SET child_session_id = 'child-pub', member_status = 'idle', dispatch_count = 1 WHERE room_id = ? AND role_id = ?")
+      .run(ROOM, h.roleIds.Publisher);
+
+    await control(h, { action: 'skip', taskId: target.taskId });
+
+    expect(memberRow(h, 'Dev')).toMatchObject({ member_status: 'ended', child_session_id: 'child-dev' });
+    expect(memberRow(h, 'Reviewer')).toMatchObject({ member_status: 'ended', child_session_id: 'child-rev' });
+    expect(memberRow(h, 'Publisher')).toMatchObject({ member_status: 'idle', child_session_id: 'child-pub' }); // 常驻不动
+    const systemContents = (h.db
+      .prepare("SELECT content FROM room_messages WHERE room_id = ? AND kind = 'system' ORDER BY seq ASC")
+      .all(ROOM) as Array<{ content: string }>).map((row) => row.content);
+    expect(systemContents).toContain('流水线 · 本轮任务结束：Dev、Reviewer 已退场（下一轮重新拉起）');
+    h.dispose();
+  });
+
+  it('skip 排队中的任务（queued）**不**收尾本轮成员（本轮还在继续，M24 审查 N1）', async () => {
+    const h = await setup();
+    await createPipeline(h); // tasks[0] active（dev 在跑），tasks[1] queued
+    const queued = h.db
+      .prepare("SELECT task_id, seq FROM room_tasks WHERE room_id = ? AND status = 'queued' ORDER BY seq ASC LIMIT 1")
+      .get(ROOM) as { task_id: string; seq: number };
+    // 本轮里 Dev 已经跑完一步（idle 有 child）：跳一条排队任务不该把它清场
+    h.db
+      .prepare("UPDATE room_members SET child_session_id = 'child-dev', member_status = 'idle', dispatch_count = 1 WHERE room_id = ? AND role_id = ?")
+      .run(ROOM, h.roleIds.Dev);
+
+    const result = (await control(h, { action: 'skip', taskId: queued.task_id })) as any;
+
+    expect(result.task).toMatchObject({ taskId: queued.task_id, status: 'cancelled' });
+    expect(activeTask(h)).toMatchObject({ seq: 1, status: 'active' }); // 本轮任务仍是第 1 条
+    expect(memberRow(h, 'Dev')).toMatchObject({ member_status: 'idle', child_session_id: 'child-dev' });
+    const systemContents = (h.db
+      .prepare("SELECT content FROM room_messages WHERE room_id = ? AND kind = 'system' ORDER BY seq ASC")
+      .all(ROOM) as Array<{ content: string }>).map((row) => row.content);
+    expect(systemContents.some((content) => content.includes('本轮任务结束'))).toBe(false);
+    h.dispose();
+  });
+
   it('skip（failed 任务）：failed→cancelled 并激活下一条', async () => {
     const h = await setup();
     await createPipeline(h);
@@ -492,7 +562,7 @@ describe('teamagents_pipeline_control：七动作矩阵', () => {
     expect(result.task.status).toBe('active');
     expect(activeTask(h).attempts).toBe(1); // error 族 retry 不耗 attempts（D49）
     expect(activeTask(h).stageStatus).toBe('running');
-    // 合成态里成员行仍是 running（task 角色 running 复用同一会话）——重派没换会话
+    // 合成态里成员行仍是 running（单任务成员 running 复用同一会话）——重派没换会话
     expect(h.subagents.prompts).toHaveLength(1);
     h.dispose();
   });
@@ -546,11 +616,19 @@ describe('teamagents_pipeline_control：七动作矩阵', () => {
     h.dispose();
   });
 
-  it('rebuild（fresh 阶段）→ 三段式拒绝（D58：task 角色每阶段本就新会话）', async () => {
+  it('rebuild（单任务成员阶段，M24 起不再 400）：interrupt 在跑 + 行 ended + 原阶段回 pending + kick 新会话', async () => {
     const h = await setup();
-    await createPipeline(h);
-    const error = await expectToolError(control(h, { action: 'rebuild', taskId: activeTask(h).taskId }), '一次性（task）', 'retry');
-    expect(error.message).toContain('rebuild');
+    await createPipeline(h); // dev 是单任务成员，首段已派发在跑：child-1
+    expect(memberRow(h, 'Dev')).toMatchObject({ member_status: 'running', child_session_id: 'child-1' });
+    const task = activeTask(h);
+    const result = (await control(h, { action: 'rebuild', taskId: task.taskId })) as any;
+    expect(result.ok).toBe(true);
+    expect(result.task).toMatchObject({ stage: 'dev', status: 'active' });
+    // 在跑的阶段先 interrupt（fire-and-return），行收口 ended 后重派 = 全新子会话
+    expect(h.subagents.interrupts).toEqual([{ targetSessionId: 'child-1', authority: { kind: 'user' } }]);
+    expect(activeTask(h)).toMatchObject({ stage: 'dev', stageStatus: 'running', stageChild: 'child-2' });
+    expect(memberRow(h, 'Dev')).toMatchObject({ member_status: 'running', child_session_id: 'child-2', dispatch_count: 2 });
+    expect(result.pipelineStatus).toBe('running');
     h.dispose();
   });
 
@@ -657,7 +735,7 @@ describe('teamagents_pipeline_control：七动作矩阵', () => {
     h.dispose();
   });
 
-  it('rebuild 前置：queued 任务 → task-not-active；阶段定义缺失 / 名册无阶段角色 → 通用三段式（不误报 fresh）', async () => {
+  it('rebuild 前置：queued 任务 → task-not-active；阶段定义缺失 / 名册无阶段角色 → 通用三段式', async () => {
     const h = await setup();
     await createPipeline(h);
     const queued = listRoomTasks(h.db, ROOM).find((task) => task.status === 'queued')!;
@@ -667,15 +745,13 @@ describe('teamagents_pipeline_control：七动作矩阵', () => {
     h.db
       .prepare('UPDATE rooms SET pipeline = ? WHERE id = ?')
       .run(JSON.stringify({ stages: [{ id: 'deploy', role: 'Publisher', kind: 'work' }], autoAdvance: true, maxAttempts: 3 }), ROOM);
-    const stageMissing = await expectToolError(control(h, { action: 'rebuild', taskId: activeTask(h).taskId }), '不在流水线定义里');
-    expect(stageMissing.message).not.toContain('一次性（task）');
+    await expectToolError(control(h, { action: 'rebuild', taskId: activeTask(h).taskId }), '不在流水线定义里');
 
     // 名册里没有阶段角色（定义存在但角色名不在快照）
     h.db
       .prepare('UPDATE rooms SET pipeline = ? WHERE id = ?')
       .run(JSON.stringify({ stages: [{ id: 'dev', role: 'Ghost', kind: 'work' }], autoAdvance: true, maxAttempts: 3 }), ROOM);
-    const memberMissing = await expectToolError(control(h, { action: 'rebuild', taskId: activeTask(h).taskId }), '名册里没有阶段角色');
-    expect(memberMissing.message).not.toContain('一次性（task）');
+    await expectToolError(control(h, { action: 'rebuild', taskId: activeTask(h).taskId }), '名册里没有阶段角色');
     h.dispose();
   });
 

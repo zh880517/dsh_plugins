@@ -18,14 +18,14 @@ export interface RoleFields {
   avatar: string;
   sort: number;
   enabled: boolean;
-  lifecycle: RoleLifecycle;
   /** 绑定的 Agent preset id（M9，D36）：空串 = 继承 Lead 组合；只校验格式，存在性在派发时校验 */
   agentPreset: string;
 }
 
 /**
- * 预分组成员输入（M13 / D60）：`lifecycle` 三态——`''` = 跟随角色库的 lifecycle（未覆盖），
- * `'task'` / `'resident'` = 该分组对这个成员的覆盖。空串不是合法覆盖值，只是「未覆盖」标记。
+ * 预分组成员输入（M13 / D60；M24 / D80 起是会话策略的**唯一**设置位置）：`lifecycle` 三态——
+ * `''` = 未覆盖（按常驻生效），`'task'` / `'resident'` = 该分组对这个成员的覆盖。
+ * 空串不是合法覆盖值，只是「未覆盖」标记。
  */
 export interface TeamMemberInput {
   roleId: string;
@@ -180,21 +180,6 @@ function readEnabled(object: Record<string, unknown>): boolean | undefined {
 }
 
 /**
- * 角色生命周期（M8，D29）：只接受 `resident` / `task` 两个字面量；省略 = 调用方按缺省
- * resident 处理（readRoleInput 补默认、readRolePatch 不改原值）。
- */
-function readLifecycle(object: Record<string, unknown>): RoleLifecycle | undefined {
-  if (!Object.hasOwn(object, 'lifecycle')) return undefined;
-  const value = object.lifecycle;
-  if (value === 'resident' || value === 'task') return value;
-  fail(
-    'lifecycle',
-    `lifecycle 必须是 resident 或 task 之一（收到 ${JSON.stringify(value)}）`,
-    'lifecycle 传 "resident"（常驻成员：跨任务复用同一子会话、保留上下文）或 "task"（一次性任务成员：每次投递新开子会话，任务完成即退场）；省略该字段 = resident。',
-  );
-}
-
-/**
  * Agent preset id 的格式（M9，D36）：空串合法（继承 Lead 组合）；非空必须是小写字母/数字
  * 开头、后续可含 `a-z0-9._-`、最长 64 字符（preset id 是 YAML 里的键，禁止空白与路径分隔符）。
  * 这里**只校验格式**——preset 是否存在/可部署由派发时的宿主服务校验（preset 启动期装载，
@@ -248,7 +233,6 @@ export function readRoleInput(body: unknown): RoleFields {
     avatar: readAvatar(object) ?? '',
     sort: readSort(object) ?? 0,
     enabled: readEnabled(object) ?? true,
-    lifecycle: readLifecycle(object) ?? 'resident',
     agentPreset: readAgentPreset(object) ?? '',
   };
 }
@@ -279,8 +263,6 @@ export function readRolePatch(body: unknown): Partial<RoleFields> {
   if (sort !== undefined) patch.sort = sort;
   const enabled = readEnabled(object);
   if (enabled !== undefined) patch.enabled = enabled;
-  const lifecycle = readLifecycle(object);
-  if (lifecycle !== undefined) patch.lifecycle = lifecycle;
   const agentPreset = readAgentPreset(object);
   if (agentPreset !== undefined) patch.agentPreset = agentPreset;
   return patch;
@@ -356,9 +338,9 @@ function readRoleIds(object: Record<string, unknown>): string[] | undefined {
 }
 
 /**
- * members 元素（M13 / D60）：`{ roleId, lifecycle? }` 形状。`roleId` 非空字符串、数组内去重
- * 保序（数组顺序即成员顺序）；`lifecycle` 省略 = `''`（跟随角色库），出现时只认
- * `'' | 'task' | 'resident'` 三态，其它值（含 null）一律拒绝。
+ * members 元素（M13 / D60；M24 / D80 起是会话策略的**唯一**入口）：`{ roleId, lifecycle? }` 形状。
+ * `roleId` 非空字符串、数组内去重保序（数组顺序即成员顺序）；`lifecycle` 省略 = `''`（未覆盖，
+ * 按常驻生效），出现时只认 `'' | 'task' | 'resident'` 三态，其它值（含 null）一律拒绝。
  */
 function readMembers(object: Record<string, unknown>): TeamMemberInput[] | undefined {
   if (!Object.hasOwn(object, 'members')) return undefined;
@@ -401,7 +383,7 @@ function readMembers(object: Record<string, unknown>): TeamMemberInput[] | undef
         fail(
           `${field}.lifecycle`,
           `members 第 ${index + 1} 项的 lifecycle 不合法（收到 ${JSON.stringify(raw)}）`,
-          'lifecycle 三态：省略或 "" = 跟随角色库（不覆盖）；"task" = 覆盖为一次性任务成员（每轮新会话）；"resident" = 覆盖为常驻成员（全程复用）。',
+          'lifecycle 三态：省略或 "" = 常驻（缺省）；"task" = 单任务（本轮任务内复用会话，本轮结束退场）；"resident" = 常驻（跨轮复用）。',
         );
       }
       lifecycle = raw as LifecycleOverride;

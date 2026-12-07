@@ -274,10 +274,11 @@ describe('teamagents_roster', () => {
     });
     expect(schema.properties.roster.items.required).toContain('agentPreset');
 
-    // 行数据：task 角色开启的房间
+    // 行数据：按预分组开启的单任务房间（M24 / D80：会话策略只能由分组设置）
     const db = openDatabase();
-    const tasker = createRole(db, { name: 'Tasker', description: '一次性干活', lifecycle: 'task' }, idGen);
-    await enableRoom(db, { sessionId: 'session-task', roleIds: [tasker.id] }, sessionChecks);
+    const tasker = createRole(db, { name: 'Tasker', description: '单任务干活' }, idGen);
+    const team = createTeam(db, { name: '单任务组', members: [{ roleId: tasker.id, lifecycle: 'task' }] }, idGen);
+    await enableRoom(db, { sessionId: 'session-task', teamId: team.id }, sessionChecks);
     const taskRoster = (await toolOf('teamagents_roster').execute({}, { agent: { id: 'session-task' } })) as {
       roster: Array<{ name: string; lifecycle: string }>;
     };

@@ -1,9 +1,11 @@
 // 活性对账守门（M14 / D63，设计 §24.4 / §24.11）：reconcileRoom 的证据矩阵 + 流水线阶段
-// 「只暂停不猜结论」 + deliverToMember 复用判定前的自动对账。
+// 「只暂停不猜结论」 + deliverToMember / dispatchToMember / mention 各触发点的自动对账。
+// M24 / D80：对账一律把卡住的 running 行置回 idle（resident 与 task 同口径）——对账不是用户
+// 动作，不替用户做「本轮结束」的裁决；因此纠正后各通道都走 prompt 复用，而不是新开子会话。
 // 纯逻辑直测：内存 node:sqlite + 真实迁移/房间/流水线数据层，subagents 给假件（不真拉 Agent）。
 import { describe, expect, it } from 'vitest';
 import { NodeSqliteDb } from '../../plugins/teamagents/src/sqlite.js';
-import { createRole, migrateSchema, type IdGen, type SqlWriter } from '../../plugins/teamagents/src/db.js';
+import { createRole, createTeam, migrateSchema, type IdGen, type SqlWriter } from '../../plugins/teamagents/src/db.js';
 import { enableRoom, loadDispatchRoom } from '../../plugins/teamagents/src/rooms.js';
 import {
   createPipeline,
@@ -122,18 +124,27 @@ interface Seeded {
 
 const ROOM_ID = 'room-1';
 
-/** Dev=一次性任务成员（task）/ Architect、Push=常驻成员（resident），按 role_id 顺序入册 */
+/** Dev=单任务成员（task）/ Architect、Push=常驻成员（resident），按 role_id 顺序入册 */
 async function seedRoom(options: { devLifecycle?: 'task' | 'resident' } = {}): Promise<Seeded> {
   const db = openMemoryDb();
   const gen = makeGen();
-  const dev = createRole(db, { name: 'Dev', description: '写代码', lifecycle: options.devLifecycle ?? 'task' }, gen);
-  const architect = createRole(db, { name: 'Architect', description: '把关方案', lifecycle: 'resident' }, gen);
-  const push = createRole(db, { name: 'Push', description: '推送部署', lifecycle: 'resident' }, gen);
-  await enableRoom(
+  const dev = createRole(db, { name: 'Dev', description: '写代码' }, gen);
+  const architect = createRole(db, { name: 'Architect', description: '把关方案' }, gen);
+  const push = createRole(db, { name: 'Push', description: '推送部署' }, gen);
+  // 会话策略只能由预分组设置（M24 / D80：角色库已无 lifecycle）
+  const team = createTeam(
     db,
-    { sessionId: ROOM_ID, roleIds: [dev.id, architect.id, push.id] },
-    { sessionCheck: async () => ({ exists: true, blank: true }), gen },
+    {
+      name: '对账阵容',
+      members: [
+        { roleId: dev.id, lifecycle: options.devLifecycle ?? 'task' },
+        { roleId: architect.id, lifecycle: 'resident' },
+        { roleId: push.id, lifecycle: 'resident' },
+      ],
+    },
+    gen,
   );
+  await enableRoom(db, { sessionId: ROOM_ID, teamId: team.id }, { sessionCheck: async () => ({ exists: true, blank: true }), gen });
   return { db, roomId: ROOM_ID, gen, roles: { dev: dev.id, architect: architect.id, push: push.id } };
 }
 
@@ -209,7 +220,7 @@ function depsOf(db: NodeSqliteDb, subagents: FakeSubagents): ReconcileDeps {
 // ---- 证据矩阵 -----------------------------------------------------------------------
 
 describe('reconcileRoom：成员行按强证据收口（§24.4）', () => {
-  it('resident running + child inactive → idle；task running + child inactive → ended；各播报一条 system', async () => {
+  it('resident / task running + child inactive → 都回 idle；各播报一条 system', async () => {
     const seeded = await seedRoom();
     const { db, roomId, roles } = seeded;
     setMember(db, roomId, roles.dev, 'child-dev', 'running');
@@ -231,10 +242,11 @@ describe('reconcileRoom：成员行按强证据收口（§24.4）', () => {
       correctedMemberNames: ['Dev', 'Architect'], // 名册顺序（role_id ASC）
       reason: '',
     });
-    // 一次性成员退场、常驻成员回空闲（与 member-status.ts 的 completed 分叉同口径）
-    expect(memberRow(db, roomId, roles.dev)).toMatchObject({ child_session_id: 'child-dev', member_status: 'ended' });
+    // M24 / D80：对账一律置 idle（resident 与 task 同口径）——对账不是用户动作，不能替用户
+    // 做「本轮结束」的裁决，所以单任务成员也不在这里退场。
+    expect(memberRow(db, roomId, roles.dev)).toMatchObject({ child_session_id: 'child-dev', member_status: 'idle' });
     expect(memberRow(db, roomId, roles.architect)).toMatchObject({ child_session_id: 'child-arch', member_status: 'idle' });
-    // child 仍在但 activity=running 的成员不受影响（本用例里只有其它成员；Push 未入群）
+    // child 仍在但 activity=running 的成员不受影响（本用例里只有其它成员；Push 未激活）
     expect(memberRow(db, roomId, roles.push).member_status).toBe('not_started');
     // 播报文案逐字（含生命周期无分叉的统一说法）
     expect(systemContents(db, roomId)).toEqual([
@@ -442,7 +454,7 @@ describe('reconcileRoom：流水线阶段只暂停、不猜结论（§24.4 / D47
     const result = await reconcileRoom(depsOf(db, fake), roomId);
 
     expect(result).toMatchObject({ status: 'ok', correctedMembers: 1, correctedStages: 1 });
-    expect(memberRow(db, roomId, roles.dev).member_status).toBe('ended');
+    expect(memberRow(db, roomId, roles.dev).member_status).toBe('idle'); // M24 / D80：对账一律回 idle
     expect(getPipelineStatus(db, roomId)).toBe('paused');
     expect(fake.listCalls).toHaveLength(1);
     expect(systemContents(db, roomId)).toEqual([
@@ -491,27 +503,27 @@ function deliver(h: DeliveryHarness, task: string) {
 }
 
 describe('deliverToMember：复用判定前自动对账（§24.4 触发点①）', () => {
-  it('一次性成员卡 running + child inactive → 对账置 ended 后走拉起（新子会话，不是排队）', async () => {
+  it('单任务成员卡 running + child inactive → 对账回 idle 后走 prompt 复用（同一子会话，不新开）', async () => {
     const seeded = await seedRoom(); // Dev = task
     setMember(seeded.db, seeded.roomId, seeded.roles.dev, 'child-dev', 'running', 2);
     const fake = fakeSubagents({ descendants: [{ kind: 'child', id: 'child-dev', activity: 'inactive' }] });
     const h = deliveryHarness(seeded, fake);
 
-    const receipt = await deliver(h, '下一个一次性任务');
+    const receipt = await deliver(h, '本轮的下一个任务');
 
-    expect(fake.listCalls).toHaveLength(2); // 对账 1 次 + 拉起前撞名域预置 1 次（M21 / D77）
-    expect(receipt.mode).toBe('spawn'); // task 成员只 running 才复用；纠正后走新会话
-    expect(fake.prompts).toHaveLength(0);
-    expect(fake.starts).toHaveLength(1);
+    expect(fake.listCalls).toHaveLength(1); // 只有对账这一次（复用路径不做撞名域预置）
+    expect(receipt.mode).toBe('prompt'); // M24 / D80：task 本轮内复用同一会话
+    expect(receipt.childSessionId).toBe('child-dev');
+    expect(fake.prompts).toHaveLength(1);
+    expect(fake.starts).toHaveLength(0);
     expect(memberRow(h.db, h.roomId, seeded.roles.dev)).toMatchObject({
-      child_session_id: 'child-new-1',
+      child_session_id: 'child-dev',
       member_status: 'running',
       dispatch_count: 3,
     });
     expect(systemContents(h.db, h.roomId)).toEqual([
       '群聊已开启，共 3 名成员',
       'Dev 已失联（对账纠正）：按结束处理',
-      'Dev 已入群',
     ]);
     h.db.close();
   });
@@ -637,7 +649,7 @@ async function expectDispatchError(promise: Promise<unknown>, code: string, ...p
 }
 
 describe('dispatchToMember：running 拦截前先对账（F1；§24.4 触发点②扩展）', () => {
-  it('stale running（child inactive）→ task 成员对账置 ended 后继续派发：拉起新子会话、不再报 member-running', async () => {
+  it('stale running（child inactive）→ task 成员对账回 idle 后继续派发：复用同一子会话、不再报 member-running', async () => {
     const seeded = await seedRoom(); // Dev = task
     setMember(seeded.db, seeded.roomId, seeded.roles.dev, 'child-dev', 'running', 1);
     const fake = fakeSubagents({ descendants: [{ kind: 'child', id: 'child-dev', activity: 'inactive' }] });
@@ -648,19 +660,19 @@ describe('dispatchToMember：running 拦截前先对账（F1；§24.4 触发点�
       dispatchDepsOf(fake),
     );
 
-    expect(fake.listCalls).toHaveLength(2); // 对账 1 次 + 拉起前撞名域预置 1 次（M21 / D77）
-    expect(fake.starts).toHaveLength(1); // 按新行（ended）走拉起
-    expect(fake.prompts).toHaveLength(0);
-    expect(result.member.childSessionId).toBe('child-new-1');
-    expect(fake.starts[0]!.prompt[0]!.text).toContain('再派一次');
+    expect(fake.listCalls).toHaveLength(1); // 只有对账这一次（复用路径不做撞名域预置）
+    expect(fake.starts).toHaveLength(0); // 行已回 idle → 走复用
+    expect(fake.prompts).toHaveLength(1);
+    expect(fake.prompts[0]!.request.childSessionId).toBe('child-dev');
+    expect(result.member.childSessionId).toBe('child-dev');
     expect(memberRow(seeded.db, seeded.roomId, seeded.roles.dev)).toMatchObject({
-      child_session_id: 'child-new-1',
+      child_session_id: 'child-dev',
       member_status: 'running',
       dispatch_count: 2,
     });
-    // 纠正播报 + 入群播报都在（对账没有吞掉正常派发）
+    // 纠正播报在，派发正常完成（对账没有吞掉正常派发）
     expect(systemContents(seeded.db, seeded.roomId)).toContain('Dev 已失联（对账纠正）：按结束处理');
-    expect(systemContents(seeded.db, seeded.roomId)).toContain('Dev 已入群');
+    expect(systemContents(seeded.db, seeded.roomId)).not.toContain('Dev 已入群'); // 复用不落入群
     seeded.db.close();
   });
 
@@ -683,7 +695,7 @@ describe('dispatchToMember：running 拦截前先对账（F1；§24.4 触发点�
     seeded.db.close();
   });
 
-  it('真 running（activity=running）→ 仍抛与 v1.7.0 逐字相同的 member-running 三段式', async () => {
+  it('真 running（activity=running）→ 仍抛 member-running 三段式（单任务成员文案专表「本轮任务」）', async () => {
     const seeded = await seedRoom();
     setMember(seeded.db, seeded.roomId, seeded.roles.dev, 'child-dev', 'running', 1);
     const fake = fakeSubagents({ descendants: [{ kind: 'child', id: 'child-dev', activity: 'running' }] });
@@ -695,11 +707,12 @@ describe('dispatchToMember：running 拦截前先对账（F1；§24.4 触发点�
         dispatchDepsOf(fake),
       ),
       'member-running',
-      // 逐字（M8 / D30 一次性成员文案）
-      '成员 Dev 正在执行上一个一次性任务',
-      '等它退场（完成通知会发到群里）后再派，或先派发其他成员；一次性成员每次派发都是新的子会话，不要重复派同一个任务。',
+      // M24 / D80 单任务成员文案：等这一轮结束，不等退场
+      '成员 Dev 正在执行本轮任务',
+      '等它这一轮结束（完成通知会发到群里）后再派；它的会话在本轮内保持不变，不等它退场——退场只发生在本轮任务结束时。',
     );
-    expect(error.summary).toBe('成员 Dev 正在执行上一个一次性任务');
+    expect(error.summary).toBe('成员 Dev 正在执行本轮任务');
+    expect(error.state).toContain('Dev（工作中）');
     expect(fake.starts).toHaveLength(0);
     expect(fake.prompts).toHaveLength(0);
     expect(fake.listCalls).toHaveLength(1);
@@ -738,13 +751,13 @@ describe('dispatchToMember：running 拦截前先对账（F1；§24.4 触发点�
         dispatchDepsOf(fake),
       ),
       'member-running',
-      '成员 Dev 正在执行上一个一次性任务',
+      '成员 Dev 正在执行本轮任务',
     );
     expect(fake.listCalls).toHaveLength(1);
     seeded.db.close();
   });
 
-  it('成员 mention 链沿用同一自动对账：@ 卡住的 task 成员 → 纠正后拉起新子会话', async () => {
+  it('成员 mention 链沿用同一自动对账：@ 卡住的 task 成员 → 纠正回 idle 后复用同一子会话', async () => {
     const seeded = await seedRoom();
     setMember(seeded.db, seeded.roomId, seeded.roles.architect, 'child-arch', 'running', 1); // 调用者
     setMember(seeded.db, seeded.roomId, seeded.roles.dev, 'child-dev', 'running', 1); // 目标（卡住）
@@ -766,10 +779,11 @@ describe('dispatchToMember：running 拦截前先对账（F1；§24.4 触发点�
     );
 
     expect(result).toMatchObject({ ok: true, target: { name: 'Dev', kind: 'member' }, memberStatus: 'running' });
-    expect(fake.listCalls).toHaveLength(2); // 对账 1 次 + 拉起前撞名域预置 1 次（M21 / D77）
-    expect(fake.starts).toHaveLength(1); // 目标已 ended → 新子会话
-    expect(fake.prompts).toHaveLength(0);
-    expect(memberRow(seeded.db, seeded.roomId, seeded.roles.dev).child_session_id).toBe('child-new-1');
+    expect(fake.listCalls).toHaveLength(1); // 只有对账这一次（复用路径不做撞名域预置）
+    expect(fake.prompts).toHaveLength(1); // M24 / D80：回 idle → 本轮内复用同一会话
+    expect(fake.prompts[0]!.request.childSessionId).toBe('child-dev');
+    expect(fake.starts).toHaveLength(0);
+    expect(memberRow(seeded.db, seeded.roomId, seeded.roles.dev).child_session_id).toBe('child-dev');
     expect(systemContents(seeded.db, seeded.roomId)).toContain('Dev 已失联（对账纠正）：按结束处理');
     seeded.db.close();
   });

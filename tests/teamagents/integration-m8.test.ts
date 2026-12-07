@@ -1,10 +1,13 @@
-// M8 host 层集成测试（v1.2.0，设计 §19.1–§19.3 / §19.6）：真 `apply()` 起插件（fake ctx
-// 复用 host-routes.test.ts 的 helper 思路：fake webServer/tools/agents/subagents/sessionQuery），
+// M8 host 层集成测试（v1.2.0，设计 §19.1–§19.3 / §19.6；M24 / D80 改写）：真 `apply()` 起插件
+// （fake ctx 复用 host-routes.test.ts 的 helper 思路：fake webServer/tools/agents/subagents/sessionQuery），
 // 把跨层链路串起来——
 //   enable 路由（live Agent 的 session.header.cwd → 真临时目录 + `.teamagents/.gitignore`
-//   + 成员快照 lifecycle + Lead 章程注入）→ `teamagents_dispatch` 拉起一次性成员（成员章程
-//   注入）→ `subagent/end(completed)` 退场 → 再派新子会话 → `foldEvent` 投影成员产物
+//   + 成员快照会话策略 + Lead 章程注入）→ `teamagents_dispatch` 拉起单任务成员（成员章程
+//   注入）→ `subagent/end(completed)` 回 idle（本轮内复用）→ 再派走 prompt 复用 →
+//   `teamagents_reset_team`（本轮结束）→ 下一轮新子会话 → `foldEvent` 投影成员产物
 //   → 群消息 `meta.artifacts`。
+// M24 / D80：会话策略只能由预分组设置（roles 不再有 lifecycle，REST 建角色多传的 lifecycle
+// 会被忽略——所以这里必须走 `members:[{roleId, lifecycle}]`）。
 // 不真拉 Agent、不碰真实 `~/.teamagents`：`TEAMAGENTS_HOME` 与 fake Agent 的 cwd 都在
 // os.tmpdir() 下，用例 finally 删除临时工作区并从 fake agents 表摘掉对应 Agent。
 import fs from 'node:fs';
@@ -91,7 +94,7 @@ interface Mounted {
   subagentStarts: SubagentStartSpec[];
   /** 每次 startActivation 铸造的 childId（subagent/end 反查用） */
   subagentChildIds: string[];
-  /** fake subagents.prompt 调用记录（一次性成员不应走到复用通道） */
+  /** fake subagents.prompt 调用记录（M24 / D80：单任务成员本轮内复用，首派不 prompt） */
   subagentPrompts: SubagentPromptRequestLike[];
 }
 
@@ -237,9 +240,9 @@ async function createRole(name: string, extra: Record<string, unknown> = {}): Pr
   return json.role;
 }
 
-/** 走 REST 建预分组（角色 id 有序 = 名册顺序） */
-async function createTeam(name: string, roleIds: string[]): Promise<any> {
-  const { json } = await call(mounted, 'POST', '/teamagents/teams', { name, roleIds });
+/** 走 REST 建预分组（members 有序 = 名册顺序；`lifecycle` 只能在这里设，M24 / D80） */
+async function createTeam(name: string, members: Array<{ roleId: string; lifecycle?: 'resident' | 'task' }>): Promise<any> {
+  const { json } = await call(mounted, 'POST', '/teamagents/teams', { name, members });
   expect(json.error).toBeUndefined();
   return json.team;
 }
@@ -294,24 +297,23 @@ afterAll(() => {
   fs.rmSync(home, { recursive: true, force: true });
 });
 
-describe('M8 集成：enable → 会话临时目录 → lifecycle 快照 → Lead 章程（§19.1/§19.2）', () => {
-  it('POST enable（预分组方式）：建房间 + 真实临时目录 + .gitignore + roster lifecycle + Lead 章程绝对路径与「（一次性）」', async () => {
+describe('M8 集成：enable → 会话临时目录 → 会话策略快照 → Lead 章程（§19.1/§19.2）', () => {
+  it('POST enable（预分组方式）：建房间 + 真实临时目录 + .gitignore + roster lifecycle + Lead 章程绝对路径与「（单任务）」', async () => {
     const cwd = tempCwd();
     const sessionId = 'sess-m8-enable';
     try {
       const role = await createRole('OneShotWriter', {
-        description: '一次性产出报告',
+        description: '单任务产出报告',
         prompt: '你是报告写手。',
-        lifecycle: 'task',
       });
-      const team = await createTeam('一次性小队', [role.id]);
+      const team = await createTeam('单任务小队', [{ roleId: role.id, lifecycle: 'task' }]);
       mounted.sessionQuery.value = blankSessions(sessionId);
       const agent = fakeAgent(sessionId, { cwd });
       mounted.agents.set(sessionId, agent);
 
       const { status, json } = await call(mounted, 'POST', `/teamagents/sessions/${sessionId}/enable`, { teamId: team.id });
       expect(status).toBe(200);
-      expect(json).toEqual({ room: { sessionId, teamName: '一次性小队', memberCount: 1 } });
+      expect(json).toEqual({ room: { sessionId, teamName: '单任务小队', memberCount: 1 } });
 
       // 临时目录真实存在，且 `.teamagents/.gitignore` 固定为 `*`
       const scratchDir = path.join(cwd, '.teamagents', sessionId);
@@ -320,21 +322,21 @@ describe('M8 集成：enable → 会话临时目录 → lifecycle 快照 → Lea
 
       const state = (await call(mounted, 'GET', `/teamagents/sessions/${sessionId}`)).json;
       expect(state.enabled).toBe(true);
-      expect(state.teamName).toBe('一次性小队');
+      expect(state.teamName).toBe('单任务小队');
       expect(state.scratchDir).toBe(scratchDir);
       expect(state.counts.messages).toBe(1); // 临时目录就绪 → 无降级 system 提示
       expect(state.roster).toHaveLength(1);
       expect(state.roster[0]).toMatchObject({
         name: 'OneShotWriter',
-        lifecycle: 'task', // enable 时固化进快照（D29）
+        lifecycle: 'task', // 分组生效值在 enable 时固化进快照（D29）
         memberStatus: 'not_started', // 惰性创建：enable 不拉起子代理（D13）
       });
 
-      // Lead 章程（§19.2 / §19.1）：临时目录绝对路径 + 名册「（一次性）」标记
+      // Lead 章程（§19.2 / §19.1）：临时目录绝对路径 + 名册「（单任务）」标记
       expect(agent.sections).toHaveLength(1);
       const charter = agent.sections[0]!.input.text;
       expect(charter).toContain(`本会话临时目录（全群共享，产物与中间文件都放这里）：${scratchDir}`);
-      expect(charter).toContain('- OneShotWriter：一次性产出报告（一次性）');
+      expect(charter).toContain('- OneShotWriter：单任务产出报告（单任务）');
     } finally {
       mounted.agents.delete(sessionId);
       fs.rmSync(cwd, { recursive: true, force: true });
@@ -342,17 +344,16 @@ describe('M8 集成：enable → 会话临时目录 → lifecycle 快照 → Lea
   });
 });
 
-describe('M8 集成：一次性成员派发 → 退场 → 再派新子会话（§19.1/D30）', () => {
-  it('teamagents_dispatch 走 spawn（成员章程注入）→ subagent/end(completed) 退场 → 再派第二个子会话', async () => {
+describe('M8 集成：单任务成员派发 → 本轮内复用 → 本轮结束退场 → 下一轮新子会话（§19.1 / D30；M24 / D80）', () => {
+  it('teamagents_dispatch 走 spawn（成员章程注入）→ subagent/end(completed) 回 idle → 再派走 prompt 复用 → reset_team 收尾 → 下一轮新子会话', async () => {
     const cwd = tempCwd();
     const sessionId = 'sess-m8-dispatch';
     try {
       const role = await createRole('OneShotWorker', {
-        description: '一次性干活',
+        description: '单任务干活',
         prompt: '你是任务成员。',
-        lifecycle: 'task',
       });
-      const team = await createTeam('任务小队', [role.id]);
+      const team = await createTeam('任务小队', [{ roleId: role.id, lifecycle: 'task' }]);
       mounted.sessionQuery.value = blankSessions(sessionId);
       const agent = fakeAgent(sessionId, { cwd });
       mounted.agents.set(sessionId, agent);
@@ -372,7 +373,7 @@ describe('M8 集成：一次性成员派发 → 退场 → 再派新子会话（
         member: { name: 'OneShotWorker', status: 'running', childSessionId: firstChildId },
       });
       expect(mounted.subagentStarts).toHaveLength(activationsBefore + 1);
-      expect(mounted.subagentPrompts).toHaveLength(0); // 一次性成员首次投递不 prompt
+      expect(mounted.subagentPrompts).toHaveLength(0); // 首次投递不 prompt
 
       const spec = mounted.subagentStarts[activationsBefore]!;
       expect(spec.provider).toBe('spawn');
@@ -380,43 +381,61 @@ describe('M8 集成：一次性成员派发 → 退场 → 再派新子会话（
       expect(spec.parent).toBe(agent); // Lead live Agent 作 parent（宿主校验精确 live）
       const memberCharter = spec.prompt[0]!.text;
       expect(memberCharter).toContain('[TeamAgents 成员章程 · Host 注入]');
-      // 成员章程（§19.2 / §19.1）：临时目录段 + 一次性退场行
+      // 成员章程（§19.2 / §19.1；M24 / D80）：临时目录段 + 单任务「本轮内复用」语义行
       expect(memberCharter).toContain(`本会话临时目录（临时文件与中间产物写这里）：${scratchDir}`);
-      expect(memberCharter).toContain('你是一次性任务成员：本次任务完成即退场，上下文不跨任务保留。');
+      expect(memberCharter).toContain(
+        '你是单任务成员：本轮任务内会一直复用本会话（可被反复派发，上下文保留）；本轮任务结束时退场，下一轮重新拉起。',
+      );
       expect(memberCharter).toContain('[Lead 派发的任务]\n产出报告到临时目录');
 
       let state = (await call(mounted, 'GET', `/teamagents/sessions/${sessionId}`)).json;
       expect(state.roster[0].memberStatus).toBe('running');
 
-      // 2) 宿主 subagent/end(completed) → 一次性成员 ended（退场）+ system 消息
+      // 2) 宿主 subagent/end(completed) → 单任务成员回 idle（会话保留到本轮结束）+ system 消息
       fireSubagentEnd({ id: firstChildId, stopReason: 'completed' });
       state = (await call(mounted, 'GET', `/teamagents/sessions/${sessionId}`)).json;
-      expect(state.roster[0].memberStatus).toBe('ended');
+      expect(state.roster[0].memberStatus).toBe('idle');
       const messages = (await call(mounted, 'GET', `/teamagents/sessions/${sessionId}/messages`)).json.messages;
       expect(messages.at(-1)).toMatchObject({
         kind: 'system',
         authorName: 'TeamAgents',
-        content: 'OneShotWorker 已完成任务并退场',
+        content: 'OneShotWorker 已完成本轮这一步（会话保留到本轮结束）',
       });
-      expect(messages.at(-1).content).toContain('退场');
 
-      // 3) 再派：ended → 新子会话（第二次 startActivation；slug 撞名 -2）
+      // 3) 本轮内再派：idle → prompt 复用同一子会话（不新开、上下文不丢）
+      const activationsBeforeReuse = mounted.subagentStarts.length;
       const second = await toolNamed('teamagents_dispatch').execute(
-        { role: 'OneShotWorker', task: '第二个任务' },
+        { role: 'OneShotWorker', task: '补一轮自测' },
         { agent, signal: new AbortController().signal },
       );
-      const secondChildId = mounted.subagentChildIds[activationsBefore + 1]!;
-      expect(second.member.childSessionId).toBe(secondChildId);
-      expect(second.member.childSessionId).not.toBe(first.member.childSessionId);
-      expect(mounted.subagentStarts).toHaveLength(activationsBefore + 2);
-      expect(mounted.subagentStarts[activationsBefore + 1]!.name).toBe('oneshotworker-2'); // 旧 child 名仍占父 catalog
-      expect(mounted.subagentPrompts).toHaveLength(0); // 一次性成员从不复用旧 child
-
+      expect(second.member.childSessionId).toBe(firstChildId);
+      expect(mounted.subagentStarts).toHaveLength(activationsBeforeReuse); // 没有新拉起
+      expect(mounted.subagentPrompts).toHaveLength(1);
+      expect(mounted.subagentPrompts[0]!.childSessionId).toBe(firstChildId);
       state = (await call(mounted, 'GET', `/teamagents/sessions/${sessionId}`)).json;
       expect(state.roster[0].memberStatus).toBe('running');
-      // roster 工具（跨层读 dispatchCount = 投递总次数）
+
+      // 4) 本轮结束：reset_team 收尾单任务成员（子在跑 → 先中断）
+      const reset = await toolNamed('teamagents_reset_team').execute({}, { agent, signal: new AbortController().signal });
+      expect(reset).toMatchObject({ ok: true, cleared: 1, interrupted: 1 });
+      state = (await call(mounted, 'GET', `/teamagents/sessions/${sessionId}`)).json;
+      expect(state.roster[0].memberStatus).toBe('not_started');
+
+      // 5) 下一轮派发：ended/not_started → 全新子会话（真实新 childId，dispatch_count 从 1 重新起算）
+      const activationsBeforeNext = mounted.subagentStarts.length;
+      const third = await toolNamed('teamagents_dispatch').execute(
+        { role: 'OneShotWorker', task: '下一轮任务' },
+        { agent, signal: new AbortController().signal },
+      );
+      const thirdChildId = mounted.subagentChildIds[activationsBeforeNext]!;
+      expect(third.member.childSessionId).toBe(thirdChildId);
+      expect(third.member.childSessionId).not.toBe(firstChildId);
+      expect(mounted.subagentStarts).toHaveLength(activationsBeforeNext + 1);
+      expect(mounted.subagentPrompts).toHaveLength(1); // 只有步骤 3 的那次复用
+
+      // roster 工具（跨层读 dispatchCount = 投递总次数；reset 后从 1 重新起算）
       const roster = await toolNamed('teamagents_roster').execute({}, { agent });
-      expect(roster.roster[0]).toMatchObject({ name: 'OneShotWorker', lifecycle: 'task', memberStatus: 'running', dispatchCount: 2 });
+      expect(roster.roster[0]).toMatchObject({ name: 'OneShotWorker', lifecycle: 'task', memberStatus: 'running', dispatchCount: 1 });
     } finally {
       mounted.agents.delete(sessionId);
       fs.rmSync(cwd, { recursive: true, force: true });
@@ -429,8 +448,8 @@ describe('M8 集成：产物识别 meta.artifacts（§19.3/D34）', () => {
     const cwd = tempCwd();
     const sessionId = 'sess-m8-artifacts';
     try {
-      const role = await createRole('ArtifactWorker', { description: '产出文件', lifecycle: 'task' });
-      const team = await createTeam('产物小队', [role.id]);
+      const role = await createRole('ArtifactWorker', { description: '产出文件' });
+      const team = await createTeam('产物小队', [{ roleId: role.id, lifecycle: 'task' }]);
       mounted.sessionQuery.value = blankSessions(sessionId);
       const agent = fakeAgent(sessionId, { cwd });
       mounted.agents.set(sessionId, agent);

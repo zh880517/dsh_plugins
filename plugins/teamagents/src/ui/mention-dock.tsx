@@ -163,7 +163,7 @@ export function MentionDockView(props: {
                     {/* M11（D42 展示面⑥）：成员选项行的色点换成 18px 角色头像 */}
                     <RoleAvatar avatar={entry.avatar ?? ''} name={entry.name} color={entry.color} size={18} title="" />
                     <span className="ta-composer-picker-name">{entry.name}</span>
-                    {/* M8：与成员栏同口径——一次性任务成员 ended 显示「已退场」 */}
+                    {/* M8 / M24：与成员栏同口径——单任务成员 ended 显示「已退场」 */}
                     <StatusBadge status={entry.statusKind ?? entry.memberStatus} lifecycle={entry.lifecycle} t={t} />
                   </label>
                 ))}

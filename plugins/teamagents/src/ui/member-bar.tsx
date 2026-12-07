@@ -86,9 +86,9 @@ const selectSessionRunning = (state: unknown): unknown => {
 
 /**
  * 状态徽标：五态文案（locale）+ data-status 样式钩子（灰/绿/品牌色动态/暗/红）；成员卡片复用。
- * M8（§19.1 / D29）：`ended` 的含义按生命周期分叉——一次性任务成员是「已退场」（任务完成、
- * 上下文不再保留，可再次投递开新子会话），常驻成员仍是「已结束」（中断/结束后可继续复用语境）。
- * 生命周期缺省（旧房间/旧服务端）按 resident 文案。
+ * M8（§19.1 / D29）；M24 / D80：`ended` 的含义按会话策略分叉——单任务成员是「已退场」
+ * （本轮任务结束、下一轮重新拉起），常驻成员仍是「已结束」（中断/结束后可继续复用语境）。
+ * 策略缺省（旧房间/旧服务端）按 resident 文案。
  */
 export function StatusBadge({ status, t, lifecycle }: { status: MemberDisplayStatus; t: Translate; lifecycle?: RoleLifecycle }): React.ReactElement {
   const retired = status === 'ended' && lifecycle === 'task';
@@ -127,7 +127,7 @@ export const MemberRow = React.memo(function MemberRow(props: {
   status: MemberDisplayStatus;
   /** 该行停止请求在飞 */
   busy: boolean;
-  /** M12 / D58：该行显示「重建」按钮（仅常驻成员行 + 容器提供了重建通道） */
+  /** M12 / D58；M24 / D80：该行显示「重建」按钮（两种会话策略都可用 + 容器提供了重建通道） */
   canRebuild?: boolean;
   /** 行内错误（一句话；无错为 null） */
   error: string | null;
@@ -161,7 +161,7 @@ export const MemberRow = React.memo(function MemberRow(props: {
         role={onInsert === undefined ? undefined : 'button'}
         tabIndex={onInsert === undefined ? undefined : 0}
         title={entry.name}
-        // M8：一次性任务成员在读屏文案里也带上语义（视觉上靠名字旁的「一次性」小标，两者同口径）
+        // M24：单任务成员在读屏文案里带上会话策略（视觉上靠名字旁的「单任务」小标，两者同口径）
         aria-label={
           onInsert === undefined
             ? undefined
@@ -176,7 +176,7 @@ export const MemberRow = React.memo(function MemberRow(props: {
           {/* M11（D42 展示面③）：行首色点换成角色头像（头像按角色色 token 染色；空快照 = 按名字自动） */}
           <RoleAvatar avatar={entry.avatar ?? ''} name={entry.name} color={entry.color} size={20} title="" />
           <span className="ta-memberbar-name" title={entry.name}>{entry.name}</span>
-          {/* M8：一次性任务成员小标（常驻成员不标注——缺省语义不额外占位；名字仍是第一行主项） */}
+          {/* M8 / M24：单任务成员小标（常驻成员不标注——缺省语义不额外占位；名字仍是第一行主项） */}
           {entry.lifecycle === 'task' && (
             <span className="ta-memberbar-task-badge" title={t('members.task.badgeHint')}>
               {t('members.task.badge')}
@@ -557,8 +557,8 @@ export function MemberBarView(props: {
               t={props.t}
               status={status}
               busy={interactions.busy.has(entry.roleId)}
-              // M12 / D58：仅常驻成员行给「重建」；一次性（task）成员每派本就新会话，服务端也会 400
-              canRebuild={entry.lifecycle !== 'task' && props.onRebuildMember !== undefined}
+              // M24 / D80：两种会话策略都可重建——单任务成员的会话在本轮内同样复用
+              canRebuild={props.onRebuildMember !== undefined}
               error={rowError}
               canStop={stoppableStatus(actual) && props.onStopMember !== undefined}
               onInsert={props.onInsertMention}

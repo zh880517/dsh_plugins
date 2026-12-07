@@ -336,29 +336,37 @@ describe('HeroTeamsList（分组列表分支）', () => {
     expect(html).toContain('disabled');
   });
 
-  // ———————————— M8：一次性任务成员 ————————————
-  it('M8：分组卡标注阵容里有几名一次性任务成员（resident 全阵容不出现该计数）', () => {
+  // ———————————— M24（D80）：hero 分组卡不再标注成员会话策略 ————————————
+  it('M24：分组卡只标成员数/停用数，不再出现「一次性 / 单任务成员」计数', () => {
     const taskTeam = team({
       roles: [
-        { roleId: 'role-a', name: 'Reviewer', description: '', color: 'blue', sort: 0, lifecycle: 'resident' },
-        { roleId: 'role-b', name: 'OneShot', description: '', color: 'amber', sort: 1, lifecycle: 'task' },
-        { roleId: 'role-c', name: 'OneShot2', description: '', color: 'violet', sort: 2, lifecycle: 'task' },
+        { roleId: 'role-a', name: 'Reviewer', description: '', color: 'blue', sort: 0, lifecycle: 'resident', lifecycleOverride: '' },
+        { roleId: 'role-b', name: 'OneShot', description: '', color: 'amber', sort: 1, lifecycle: 'task', lifecycleOverride: 'task' },
+        { roleId: 'role-c', name: 'OneShot2', description: '', color: 'violet', sort: 2, lifecycle: 'task', lifecycleOverride: 'task' },
       ],
     });
     const roles = [
       role(),
-      role({ id: 'role-b', name: 'OneShot', color: 'amber', sort: 20, lifecycle: 'task' }),
-      role({ id: 'role-c', name: 'OneShot2', color: 'violet', sort: 21, lifecycle: 'task' }),
+      role({ id: 'role-b', name: 'OneShot', color: 'amber', sort: 20 }),
+      role({ id: 'role-c', name: 'OneShot2', color: 'violet', sort: 21 }),
     ];
     const html = renderToStaticMarkup(
       React.createElement(HeroTeamsList, { t: tr(), teams: [taskTeam], roles, hasAnyRoles: true, busy: false, onPick: () => undefined, onManual: () => undefined }),
     );
-    expect(html).toContain('2 名一次性成员');
-    // 停用成员不编入 → 也不计入一次性数量（与「N 名成员」同口径）
+    // 成员数照旧（计数口径不变），但两个单任务成员不再产生任何策略计数
+    expect(html).toContain('3 名成员');
+    expect(html).not.toContain('一次性');
+    expect(html).not.toContain('单任务');
+    expect(html).not.toContain('名一次性成员');
+    // 色点 title 只有角色名（不带「名字 · 会话策略」）
+    expect(html).toContain('title="OneShot"');
+    expect(html).not.toContain('OneShot · ');
+
+    // 停用成员不编入 → 只标注停用数，也不产生策略计数
     const disabledTask = team({
       roles: [
-        { roleId: 'role-a', name: 'Reviewer', description: '', color: 'blue', sort: 0, lifecycle: 'resident' },
-        { roleId: 'role-b', name: 'OneShot', description: '', color: 'amber', sort: 1, lifecycle: 'task' },
+        { roleId: 'role-a', name: 'Reviewer', description: '', color: 'blue', sort: 0, lifecycle: 'resident', lifecycleOverride: '' },
+        { roleId: 'role-b', name: 'OneShot', description: '', color: 'amber', sort: 1, lifecycle: 'task', lifecycleOverride: 'task' },
       ],
     });
     const disabledHtml = renderToStaticMarkup(
@@ -373,9 +381,11 @@ describe('HeroTeamsList（分组列表分支）', () => {
         onManual: () => undefined,
       }),
     );
-    expect(disabledHtml).not.toContain('一次性成员');
+    expect(disabledHtml).not.toContain('一次性');
+    expect(disabledHtml).not.toContain('单任务');
     expect(disabledHtml).toContain('1 名已停用（开启时跳过）');
-    // 全常驻阵容：不出现计数
+
+    // 全常驻阵容：同样没有策略计数（M24 起 hero 卡不读成员会话策略）
     const residentHtml = renderToStaticMarkup(
       React.createElement(HeroTeamsList, {
         t: tr(),
@@ -388,6 +398,7 @@ describe('HeroTeamsList（分组列表分支）', () => {
       }),
     );
     expect(residentHtml).not.toContain('一次性');
+    expect(residentHtml).not.toContain('单任务');
   });
 });
 
@@ -465,11 +476,11 @@ describe('HeroManualList（手选角色分支）', () => {
     expect(html).toContain('还没有可选角色');
   });
 
-  it('M8：手选列表逐条列角色——一次性任务成员名字旁有「一次性」徽标，常驻成员没有', () => {
+  it('M24：手选列表只列角色（头像 + 名字 + 描述），不再有会话策略/生命周期徽标', () => {
     const html = renderToStaticMarkup(
       React.createElement(HeroManualList, {
         t: tr(),
-        roles: [role(), role({ id: 'role-b', name: 'OneShot', color: 'amber', sort: 20, lifecycle: 'task' })],
+        roles: [role(), role({ id: 'role-b', name: 'OneShot', color: 'amber', sort: 20 })],
         selected: new Set<string>(),
         busy: false,
         onToggle: () => undefined,
@@ -481,9 +492,12 @@ describe('HeroManualList（手选角色分支）', () => {
     const segments = html.split('class="ta-hero-role"');
     const reviewer = segments.find((segment) => segment.includes('>Reviewer<'));
     const oneShot = segments.find((segment) => segment.includes('>OneShot<'));
-    expect(oneShot).toContain('data-kind="task"');
-    expect(oneShot).toContain('一次性');
-    expect(reviewer).not.toContain('data-kind="task"');
-    expect(reviewer).not.toContain('一次性');
+    for (const segment of [reviewer, oneShot]) {
+      expect(segment).not.toContain('data-kind="task"');
+      expect(segment).not.toContain('一次性');
+      expect(segment).not.toContain('单任务');
+    }
+    // 名字仍是行内主项（徽标删除没有误删名字）
+    expect(oneShot).toContain('class="ta-hero-role-name">OneShot<');
   });
 });

@@ -1,7 +1,11 @@
-// M8 数据层守门（T1）：迁移 v4 语义（roles.lifecycle + rooms.scratch_dir，只追加；M9 v5 / M11 v6 /
-// M12 v7 追加后版本号断言已对齐到 7）、旧库（v3）升级后既有角色回填 resident、lifecycle 字段校验（缺省/显式/
-// 非法值）、角色 CRUD 的 lifecycle 读写与部分更新不回落。纯逻辑直测：内存 node:sqlite（旧库升级用
-// 临时文件 + 手工 apply 前 3 段迁移），不碰 TEAMAGENTS_HOME，不碰宿主。
+// M24 / D80 数据层守门（重写自 M8 的「角色生命周期」用例，该特性已被删除）：
+// - 迁移 v11 只删列 `ALTER TABLE roles DROP COLUMN lifecycle`（只追加，不改历史迁移）：MIGRATIONS 11 段、
+//   新库 user_version=11、迁移记录 [1..11]、升级后 roles 表再无 lifecycle 列且其余字段零损失；
+// - 角色输入/补丁不再有 lifecycle：`readRoleInput` / `readRolePatch` 既不产出该键也不因它报错
+//   （静默忽略——角色只描述「是谁 / 怎么干活」）；
+// - 角色 CRUD 不再读写该列：`createRole` / `updateRole` 的入参里带 lifecycle 无效、返回对象与落库行都没有它；
+// - 会话策略只在预分组：`''`（未覆盖）= 常驻，`task` / `resident` = 分组覆盖，生效值 = 覆盖 ?? 常驻。
+// 纯逻辑直测：内存 node:sqlite（旧库升级用临时文件 + 手工 apply 前 3 段迁移），不碰 TEAMAGENTS_HOME。
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -10,13 +14,16 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
   MIGRATIONS,
   createRole,
+  createTeam,
   getRole,
+  getTeam,
   listRoles,
+  listTeams,
   migrateSchema,
   updateRole,
   type IdGen,
 } from '../../plugins/teamagents/src/db.js';
-import { FieldValidationError, readRoleInput, readRolePatch } from '../../plugins/teamagents/src/validation.js';
+import { readRoleInput, readRolePatch } from '../../plugins/teamagents/src/validation.js';
 import { NodeSqliteDb } from '../../plugins/teamagents/src/sqlite.js';
 
 function openMemoryDb(): NodeSqliteDb {
@@ -61,6 +68,11 @@ function seedV3Database(file: string): void {
   raw.close();
 }
 
+/** 角色的库列名（v11 删列的证据） */
+function roleColumnNames(db: NodeSqliteDb): string[] {
+  return (db.prepare('PRAGMA table_info(roles)').all() as Array<{ name: string }>).map((column) => column.name);
+}
+
 let tmp: string;
 
 beforeAll(() => {
@@ -71,32 +83,30 @@ afterAll(() => {
   fs.rmSync(tmp, { recursive: true, force: true });
 });
 
-describe('迁移 v4 语义（M8：角色生命周期 + 会话临时目录；v5/v6 追加后版本号对齐）', () => {
-  it('MIGRATIONS 已追加到 10 段（v4 只加 lifecycle/scratch_dir；v5–v10 只追加）；新库 user_version=9、迁移记录 [1..10]', () => {
-    expect(MIGRATIONS).toHaveLength(10);
+describe('迁移 v11（M24 / D80：删 roles.lifecycle，只追加）', () => {
+  it('MIGRATIONS 已追加到 11 段，v11 只做 DROP COLUMN；新库 user_version=11、迁移记录 [1..11]，roles 无 lifecycle 列', () => {
+    expect(MIGRATIONS).toHaveLength(11);
+    expect(MIGRATIONS[10]).toContain('ALTER TABLE roles DROP COLUMN lifecycle');
     const db = openMemoryDb();
-    expect(db.userVersion()).toBe(10);
-    expect(migrationVersions(db)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
-    // v4 两列就位：roles.lifecycle NOT NULL DEFAULT 'resident'；rooms.scratch_dir 可空
-    const roleColumns = db.prepare('PRAGMA table_info(roles)').all() as Array<{ name: string; notnull: number; dflt_value: string | null }>;
-    const lifecycle = roleColumns.find((column) => column.name === 'lifecycle');
-    expect(lifecycle).toMatchObject({ notnull: 1, dflt_value: "'resident'" });
-    const roomColumns = db.prepare('PRAGMA table_info(rooms)').all() as Array<{ name: string; notnull: number }>;
-    expect(roomColumns.find((column) => column.name === 'scratch_dir')).toMatchObject({ notnull: 0 });
+    expect(db.userVersion()).toBe(11);
+    expect(migrationVersions(db)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
+    // v11 之后 roles 只剩「谁 / 怎么干活」的列：生命周期已整体挪到 team_members
+    expect(roleColumnNames(db)).not.toContain('lifecycle');
+    expect(() => db.prepare('SELECT lifecycle FROM roles')).toThrow(/no such column/i);
     db.close();
   });
 
-  it('v3 库升级到 v10：既有角色 lifecycle 回填 resident、其余字段不丢；旧房间 scratch_dir 为 NULL', () => {
+  it('v3 库升级到 v11：既有角色其余字段零损失、lifecycle 列被删；旧房间 scratch_dir 仍为 NULL；重开幂等', () => {
     const file = path.join(tmp, 'v3-upgrade.db');
     seedV3Database(file);
 
     const db = new NodeSqliteDb(file);
     migrateSchema(db);
-    expect(db.userVersion()).toBe(10);
-    expect(migrationVersions(db)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]); // v4–v9 各只追加一条记录
+    expect(db.userVersion()).toBe(11);
+    expect(migrationVersions(db)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]); // v4–v11 各只追加一条记录
 
-    // 既有角色数据原样保留，新列由 DEFAULT 回填 resident（这是本迁移唯一的回填语义）
-    expect(getRole(db, 'role-old')).toMatchObject({
+    // 数据原样保留，只有 lifecycle 一列消失（v4 加、v11 删，净零）
+    expect(getRole(db, 'role-old')).toEqual({
       id: 'role-old',
       name: 'OldDev',
       description: '老角色',
@@ -107,10 +117,12 @@ describe('迁移 v4 语义（M8：角色生命周期 + 会话临时目录；v5/v
       color: 'violet',
       sort: 7,
       enabled: true,
-      lifecycle: 'resident',
+      agentPreset: '',
+      avatar: '',
+      createdAt: '2026-12-01T00:00:00.0001Z',
+      updatedAt: '2026-12-01T00:00:00.0001Z',
     });
-    const raw = db.prepare('SELECT lifecycle FROM roles WHERE id = ?').get('role-old') as { lifecycle: string };
-    expect(raw.lifecycle).toBe('resident');
+    expect(roleColumnNames(db)).not.toContain('lifecycle');
 
     // 旧库里的房间（v2/v3 时代写入）升级后 scratch_dir 为 NULL（不阻塞读，D32 降级口径）
     db.prepare(
@@ -122,100 +134,149 @@ describe('迁移 v4 语义（M8：角色生命周期 + 会话临时目录；v5/v
     // 重开幂等：再次 migrate 不重复追加迁移记录
     const reopened = new NodeSqliteDb(file);
     migrateSchema(reopened);
-    expect(reopened.userVersion()).toBe(10);
-    expect(migrationVersions(reopened)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+    expect(reopened.userVersion()).toBe(11);
+    expect(migrationVersions(reopened)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
+    expect(getRole(reopened, 'role-old')?.name).toBe('OldDev');
     reopened.close();
   });
 
-  it('旧角色升级后仍可正常读写（createRole/updateRole 带新列不撞 schema 差异）', () => {
+  it('旧角色升级后仍可正常读写（createRole/updateRole 不写已删的列，不撞 schema 差异）', () => {
     const file = path.join(tmp, 'v3-crud.db');
     seedV3Database(file);
     const db = new NodeSqliteDb(file);
     migrateSchema(db);
     const gen = makeIdGen();
 
-    const fresh = createRole(db, { name: 'FreshTask', lifecycle: 'task' }, gen);
-    expect(fresh.lifecycle).toBe('task');
-    expect(updateRole(db, 'role-old', { name: 'OldDev2' }, gen)?.lifecycle).toBe('resident'); // 旧角色仍是 resident
-    expect(listRoles(db).map((role) => `${role.name}:${role.lifecycle}`).sort()).toEqual(['FreshTask:task', 'OldDev2:resident']);
+    const fresh = createRole(db, { name: 'FreshRole' }, gen);
+    expect(fresh).not.toHaveProperty('lifecycle');
+    expect(updateRole(db, 'role-old', { name: 'OldDev2' }, gen)?.name).toBe('OldDev2');
+    expect(listRoles(db).map((role) => role.name).sort()).toEqual(['FreshRole', 'OldDev2']);
+    // 落库行同样没有 lifecycle 键（SELECT * 拿不到该列）
+    const row = db.prepare('SELECT * FROM roles WHERE id = ?').get('role-old') as Record<string, unknown>;
+    expect(row).not.toHaveProperty('lifecycle');
+    expect(row.name).toBe('OldDev2');
     db.close();
   });
 });
 
-describe('lifecycle 字段校验（validation.ts）', () => {
-  it('readRoleInput：缺省 resident；显式 resident / task 都收', () => {
-    expect(readRoleInput({ name: 'A' }).lifecycle).toBe('resident');
-    expect(readRoleInput({ name: 'A', lifecycle: 'resident' }).lifecycle).toBe('resident');
-    expect(readRoleInput({ name: 'A', lifecycle: 'task' }).lifecycle).toBe('task');
-  });
+describe('角色输入不再收 lifecycle（validation.ts，静默忽略）', () => {
+  it('readRoleInput：返回值没有 lifecycle 键；输入里带它也不报错、不影响其它字段', () => {
+    const plain = readRoleInput({ name: 'A' });
+    expect(plain).not.toHaveProperty('lifecycle');
+    expect(plain).toMatchObject({ name: 'A', color: 'blue', sort: 0, enabled: true, agentPreset: '', avatar: '' });
 
-  it('readRoleInput：非法值 → FieldValidationError（field=lifecycle，三段式前两段齐备）', () => {
-    const badValues: unknown[] = ['TASK', 'one-shot', '', 'bogus', null, 42, true, {}];
-    for (const lifecycle of badValues) {
-      try {
-        readRoleInput({ name: 'A', lifecycle });
-        expect.unreachable(`lifecycle=${JSON.stringify(lifecycle)} 应当被拒绝`);
-      } catch (error) {
-        expect(error).toBeInstanceOf(FieldValidationError);
-        const issue = (error as FieldValidationError).issue;
-        expect(issue.field).toBe('lifecycle');
-        expect(issue.summary).toContain('resident 或 task');
-        expect(issue.hint.length).toBeGreaterThan(0);
-        expect((error as FieldValidationError).message).toBe(issue.summary);
-      }
+    // 旧调用方/旧客户端仍可能带 lifecycle：一律静默丢弃（不抛错、不落进字段集合）
+    for (const lifecycle of ['resident', 'task', 'TASK', 42, null, {}]) {
+      const fields = readRoleInput({ name: 'A', lifecycle, description: '带旧字段' });
+      expect(fields).not.toHaveProperty('lifecycle');
+      expect(fields).toMatchObject({ name: 'A', description: '带旧字段' });
     }
   });
 
-  it('readRolePatch：字段缺席不改（patch 里没有 lifecycle）；出现才收、同样校验', () => {
+  it('readRolePatch：没有 lifecycle 键；只带 lifecycle 的补丁归一成空补丁（无实际改动）', () => {
     expect(readRolePatch({ name: 'A' })).not.toHaveProperty('lifecycle');
     expect(readRolePatch({})).toEqual({});
-    expect(readRolePatch({ lifecycle: 'task' })).toEqual({ lifecycle: 'task' });
-    expect(readRolePatch({ lifecycle: 'resident' })).toEqual({ lifecycle: 'resident' });
-    for (const lifecycle of ['TASK', null, 1, false]) {
-      expect(() => readRolePatch({ lifecycle })).toThrow(FieldValidationError);
-    }
+    expect(readRolePatch({ lifecycle: 'task' })).toEqual({});
+    expect(readRolePatch({ lifecycle: 'resident' })).toEqual({});
+    expect(readRolePatch({ lifecycle: 'TASK' })).toEqual({}); // 连"非法值"都不再是校验错误
+    expect(readRolePatch({ lifecycle: 'task', name: 'A' })).toEqual({ name: 'A' });
   });
 });
 
-describe('角色 lifecycle 存取（db.ts）', () => {
-  it('createRole：缺省 resident、显式 task 落库；getRole/listRoles 一致读回', () => {
+describe('角色 CRUD 不带 lifecycle（db.ts）', () => {
+  it('createRole：入参里的 lifecycle 被忽略，返回对象与落库行都没有该字段；getRole/listRoles 一致', () => {
     const db = openMemoryDb();
     const gen = makeIdGen();
-    const resident = createRole(db, { name: 'Resident' }, gen);
-    const oneShot = createRole(db, { name: 'OneShot', lifecycle: 'task' }, gen);
-    expect(resident.lifecycle).toBe('resident');
-    expect(oneShot.lifecycle).toBe('task');
+    const plain = createRole(db, { name: 'Plain' }, gen);
+    const legacyInput = createRole(db, { name: 'Legacy', lifecycle: 'task' }, gen);
 
-    const raw = db.prepare('SELECT lifecycle FROM roles WHERE id = ?').get(oneShot.id) as { lifecycle: string };
-    expect(raw.lifecycle).toBe('task');
-    expect(getRole(db, resident.id)?.lifecycle).toBe('resident');
-    expect(listRoles(db).map((role) => role.lifecycle)).toEqual(['resident', 'task']);
+    for (const role of [plain, legacyInput]) expect(role).not.toHaveProperty('lifecycle');
+    // 角色字段集合锁死：只有「谁 / 怎么干活」这些列
+    expect(Object.keys(legacyInput).sort()).toEqual([
+      'agentPreset',
+      'avatar',
+      'color',
+      'createdAt',
+      'description',
+      'enabled',
+      'id',
+      'model',
+      'name',
+      'prompt',
+      'provider',
+      'reasoningEffort',
+      'sort',
+      'updatedAt',
+    ]);
+    const row = db.prepare('SELECT * FROM roles WHERE id = ?').get(legacyInput.id) as Record<string, unknown>;
+    expect(row).not.toHaveProperty('lifecycle');
+    expect(getRole(db, legacyInput.id)).toEqual(legacyInput);
+    expect(listRoles(db).map((role) => role.name)).toEqual(['Plain', 'Legacy']);
     db.close();
   });
 
-  it('updateRole：只改出现的字段——改名不回落 lifecycle；显式改 task/resident 生效', () => {
+  it('updateRole：只带 lifecycle 的 patch 是无实际改动的 no-op（不报错、不动 updatedAt）', () => {
     const db = openMemoryDb();
     const gen = makeIdGen();
     const role = createRole(db, { name: 'Dev' }, gen);
-
-    expect(updateRole(db, role.id, { lifecycle: 'task' }, gen)?.lifecycle).toBe('task');
-    expect(updateRole(db, role.id, { name: 'Dev2' }, gen)?.lifecycle).toBe('task'); // 未提 lifecycle 保持原值
-    expect(updateRole(db, role.id, { lifecycle: 'resident' }, gen)?.lifecycle).toBe('resident');
-    expect(getRole(db, role.id)).toMatchObject({ name: 'Dev2', lifecycle: 'resident' });
-
-    // 空 patch 是 no-op，不碰 lifecycle / updatedAt
     const before = getRole(db, role.id)!;
-    expect(updateRole(db, role.id, {}, gen)).toEqual(before);
+
+    expect(updateRole(db, role.id, { lifecycle: 'task' }, gen)).toEqual(before);
+    expect(updateRole(db, role.id, { lifecycle: 'resident' }, gen)).toEqual(before);
+    expect(getRole(db, role.id)).toEqual(before);
+
+    // 带真实字段时照常生效，lifecycle 仍被忽略
+    const renamed = updateRole(db, role.id, { name: 'Dev2', lifecycle: 'task' }, gen)!;
+    expect(renamed.name).toBe('Dev2');
+    expect(renamed).not.toHaveProperty('lifecycle');
+    expect(renamed.updatedAt > before.updatedAt).toBe(true);
+    db.close();
+  });
+});
+
+describe('分组覆盖是会话策略的唯一来源（M24 / D80）', () => {
+  it('三段取值：未覆盖 = 常驻；task / resident = 覆盖值即生效值', () => {
+    const db = openMemoryDb();
+    const gen = makeIdGen();
+    const first = createRole(db, { name: 'First' }, gen);
+    const second = createRole(db, { name: 'Second' }, gen);
+    const third = createRole(db, { name: 'Third' }, gen);
+    const team = createTeam(
+      db,
+      {
+        name: '策略组',
+        members: [
+          { roleId: first.id }, // 未覆盖
+          { roleId: second.id, lifecycle: 'task' },
+          { roleId: third.id, lifecycle: 'resident' },
+        ],
+      },
+      gen,
+    );
+    expect(team.roles.map((entry) => [entry.name, entry.lifecycle, entry.lifecycleOverride])).toEqual([
+      ['First', 'resident', ''],
+      ['Second', 'task', 'task'],
+      ['Third', 'resident', 'resident'],
+    ]);
+    expect(getTeam(db, team.id)).toEqual(team);
     db.close();
   });
 
-  it('库列出现未知 lifecycle 值（历史脏数据）→ 读路径退回 resident，不抛错', () => {
+  it('同一角色在两个分组可以相反：A 组 task / B 组 resident，角色库侧不再有默认值可改', () => {
     const db = openMemoryDb();
     const gen = makeIdGen();
-    const role = createRole(db, { name: 'Dirty' }, gen);
-    db.prepare('UPDATE roles SET lifecycle = ? WHERE id = ?').run('legacy-value', role.id);
-    expect(getRole(db, role.id)?.lifecycle).toBe('resident');
-    expect(listRoles(db)[0]?.lifecycle).toBe('resident');
+    const shared = createRole(db, { name: 'Shared' }, gen);
+    const teamA = createTeam(db, { name: 'A组', members: [{ roleId: shared.id, lifecycle: 'task' }] }, gen);
+    const teamB = createTeam(db, { name: 'B组', members: [{ roleId: shared.id, lifecycle: 'resident' }] }, gen);
+    const teamC = createTeam(db, { name: 'C组', roleIds: [shared.id] }, gen); // roleIds 手选 = 不覆盖
+
+    expect(getTeam(db, teamA.id)?.roles[0]).toMatchObject({ lifecycle: 'task', lifecycleOverride: 'task' });
+    expect(getTeam(db, teamB.id)?.roles[0]).toMatchObject({ lifecycle: 'resident', lifecycleOverride: 'resident' });
+    expect(getTeam(db, teamC.id)?.roles[0]).toMatchObject({ lifecycle: 'resident', lifecycleOverride: '' });
+    // 角色库改其它字段不影响三份分组各自的策略
+    updateRole(db, shared.id, { enabled: false }, gen);
+    expect(listTeams(db).map((team) => team.roles[0]?.lifecycle)).toEqual(['task', 'resident', 'resident']);
+    expect(getRole(db, shared.id)).not.toHaveProperty('lifecycle');
     db.close();
   });
 });

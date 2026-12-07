@@ -109,31 +109,31 @@ afterAll(() => {
 });
 
 describe('迁移 v6（M11：角色内置卡通头像）', () => {
-  it('MIGRATIONS 只追加到 10 段；新库 user_version=10、迁移记录 [1..10]；roles.avatar NOT NULL DEFAULT 空串', () => {
-    expect(MIGRATIONS).toHaveLength(10);
+  it('MIGRATIONS 只追加到 11 段；新库 user_version=11、迁移记录 [1..11]；roles.avatar NOT NULL DEFAULT 空串', () => {
+    expect(MIGRATIONS).toHaveLength(11);
     const db = openMemoryDb();
-    expect(db.userVersion()).toBe(10);
-    expect(migrationVersions(db)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+    expect(db.userVersion()).toBe(11);
+    expect(migrationVersions(db)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
     const roleColumns = db.prepare('PRAGMA table_info(roles)').all() as Array<{
       name: string;
       notnull: number;
       dflt_value: string | null;
     }>;
-    // v6 只加 avatar 一列；lifecycle（v4）/agent_preset（v5）仍在，互不覆盖
+    // v6 只加 avatar 一列；agent_preset（v5）仍在，v4 的 lifecycle 已被 v11（M24 / D80）删除
     expect(roleColumns.find((column) => column.name === 'avatar')).toMatchObject({ notnull: 1, dflt_value: "''" });
-    expect(roleColumns.find((column) => column.name === 'lifecycle')).toMatchObject({ notnull: 1, dflt_value: "'resident'" });
     expect(roleColumns.find((column) => column.name === 'agent_preset')).toMatchObject({ notnull: 1, dflt_value: "''" });
+    expect(roleColumns.find((column) => column.name === 'lifecycle')).toBeUndefined();
     db.close();
   });
 
-  it('v5 库升级到 v10：既有角色 avatar 回填空串（自动头像），其余字段不丢；重开幂等', () => {
+  it('v5 库升级到 v11：既有角色 avatar 回填空串（自动头像），其余字段不丢、lifecycle 列被删除；重开幂等', () => {
     const file = path.join(tmp, 'v5-upgrade.db');
     seedV5Database(file);
 
     const db = new NodeSqliteDb(file);
     migrateSchema(db);
-    expect(db.userVersion()).toBe(10);
-    expect(migrationVersions(db)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]); // v6–v9 各只追加一条记录
+    expect(db.userVersion()).toBe(11);
+    expect(migrationVersions(db)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]); // v6–v11 各只追加一条记录
 
     // M9 角色数据原样保留；新列由 DEFAULT 回填空串——老角色升级后自动获得头像（客户端按名散列）
     expect(getRole(db, 'role-old')).toMatchObject({
@@ -147,35 +147,35 @@ describe('迁移 v6（M11：角色内置卡通头像）', () => {
       color: 'violet',
       sort: 7,
       enabled: true,
-      lifecycle: 'task',
       agentPreset: 'cordis',
       avatar: '',
     });
-    const raw = db.prepare('SELECT lifecycle, agent_preset, avatar FROM roles WHERE id = ?').get('role-old') as {
-      lifecycle: string;
+    expect(getRole(db, 'role-old')).not.toHaveProperty('lifecycle');
+    const raw = db.prepare('SELECT agent_preset, avatar FROM roles WHERE id = ?').get('role-old') as {
       agent_preset: string;
       avatar: string;
     };
-    expect(raw).toEqual({ lifecycle: 'task', agent_preset: 'cordis', avatar: '' });
+    expect(raw).toEqual({ agent_preset: 'cordis', avatar: '' });
     db.close();
 
     // 重开幂等：再次 migrate 不重复追加迁移记录
     const reopened = new NodeSqliteDb(file);
     migrateSchema(reopened);
-    expect(reopened.userVersion()).toBe(10);
-    expect(migrationVersions(reopened)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+    expect(reopened.userVersion()).toBe(11);
+    expect(migrationVersions(reopened)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
     reopened.close();
   });
 
-  it('v3 库跨三代升级到 v10：lifecycle 回填 resident、agent_preset 与 avatar 回填空串，记录 [1..10]', () => {
+  it('v3 库跨三代升级到 v11：agent_preset 与 avatar 回填空串、lifecycle 列被删除，记录 [1..11]', () => {
     const file = path.join(tmp, 'v3-upgrade.db');
     seedV3Database(file);
 
     const db = new NodeSqliteDb(file);
     migrateSchema(db);
-    expect(db.userVersion()).toBe(10);
-    expect(migrationVersions(db)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
-    expect(getRole(db, 'role-v3')).toMatchObject({ name: 'V3Dev', lifecycle: 'resident', agentPreset: '', avatar: '' });
+    expect(db.userVersion()).toBe(11);
+    expect(migrationVersions(db)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
+    expect(getRole(db, 'role-v3')).toMatchObject({ name: 'V3Dev', agentPreset: '', avatar: '' });
+    expect(getRole(db, 'role-v3')).not.toHaveProperty('lifecycle');
     db.close();
   });
 

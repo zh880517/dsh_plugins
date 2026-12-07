@@ -49,15 +49,7 @@ const ZH: Record<string, string> = {
   'roles.empty.hint': '空库起步，没有预置数据。创建第一个角色：填写身份描述与职责提示词，保存后就能在预分组里编排它。',
   'roles.badge.enabled': '启用',
   'roles.badge.disabled': '已停用',
-  // M8（§19.1 / D29）：角色生命周期——常驻成员跨任务复用子会话；一次性任务成员每次投递新开
-  'roles.lifecycle': '生命周期',
-  'roles.lifecycle.hint': '常驻成员跨任务复用同一子会话；一次性任务成员每次投递都新开子会话，任务完成即退场。修改只影响此后开启的群聊（已开启房间按开启时的快照）。',
-  'roles.lifecycle.resident': '常驻成员',
-  'roles.lifecycle.task': '一次性任务成员',
-  // M13（D60）：短标签——分组成员行的「会话策略」下拉与候选默认值标注用（长标签留给角色库表单）
-  'roles.lifecycle.short.resident': '常驻',
-  'roles.lifecycle.short.task': '单任务',
-  'roles.task.badge': '一次性',
+  // M24（§31.1 / D80）：角色不再有生命周期设置——常驻 / 单任务是分组里的会话策略
   // M11（§21 / D40、D42）：内置卡通人头像——角色 = 头像造型 × 颜色 token（空串 = 自动散列）
   'roles.avatar': '头像',
   'roles.avatar.hint': '用角色颜色染色的卡通人头像；不指定时按角色名自动分配（同名恒定）。',
@@ -103,10 +95,8 @@ const ZH: Record<string, string> = {
   'teams.empty.hint': '预分组是预先编好的角色阵容：新建会话时选一个，该会话就成为 TeamAgents 群聊房间。',
   'teams.members': '{count} 名成员',
   'teams.members.disabled': '{count} 名已停用（开启时跳过）',
-  // M8：阵容里有几个一次性任务成员（hero 分组卡用计数，逐人标签见成员行/手选列表）
-  'teams.members.task': '{count} 名一次性成员',
-  // M13（D60）：阵容里有几个成员用分组级覆盖值盖掉了角色库默认策略
-  'teams.members.lifecycleOverridden': '{count} 名成员覆盖会话策略',
+  // M24（D80）：阵容里有几个「单任务」成员（会话策略只在分组里设置）
+  'teams.members.task': '{count} 名单任务成员',
   // M16（§26.4）：分组卡片上的「含团队约定」徽标（空约定不占位）
   'teams.prompt.present': '含团队约定',
   'teams.prompt.presentHint': '开房时固化进房间：Lead 与每位成员都会看到；之后改分组不影响已开启房间。',
@@ -177,14 +167,14 @@ const ZH: Record<string, string> = {
   'members.status.running': '工作中',
   'members.status.ended': '已结束',
   'members.status.error': '出错',
-  // M8（§19.1）：一次性任务成员完成即退场——与常驻成员的「已结束」区分（ended 词表共用）
+  // M24（§31.3）：单任务成员的会话在本轮内复用，本轮结束才退场——「已退场」与常驻的「已结束」区分
   'members.status.retired': '已退场',
-  'members.task.badge': '一次性',
-  'members.task.badgeHint': '一次性任务成员：本次任务完成即退场，上下文不跨任务保留',
+  'members.task.badge': '单任务',
+  'members.task.badgeHint': '单任务成员：本轮任务内复用同一会话，本轮结束退场，下一轮重新拉起',
   'members.model.follow': '跟随 Lead',
   'members.row.insertHint': '点击插入 @{name} 到输入框',
-  // M8：一次性任务成员的读屏文案带上生命周期（与名字旁的「一次性」小标同口径）
-  'members.row.insertHintTask': '点击插入 @{name} 到输入框（一次性任务成员）',
+  // M24：单任务成员的读屏文案带上会话策略（与名字旁的「单任务」小标同口径）
+  'members.row.insertHintTask': '点击插入 @{name} 到输入框（单任务成员）',
   'members.stop': '停止',
   'members.stopping': '停止中…',
   'members.stop.title': '停止 {name}',
@@ -222,7 +212,7 @@ const ZH: Record<string, string> = {
   // M12-N1：瞬时刷新失败保留旧快照时的淡化提示（title）
   'pipeline.bar.stale': '上次刷新失败，显示的是稍早的数据',
   // D57：sticky 阶段点（◇/◆）的 title——常驻角色全程同一会话
-  'pipeline.stage.stickyTitle': '粘滞：常驻角色，全程同一会话',
+  'pipeline.stage.stickyTitle': '复用：该成员下一次派发沿用已有会话',
   // M14 / §24.7 / D66：结算降级提示（有结论摘要但档案没落盘，结论全文只在群聊）
   'pipeline.bar.degraded': '任务 {seq} 的结论只在群聊可见（档案未能落盘），需要全文请读群消息',
   'pipeline.control.pause': '暂停',
@@ -234,9 +224,9 @@ const ZH: Record<string, string> = {
   'pipeline.confirm.skip.title': '跳过任务「{title}」？',
   'pipeline.confirm.skip.body': '该任务会被取消（在跑阶段先中止），队列继续下一条。',
   'pipeline.confirm.skip.confirm': '跳过',
-  // D59：只清一次性成员簿记，常驻成员与历史不动
-  'pipeline.confirm.reset.title': '重置团队？',
-  'pipeline.confirm.reset.body': '只清理一次性（task）成员的调度簿记：子会话记录清空、状态回到「已重置（还未激活）」、派发计数归零；在跑的会被中断。常驻成员、名册、群聊历史与产物目录都不动。',
+  // D59；M24：reset_team = 「结束本轮」——只收尾单任务成员，常驻成员与历史不动
+  'pipeline.confirm.reset.title': '结束本轮并重置团队？',
+  'pipeline.confirm.reset.body': '只收尾单任务（task）成员：本轮会话结束、子会话记录清空、状态回到「已重置（还未激活）」、派发计数归零；在跑的会被中断。下一轮 @/派发会拉起全新子代理。常驻成员、名册、群聊历史与产物目录都不动。',
   'pipeline.confirm.reset.confirm': '重置',
   'pipeline.confirm.cancel': '取消',
   'pipeline.notice.paused': '流水线已暂停',
@@ -246,7 +236,7 @@ const ZH: Record<string, string> = {
   'pipeline.notice.rebuilt': '已重建任务 {seq} 的当前阶段会话',
   'pipeline.notice.advanced': '已推进任务 {seq}',
   'pipeline.notice.teardown': '流水线已拆除',
-  'pipeline.notice.reset': '团队已重置：清理 {cleared} 个一次性成员，中断 {interrupted} 个',
+  'pipeline.notice.reset': '本轮结束：收尾 {cleared} 个单任务成员，中断 {interrupted} 个',
   'pipeline.controlFailed': '流水线操作失败：返回体无法识别，请重试。',
   // 播报徽标：system 消息 meta.pipeline → 气泡旁小 chip
   'chat.pipeline.badge': '任务 {seq} · {stage}',
@@ -310,21 +300,14 @@ const ZH: Record<string, string> = {
   'team.members.up': '上移',
   'team.members.down': '下移',
   'team.members.remove': '移除',
-  // M13（D60）：成员行「会话策略」三态——'' 跟随角色库默认 / 单任务（每轮新 Agent）/ 常驻
+  // M24（§31.1 / D80）：成员行「会话策略」两态——常驻（缺省，跨轮复用）/ 单任务（本轮内复用，本轮结束退场）
   'team.members.lifecycle': '会话策略',
-  'team.members.lifecycle.hint': '默认跟随角色库的生命周期；也可以只在本分组覆盖某个成员的策略（只影响这个预分组，不改角色本身）。',
-  'team.members.lifecycle.follow': '跟随角色',
+  'team.members.lifecycle.hint': '常驻：跨轮一直复用同一会话；单任务：本轮任务内反复派发都用同一会话，本轮结束（流水线任务结算 / 重置团队）后退场，下一轮重新拉起。只影响此后开启的群聊。',
   'team.members.lifecycle.task': '单任务',
   'team.members.lifecycle.resident': '常驻',
-  'team.members.lifecycle.followHint': '跟随角色（当前：{current}）',
-  'team.members.lifecycle.taskHint': '每轮任务完成后重建新 Agent',
-  'team.members.lifecycle.residentHint': '全程复用同一会话',
-  'team.members.lifecycle.overridden': '已覆盖',
-  'team.members.lifecycle.overriddenHint': '已覆盖角色库默认（{lifecycle}）',
-  'team.members.lifecycle.roleDefault': '角色默认：{lifecycle}',
-  'team.members.lifecycle.roleDefaultHint': '角色库里的生命周期（本分组未覆盖）',
+  'team.members.lifecycle.taskHint': '本轮任务内复用；本轮结束退场，下一轮新会话',
+  'team.members.lifecycle.residentHint': '跨轮复用同一会话，保留长期上下文',
   'team.members.lifecycle.aria': '{name} 的会话策略，当前{current}',
-  'team.members.lifecycle.candidate': '{name}（{roleDefault}）',
   // M5-2 #6：客户端不再限长（服务端只受 2MiB body 限制）——给「建议简短」提示
   'team.name.hint': '建议简短：配置页与选择浮层里长名字会被截断。',
   'team.description.hint': '建议简短：显示在预分组卡片上。',
@@ -375,17 +358,7 @@ const EN: Record<string, string> = {
     'The library starts empty on purpose. Create the first role: fill in the identity description and duty prompt, then compose it into teams.',
   'roles.badge.enabled': 'Enabled',
   'roles.badge.disabled': 'Disabled',
-  // M8 (§19.1 / D29): role lifecycle — resident reuses its sub-session across tasks;
-  // task members get a fresh sub-session per delivery and retire when done
-  'roles.lifecycle': 'Lifecycle',
-  'roles.lifecycle.hint':
-    'Resident members reuse the same sub-session across tasks; one-shot task members get a fresh sub-session per delivery and retire when the task is done. Changes only affect group chats started afterwards (open rooms keep their snapshot).',
-  'roles.lifecycle.resident': 'Resident member',
-  'roles.lifecycle.task': 'One-shot task member',
-  // M13 (D60): short labels for the team member "session policy" dropdown and candidate defaults
-  'roles.lifecycle.short.resident': 'Resident',
-  'roles.lifecycle.short.task': 'One-shot',
-  'roles.task.badge': 'One-shot',
+  // M24 (§31.1 / D80): roles no longer carry a lifecycle — resident/one-shot is a team-level session policy
   // M11 (§21 / D40, D42): built-in cartoon human-head avatars — a role = avatar style × colour token
   // (empty = auto-assigned from the role name)
   'roles.avatar': 'Avatar',
@@ -439,10 +412,8 @@ const EN: Record<string, string> = {
     'A team is a prebuilt role line-up: pick one when starting a conversation and it becomes a TeamAgents group chat room.',
   'teams.members': 'Members: {count}',
   'teams.members.disabled': '{count} disabled (skipped on enable)',
-  // M8: how many one-shot task members a line-up has (hero team card uses a count; per-role badges in lists)
+  // M24 (D80): how many one-shot members a line-up has (session policy lives only in teams)
   'teams.members.task': '{count} one-shot',
-  // M13 (D60): how many members override the role's lifecycle at team level
-  'teams.members.lifecycleOverridden': 'Overridden session policies: {count}',
   // M16 (§26.4): "has team convention" badge on team cards (empty convention = no badge)
   'teams.prompt.present': 'Has team convention',
   'teams.prompt.presentHint':
@@ -517,14 +488,15 @@ const EN: Record<string, string> = {
   'members.status.running': 'Working',
   'members.status.ended': 'Ended',
   'members.status.error': 'Error',
-  // M8 (§19.1): one-shot task members retire when done — distinct from a resident member's "Ended"
+  // M24 (§31.3): one-shot members keep their session for one task round — their Retired label stays
+  // distinct from the resident Ended label（措辞避开「from + 引号」形状：层次测试会把它当 import 说明符）
   'members.status.retired': 'Retired',
   'members.task.badge': 'One-shot',
-  'members.task.badgeHint': 'One-shot task member: retires when this task is done; context is not kept across tasks',
+  'members.task.badgeHint': 'One-shot member: one session reused within this task round, retires when the round ends, fresh next round',
   'members.model.follow': 'Follows Lead',
   'members.row.insertHint': 'Click to insert @{name} into the composer',
-  // M8: screen-reader label names the lifecycle for one-shot task members (matches the visible badge)
-  'members.row.insertHintTask': 'Click to insert @{name} into the composer (one-shot task member)',
+  // M24: the screen-reader label names the session policy for one-shot members (matches the visible badge)
+  'members.row.insertHintTask': 'Click to insert @{name} into the composer (one-shot member)',
   'members.stop': 'Stop',
   'members.stopping': 'Stopping…',
   'members.stop.title': 'Stop {name}',
@@ -559,7 +531,7 @@ const EN: Record<string, string> = {
   'pipeline.bar.round': 'Round {round}/{max}',
   'pipeline.bar.paused': 'Paused',
   'pipeline.bar.stale': 'Last refresh failed; showing slightly stale data',
-  'pipeline.stage.stickyTitle': 'Sticky: resident role, one session for the whole pipeline',
+  'pipeline.stage.stickyTitle': 'Reuse: the next dispatch continues this member’s existing session',
   'pipeline.bar.degraded': 'Task {seq}: conclusion lives only in chat (archive missing); read the group messages for the full text',
   'pipeline.control.pause': 'Pause',
   'pipeline.control.resume': 'Resume',
@@ -570,8 +542,8 @@ const EN: Record<string, string> = {
   'pipeline.confirm.skip.title': 'Skip task "{title}"?',
   'pipeline.confirm.skip.body': 'The task will be cancelled (a running stage is stopped first) and the queue moves on to the next one.',
   'pipeline.confirm.skip.confirm': 'Skip',
-  'pipeline.confirm.reset.title': 'Reset the team?',
-  'pipeline.confirm.reset.body': 'Only the scheduling records of one-shot (task) members are cleared: child-session records wiped, status back to "reset (not activated)", dispatch count reset; running ones are interrupted. Resident members, the roster, chat history and artifact directories are untouched.',
+  'pipeline.confirm.reset.title': 'End this round and reset the team?',
+  'pipeline.confirm.reset.body': 'Only one-shot (task) members are wrapped up: this round\'s session ends, child-session records are wiped, status goes back to "reset (not activated)" and the dispatch count resets; running ones are interrupted. The next round starts fresh sub-agents. Resident members, the roster, chat history and artifact directories are untouched.',
   'pipeline.confirm.reset.confirm': 'Reset',
   'pipeline.confirm.cancel': 'Cancel',
   'pipeline.notice.paused': 'Pipeline paused',
@@ -581,7 +553,7 @@ const EN: Record<string, string> = {
   'pipeline.notice.rebuilt': 'Rebuilt the current-stage session of task {seq}',
   'pipeline.notice.advanced': 'Task {seq} advanced',
   'pipeline.notice.teardown': 'Pipeline torn down',
-  'pipeline.notice.reset': 'Team reset: {cleared} one-shot members cleared, {interrupted} interrupted',
+  'pipeline.notice.reset': 'Round ended: {cleared} one-shot members wrapped up, {interrupted} interrupted',
   'pipeline.controlFailed': 'Pipeline action failed: unrecognized response. Try again.',
   'chat.pipeline.badge': 'Task {seq} · {stage}',
 
@@ -646,22 +618,15 @@ const EN: Record<string, string> = {
   'team.members.up': 'Move up',
   'team.members.down': 'Move down',
   'team.members.remove': 'Remove',
-  // M13 (D60): per-member "session policy" tri-state — '' follows the role, task = one-shot, resident = reuse
+  // M24 (§31.1 / D80): per-member "session policy" — resident (default) / one-shot (lives for one task round)
   'team.members.lifecycle': 'Session policy',
   'team.members.lifecycle.hint':
-    'Defaults to the role’s lifecycle; you can override it for a single member in this team only (the role itself is unchanged).',
-  'team.members.lifecycle.follow': 'Follow role',
+    'Resident: one session reused across every round. One-shot: one session reused for the current task round only, then it retires and the next round starts fresh. Affects group chats started afterwards.',
   'team.members.lifecycle.task': 'One-shot',
   'team.members.lifecycle.resident': 'Resident',
-  'team.members.lifecycle.followHint': 'Follows the role (currently: {current})',
-  'team.members.lifecycle.taskHint': 'A fresh agent is created after each task round',
-  'team.members.lifecycle.residentHint': 'One session reused for the whole pipeline',
-  'team.members.lifecycle.overridden': 'Overridden',
-  'team.members.lifecycle.overriddenHint': 'Overrides the role default ({lifecycle})',
-  'team.members.lifecycle.roleDefault': 'Role default: {lifecycle}',
-  'team.members.lifecycle.roleDefaultHint': 'The role-library lifecycle (not overridden in this team)',
+  'team.members.lifecycle.taskHint': 'Reused within this task round; retires when the round ends, fresh session next round',
+  'team.members.lifecycle.residentHint': 'One session reused across rounds, keeping long-term context',
   'team.members.lifecycle.aria': '{name} session policy: currently {current}',
-  'team.members.lifecycle.candidate': '{name} ({roleDefault})',
   // M5-2 #6: no client-side length caps for name/description (server only enforces the 2 MiB body
   // limit); the M16 team convention is the exception — it has a hard 4000-character cap + counter.
   'team.name.hint': 'Keep it short: long names are truncated in the config page and picker.',

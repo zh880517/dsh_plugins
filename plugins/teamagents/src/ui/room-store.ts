@@ -199,7 +199,7 @@ export function createRoomTracker(options: RoomTrackerOptions): RoomTracker {
         && entry.statusKind === other.statusKind
         && entry.model === other.model
         // M8：lifecycle 也参与比对——D3 快照语义下房间内一般不变，但一次探测间隙内
-        // disable+enable 改选到生命周期不同的同名册时，不比较会让「一次性」小标/「已退场」文案滞留旧值。
+        // disable+enable 改选到会话策略不同的同名册时，不比较会让「单任务」小标/「已退场」文案滞留旧值。
         && entry.lifecycle === other.lifecycle
       );
     });

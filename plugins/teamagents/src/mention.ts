@@ -313,15 +313,15 @@ function roomState(room: DispatchRoom): string {
 
 /**
  * member_status 的中文标签（state 段可读性；与 dispatch.ts/interrupt.ts 同口径）。
- * M8/D30：一次性任务成员的 `ended` 是「退场」（可再投递），常驻成员仍是「已结束」。
+ * M8/D30；M24/D80：单任务成员的 `ended` 是「退场」（本轮结束，可再投递），常驻成员是「已结束」。
  * 拿不到 lifecycle 时按常驻语义显示「已结束」，不猜测。
  */
 function memberStatusText(status: string, lifecycle?: string): string {
   switch (status) {
     case 'not_started':
-      return '未入群';
+      return '未激活';
     case 'running':
-      return '执行任务中';
+      return '工作中';
     case 'idle':
       return '空闲';
     case 'ended':

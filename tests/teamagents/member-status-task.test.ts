@@ -1,11 +1,14 @@
-// 一次性（task）成员状态机守门（M8 / D29-D30，设计 §19.1）：subagent/end(completed) 按角色
-// 生命周期分叉——task → ended（退场）+ system「<名> 已完成任务并退场」，可再投递（下一轮新
-// 子会话）；resident → idle + system「<名> 已完成当前任务」（M3-1 现状）。生命周期来自成员
-// 快照（parseMemberSnapshot：v4 之前写入的旧快照回填 resident，不迁移历史快照）。
-// 纯逻辑直测：内存 node:sqlite；幂等与「反查未命中零开销」口径一并钉死。
+// 单任务（task）成员状态机守门（M8 / D29-D30；M24 / D80 改写，设计 §31）：subagent/end(completed)
+// 对两种会话策略**都回 idle**——单任务成员的会话在本轮任务内保持可续投（可被反复派发、上下文不丢），
+// `ended`（退场）只由「本轮结束」（流水线任务结算 / reset_team）触发，不是每跑完一次就退场。
+// 播报按策略区分措辞：task = 「<名> 已完成本轮这一步（会话保留到本轮结束）」；
+// resident = 「<名> 已完成当前任务」。aborted → ended；error/max-tokens/refusal/未知 → error。
+// 会话策略来自成员快照（parseMemberSnapshot：v4 之前写入的旧快照回填 resident，不迁移历史快照）；
+// 造单任务成员只能走预分组（角色库已无 lifecycle 字段，M24 / D80）。
+// 纯逻辑直测：内存 node:sqlite；幂等口径一并钉死。
 import { describe, expect, it } from 'vitest';
 import { NodeSqliteDb } from '../../plugins/teamagents/src/sqlite.js';
-import { createRole, migrateSchema, type IdGen } from '../../plugins/teamagents/src/db.js';
+import { createRole, createTeam, migrateSchema, type IdGen } from '../../plugins/teamagents/src/db.js';
 import { enableRoom, type RoomEnableDeps } from '../../plugins/teamagents/src/rooms.js';
 import { applySubagentEnd, applySubagentStart } from '../../plugins/teamagents/src/member-status.js';
 
@@ -37,12 +40,20 @@ interface Seeded {
   roleId: string;
 }
 
-/** 建单成员房间：lifecycle 缺省 = resident（与角色库缺省一致） */
+/**
+ * 建单成员房间。会话策略只能由预分组设定（M24 / D80）：resident 用手选 roleIds 开启（缺省常驻），
+ * task 用「分组里给该成员设 lifecycle:'task'」再按分组开启。
+ */
 async function seed(lifecycle?: 'resident' | 'task'): Promise<Seeded> {
   const db = openMemoryDb();
   const gen = makeIdGen();
-  const role = createRole(db, { name: 'Dev', description: '写代码', ...(lifecycle === undefined ? {} : { lifecycle }) }, gen);
-  await enableRoom(db, { sessionId: 'room-1', roleIds: [role.id] }, ALWAYS);
+  const role = createRole(db, { name: 'Dev', description: '写代码' }, gen);
+  if (lifecycle === 'task') {
+    const team = createTeam(db, { name: '单任务组', members: [{ roleId: role.id, lifecycle: 'task' }] }, gen);
+    await enableRoom(db, { sessionId: 'room-1', teamId: team.id }, ALWAYS);
+  } else {
+    await enableRoom(db, { sessionId: 'room-1', roleIds: [role.id] }, ALWAYS);
+  }
   return { db, roomId: 'room-1', roleId: role.id };
 }
 
@@ -52,8 +63,14 @@ function setChild(seeded: Seeded, child: string, status: string): void {
     .run(child, status, seeded.roomId, seeded.roleId);
 }
 
+function memberRow(seeded: Seeded): { member_status: string; child_session_id: string | null } {
+  return seeded.db
+    .prepare('SELECT member_status, child_session_id FROM room_members WHERE room_id = ? AND role_id = ?')
+    .get(seeded.roomId, seeded.roleId) as { member_status: string; child_session_id: string | null };
+}
+
 function memberStatus(seeded: Seeded): string {
-  return (seeded.db.prepare('SELECT member_status FROM room_members WHERE room_id = ? AND role_id = ?').get(seeded.roomId, seeded.roleId) as { member_status: string }).member_status;
+  return memberRow(seeded).member_status;
 }
 
 function snapshotLifecycle(seeded: Seeded): unknown {
@@ -79,15 +96,16 @@ function systemMessages(seeded: Seeded): string[] {
   ).map((row) => row.content);
 }
 
-describe('completed 按生命周期分叉', () => {
-  it('task + completed → ended（退场）+ system「<名> 已完成任务并退场」', async () => {
+describe('completed 对两种会话策略都回 idle（M24 / D80）', () => {
+  it('task + completed → idle（不退场）+ system「<名> 已完成本轮这一步（会话保留到本轮结束）」', async () => {
     const seeded = await seed('task');
     expect(snapshotLifecycle(seeded)).toBe('task'); // enable 时固化进快照
     setChild(seeded, 'child-1', 'running');
 
     expect(applySubagentEnd(seeded.db, { id: 'child-1', stopReason: 'completed' }, 't1')).toBe('updated');
-    expect(memberStatus(seeded)).toBe('ended'); // 退场终态（不是 idle）
-    expect(systemMessages(seeded)).toEqual(['群聊已开启，共 1 名成员', 'Dev 已完成任务并退场']);
+    expect(memberStatus(seeded)).toBe('idle'); // 会话保留到本轮结束，不是 ended
+    expect(memberRow(seeded).child_session_id).toBe('child-1'); // 子会话引用不丢，下一派可复用
+    expect(systemMessages(seeded)).toEqual(['群聊已开启，共 1 名成员', 'Dev 已完成本轮这一步（会话保留到本轮结束）']);
     seeded.db.close();
   });
 
@@ -102,18 +120,18 @@ describe('completed 按生命周期分叉', () => {
     seeded.db.close();
   });
 
-  it('幂等：task 重复 completed（已是 ended）→ ignored，退场消息只落一条', async () => {
+  it('幂等：task 重复 completed（已是 idle）→ ignored，播报只落一条', async () => {
     const seeded = await seed('task');
     setChild(seeded, 'child-1', 'running');
 
     expect(applySubagentEnd(seeded.db, { id: 'child-1', stopReason: 'completed' }, 't1')).toBe('updated');
     expect(applySubagentEnd(seeded.db, { id: 'child-1', stopReason: 'completed' }, 't2')).toBe('ignored');
-    expect(memberStatus(seeded)).toBe('ended');
-    expect(systemMessages(seeded).filter((content) => content.includes('退场'))).toHaveLength(1);
+    expect(memberStatus(seeded)).toBe('idle');
+    expect(systemMessages(seeded).filter((content) => content.includes('本轮这一步'))).toHaveLength(1);
     seeded.db.close();
   });
 
-  it('旧快照（v4 之前无 lifecycle 字段）→ 回填 resident：completed 仍回 idle', async () => {
+  it('旧快照（v4 之前无 lifecycle 字段）→ 回填 resident：completed 用「已完成当前任务」文案', async () => {
     const seeded = await seed('task');
     dropSnapshotLifecycle(seeded); // 模拟旧房间：快照没有 lifecycle
     setChild(seeded, 'child-1', 'running');
@@ -125,8 +143,8 @@ describe('completed 按生命周期分叉', () => {
   });
 });
 
-describe('task 的其它 stopReason（映射不变，仅 completed 分叉）', () => {
-  it('aborted → ended（无 system 消息）', async () => {
+describe('task 的其它 stopReason（映射不变，仅 completed 的播报措辞分叉）', () => {
+  it('aborted → ended（无 system 消息）——退场之外的 ended 只来自中断', async () => {
     const seeded = await seed('task');
     setChild(seeded, 'child-1', 'running');
     expect(applySubagentEnd(seeded.db, { id: 'child-1', stopReason: 'aborted' }, 't1')).toBe('updated');

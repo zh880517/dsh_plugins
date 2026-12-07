@@ -1,13 +1,15 @@
-// 一次性（task）成员投递矩阵守门（M8 / D29-D30，设计 §19.1）：`lifecycle='task'` 与常驻
-// 成员分叉——task **仅 running 复用** subagents.prompt（同一 run 内追加，IM 语义），其余任何
-// 状态（not_started / ended / error / 残留 idle）一律 startActivation 新子会话；dispatch 对
-// running 成员的三段式文案专表「上一个一次性任务」；completed 由 member-status.ts 置 ended
-// （退场）后可再派（再开新子会话）；用户 @ 走同一矩阵（running → prompt 复用同一 child）。
+// 单任务（task）成员投递矩阵守门（M8 / D29-D30；M24 / D80 改写，设计 §31）：会话策略不再改变
+// 复用规则——resident 与 task **共用同一条**（child 在群且状态非 not_started/ended → prompt 复用，
+// 否则 startActivation 拉起）；两者差别只在退场时机：task 在本轮任务结束（流水线结算 /
+// reset_team）时置 ended，本轮内可被反复派发、上下文不丢。completed 回 idle（见
+// member-status-task.test.ts），因此「completed 后再派」= prompt 复用同一 child，而不是新会话。
+// dispatch 对 running 成员的三段式文案专表「本轮任务」；state 段的 ended 按策略分「已退场」/
+// 「已结束」。会话策略只能由预分组设置（角色库已无 lifecycle，M24 / D80）。
 // 纯逻辑直测：内存 node:sqlite + fake subagents 服务（设计 §14「不真拉 Agent」）。
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { NodeSqliteDb } from '../../plugins/teamagents/src/sqlite.js';
-import { createRole, migrateSchema, type IdGen } from '../../plugins/teamagents/src/db.js';
+import { createRole, createTeam, migrateSchema, type IdGen } from '../../plugins/teamagents/src/db.js';
 import { enableRoom, loadDispatchRoom, type RoomEnableDeps } from '../../plugins/teamagents/src/rooms.js';
 import {
   DispatchError,
@@ -75,20 +77,28 @@ function fakeSubagents(): FakeSubagents {
 interface Seeded {
   db: NodeSqliteDb;
   roomId: string;
-  /** 一次性任务成员（lifecycle='task'） */
+  /** 单任务成员（预分组里 lifecycle='task'） */
   taskRoleId: string;
-  /** 常驻成员（缺省 lifecycle='resident'） */
+  /** 常驻成员（缺省 resident） */
   devRoleId: string;
 }
 
-/** 建房间：Tasker（task）+ Dev（resident 缺省），两名成员 not_started */
+/**
+ * 建房间：Tasker（task）+ Dev（resident 缺省），两名成员 not_started。
+ * 会话策略走预分组（M24 / D80：角色库不再有 lifecycle）；手选 roleIds 开启 = 全员常驻。
+ */
 async function seedTaskRoom(): Promise<Seeded> {
   const db = openMemoryDb();
   const gen = makeIdGen();
-  const tasker = createRole(db, { name: 'Tasker', description: '一次性干活', prompt: '你是任务型成员。', lifecycle: 'task' }, gen);
+  const tasker = createRole(db, { name: 'Tasker', description: '单任务干活', prompt: '你是任务型成员。' }, gen);
   const dev = createRole(db, { name: 'Dev', description: '常驻开发' }, gen);
+  const team = createTeam(
+    db,
+    { name: '混合阵容', members: [{ roleId: tasker.id, lifecycle: 'task' }, { roleId: dev.id, lifecycle: 'resident' }] },
+    gen,
+  );
   const roomId = 'room-task';
-  await enableRoom(db, { sessionId: roomId, roleIds: [tasker.id, dev.id] }, ALWAYS);
+  await enableRoom(db, { sessionId: roomId, teamId: team.id }, ALWAYS);
   return { db, roomId, taskRoleId: tasker.id, devRoleId: dev.id };
 }
 
@@ -135,7 +145,7 @@ function memberRow(seeded: Seeded, roleId: string): MemberRow {
     .get(seeded.roomId, roleId) as MemberRow;
 }
 
-/** 把成员行改成在群态（running/idle/error 需要 child_session_id） */
+/** 把成员行改成在群态（running/idle/error/ended 需要 child_session_id） */
 function setMember(seeded: Seeded, roleId: string, childSessionId: string, status: string): void {
   seeded.db
     .prepare('UPDATE room_members SET child_session_id = ?, child_name = ?, member_status = ? WHERE room_id = ? AND role_id = ?')
@@ -150,7 +160,7 @@ function systemMessages(seeded: Seeded): string[] {
   ).map((row) => row.content);
 }
 
-describe('一次性成员：dispatch 通道（Lead 派发）', () => {
+describe('单任务成员：dispatch 通道（Lead 派发）', () => {
   it('task + not_started → startActivation 新子会话（prompt 不调用），child/状态/计数落库', async () => {
     const seeded = await seedTaskRoom();
     const subagents = fakeSubagents();
@@ -171,15 +181,15 @@ describe('一次性成员：dispatch 通道（Lead 派发）', () => {
     seeded.db.close();
   });
 
-  it('task + running → 三段式 member-running（文案专表「上一个一次性任务」，不重复拉起/投递）', async () => {
+  it('task + running → 三段式 member-running（文案专表「本轮任务」，不重复拉起/投递）', async () => {
     const seeded = await seedTaskRoom();
     setMember(seeded, seeded.taskRoleId, 'child-1', 'running');
     const subagents = fakeSubagents();
 
-    const error = await expectDispatchError(dispatch(seeded, subagents), 'member-running', '正在执行上一个一次性任务');
-    expect(error.hint).toContain('退场'); // 「等它退场后再派」而非「等状态回空闲」
-    expect(error.hint).toContain('先派发其他成员');
-    expect(error.state).toContain('Tasker（执行任务中）');
+    const error = await expectDispatchError(dispatch(seeded, subagents), 'member-running', '正在执行本轮任务');
+    expect(error.hint).toContain('这一轮结束'); // 「等这一轮结束」而非「等它退场」
+    expect(error.hint).toContain('不等它退场');
+    expect(error.state).toContain('Tasker（工作中）'); // M24 / D80 中文状态标签
 
     expect(subagents.starts).toHaveLength(0);
     expect(subagents.prompts).toHaveLength(0);
@@ -187,56 +197,71 @@ describe('一次性成员：dispatch 通道（Lead 派发）', () => {
     seeded.db.close();
   });
 
-  it('task + completed（退场）→ 再次 dispatch 拉起第二个子会话（新 childId，全程无 prompt 复用）', async () => {
+  it('task + completed（回 idle）→ 再次 dispatch 走 prompt 复用同一 child（本轮内上下文保留）', async () => {
     const seeded = await seedTaskRoom();
     const subagents = fakeSubagents();
 
     const first = await dispatch(seeded, subagents, { task: '第一个任务' });
     expect(first.member.childSessionId).toBe('child-1');
 
-    // 宿主 subagent/end(completed) → 一次性成员退场（ended）
+    // 宿主 subagent/end(completed) → 单任务成员回 idle（会话保留到本轮结束），不退场
     expect(applySubagentEnd(seeded.db, { id: 'child-1', stopReason: 'completed' }, 't-end')).toBe('updated');
-    expect(memberRow(seeded, seeded.taskRoleId).member_status).toBe('ended');
-    expect(systemMessages(seeded)).toContain('Tasker 已完成任务并退场');
+    expect(memberRow(seeded, seeded.taskRoleId).member_status).toBe('idle');
+    expect(systemMessages(seeded)).toContain('Tasker 已完成本轮这一步（会话保留到本轮结束）');
 
     const second = await dispatch(seeded, subagents, { task: '第二个任务' });
-    expect(second.member.childSessionId).toBe('child-2'); // 新子会话（不是 child-1）
-    expect(second.member.childSessionId).not.toBe(first.member.childSessionId);
-    expect(subagents.starts).toHaveLength(2);
-    expect(subagents.prompts).toHaveLength(0); // 一次性成员从不复用旧 child
-    expect(subagents.starts[1]!.name).toBe('tasker-2'); // 旧 child 名仍占父 catalog → slug -2
+    expect(second.member.childSessionId).toBe('child-1'); // 同一子会话（本轮内复用）
+    expect(subagents.starts).toHaveLength(1); // 没有再拉起
+    expect(subagents.prompts).toHaveLength(1);
+    expect(subagents.prompts[0]!.request.childSessionId).toBe('child-1');
+    expect(subagents.prompts[0]!.request.delivery).toBe('queue');
 
     expect(memberRow(seeded, seeded.taskRoleId)).toMatchObject({
-      child_session_id: 'child-2',
-      child_name: 'tasker-2',
+      child_session_id: 'child-1', // 退场前不改 child
+      child_name: 'tasker', // 名字不重铸（没有新子会话）
       member_status: 'running',
       dispatch_count: 2,
     });
     seeded.db.close();
   });
 
-  it('task + error → 按新子会话重派（不复用出错的那个 child）', async () => {
+  it('task + error → 复用出错的 child（本轮内可重试，不再新开子会话）', async () => {
     const seeded = await seedTaskRoom();
     setMember(seeded, seeded.taskRoleId, 'child-old', 'error');
     const subagents = fakeSubagents();
 
     const result = await dispatch(seeded, subagents);
-    expect(subagents.starts).toHaveLength(1);
-    expect(subagents.prompts).toHaveLength(0);
-    expect(result.member.childSessionId).toBe('child-1');
-    expect(memberRow(seeded, seeded.taskRoleId)).toMatchObject({ child_session_id: 'child-1', member_status: 'running', dispatch_count: 1 });
+    expect(subagents.starts).toHaveLength(0);
+    expect(subagents.prompts).toHaveLength(1);
+    expect(subagents.prompts[0]!.request.childSessionId).toBe('child-old');
+    expect(result.member).toEqual({ name: 'Tasker', status: 'running', childSessionId: 'child-old' });
+    expect(memberRow(seeded, seeded.taskRoleId)).toMatchObject({ child_session_id: 'child-old', member_status: 'running', dispatch_count: 1 });
     seeded.db.close();
   });
 
-  it('task + 残留 idle（异常状态）→ 仍新开子会话（一次性语义：上下文不跨任务）', async () => {
+  it('task + 残留 idle → 复用同一 child（本轮内上下文保留，不再「每次都新会话」）', async () => {
     const seeded = await seedTaskRoom();
     setMember(seeded, seeded.taskRoleId, 'child-old', 'idle');
     const subagents = fakeSubagents();
 
     const result = await dispatch(seeded, subagents);
+    expect(subagents.starts).toHaveLength(0);
+    expect(subagents.prompts).toHaveLength(1);
+    expect(subagents.prompts[0]!.request.childSessionId).toBe('child-old');
+    expect(result.member.childSessionId).toBe('child-old');
+    seeded.db.close();
+  });
+
+  it('task + ended（本轮结束退场）→ 下一轮派发拉起新子会话（ended 重拉 = 新 childId）', async () => {
+    const seeded = await seedTaskRoom();
+    setMember(seeded, seeded.taskRoleId, 'child-old', 'ended');
+    const subagents = fakeSubagents();
+
+    const result = await dispatch(seeded, subagents);
     expect(subagents.starts).toHaveLength(1);
-    expect(subagents.prompts).toHaveLength(0);
+    expect(subagents.prompts).toHaveLength(0); // 已退场的 child 不复用
     expect(result.member.childSessionId).toBe('child-1');
+    expect(memberRow(seeded, seeded.taskRoleId)).toMatchObject({ child_session_id: 'child-1', member_status: 'running', dispatch_count: 1 });
     seeded.db.close();
   });
 
@@ -253,7 +278,46 @@ describe('一次性成员：dispatch 通道（Lead 派发）', () => {
   });
 });
 
-describe('一次性成员：用户 @ 路由（pre-step，同一张投递矩阵）', () => {
+describe('deliverToMember 的通道回执（mode 打真实行为）', () => {
+  function deliveryOf(seeded: Seeded) {
+    const room = loadDispatchRoom(seeded.db, seeded.roomId)!;
+    const member = room.members.find((entry) => entry.roleId === seeded.taskRoleId)!;
+    return {
+      room,
+      member,
+      spawnTask: '派发正文',
+      promptText: '复用正文',
+      parent: {},
+      signal: new AbortController().signal,
+    };
+  }
+
+  it('task + idle（本轮内已完成过）→ mode:prompt 复用同一 child', async () => {
+    const seeded = await seedTaskRoom();
+    setMember(seeded, seeded.taskRoleId, 'child-1', 'idle');
+    const subagents = fakeSubagents();
+
+    const receipt = await deliverToMember(seeded.db, deliveryOf(seeded), { subagents, gen: makeIdGen(), requestId: () => 'req-mode' });
+    expect(receipt).toMatchObject({ mode: 'prompt', childSessionId: 'child-1', seq: null });
+    expect(subagents.starts).toHaveLength(0);
+    expect(subagents.prompts).toHaveLength(1);
+    seeded.db.close();
+  });
+
+  it('task + ended（本轮已结束）→ mode:spawn 拉起新子会话', async () => {
+    const seeded = await seedTaskRoom();
+    setMember(seeded, seeded.taskRoleId, 'child-old', 'ended');
+    const subagents = fakeSubagents();
+
+    const receipt = await deliverToMember(seeded.db, deliveryOf(seeded), { subagents, gen: makeIdGen(), requestId: () => 'req-mode' });
+    expect(receipt).toMatchObject({ mode: 'spawn', childSessionId: 'child-1' });
+    expect(subagents.starts).toHaveLength(1);
+    expect(subagents.prompts).toHaveLength(0);
+    seeded.db.close();
+  });
+});
+
+describe('单任务成员：用户 @ 路由（pre-step，同一张投递矩阵）', () => {
   /** 造一条真实用户消息（宿主 UserMessage 形状） */
   function userMessage(id: string, text: string): PreStepMessage {
     return { id, role: 'user', content: [{ type: 'text', text }], source: { kind: 'user' } };
@@ -333,8 +397,9 @@ describe('lead 定向气泡 meta.artifacts（§19.3 / D34）', () => {
   it('task/context 里的产物路径并入 lead 气泡 meta（相对路径归一；to_role 语义不变）', async () => {
     const db = openMemoryDb();
     const gen = makeIdGen();
-    const tasker = createRole(db, { name: 'Tasker', description: '一次性干活', lifecycle: 'task' }, gen);
-    await enableRoom(db, { sessionId: 'room-art', roleIds: [tasker.id], scratchDir: SCRATCH }, ALWAYS);
+    const tasker = createRole(db, { name: 'Tasker', description: '单任务干活' }, gen);
+    const team = createTeam(db, { name: '单任务组', members: [{ roleId: tasker.id, lifecycle: 'task' }] }, gen);
+    await enableRoom(db, { sessionId: 'room-art', teamId: team.id, scratchDir: SCRATCH }, ALWAYS);
     const subagents = fakeSubagents();
 
     await dispatchToMember(
@@ -368,7 +433,7 @@ describe('lead 定向气泡 meta.artifacts（§19.3 / D34）', () => {
 });
 
 describe('prompt 通道失败（task 成员，来自 @ / mention）', () => {
-  it('三段式 hint 用「等它退场后重新派发（新开子会话）」，不再用常驻的「已结束」说法', async () => {
+  it('三段式 hint 用「本轮内可复用 / 等回空闲再派 / 本轮结束换会话」，不再说「等它退场后新开子会话」', async () => {
     const seeded = await seedTaskRoom();
     setMember(seeded, seeded.taskRoleId, 'child-1', 'running');
     const subagents = fakeSubagents();
@@ -383,11 +448,12 @@ describe('prompt 通道失败（task 成员，来自 @ / mention）', () => {
         { subagents, gen: makeIdGen(), requestId: () => 'req-fail' },
       ),
       'subagent-failed',
-      '退场',
-      '重新派发',
-      '新开子会话',
+      '单任务成员的会话在本轮内可复用',
+      '等它回空闲后重新派发',
+      '本轮结束（reset_team）',
+      'rebuild',
     );
-    expect(error.hint).not.toContain('已结束'); // 一次性成员不用常驻成员的说法
+    expect(error.hint).not.toContain('每次派发都是新的子会话');
     expect(memberRow(seeded, seeded.taskRoleId)).toMatchObject({ child_session_id: 'child-1', member_status: 'running', dispatch_count: 0 });
     seeded.db.close();
   });

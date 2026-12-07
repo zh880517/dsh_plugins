@@ -718,9 +718,9 @@ describe('成员栏行点击插入失败提示（M5 P1-2）', () => {
   });
 });
 
-// ———————————————— M8：一次性任务成员（生命周期徽标 + 「已退场」文案） ————————————————
+// ———————————————— M8 / M24：单任务成员（会话策略小标 + 「已退场」文案） ————————————————
 
-describe('成员栏生命周期（M8，设计 §19.1 / D29）', () => {
+describe('成员栏会话策略（M24：单任务 = 本轮任务内常驻）', () => {
   it('StatusBadge：ended + task → 「已退场」；ended + resident/缺省 → 仍是「已结束」', () => {
     const retired = renderToStaticMarkup(React.createElement(StatusBadge, { status: 'ended', lifecycle: 'task', t: tr() }));
     expect(retired).toContain('已退场');
@@ -744,7 +744,7 @@ describe('成员栏生命周期（M8，设计 §19.1 / D29）', () => {
     }
   });
 
-  it('名册行：task 成员在名字旁有「一次性」小标，resident 行没有；状态文案「已退场」', () => {
+  it('名册行：task 成员在名字旁有「单任务」小标，resident 行没有；状态文案「已退场」', () => {
     const html = renderBar({
       roster: [
         entry({ roleId: 'role-task', name: 'OneShot', memberStatus: 'ended', lifecycle: 'task' }),
@@ -755,7 +755,9 @@ describe('成员栏生命周期（M8，设计 §19.1 / D29）', () => {
     const taskRow = segments.find((segment) => segment.startsWith('role-task"'));
     const residentRow = segments.find((segment) => segment.startsWith('role-res"'));
     expect(taskRow).toContain('ta-memberbar-task-badge');
-    expect(taskRow).toContain('一次性');
+    // M24：徽标文案「一次性」→「单任务」（语义从「用一次就退场」改为「本轮任务内常驻」）
+    expect(taskRow).toContain('单任务');
+    expect(taskRow).not.toContain('一次性');
     expect(taskRow).toContain('已退场');
     expect(residentRow).not.toContain('ta-memberbar-task-badge');
     expect(residentRow).toContain('已结束');
@@ -789,12 +791,37 @@ describe('成员栏生命周期（M8，设计 §19.1 / D29）', () => {
     expect(html).not.toContain('已退场');
   });
 
-  it('task 成员行的 aria-label 带上生命周期语义（与名字旁的视觉小标同口径）', () => {
+  it('task 成员行的 aria-label 带上会话策略语义（与名字旁的视觉小标同口径）', () => {
     const task = renderBar({ roster: [entry({ roleId: 'role-a', name: 'OneShot', lifecycle: 'task' })], onInsertMention: () => undefined });
-    expect(task).toContain('aria-label="点击插入 @OneShot 到输入框（一次性任务成员）"');
+    expect(task).toContain('aria-label="点击插入 @OneShot 到输入框（单任务成员）"');
+    expect(task).not.toContain('一次性任务成员）');
     const resident = renderBar({ roster: [entry({ roleId: 'role-b', name: 'Dev' })], onInsertMention: () => undefined });
     expect(resident).toContain('aria-label="点击插入 @Dev 到输入框"');
-    expect(resident).not.toContain('一次性任务成员）');
+    expect(resident).not.toContain('单任务成员）');
+  });
+
+  // M24 / D80：单任务会话在本轮内同样复用 → 「重建」对角色的两种会话策略都可用（服务端已删 400 分支）
+  it('「重建」按钮对两种会话策略都可用（不再排除单任务成员）', () => {
+    const html = renderBar({
+      roster: [
+        entry({ roleId: 'role-res', name: 'Reviewer', lifecycle: 'resident' }),
+        entry({ roleId: 'role-task', name: 'OneShot', lifecycle: 'task' }),
+      ],
+      onRebuildMember: () => undefined,
+    });
+    expect(html.match(/class="ta-btn ta-btn-mini ta-memberbar-rebuild"/g)?.length).toBe(2);
+    const segments = html.split('data-role-id="');
+    const taskRow = segments.find((segment) => segment.startsWith('role-task"'));
+    expect(taskRow).toContain('ta-memberbar-rebuild');
+    expect(taskRow).toContain('title="重建 OneShot：中断（如在跑），下次派发使用全新子会话"');
+    // 容器没给重建通道时仍然两行都不渲染（通道缺失 ≠ 策略限制）
+    const noChannel = renderBar({
+      roster: [
+        entry({ roleId: 'role-res', name: 'Reviewer', lifecycle: 'resident' }),
+        entry({ roleId: 'role-task', name: 'OneShot', lifecycle: 'task' }),
+      ],
+    });
+    expect(noChannel).not.toContain('ta-memberbar-rebuild');
   });
 });
 

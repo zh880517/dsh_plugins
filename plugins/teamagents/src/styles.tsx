@@ -117,14 +117,6 @@ export const css = `
   font-size:12px;color:var(--dsw-alias-label-primary);cursor:pointer}
 .ta-switch input{accent-color:var(--dsw-alias-brand-primary)}
 
-/* ---- M8 生命周期 radio 组（角色表单：常驻成员 / 一次性任务成员） ---- */
-.ta-radios{display:flex;flex-wrap:wrap;gap:10px}
-.ta-radio{display:inline-flex;align-items:center;gap:6px;
-  font-size:12px;line-height:1.35;color:var(--dsw-alias-label-primary);cursor:pointer}
-.ta-radio input{margin:0;accent-color:var(--dsw-alias-brand-primary)}
-.ta-radio input:disabled{cursor:default}
-.ta-radio input:focus-visible{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:2px}
-
 /* ---- 色板（radio 单选，swatch 即选中态） ---- */
 .ta-swatches{display:flex;flex-wrap:wrap;gap:8px}
 .ta-swatch{position:relative;display:inline-grid;place-items:center;flex:none;
@@ -197,16 +189,14 @@ export const css = `
   color:var(--dsw-alias-label-secondary)}
 .ta-badge[data-kind="enabled"]{color:var(--dsw-alias-state-success-primary);border-color:var(--dsw-alias-state-success-primary)}
 .ta-badge[data-kind="disabled"]{color:var(--dsw-alias-label-secondary);border-color:var(--dsw-alias-border-l2)}
-/* M8：一次性任务成员徽标（卡片头，与 enabled 徽标同尺寸；品牌色便于一眼区分于启用态） */
-.ta-badge[data-kind="task"]{color:var(--dsw-alias-brand-primary);border-color:var(--dsw-alias-brand-primary)}
-/* M9：Agent 组合（preset）徽标——品牌色描边 + 次要文字色，与 enabled/task 两种徽标都不撞色；
+/* M9：Agent 组合（preset）徽标——品牌色描边 + 次要文字色，与 enabled 徽标不撞色；
    绑定的 preset 当前不可部署（broken）时标红，悬停 title 给诊断原文 */
 .ta-badge[data-kind="preset"]{color:var(--dsw-alias-brand-primary);border-color:var(--dsw-alias-border-l2)}
 .ta-badge[data-kind="preset"][data-broken="true"]{color:var(--dsw-alias-state-error-primary);border-color:var(--dsw-alias-state-error-primary)}
 
 /* ---- 预分组成员行（表单内：上移/下移/移除） ---- */
 .ta-members{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:4px;min-width:0}
-/* M13：成员行尾追加「会话策略」块（跟随角色/单任务/常驻），flex-basis:100% 换到下一行 */
+/* M13：成员行尾追加「会话策略」块（常驻/单任务），flex-basis:100% 换到下一行 */
 .ta-member{display:flex;align-items:center;flex-wrap:wrap;gap:7px;min-width:0;
   padding:5px 9px;border:1px solid var(--dsw-alias-border-l1);border-radius:7px;
   background:var(--dsw-alias-bg-base)}
@@ -214,18 +204,13 @@ export const css = `
 .ta-member[data-disabled="true"]{opacity:.7}
 .ta-member-name{flex:1;min-width:0;font-size:12px;line-height:1.35;word-break:break-word}
 .ta-member-actions{display:inline-flex;align-items:center;gap:4px;flex:none}
-/* M13：会话策略——标签 + 三态下拉 + 生效值/覆盖说明，独占成员行第二行 */
+/* M13：会话策略——标签 + 两态下拉（常驻/单任务）+ 语义说明，独占成员行第二行 */
 .ta-member-lifecycle{flex:1 1 100%;display:flex;align-items:center;gap:7px;flex-wrap:wrap;min-width:0}
 .ta-member-lifecycle-field{display:inline-flex;align-items:center;gap:6px;flex:none;min-width:0}
 .ta-member-lifecycle-field .ta-field-label{font-size:10.5px;white-space:nowrap}
 .ta-select-mini{width:auto;min-width:96px;padding:3px 7px;font-size:11px}
 .ta-member-lifecycle-hint{flex:1 1 auto;min-width:0;font-size:10.5px;line-height:1.4;
   color:var(--dsw-alias-label-secondary);word-break:break-word}
-/* M13：覆盖态徽标（与 enabled/task 徽标同尺寸；品牌色 = 「这里被显式改过」） */
-.ta-badge[data-kind="override"]{color:var(--dsw-alias-brand-primary);border-color:var(--dsw-alias-brand-primary)}
-/* M13 / M3：角色默认徽标弱化——虚线 + 次要文字色，只在「跟随角色」态出现，不与生效值抢语义 */
-.ta-badge[data-kind="task"][data-source="role-default"]{color:var(--dsw-alias-label-secondary);
-  border-style:dashed;border-color:var(--dsw-alias-border-l2)}
 .ta-member-add{display:flex;align-items:center;gap:7px;min-width:0;flex-wrap:wrap}
 .ta-member-add .ta-select{flex:1;min-width:150px;max-width:280px}
 
@@ -469,7 +454,7 @@ export const css = `
 .ta-memberbar-status[data-status="ended"]{color:var(--dsw-alias-label-secondary);opacity:.55}
 .ta-memberbar-status[data-status="error"]{color:var(--dsw-alias-state-error-primary);
   border-color:var(--dsw-alias-state-error-primary)}
-/* M8：一次性任务成员小标（名字旁；与状态徽标同尺寸但更弱——名字仍是第一行主项） */
+/* M8：单任务成员小标（名字旁；与状态徽标同尺寸但更弱——名字仍是第一行主项） */
 .ta-memberbar-task-badge{flex:none;padding:0 5px;border-radius:999px;
   border:1px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-base);
   font-size:9px;line-height:1.5;white-space:nowrap;color:var(--dsw-alias-label-secondary)}

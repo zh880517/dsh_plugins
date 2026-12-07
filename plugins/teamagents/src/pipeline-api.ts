@@ -40,7 +40,9 @@ import {
   RoomError,
   loadDispatchRoom,
   markMemberEnded,
+  postPipelineSystemMessage,
   postSystemMessage,
+  retireTaskMembers,
   type DispatchMember,
   type DispatchRoom,
 } from './rooms.js';
@@ -190,19 +192,30 @@ function firstLines(text: string, max: number): string {
   return lines.length <= max ? text : lines.slice(0, max).join('\n');
 }
 
-/** 名册角色名（大小写不敏感）→ 生命周期；create 已把 role 归一成快照写法，这里再兜一层容错 */
-function lifecycleOf(room: DispatchRoom, roleName: string): DispatchMember['lifecycle'] | undefined {
+/**
+ * 名册角色名（大小写不敏感）→ 成员行（create 已把 role 归一成快照写法，这里再兜一层容错）。
+ * M24 / D80：`fresh` 不再由角色生命周期派生，改由**成员行是否还有可复用会话**派生——
+ * not_started / ended（或无 child）→ 下一次派发会拉起新会话（fresh）；idle / running / error
+ * → 会走 prompt 复用的 sticky 路径。
+ */
+function memberOf(room: DispatchRoom, roleName: string): DispatchMember | undefined {
   const target = roleName.trim().toLowerCase();
-  return room.members.find((member) => member.name.trim().toLowerCase() === target)?.lifecycle;
+  return room.members.find((member) => member.name.trim().toLowerCase() === target);
 }
 
-/** 阶段行（fresh = 角色快照 lifecycle 为 task；查不到角色按 fresh 降级，与客户端缺省一致） */
+/** 成员行是否会在下一次派发时拉起新会话（= fresh；查不到名册按 fresh 降级，与客户端缺省一致） */
+function freshNextDispatch(member: DispatchMember | undefined): boolean {
+  if (member === undefined) return true;
+  return member.childSessionId === null || member.memberStatus === 'not_started' || member.memberStatus === 'ended';
+}
+
+/** 阶段行（fresh = 该阶段角色下一次派发是否新开会话） */
 function stageViews(definition: PipelineDefinition, room: DispatchRoom | undefined): PipelineStageView[] {
   return definition.stages.map((stage) => ({
     id: stage.id,
     role: stage.role,
     kind: stage.kind,
-    fresh: room === undefined ? true : lifecycleOf(room, stage.role) !== 'resident',
+    fresh: room === undefined ? true : freshNextDispatch(memberOf(room, stage.role)),
     failTo: stage.failTo ?? null,
   }));
 }
@@ -654,12 +667,27 @@ export async function controlPipeline(
       const stage = stageOf(definition, task.stage);
       const stop = planStageStop(room, task, stage, deps);
       const ts = now();
+      // M24 / D80：只有「这一轮真的跑过」才谈得上收尾——active（在跑/暂停在当前阶段）与
+      // failed（已暂停等裁决、用户选择放弃）属于本轮结束；queued（还没开跑）只是把队尾任务
+      // 取消，本轮仍在继续，绝不能收尾（否则本轮内的单任务成员会被清场、上下文丢失）。
+      const endsRound = task.status === 'active' || task.status === 'failed';
       db.transaction(() => {
         applyStageStop(db, roomId, stop);
         // 任务 → cancelled 收敛到数据层（M10）：cancelRoomTask 明写「failed 终态 → cancelled」
         // 的唯一例外，passed/cancelled 仍被终态守卫拒绝；queued/active 同样走同一入口。
         if (!cancelRoomTask(db, { roomId, taskId: task.taskId, now: ts })) {
           throw new PipelineApiError('skip-failed', `任务 #${task.seq} 跳过失败：状态已变化`, '刷新 teamagents_pipeline_status 后重试。', '请求未被处理，数据未改动。');
+        }
+        if (endsRound) {
+          const retired = retireTaskMembers(db, roomId);
+          if (retired.length > 0) {
+            postPipelineSystemMessage(db, {
+              roomId,
+              content: `流水线 · 本轮任务结束：${retired.join('、')} 已退场（下一轮重新拉起）`,
+              meta: { taskId: task.taskId, seq: task.seq, stage: task.stage, round: Math.max(task.attempts, 1) },
+              ts,
+            });
+          }
         }
         // 跳过即恢复：失败暂停的来源正是被跳过的任务（§22.7 末列语义）
         activateNextRoomTask(db, { roomId, now: ts });
@@ -764,15 +792,7 @@ export async function controlPipeline(
           '请求未被处理，数据未改动。',
         );
       }
-      // D58：fresh（task 角色）阶段每派本就是新会话，rebuild 无意义 → 三段式拒绝
-      if (member.lifecycle !== 'resident') {
-        throw new PipelineApiError(
-          'rebuild-fresh-stage',
-          `当前阶段「${task.stage}」的角色 ${stage.role} 是一次性（task）成员，每阶段本就是新会话`,
-          '无需 rebuild：重跑当前阶段用 retry；rebuild 只用于常驻（resident / sticky）阶段换新会话（上下文劣化、压缩损失、preset 更新）。',
-          '请求未被处理，数据未改动。',
-        );
-      }
+      // M24 / D80：单任务成员在本轮内也有可复用的会话，rebuild（换本轮会话）对两种策略都成立。
       const stop = planStageStop(room, task, stage, deps);
       if (stop === undefined && member.memberStatus === 'running' && member.childSessionId !== null) {
         // N1（幽灵 run）：任务阶段不在跑，但该常驻成员正 running 于另一个 child（流水线房间允许
@@ -857,7 +877,23 @@ export async function controlPipeline(
           '请求未被处理，流水线未拆除。',
         );
       }
-      const removed = teardownPipeline(db, { roomId, now: now() });
+      const ts = now();
+      // M24 / D80：拆除流水线 = 本轮结束 → 收尾单任务成员（常驻不动）。三步同事务：
+      // 拆除（内部自带事务 → SAVEPOINT 嵌套）、成员收尾、播报，任一失败整体回滚，
+      // 不留「已拆掉流水线但成员没退场 / 没播报」的半成品。
+      const removed = db.transaction(() => {
+        const result = teardownPipeline(db, { roomId, now: ts });
+        const retired = retireTaskMembers(db, roomId);
+        if (retired.length > 0) {
+          postPipelineSystemMessage(db, {
+            roomId,
+            content: `流水线 · 本轮任务结束：${retired.join('、')} 已退场（下一轮重新拉起）`,
+            meta: { taskId: active?.taskId ?? '', seq: active?.seq ?? 0, stage: active?.stage ?? '', round: Math.max(active?.attempts ?? 1, 1) },
+            ts,
+          });
+        }
+        return result;
+      })();
       // pipelineStatus：teardown 后闸门不复存在，`statusNow()` 回落「未声明缺省 running」这个
       // 哨兵值（契约 §2 未定义 teardown 的该字段；客户端只认 running/paused，给 null 会被
       // parseControlReceipt 判为失败响应）。语义上只在 GET 的 enabled:false 两态里有意义。
@@ -877,11 +913,12 @@ export interface ResetTeamResult {
 }
 
 /**
- * 团队重置（D59，设计 §22.7）：对**全部 task 生命周期成员**清理调度簿记（单事务）——
- * running 先 interrupt（fire-and-return）+ markMemberEnded；随后 child_session_id/child_name
- * 置 NULL、member_status → not_started、dispatch_count 归零。**resident 一律不动**。
+ * 团队重置（D59，设计 §22.7；M24 / D80：语义 =「结束本轮」）：对**全部 task 生命周期成员**
+ * 清理调度簿记（单事务）——running 先 interrupt（fire-and-return）+ markMemberEnded；随后
+ * child_session_id/child_name 置 NULL、member_status → not_started、dispatch_count 归零。
+ * **resident 一律不动**。
  * - `pipeline_status=running` 且已声明流水线 → 三段式拒绝（A4，先 pause/teardown）；
- * - 收尾 system 播报「团队已重置：N 个一次性成员已清理（M 个在跑已中断），@成员 将拉起全新子代理」。
+ * - 收尾 system 播报「本轮结束：N 个单任务成员已收尾（M 个在跑已中断），下一轮 @/派发将拉起全新子代理」。
  */
 export function resetTeam(deps: PipelineDeps, roomId: string): ResetTeamResult {
   const db = deps.openDb();
@@ -936,14 +973,14 @@ export function resetTeam(deps: PipelineDeps, roomId: string): ResetTeamResult {
     return postSystemMessage(
       db,
       roomId,
-      `团队已重置：${taskMembers.length} 个一次性成员已清理（${interrupted} 个在跑已中断），@成员 将拉起全新子代理`,
+      `本轮结束：${taskMembers.length} 个单任务成员已收尾（${interrupted} 个在跑已中断），下一轮 @/派发将拉起全新子代理`,
       deps.gen,
     );
   })();
   return { ok: true, cleared: taskMembers.length, interrupted, systemSeq };
 }
 
-// ---- rebuild（D58 流水线外通用面：常驻成员换新会话） --------------------------------
+// ---- rebuild（D58 通用面：给成员换一个新会话） ---------------------------------------
 
 /** rebuild 回执（契约 §3） */
 export interface RebuildMemberResult {
@@ -954,10 +991,10 @@ export interface RebuildMemberResult {
 }
 
 /**
- * 常驻成员重建（D58，零新状态机）：interrupt（如在跑）+ markMemberEnded；行置 ended 后
- * 下一次派发/@ 自然走 §19.1 resident 分支的 ended → startActivation 新会话。
- * - task 成员：400 三段式（每阶段本就是新会话，无需重建）；
- * - not_started：幂等成功（已是「未入群」等价态，不改行）。
+ * 成员重建（D58，零新状态机）：interrupt（如在跑）+ 行收口为 ended；下一次派发/@ 自然走
+ * 投递矩阵的 ended → startActivation 新会话。
+ * - M24 / D80：单任务成员（task）同样可重建——它的会话在本轮内是复用的，换会话有意义；
+ * - not_started：幂等成功（已是「未激活」等价态，不改行）。
  */
 export function rebuildMember(deps: PipelineDeps, input: { roomId: string; roleId: string }): RebuildMemberResult {
   const db = deps.openDb();
@@ -973,15 +1010,7 @@ export function rebuildMember(deps: PipelineDeps, input: { roomId: string; roleI
       404,
     );
   }
-  if (member.lifecycle === 'task') {
-    throw new PipelineApiError(
-      'member-is-task',
-      `成员 ${member.name} 是一次性（task）成员，每次派发本就是全新子会话`,
-      'task 成员无需重建：正常派发/@ 即新会话；重建只用于常驻（resident）成员的上下文劣化/压缩损失/preset 更新。',
-      '请求未被处理，成员状态未改动。',
-    );
-  }
-  // not_started：幂等成功（没有会话可重建，也不写行——名册显示保持「未入群」）
+  // not_started：幂等成功（没有会话可重建，也不写行——名册显示保持「未激活」）
   if (member.memberStatus === 'not_started') {
     return { ok: true, roleId: member.roleId, childSessionId: null, memberStatus: 'not_started' };
   }

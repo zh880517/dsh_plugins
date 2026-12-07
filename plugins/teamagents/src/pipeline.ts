@@ -7,7 +7,8 @@
 //   （updateRoomTask / finishRoomTask / setPipelineStatus / activateNextRoomTask / reopenFailedRoomTask），
 //   唯一原生 SQL 是 locateTaskByStageChild 的只读反查与 kick 的 rooms 扫描。新增写路径必须走数据层。
 // - 派发唯一收口仍是 dispatch.ts 的 deliverToMember（D57 双路径共用同一张投递矩阵）：
-//   fresh（task 角色）每次拉起新会话；sticky（resident 角色）首拉起后走 prompt 复用。
+//   M24 / D80 起 resident 与 task 共用同一张复用规则——首派走章程（fresh），本轮内后续派发走
+//   prompt 复用（sticky）；差别只在退场时机（task 在本轮任务结算时收尾）。
 // - 监听器纪律（host.ts 同口径）：对外入口 pipelineOnSettlement / pipelineKick /
 //   pipelineKickAll 绝不抛错（顶层 try/catch 归一 + 诊断 warn）；派发是 fire-and-forget。
 //
@@ -67,6 +68,7 @@ import {
   loadDispatchRoom,
   postLeadMessage,
   postPipelineSystemMessage,
+  retireTaskMembers,
   type DispatchMember,
   type DispatchRoom,
 } from './rooms.js';
@@ -784,7 +786,7 @@ function deliveryDepsOf(deps: PipelineDeps): MemberDeliveryDeps {
  * 阶段派发（唯一派发函数，设计 §22.5 / D57）：把 active 任务当前 pending 阶段派给阶段角色。
  *
  * 双路径由 deliverToMember 的既有投递矩阵决定（本函数只组装两条正文）：
- * - fresh（task 角色 / resident 首拉起）：`spawnTaskLabel/spawnTask/spawnContext` 走成员章程；
+ * - fresh（该成员在本轮内还没有可复用会话）：`spawnTaskLabel/spawnTask/spawnContext` 走成员章程；
  * - sticky（resident 非首次）：`promptText` 紧凑续派（正文头 + 简报 + 交接包；gate 判定协议
  *   段在 taskBody 里重复声明）。两条路径同时提供，由成员行状态裁决，避免本层重复实现矩阵。
  *
@@ -1357,6 +1359,20 @@ export async function pipelineOnSettlement(
           meta: { taskId, seq: task.seq, stage: task.stage, round: plan.round },
           ts: now,
         });
+      }
+      // M24 / D80：本轮任务**成功**结束才收尾单任务成员（失败留给 retry 继续用同一批会话，
+      // 见 §31.4）。收尾必须在「下一条任务开始」之前落库并播报：先结束上一轮，再宣布新一轮。
+      // 常驻成员与正在跑的成员都不动（后者等它回 idle 后由下个任务开头的收尾补上）。
+      if (plan.finish === 'passed') {
+        const retired = retireTaskMembers(db, roomId);
+        if (retired.length > 0) {
+          postPipelineSystemMessage(db, {
+            roomId,
+            content: `流水线 · 本轮任务结束：${retired.join('、')} 已退场（下一轮重新拉起）`,
+            meta: { taskId, seq: task.seq, stage: task.stage, round: plan.round },
+            ts: now,
+          });
+        }
       }
       // 末段通过：同一结算事务里激活下一条（队列不变式：一房最多一个 active）
       if (plan.finish === 'passed') {

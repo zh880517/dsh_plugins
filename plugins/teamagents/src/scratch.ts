@@ -1,5 +1,5 @@
 // 会话临时目录（M8 / D32，设计 §19.2）：房间在**会话工作区**里拥有
-// `<cwd>/.teamagents/<roomSessionId>/`——一次性成员的任务产物、中间文件都落这里，
+// `<cwd>/.teamagents/<roomSessionId>/`——成员的任务产物、中间文件都落这里，
 // 群聊投递的产物路径以它为准（§19.3）。Host 专用（import node:fs/node:path），
 // rooms.ts 只负责把绝对路径落 `rooms.scratch_dir`，目录创建/`.gitignore` 在这里。
 //

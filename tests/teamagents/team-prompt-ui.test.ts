@@ -15,7 +15,7 @@ import * as React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 
-import type { Role, Team, TeamRoleEntry } from '../../plugins/teamagents/src/db.js';
+import type { Role, RoleLifecycle, Team, TeamRoleEntry } from '../../plugins/teamagents/src/db.js';
 import { TEXTS, interpolate, type Translate } from '../../plugins/teamagents/src/ui/i18n.js';
 import {
   TEAM_PROMPT_MAX_LENGTH,
@@ -48,7 +48,7 @@ function role(overrides: Partial<Role> = {}): Role {
     avatar: '',
     sort: 10,
     enabled: true,
-    lifecycle: 'resident',
+    // M24（D80）：角色不再有 lifecycle
     agentPreset: '',
     createdAt: '2026-12-01T00:00:00.000Z',
     updatedAt: '2026-12-01T00:00:00.000Z',
@@ -56,7 +56,7 @@ function role(overrides: Partial<Role> = {}): Role {
   };
 }
 
-function member(roleId: string, name: string, sort: number, lifecycle: Role['lifecycle'] = 'resident'): TeamRoleEntry {
+function member(roleId: string, name: string, sort: number, lifecycle: RoleLifecycle = 'resident'): TeamRoleEntry {
   return { roleId, name, description: '', color: 'blue', sort, lifecycle, lifecycleOverride: '' };
 }
 
@@ -72,8 +72,8 @@ function team(overrides: Partial<Team> = {}): Team {
 }
 
 const ROLES: Role[] = [
-  role({ id: 'role-a', name: 'Reviewer', color: 'blue', sort: 0, lifecycle: 'resident' }),
-  role({ id: 'role-b', name: 'Dev', color: 'green', sort: 1, lifecycle: 'resident' }),
+  role({ id: 'role-a', name: 'Reviewer', color: 'blue', sort: 0 }),
+  role({ id: 'role-b', name: 'Dev', color: 'green', sort: 1 }),
 ];
 
 const noopApi: ConfigApi = {

@@ -107,32 +107,33 @@ afterAll(() => {
 });
 
 describe('迁移 v5（M9：角色绑定 Agent preset）', () => {
-  it('MIGRATIONS 只追加到 10 段；新库 user_version=10、迁移记录 [1..10]；roles.agent_preset NOT NULL DEFAULT 空串', () => {
-    expect(MIGRATIONS).toHaveLength(10);
+  it('MIGRATIONS 只追加到 11 段；新库 user_version=11、迁移记录 [1..11]；roles.agent_preset NOT NULL DEFAULT 空串', () => {
+    expect(MIGRATIONS).toHaveLength(11);
     const db = openMemoryDb();
-    expect(db.userVersion()).toBe(10);
-    expect(migrationVersions(db)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+    expect(db.userVersion()).toBe(11);
+    expect(migrationVersions(db)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
     const roleColumns = db.prepare('PRAGMA table_info(roles)').all() as Array<{
       name: string;
       notnull: number;
       dflt_value: string | null;
     }>;
-    // v5 只加 agent_preset 一列；lifecycle（v4）仍在，两列互不覆盖
+    // v5 只加 agent_preset 一列；v4 的 lifecycle 已被 v11（M24 / D80）删除，两列不再共存
     expect(roleColumns.find((column) => column.name === 'agent_preset')).toMatchObject({ notnull: 1, dflt_value: "''" });
-    expect(roleColumns.find((column) => column.name === 'lifecycle')).toMatchObject({ notnull: 1, dflt_value: "'resident'" });
+    expect(roleColumns.find((column) => column.name === 'lifecycle')).toBeUndefined();
     db.close();
   });
 
-  it('v4 库升级到 v10：既有角色 agent_preset 与 avatar 回填空串（继承 Lead / 自动头像），lifecycle 等旧字段不丢；重开幂等', () => {
+  it('v4 库升级到 v11：既有角色 agent_preset 与 avatar 回填空串（继承 Lead / 自动头像），其余字段不丢、lifecycle 列被删除；重开幂等', () => {
     const file = path.join(tmp, 'v4-upgrade.db');
     seedV4Database(file);
 
     const db = new NodeSqliteDb(file);
     migrateSchema(db);
-    expect(db.userVersion()).toBe(10);
-    expect(migrationVersions(db)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]); // v5–v9 各只追加一条记录
+    expect(db.userVersion()).toBe(11);
+    expect(migrationVersions(db)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]); // v5–v11 各只追加一条记录
 
     // M8 角色数据原样保留；新列由 DEFAULT 回填空串（旧房间语义 = 继承 Lead 组合，D36；avatar 空 = 自动头像）
+    // v11 删掉 lifecycle：升级后的角色不再带生命周期字段（会话策略只在分组里）
     expect(getRole(db, 'role-old')).toMatchObject({
       id: 'role-old',
       name: 'OldDev',
@@ -144,35 +145,35 @@ describe('迁移 v5（M9：角色绑定 Agent preset）', () => {
       color: 'violet',
       sort: 7,
       enabled: true,
-      lifecycle: 'task',
       agentPreset: '',
       avatar: '',
     });
-    const raw = db.prepare('SELECT lifecycle, agent_preset, avatar FROM roles WHERE id = ?').get('role-old') as {
-      lifecycle: string;
+    expect(getRole(db, 'role-old')).not.toHaveProperty('lifecycle');
+    const raw = db.prepare('SELECT agent_preset, avatar FROM roles WHERE id = ?').get('role-old') as {
       agent_preset: string;
       avatar: string;
     };
-    expect(raw).toEqual({ lifecycle: 'task', agent_preset: '', avatar: '' });
+    expect(raw).toEqual({ agent_preset: '', avatar: '' });
     db.close();
 
     // 重开幂等：再次 migrate 不重复追加迁移记录
     const reopened = new NodeSqliteDb(file);
     migrateSchema(reopened);
-    expect(reopened.userVersion()).toBe(10);
-    expect(migrationVersions(reopened)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+    expect(reopened.userVersion()).toBe(11);
+    expect(migrationVersions(reopened)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
     reopened.close();
   });
 
-  it('v3 库跨三代升级到 v10：v3 角色 lifecycle 回填 resident、agent_preset 与 avatar 回填空串，顺序迁移记录 [1..10]', () => {
+  it('v3 库跨三代升级到 v11：agent_preset 与 avatar 回填空串、lifecycle 列被删除，顺序迁移记录 [1..11]', () => {
     const file = path.join(tmp, 'v3-upgrade.db');
     seedV3Database(file);
 
     const db = new NodeSqliteDb(file);
     migrateSchema(db);
-    expect(db.userVersion()).toBe(10);
-    expect(migrationVersions(db)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
-    expect(getRole(db, 'role-v3')).toMatchObject({ name: 'V3Dev', lifecycle: 'resident', agentPreset: '', avatar: '' });
+    expect(db.userVersion()).toBe(11);
+    expect(migrationVersions(db)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
+    expect(getRole(db, 'role-v3')).toMatchObject({ name: 'V3Dev', agentPreset: '', avatar: '' });
+    expect(getRole(db, 'role-v3')).not.toHaveProperty('lifecycle');
     db.close();
   });
 

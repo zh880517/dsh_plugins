@@ -1,8 +1,9 @@
-// M12 / T3 团队重置（reset_team，D59）守门：五态清理矩阵（not_started/idle/error/ended/running
-// + interrupt）、resident 不动、child/child_name 置 NULL、dispatch_count 归零、pipeline running
-// 三段式拒绝、收尾播报与计数。内存 node:sqlite + 真实数据层；subagents 给假件（记录 interrupt）。
+// M12 / T3 团队重置（reset_team，D59；M24 / D80 语义 =「结束本轮」）守门：五态清理矩阵
+// （not_started/idle/error/ended/running + interrupt）、resident 不动、child/child_name 置 NULL、
+// dispatch_count 归零、pipeline running 三段式拒绝、收尾播报与计数。会话策略只能由预分组设置
+// （M24 / D80 删掉 roles.lifecycle）。内存 node:sqlite + 真实数据层；subagents 给假件（记录 interrupt）。
 import { describe, expect, it } from 'vitest';
-import { createRole, migrateSchema, type IdGen } from '../../plugins/teamagents/src/db.js';
+import { createRole, createTeam, migrateSchema, type IdGen } from '../../plugins/teamagents/src/db.js';
 import type {
   SubagentActivationLike,
   SubagentPromptRequestLike,
@@ -90,17 +91,19 @@ async function setup(options: { interrupt?: boolean; interruptError?: Error } = 
   const db = new NodeSqliteDb(':memory:');
   migrateSchema(db);
   const gen = makeGen();
-  const publisher = createRole(db, { name: 'Publisher', description: '推送部署', lifecycle: 'resident' }, gen);
+  const publisher = createRole(db, { name: 'Publisher', description: '推送部署' }, gen);
   const roleIds: Record<string, string> = { Publisher: publisher.id };
-  const taskIds: string[] = [];
+  const teamMembers: Array<{ roleId: string; lifecycle: 'resident' | 'task' }> = [{ roleId: publisher.id, lifecycle: 'resident' }];
   for (const name of TASK_NAMES) {
-    const role = createRole(db, { name, description: `${name} 一次性成员`, lifecycle: 'task' }, gen);
+    const role = createRole(db, { name, description: `${name} 单任务成员` }, gen);
     roleIds[name] = role.id;
-    taskIds.push(role.id);
+    teamMembers.push({ roleId: role.id, lifecycle: 'task' });
   }
+  // 会话策略只能由预分组设置（M24 / D80：角色库已无 lifecycle）；手选 roleIds 开启 = 全员常驻
+  const team = createTeam(db, { name: '重置矩阵组', members: teamMembers }, gen);
   await enableRoom(
     db,
-    { sessionId: ROOM, roleIds: [publisher.id, ...taskIds] },
+    { sessionId: ROOM, teamId: team.id },
     { sessionCheck: async () => ({ exists: true, blank: true }), gen },
   );
   const subagents = fakeSubagents({ interruptError: options.interruptError });
@@ -200,9 +203,9 @@ describe('teamagents_reset_team（D59）', () => {
     expect(memberRow(h, 'Publisher')).toEqual({ child_session_id: 'child-pub', child_name: 'publisher', member_status: 'idle', dispatch_count: 7 });
     // 只有 running 的那个被中断（fire-and-return，authority=user）
     expect(h.subagents.interrupts).toEqual([{ targetSessionId: 'child-ops', authority: { kind: 'user' } }]);
-    // 收尾播报（system，带计数）
+    // 收尾播报（system，带计数；M24 / D80 措辞 =「本轮结束」）
     const contents = systemContents(h);
-    expect(contents.at(-1)).toBe('团队已重置：5 个一次性成员已清理（1 个在跑已中断），@成员 将拉起全新子代理');
+    expect(contents.at(-1)).toBe('本轮结束：5 个单任务成员已收尾（1 个在跑已中断），下一轮 @/派发将拉起全新子代理');
     h.dispose();
   });
 
@@ -281,7 +284,7 @@ describe('teamagents_reset_team（D59）', () => {
       .get('session-resident-only') as { child_session_id: string | null; member_status: string; dispatch_count: number };
     expect(row).toEqual({ child_session_id: 'child-solo', member_status: 'running', dispatch_count: 2 });
     expect(h.subagents.interrupts).toHaveLength(0);
-    expect(systemContents(h, 'session-resident-only').at(-1)).toContain('0 个一次性成员已清理');
+    expect(systemContents(h, 'session-resident-only').at(-1)).toContain('本轮结束：0 个单任务成员已收尾');
     h.dispose();
   });
 

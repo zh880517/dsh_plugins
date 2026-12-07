@@ -88,7 +88,7 @@ export function PipelineBarView(props: {
                 data-state={stage.state}
                 data-fresh={stage.fresh ? 'true' : 'false'}
                 data-current={stage.current ? 'true' : undefined}
-                // D57：sticky 阶段点带「常驻角色同一会话」提示；fresh 阶段无额外说明
+                // M24 / D80：sticky 阶段点带「复用已有会话」提示；fresh 阶段无额外说明
                 title={stage.fresh ? undefined : t('pipeline.stage.stickyTitle')}
               >
                 <span className="ta-pipeline-stage-id">{stage.id}</span>
@@ -303,7 +303,7 @@ export function PipelineBar(props: {
 
 /**
  * 「重置团队」按钮（D59，房间级、对全部房间可用；设计 §22.9 允许放成员栏头部）：
- * 确认弹层说明「只清一次性成员簿记、常驻成员与历史不动」→ POST /reset-team；
+ * 确认弹层说明「只收尾单任务成员、常驻成员与历史不动」→ POST /reset-team；
  * pipeline running 时服务端三段式拒绝，这里按成员栏停止按钮同口径行内展示 summary + hint。
  * 成功后 onChanged() 驱动 RoomTracker.refresh（名册状态回 not_started、计数归零），本地行内提示
  * 「团队已重置：N 个…」（服务端 system 收尾播报仍会随下一拍轮询进群，两者信息一致）。

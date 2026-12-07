@@ -31,7 +31,7 @@ const MEMBER_DISPLAY_STATUSES: ReadonlySet<string> = new Set(['not_started', 're
  * 成员栏名册行（M3-2 消费的 roster 契约形状）：M2 五字段 + `model`（M3-1 起 REST 独有
  * 扩展——`provider/model` 合成行，空串=跟随 Lead）；memberStatus 收敛到五态联合。
  * M8：`lifecycle` 来自 enable 时的成员快照（REST roster 行带出，D29）；旧房间/旧服务端缺字段，
- * 缺省 undefined 一律按常驻成员展示（只有 `task` 才额外标注「一次性」/「已退场」）。
+ * 缺省 undefined 一律按常驻成员展示（只有 `task` 才额外标注「单任务」/「已退场」）。
  */
 export interface MemberBarEntry {
   roleId: string;

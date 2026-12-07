@@ -1,11 +1,11 @@
-// 章程渲染（M2-1 Lead 章程 §6.1 + M3-1 成员章程 §7.1 + M8 临时目录/一次性成员注入）：
+// 章程渲染（M2-1 Lead 章程 §6.1 + M3-1 成员章程 §7.1 + M8 临时目录/单任务成员注入）：
 // 纯文本拼装，零依赖零 node:。
 // Lead 文本按 §6.1 全量写好（含派发协议/恢复通道/原生能力声明），M3 派发工具落地后
 // 不需要回改——成员惰性入群（首次派发/@ 才拉起）的表述在 M2/M3 都成立。
 // 成员章程（M3-1）：dispatch 拉起子代理时的首 prompt = 成员章程 + Lead 派发的任务 +
 // 可选补充上下文，一次模型调用完成入群+开工（§7.1 惰性创建语义，D13）。
 // M8（§19.2 / §19.4）：房间有会话临时目录时注入**绝对路径**与产物交接指引（双方都写），
-// 一次性（task）成员在名册行与本人章程里显式标注「退场」语义（D29/D30/D31）。
+// 单任务（task）成员在名册行与本人章程里显式标注「本轮内复用、本轮结束退场」语义（D29/D30/D31；M24/D80 改写）。
 import type { LeadRoom, LeadRoomPipeline, RoomMemberSnapshot } from './rooms.js';
 
 /** 章程头（房间与角色身份声明） */
@@ -30,11 +30,11 @@ export function renderChatHead(
   return `[群聊] ${roomTitle(room.teamName)} · ${sender} @${addressee}：${content}`;
 }
 
-/** 名册段：每成员一行「名：一行描述」，一次性（task）成员行尾标「（一次性）」（D29/§19.1） */
+/** 名册段：每成员一行「名：一行描述」，单任务（task）成员行尾标「（单任务）」（D29/§19.1） */
 function rosterLines(members: Array<RoomMemberSnapshot & { roleId: string }>): string[] {
   if (members.length === 0) return ['（名册为空）'];
   return members.map((member) => {
-    const oneOff = member.lifecycle === 'task' ? '（一次性）' : '';
+    const oneOff = member.lifecycle === 'task' ? '（单任务）' : '';
     return `- ${member.name}：${member.description === '' ? '（无描述）' : member.description}${oneOff}`;
   });
 }
@@ -77,14 +77,14 @@ export function renderLeadCharter(
     ...rosterLines(members),
     `（共 ${members.length} 名成员；成员在首次被派发或首次被 @ 时才入群——未入群前成员栏显示「未激活」，reset_team 清理后显示「已重置（还未激活）」；期间用户消息由你正常应答。）`,
   ];
-  // M8（§19.2 / D31）：临时目录 + 一次性成员交接指引只在目录就绪时注入（绝对路径；
-  // 交接由 Lead 编排，Host 不做自动转投）。一次性成员完成经原生结算通知回来，Lead 决定
+  // M8（§19.2 / D31）：临时目录 + 单任务成员交接指引只在目录就绪时注入（绝对路径；
+  // 交接由 Lead 编排，Host 不做自动转投）。单任务成员完成经原生结算通知回来，Lead 决定
   // 下游并显式 teamagents_dispatch，产物路径写进 context。
   if (scratchDir !== null) {
     lines.push(
       '',
       `本会话临时目录（全群共享，产物与中间文件都放这里）：${scratchDir}`,
-      '- 一次性成员（名册里标「（一次性）」）完成即退场：收到它的结算通知后，由你决定下游并 teamagents_dispatch，把产物路径写进 context；不要重复派发已退场的任务。',
+      '- 单任务成员（名册里标「（单任务）」）在本轮任务内复用同一会话：同一任务可以反复派给它（修问题、补测），上下文不丢；本轮任务结束（流水线结算或你调 teamagents_reset_team）后它才退场，下一轮重新拉起。',
     );
   }
   // M16 / D71（设计 §26.3 / D72）：团队约定紧挨派发协议之前注入——它是整条流程的公共约定，
@@ -153,8 +153,8 @@ export function renderMemberCharter(
     '工作方式：独立上下文完成任务；你的最终回复会以你的名义进群展示给用户；',
     '需要澄清时给出具体问题而不是猜测。',
   );
-  // 一次性（task）成员的运行语义（§19.1 / D30）：本次完成即退场、上下文不跨任务保留。
-  if (oneOff) lines.push('你是一次性任务成员：本次任务完成即退场，上下文不跨任务保留。');
+  // 单任务（task）成员的运行语义（§19.1 / D30；M24 / D80 改写）：本轮内常驻、本轮结束退场。
+  if (oneOff) lines.push('你是单任务成员：本轮任务内会一直复用本会话（可被反复派发，上下文保留）；本轮任务结束时退场，下一轮重新拉起。');
   lines.push(
     '',
     '群成员名册（@ 交接用）：',

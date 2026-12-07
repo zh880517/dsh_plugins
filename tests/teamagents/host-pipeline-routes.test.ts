@@ -7,7 +7,7 @@ import path from 'node:path';
 import { Readable } from 'node:stream';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { apply } from '../../plugins/teamagents/src/host.js';
-import { createRole, type IdGen } from '../../plugins/teamagents/src/db.js';
+import { createRole, createTeam, type IdGen } from '../../plugins/teamagents/src/db.js';
 import {
   createPipeline,
   getActiveRoomTask,
@@ -190,6 +190,7 @@ const gen: IdGen & { tick(): string } = (() => {
   };
 })();
 let roles: { Dev: string; Reviewer: string; Publisher: string };
+let teamId: string;
 
 const DEFINITION: PipelineDefinition = {
   stages: [
@@ -205,11 +206,24 @@ beforeAll(() => {
   home = fs.mkdtempSync(path.join(os.tmpdir(), 'teamagents-pipeline-routes-'));
   process.env.TEAMAGENTS_HOME = home;
   const db = openDatabase();
-  roles = {
-    Dev: createRole(db, { name: 'Dev', description: '写代码', lifecycle: 'task' }, gen).id,
-    Reviewer: createRole(db, { name: 'Reviewer', description: '审查实现', lifecycle: 'task' }, gen).id,
-    Publisher: createRole(db, { name: 'Publisher', description: '推送部署', lifecycle: 'resident' }, gen).id,
-  };
+  // M24 / D80：角色库没有 lifecycle——单任务只是分组里的会话策略（Dev/Reviewer 单任务、
+  // Publisher 常驻），enable 时固化进房间快照。房间统一按这个分组开启。
+  const dev = createRole(db, { name: 'Dev', description: '写代码' }, gen);
+  const reviewer = createRole(db, { name: 'Reviewer', description: '审查实现' }, gen);
+  const publisher = createRole(db, { name: 'Publisher', description: '推送部署' }, gen);
+  roles = { Dev: dev.id, Reviewer: reviewer.id, Publisher: publisher.id };
+  teamId = createTeam(
+    db,
+    {
+      name: 'REST 路由组',
+      members: [
+        { roleId: dev.id, lifecycle: 'task' },
+        { roleId: reviewer.id, lifecycle: 'task' },
+        { roleId: publisher.id, lifecycle: 'resident' },
+      ],
+    },
+    gen,
+  ).id;
 });
 
 afterAll(() => {
@@ -223,7 +237,7 @@ async function seedRoom(db: NodeSqliteDb): Promise<string> {
   const sessionId = `session-route-${++seq}`;
   await enableRoom(
     db,
-    { sessionId, roleIds: [roles.Dev, roles.Reviewer, roles.Publisher] },
+    { sessionId, teamId },
     { sessionCheck: async () => ({ exists: true, blank: true }), gen },
   );
   return sessionId;
@@ -270,7 +284,7 @@ describe('GET /teamagents/sessions/:id/pipeline（契约 §1）', () => {
     }
   });
 
-  it('已声明：pipeline（fresh 派生 + failTo:null）/pipelineStatus/progress/tasks 逐字段', async () => {
+  it('已声明：pipeline（fresh 由成员行派生 + failTo:null）/pipelineStatus/progress/tasks 逐字段', async () => {
     const host = mountHost();
     try {
       const db = openDatabase();
@@ -294,10 +308,33 @@ describe('GET /teamagents/sessions/:id/pipeline（契约 §1）', () => {
       expect(body.enabled).toBe(true);
       expect(body.pipeline.autoAdvance).toBe(true);
       expect(body.pipeline.maxAttempts).toBe(3);
+      // M24 / D80：fresh 由成员行派生（不再由角色/分组的 lifecycle 派生）。seedPipeline 走数据层
+      // createPipeline、不派发 → 全员 not_started + 无 child → 每个阶段下一次派发都会新开会话 = fresh。
+      expect(memberRow(db, roomId, roles.Dev)).toMatchObject({ member_status: 'not_started', child_session_id: null });
+      expect(memberRow(db, roomId, roles.Reviewer)).toMatchObject({ member_status: 'not_started', child_session_id: null });
+      expect(memberRow(db, roomId, roles.Publisher)).toMatchObject({ member_status: 'not_started', child_session_id: null });
       expect(body.pipeline.stages).toEqual([
         { id: 'dev', role: 'Dev', kind: 'work', fresh: true, failTo: null },
         { id: 'review', role: 'Reviewer', kind: 'gate', fresh: true, failTo: 'dev' },
-        { id: 'push', role: 'Publisher', kind: 'work', fresh: false, failTo: null },
+        { id: 'push', role: 'Publisher', kind: 'work', fresh: true, failTo: null },
+      ]);
+      // 同一房间：把三个成员行铺成「有可复用会话」→ 三个阶段同时翻成 sticky(false)；
+      // 再把 dev 置 ended → 只有 dev 翻回 fresh。证明 fresh 跟着成员行走，且单任务是每阶段粒度。
+      setMember(db, roomId, roles.Dev, { status: 'running', child: 'child-dev' });
+      setMember(db, roomId, roles.Reviewer, { status: 'idle', child: 'child-rev' });
+      setMember(db, roomId, roles.Publisher, { status: 'error', child: 'child-pub' });
+      const sticky = await call(host, 'GET', `/teamagents/sessions/${roomId}/pipeline`);
+      expect(sticky.json.pipeline.stages.map((stage: { id: string; fresh: boolean }) => [stage.id, stage.fresh])).toEqual([
+        ['dev', false],
+        ['review', false],
+        ['push', false],
+      ]);
+      setMember(db, roomId, roles.Dev, { status: 'ended', child: 'child-dev' });
+      const retired = await call(host, 'GET', `/teamagents/sessions/${roomId}/pipeline`);
+      expect(retired.json.pipeline.stages.map((stage: { id: string; fresh: boolean }) => [stage.id, stage.fresh])).toEqual([
+        ['dev', true],
+        ['review', false],
+        ['push', false],
       ]);
       expect(body.pipelineStatus).toBe('running');
       expect(body.progress).toEqual({ total: 2, done: 0, activeSeq: 1 });
@@ -566,7 +603,7 @@ describe('POST /teamagents/sessions/:id/rebuild（契约 §3 / D58 流水线外�
     }
   });
 
-  it('not_started 幂等成功（不改行）；task 成员 → 400；未知 roleId → 404；缺 roleId/GET → 400/405', async () => {
+  it('not_started 幂等成功（不改行）；单任务成员同样可重建（member-is-task 已删）；未知 roleId → 404；缺 roleId/GET → 400/405', async () => {
     const host = mountHost();
     try {
       const db = openDatabase();
@@ -576,11 +613,36 @@ describe('POST /teamagents/sessions/:id/rebuild（契约 §3 / D58 流水线外�
       expect(idempotent.json).toMatchObject({ ok: true, roleId: roles.Publisher, childSessionId: null, memberStatus: 'not_started' });
       expect(memberRow(db, roomId, roles.Publisher).member_status).toBe('not_started');
 
-      const taskError = await expectSelfHealing(await call(host, 'POST', `/teamagents/sessions/${roomId}/rebuild`, { roleId: roles.Dev }), 400);
-      expect(taskError.error.summary).toContain('一次性（task）');
+      // M24 / D80：单任务成员（Dev）也有本轮可复用的会话，rebuild 不再 400——
+      // not_started 时与其他成员一样幂等成功、不写行。
+      const taskIdempotent = await call(host, 'POST', `/teamagents/sessions/${roomId}/rebuild`, { roleId: roles.Dev });
+      expect(taskIdempotent.status).toBe(200);
+      expect(taskIdempotent.json).toEqual({ ok: true, roleId: roles.Dev, childSessionId: null, memberStatus: 'not_started' });
+      expect(memberRow(db, roomId, roles.Dev)).toMatchObject({ member_status: 'not_started', child_session_id: null });
+
       expectSelfHealing(await call(host, 'POST', `/teamagents/sessions/${roomId}/rebuild`, { roleId: 'role-nope' }), 404);
       expectSelfHealing(await call(host, 'POST', `/teamagents/sessions/${roomId}/rebuild`, {}), 400);
       expectSelfHealing(await call(host, 'GET', `/teamagents/sessions/${roomId}/rebuild`), 405);
+    } finally {
+      host.dispose();
+    }
+  });
+
+  it('单任务成员 idle 有会话 → 200 收口 ended（保留旧 child），下次派发换新会话', async () => {
+    const host = mountHost();
+    try {
+      const db = openDatabase();
+      const roomId = await seedRoom(db);
+      setMember(db, roomId, roles.Dev, { status: 'idle', child: 'child-dev', count: 2 });
+      const response = await call(host, 'POST', `/teamagents/sessions/${roomId}/rebuild`, { roleId: roles.Dev });
+      expect(response.status).toBe(200);
+      expect(response.json).toEqual({ ok: true, roleId: roles.Dev, childSessionId: null, memberStatus: 'ended' });
+      expect(memberRow(db, roomId, roles.Dev)).toEqual({
+        member_status: 'ended',
+        child_session_id: 'child-dev',
+        dispatch_count: 2,
+      });
+      expect(host.subagentInterrupts).toHaveLength(0); // idle 无需 interrupt
     } finally {
       host.dispose();
     }
@@ -624,7 +686,8 @@ describe('POST /teamagents/sessions/:id/reset-team（契约 §4 / D59）', () =>
       const message = db
         .prepare("SELECT content FROM room_messages WHERE room_id = ? AND kind = 'system' ORDER BY seq DESC LIMIT 1")
         .get(roomId) as { content: string };
-      expect(message.content).toBe('团队已重置：2 个一次性成员已清理（1 个在跑已中断），@成员 将拉起全新子代理');
+      // M24 / D80：reset_team = 「结束本轮」——文案与语义一起换（单任务成员收尾、下一轮拉起）
+      expect(message.content).toBe('本轮结束：2 个单任务成员已收尾（1 个在跑已中断），下一轮 @/派发将拉起全新子代理');
     } finally {
       host.dispose();
     }

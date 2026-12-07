@@ -10,8 +10,9 @@
 //     → { ok:true, cleared, interrupted, systemSeq }
 //
 // 解析口径沿用 room-logic：形状不对不崩——整包不采信返回 null（流水线 UI 整个不渲染）；
-// 单条任务/阶段坏行跳过（名册容错 D22 同款）；`fresh` 是**展示增强字段**（服务端派生自角色
-// 生命周期快照，D57）：缺失/类型不对按 fresh=true（一次性，○/●/✓）降级，不丢整包、不查 roster。
+// 单条任务/阶段坏行跳过（名册容错 D22 同款）；`fresh` 是**展示增强字段**（M24 / D80 起由服务端
+// 按**成员行是否还有可复用会话**派生）：缺失/类型不对按 fresh=true（下一次会新开会话，○/●/✓）降级，
+// 不丢整包、不查 roster。
 import type { Translate } from './i18n.js';
 import { classifyTaError, type ErrorView } from './logic.js';
 
@@ -29,12 +30,12 @@ export type PipelineStatus = 'running' | 'paused';
 /** 阶段种类：work 执行段 / gate 门禁段 */
 export type PipelineStageKind = 'work' | 'gate';
 
-/** 阶段定义（GET 输出；`fresh` 是服务端按角色快照 lifecycle 派生的会话策略） */
+/** 阶段定义（GET 输出；`fresh` = 该角色下一次派发是否新开会话，由成员行派生） */
 export interface PipelineStageDefinition {
   id: string;
   role: string;
   kind: PipelineStageKind;
-  /** true = task 角色（每阶段新会话，○/●/✓）；false = resident 粘滞（同会话复用，◇/◆/✓） */
+  /** true = 下一次派发新开会话（fresh，○/●/✓）；false = 复用已有会话（sticky，◇/◆/✓） */
   fresh: boolean;
   /** 门禁失败回退目标；无回退 = null（键恒出现，不用 undefined） */
   failTo: string | null;
@@ -183,7 +184,7 @@ function parseStage(raw: unknown): PipelineStageDefinition | null {
   const role = readString(raw.role);
   if (role === null) return null;
   const kind: PipelineStageKind = raw.kind === 'gate' ? 'gate' : 'work';
-  // fresh 是展示增强字段（D57）：缺省 / 非布尔按 true（一次性）降级——sticky 提示条不带；
+  // fresh 是展示增强字段（M24 / D80 由成员行派生）：缺省 / 非布尔按 true（下一次派发新会话）降级——sticky 提示条不带；
   // 这比「整个流水线不渲染」温和（契约以 Host 为准，服务端始终下发该键）。
   const fresh = typeof raw.fresh === 'boolean' ? raw.fresh : true;
   const failTo = typeof raw.failTo === 'string' && raw.failTo !== '' ? raw.failTo : null;
@@ -562,7 +563,7 @@ export function buildPipelineBar(snapshot: PipelineSnapshot | null | undefined):
 
 // ———————— 文案（确认弹层 / 成功提示） ————————
 
-/** 确认弹层文案（skip：取消任务；reset：清一次性成员簿记） */
+/** 确认弹层文案（skip：取消任务；reset：结束本轮并收尾单任务成员） */
 export function pipelineConfirmCopy(
   kind: 'skip' | 'reset',
   taskTitle: string,

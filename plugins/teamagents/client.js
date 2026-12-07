@@ -99,13 +99,6 @@ var ZH = {
 	"roles.empty.hint": "空库起步，没有预置数据。创建第一个角色：填写身份描述与职责提示词，保存后就能在预分组里编排它。",
 	"roles.badge.enabled": "启用",
 	"roles.badge.disabled": "已停用",
-	"roles.lifecycle": "生命周期",
-	"roles.lifecycle.hint": "常驻成员跨任务复用同一子会话；一次性任务成员每次投递都新开子会话，任务完成即退场。修改只影响此后开启的群聊（已开启房间按开启时的快照）。",
-	"roles.lifecycle.resident": "常驻成员",
-	"roles.lifecycle.task": "一次性任务成员",
-	"roles.lifecycle.short.resident": "常驻",
-	"roles.lifecycle.short.task": "单任务",
-	"roles.task.badge": "一次性",
 	"roles.avatar": "头像",
 	"roles.avatar.hint": "用角色颜色染色的卡通人头像；不指定时按角色名自动分配（同名恒定）。",
 	"roles.avatar.preview": "染色预览",
@@ -147,8 +140,7 @@ var ZH = {
 	"teams.empty.hint": "预分组是预先编好的角色阵容：新建会话时选一个，该会话就成为 TeamAgents 群聊房间。",
 	"teams.members": "{count} 名成员",
 	"teams.members.disabled": "{count} 名已停用（开启时跳过）",
-	"teams.members.task": "{count} 名一次性成员",
-	"teams.members.lifecycleOverridden": "{count} 名成员覆盖会话策略",
+	"teams.members.task": "{count} 名单任务成员",
 	"teams.prompt.present": "含团队约定",
 	"teams.prompt.presentHint": "开房时固化进房间：Lead 与每位成员都会看到；之后改分组不影响已开启房间。",
 	"teams.noMembers": "未选成员",
@@ -204,11 +196,11 @@ var ZH = {
 	"members.status.ended": "已结束",
 	"members.status.error": "出错",
 	"members.status.retired": "已退场",
-	"members.task.badge": "一次性",
-	"members.task.badgeHint": "一次性任务成员：本次任务完成即退场，上下文不跨任务保留",
+	"members.task.badge": "单任务",
+	"members.task.badgeHint": "单任务成员：本轮任务内复用同一会话，本轮结束退场，下一轮重新拉起",
 	"members.model.follow": "跟随 Lead",
 	"members.row.insertHint": "点击插入 @{name} 到输入框",
-	"members.row.insertHintTask": "点击插入 @{name} 到输入框（一次性任务成员）",
+	"members.row.insertHintTask": "点击插入 @{name} 到输入框（单任务成员）",
 	"members.stop": "停止",
 	"members.stopping": "停止中…",
 	"members.stop.title": "停止 {name}",
@@ -237,7 +229,7 @@ var ZH = {
 	"pipeline.bar.round": "第 {round}/{max} 轮",
 	"pipeline.bar.paused": "已暂停",
 	"pipeline.bar.stale": "上次刷新失败，显示的是稍早的数据",
-	"pipeline.stage.stickyTitle": "粘滞：常驻角色，全程同一会话",
+	"pipeline.stage.stickyTitle": "复用：该成员下一次派发沿用已有会话",
 	"pipeline.bar.degraded": "任务 {seq} 的结论只在群聊可见（档案未能落盘），需要全文请读群消息",
 	"pipeline.control.pause": "暂停",
 	"pipeline.control.resume": "继续",
@@ -248,8 +240,8 @@ var ZH = {
 	"pipeline.confirm.skip.title": "跳过任务「{title}」？",
 	"pipeline.confirm.skip.body": "该任务会被取消（在跑阶段先中止），队列继续下一条。",
 	"pipeline.confirm.skip.confirm": "跳过",
-	"pipeline.confirm.reset.title": "重置团队？",
-	"pipeline.confirm.reset.body": "只清理一次性（task）成员的调度簿记：子会话记录清空、状态回到「已重置（还未激活）」、派发计数归零；在跑的会被中断。常驻成员、名册、群聊历史与产物目录都不动。",
+	"pipeline.confirm.reset.title": "结束本轮并重置团队？",
+	"pipeline.confirm.reset.body": "只收尾单任务（task）成员：本轮会话结束、子会话记录清空、状态回到「已重置（还未激活）」、派发计数归零；在跑的会被中断。下一轮 @/派发会拉起全新子代理。常驻成员、名册、群聊历史与产物目录都不动。",
 	"pipeline.confirm.reset.confirm": "重置",
 	"pipeline.confirm.cancel": "取消",
 	"pipeline.notice.paused": "流水线已暂停",
@@ -259,7 +251,7 @@ var ZH = {
 	"pipeline.notice.rebuilt": "已重建任务 {seq} 的当前阶段会话",
 	"pipeline.notice.advanced": "已推进任务 {seq}",
 	"pipeline.notice.teardown": "流水线已拆除",
-	"pipeline.notice.reset": "团队已重置：清理 {cleared} 个一次性成员，中断 {interrupted} 个",
+	"pipeline.notice.reset": "本轮结束：收尾 {cleared} 个单任务成员，中断 {interrupted} 个",
 	"pipeline.controlFailed": "流水线操作失败：返回体无法识别，请重试。",
 	"chat.pipeline.badge": "任务 {seq} · {stage}",
 	"form.name": "名称",
@@ -314,19 +306,12 @@ var ZH = {
 	"team.members.down": "下移",
 	"team.members.remove": "移除",
 	"team.members.lifecycle": "会话策略",
-	"team.members.lifecycle.hint": "默认跟随角色库的生命周期；也可以只在本分组覆盖某个成员的策略（只影响这个预分组，不改角色本身）。",
-	"team.members.lifecycle.follow": "跟随角色",
+	"team.members.lifecycle.hint": "常驻：跨轮一直复用同一会话；单任务：本轮任务内反复派发都用同一会话，本轮结束（流水线任务结算 / 重置团队）后退场，下一轮重新拉起。只影响此后开启的群聊。",
 	"team.members.lifecycle.task": "单任务",
 	"team.members.lifecycle.resident": "常驻",
-	"team.members.lifecycle.followHint": "跟随角色（当前：{current}）",
-	"team.members.lifecycle.taskHint": "每轮任务完成后重建新 Agent",
-	"team.members.lifecycle.residentHint": "全程复用同一会话",
-	"team.members.lifecycle.overridden": "已覆盖",
-	"team.members.lifecycle.overriddenHint": "已覆盖角色库默认（{lifecycle}）",
-	"team.members.lifecycle.roleDefault": "角色默认：{lifecycle}",
-	"team.members.lifecycle.roleDefaultHint": "角色库里的生命周期（本分组未覆盖）",
+	"team.members.lifecycle.taskHint": "本轮任务内复用；本轮结束退场，下一轮新会话",
+	"team.members.lifecycle.residentHint": "跨轮复用同一会话，保留长期上下文",
 	"team.members.lifecycle.aria": "{name} 的会话策略，当前{current}",
-	"team.members.lifecycle.candidate": "{name}（{roleDefault}）",
 	"team.name.hint": "建议简短：配置页与选择浮层里长名字会被截断。",
 	"team.description.hint": "建议简短：显示在预分组卡片上。",
 	"team.prompt": "团队约定（可选）",
@@ -364,13 +349,6 @@ var EN = {
 	"roles.empty.hint": "The library starts empty on purpose. Create the first role: fill in the identity description and duty prompt, then compose it into teams.",
 	"roles.badge.enabled": "Enabled",
 	"roles.badge.disabled": "Disabled",
-	"roles.lifecycle": "Lifecycle",
-	"roles.lifecycle.hint": "Resident members reuse the same sub-session across tasks; one-shot task members get a fresh sub-session per delivery and retire when the task is done. Changes only affect group chats started afterwards (open rooms keep their snapshot).",
-	"roles.lifecycle.resident": "Resident member",
-	"roles.lifecycle.task": "One-shot task member",
-	"roles.lifecycle.short.resident": "Resident",
-	"roles.lifecycle.short.task": "One-shot",
-	"roles.task.badge": "One-shot",
 	"roles.avatar": "Avatar",
 	"roles.avatar.hint": "A cartoon human-head avatar tinted with the role colour; when unset it is auto-assigned from the role name (stable per name).",
 	"roles.avatar.preview": "Tinted preview",
@@ -413,7 +391,6 @@ var EN = {
 	"teams.members": "Members: {count}",
 	"teams.members.disabled": "{count} disabled (skipped on enable)",
 	"teams.members.task": "{count} one-shot",
-	"teams.members.lifecycleOverridden": "Overridden session policies: {count}",
 	"teams.prompt.present": "Has team convention",
 	"teams.prompt.presentHint": "Frozen into the room at enable time: shown to the Lead and every member. Later team edits do not affect open rooms.",
 	"teams.noMembers": "No members",
@@ -470,10 +447,10 @@ var EN = {
 	"members.status.error": "Error",
 	"members.status.retired": "Retired",
 	"members.task.badge": "One-shot",
-	"members.task.badgeHint": "One-shot task member: retires when this task is done; context is not kept across tasks",
+	"members.task.badgeHint": "One-shot member: one session reused within this task round, retires when the round ends, fresh next round",
 	"members.model.follow": "Follows Lead",
 	"members.row.insertHint": "Click to insert @{name} into the composer",
-	"members.row.insertHintTask": "Click to insert @{name} into the composer (one-shot task member)",
+	"members.row.insertHintTask": "Click to insert @{name} into the composer (one-shot member)",
 	"members.stop": "Stop",
 	"members.stopping": "Stopping…",
 	"members.stop.title": "Stop {name}",
@@ -502,7 +479,7 @@ var EN = {
 	"pipeline.bar.round": "Round {round}/{max}",
 	"pipeline.bar.paused": "Paused",
 	"pipeline.bar.stale": "Last refresh failed; showing slightly stale data",
-	"pipeline.stage.stickyTitle": "Sticky: resident role, one session for the whole pipeline",
+	"pipeline.stage.stickyTitle": "Reuse: the next dispatch continues this member’s existing session",
 	"pipeline.bar.degraded": "Task {seq}: conclusion lives only in chat (archive missing); read the group messages for the full text",
 	"pipeline.control.pause": "Pause",
 	"pipeline.control.resume": "Resume",
@@ -513,8 +490,8 @@ var EN = {
 	"pipeline.confirm.skip.title": "Skip task \"{title}\"?",
 	"pipeline.confirm.skip.body": "The task will be cancelled (a running stage is stopped first) and the queue moves on to the next one.",
 	"pipeline.confirm.skip.confirm": "Skip",
-	"pipeline.confirm.reset.title": "Reset the team?",
-	"pipeline.confirm.reset.body": "Only the scheduling records of one-shot (task) members are cleared: child-session records wiped, status back to \"reset (not activated)\", dispatch count reset; running ones are interrupted. Resident members, the roster, chat history and artifact directories are untouched.",
+	"pipeline.confirm.reset.title": "End this round and reset the team?",
+	"pipeline.confirm.reset.body": "Only one-shot (task) members are wrapped up: this round's session ends, child-session records are wiped, status goes back to \"reset (not activated)\" and the dispatch count resets; running ones are interrupted. The next round starts fresh sub-agents. Resident members, the roster, chat history and artifact directories are untouched.",
 	"pipeline.confirm.reset.confirm": "Reset",
 	"pipeline.confirm.cancel": "Cancel",
 	"pipeline.notice.paused": "Pipeline paused",
@@ -524,7 +501,7 @@ var EN = {
 	"pipeline.notice.rebuilt": "Rebuilt the current-stage session of task {seq}",
 	"pipeline.notice.advanced": "Task {seq} advanced",
 	"pipeline.notice.teardown": "Pipeline torn down",
-	"pipeline.notice.reset": "Team reset: {cleared} one-shot members cleared, {interrupted} interrupted",
+	"pipeline.notice.reset": "Round ended: {cleared} one-shot members wrapped up, {interrupted} interrupted",
 	"pipeline.controlFailed": "Pipeline action failed: unrecognized response. Try again.",
 	"chat.pipeline.badge": "Task {seq} · {stage}",
 	"form.name": "Name",
@@ -579,19 +556,12 @@ var EN = {
 	"team.members.down": "Move down",
 	"team.members.remove": "Remove",
 	"team.members.lifecycle": "Session policy",
-	"team.members.lifecycle.hint": "Defaults to the role’s lifecycle; you can override it for a single member in this team only (the role itself is unchanged).",
-	"team.members.lifecycle.follow": "Follow role",
+	"team.members.lifecycle.hint": "Resident: one session reused across every round. One-shot: one session reused for the current task round only, then it retires and the next round starts fresh. Affects group chats started afterwards.",
 	"team.members.lifecycle.task": "One-shot",
 	"team.members.lifecycle.resident": "Resident",
-	"team.members.lifecycle.followHint": "Follows the role (currently: {current})",
-	"team.members.lifecycle.taskHint": "A fresh agent is created after each task round",
-	"team.members.lifecycle.residentHint": "One session reused for the whole pipeline",
-	"team.members.lifecycle.overridden": "Overridden",
-	"team.members.lifecycle.overriddenHint": "Overrides the role default ({lifecycle})",
-	"team.members.lifecycle.roleDefault": "Role default: {lifecycle}",
-	"team.members.lifecycle.roleDefaultHint": "The role-library lifecycle (not overridden in this team)",
+	"team.members.lifecycle.taskHint": "Reused within this task round; retires when the round ends, fresh session next round",
+	"team.members.lifecycle.residentHint": "One session reused across rounds, keeping long-term context",
 	"team.members.lifecycle.aria": "{name} session policy: currently {current}",
-	"team.members.lifecycle.candidate": "{name} ({roleDefault})",
 	"team.name.hint": "Keep it short: long names are truncated in the config page and picker.",
 	"team.description.hint": "Keep it short: shown on the team card.",
 	"team.prompt": "Team convention (optional)",
@@ -770,14 +740,6 @@ var css = `
   font-size:12px;color:var(--dsw-alias-label-primary);cursor:pointer}
 .ta-switch input{accent-color:var(--dsw-alias-brand-primary)}
 
-/* ---- M8 生命周期 radio 组（角色表单：常驻成员 / 一次性任务成员） ---- */
-.ta-radios{display:flex;flex-wrap:wrap;gap:10px}
-.ta-radio{display:inline-flex;align-items:center;gap:6px;
-  font-size:12px;line-height:1.35;color:var(--dsw-alias-label-primary);cursor:pointer}
-.ta-radio input{margin:0;accent-color:var(--dsw-alias-brand-primary)}
-.ta-radio input:disabled{cursor:default}
-.ta-radio input:focus-visible{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:2px}
-
 /* ---- 色板（radio 单选，swatch 即选中态） ---- */
 .ta-swatches{display:flex;flex-wrap:wrap;gap:8px}
 .ta-swatch{position:relative;display:inline-grid;place-items:center;flex:none;
@@ -850,16 +812,14 @@ var css = `
   color:var(--dsw-alias-label-secondary)}
 .ta-badge[data-kind="enabled"]{color:var(--dsw-alias-state-success-primary);border-color:var(--dsw-alias-state-success-primary)}
 .ta-badge[data-kind="disabled"]{color:var(--dsw-alias-label-secondary);border-color:var(--dsw-alias-border-l2)}
-/* M8：一次性任务成员徽标（卡片头，与 enabled 徽标同尺寸；品牌色便于一眼区分于启用态） */
-.ta-badge[data-kind="task"]{color:var(--dsw-alias-brand-primary);border-color:var(--dsw-alias-brand-primary)}
-/* M9：Agent 组合（preset）徽标——品牌色描边 + 次要文字色，与 enabled/task 两种徽标都不撞色；
+/* M9：Agent 组合（preset）徽标——品牌色描边 + 次要文字色，与 enabled 徽标不撞色；
    绑定的 preset 当前不可部署（broken）时标红，悬停 title 给诊断原文 */
 .ta-badge[data-kind="preset"]{color:var(--dsw-alias-brand-primary);border-color:var(--dsw-alias-border-l2)}
 .ta-badge[data-kind="preset"][data-broken="true"]{color:var(--dsw-alias-state-error-primary);border-color:var(--dsw-alias-state-error-primary)}
 
 /* ---- 预分组成员行（表单内：上移/下移/移除） ---- */
 .ta-members{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:4px;min-width:0}
-/* M13：成员行尾追加「会话策略」块（跟随角色/单任务/常驻），flex-basis:100% 换到下一行 */
+/* M13：成员行尾追加「会话策略」块（常驻/单任务），flex-basis:100% 换到下一行 */
 .ta-member{display:flex;align-items:center;flex-wrap:wrap;gap:7px;min-width:0;
   padding:5px 9px;border:1px solid var(--dsw-alias-border-l1);border-radius:7px;
   background:var(--dsw-alias-bg-base)}
@@ -867,18 +827,13 @@ var css = `
 .ta-member[data-disabled="true"]{opacity:.7}
 .ta-member-name{flex:1;min-width:0;font-size:12px;line-height:1.35;word-break:break-word}
 .ta-member-actions{display:inline-flex;align-items:center;gap:4px;flex:none}
-/* M13：会话策略——标签 + 三态下拉 + 生效值/覆盖说明，独占成员行第二行 */
+/* M13：会话策略——标签 + 两态下拉（常驻/单任务）+ 语义说明，独占成员行第二行 */
 .ta-member-lifecycle{flex:1 1 100%;display:flex;align-items:center;gap:7px;flex-wrap:wrap;min-width:0}
 .ta-member-lifecycle-field{display:inline-flex;align-items:center;gap:6px;flex:none;min-width:0}
 .ta-member-lifecycle-field .ta-field-label{font-size:10.5px;white-space:nowrap}
 .ta-select-mini{width:auto;min-width:96px;padding:3px 7px;font-size:11px}
 .ta-member-lifecycle-hint{flex:1 1 auto;min-width:0;font-size:10.5px;line-height:1.4;
   color:var(--dsw-alias-label-secondary);word-break:break-word}
-/* M13：覆盖态徽标（与 enabled/task 徽标同尺寸；品牌色 = 「这里被显式改过」） */
-.ta-badge[data-kind="override"]{color:var(--dsw-alias-brand-primary);border-color:var(--dsw-alias-brand-primary)}
-/* M13 / M3：角色默认徽标弱化——虚线 + 次要文字色，只在「跟随角色」态出现，不与生效值抢语义 */
-.ta-badge[data-kind="task"][data-source="role-default"]{color:var(--dsw-alias-label-secondary);
-  border-style:dashed;border-color:var(--dsw-alias-border-l2)}
 .ta-member-add{display:flex;align-items:center;gap:7px;min-width:0;flex-wrap:wrap}
 .ta-member-add .ta-select{flex:1;min-width:150px;max-width:280px}
 
@@ -1122,7 +1077,7 @@ var css = `
 .ta-memberbar-status[data-status="ended"]{color:var(--dsw-alias-label-secondary);opacity:.55}
 .ta-memberbar-status[data-status="error"]{color:var(--dsw-alias-state-error-primary);
   border-color:var(--dsw-alias-state-error-primary)}
-/* M8：一次性任务成员小标（名字旁；与状态徽标同尺寸但更弱——名字仍是第一行主项） */
+/* M8：单任务成员小标（名字旁；与状态徽标同尺寸但更弱——名字仍是第一行主项） */
 .ta-memberbar-task-badge{flex:none;padding:0 5px;border-radius:999px;
   border:1px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-base);
   font-size:9px;line-height:1.5;white-space:nowrap;color:var(--dsw-alias-label-secondary)}
@@ -1779,84 +1734,47 @@ function roleModelLine(role) {
 function teamMemberIds(team) {
 	return [...team.roles].sort((left, right) => left.sort - right.sort).map((entry) => entry.roleId);
 }
-/** 覆盖值归一：只认两个字面量；缺字段、空串、历史脏值一律 → `''`（跟随角色） */
+/** 覆盖值归一：只认两个字面量；缺字段、空串、历史脏值一律 → `''`（未覆盖） */
 function normalizeLifecycleOverride(raw) {
 	return raw === "task" || raw === "resident" ? raw : "";
 }
-/** 生效策略归一：只认 `task`；其余（含缺字段 / 脏值）→ `resident`（与 Host 读路径同口径） */
-function normalizeMemberLifecycle(raw) {
-	return raw === "task" ? "task" : "resident";
+/** 覆盖值 → 表单两态（`''` / 脏值 = 常驻；`'task'` = 单任务） */
+function lifecycleSelectValue(override) {
+	return override === "task" ? "task" : "resident";
 }
 /** 成员的覆盖值（读 API 形状；旧后端缺字段 → `''`） */
 function memberLifecycleOverride(entry) {
 	return normalizeLifecycleOverride(entry.lifecycleOverride);
 }
-/** 成员的生效策略（卡片/名册展示）：覆盖优先，否则取服务端给的生效值 */
+/**
+* 成员的生效策略（卡片/名册展示）：只看分组覆盖值；未覆盖 = 常驻（M24 / D80：角色库不再有默认值）。
+* 刻意**不读**服务端回传的生效值 `entry.lifecycle`——它是同一个覆盖值的派生投影，读它会让
+* 「显示」依赖两个可能互相矛盾的字段（新 Client + 新 Host 下二者必然一致）。
+*/
 function memberEffectiveLifecycle(entry) {
 	const override = memberLifecycleOverride(entry);
-	return override !== "" ? override : normalizeMemberLifecycle(entry.lifecycle);
+	return override === "" ? "resident" : override;
 }
-/** 角色库默认策略（跟随角色时显示「当前：…」；角色缺失 → 常驻，与 Host 缺省同口径） */
-function roleDefaultLifecycle(role) {
-	return normalizeMemberLifecycle(role?.lifecycle);
-}
-/** 生效策略文案（复用角色库的短标签 `roles.lifecycle.short.<value>`） */
+/** 会话策略文案（`team.members.lifecycle.<value>`，短标签） */
 function memberLifecycleLabel(lifecycle, t) {
-	return t(`roles.lifecycle.short.${lifecycle}`);
+	return t(`team.members.lifecycle.${lifecycle}`);
 }
 /**
-* 成员行的三态选项（value = 提交值；'' = 跟随角色）。顺序固定：
-* 跟随角色（缺省在前）→ 单任务 → 常驻。
+* 成员行的选项（value = 提交值）。M24 / D80：只有两态——常驻（缺省在前）→ 单任务。
+* `''`（旧数据的未覆盖标记）在表单里按常驻显示，保存后写成显式的 `resident`。
 */
 function teamLifecycleOverrideOptions(t) {
-	return [
-		{
-			value: "",
-			label: t("team.members.lifecycle.follow")
-		},
-		{
-			value: "task",
-			label: t("team.members.lifecycle.task")
-		},
-		{
-			value: "resident",
-			label: t("team.members.lifecycle.resident")
-		}
-	];
+	return [{
+		value: "resident",
+		label: memberLifecycleLabel("resident", t)
+	}, {
+		value: "task",
+		label: memberLifecycleLabel("task", t)
+	}];
 }
-/**
-* 成员行副标题：跟随角色时显示角色默认值（「跟随角色（当前：常驻）」），
-* 覆盖时说明该策略的运行语义（每轮重建 / 全程复用）。
-*/
-function memberLifecycleHint(override, roleDefault, t) {
-	if (override === "") return t("team.members.lifecycle.followHint", { current: memberLifecycleLabel(roleDefault, t) });
-	return t(override === "task" ? "team.members.lifecycle.taskHint" : "team.members.lifecycle.residentHint");
-}
-/**
-* 「添加成员」候选的展示文案：名字 + 角色库默认策略（选之前就能预判编入后的行为）。
-* 措辞与成员行的角色默认标签共用 `team.members.lifecycle.roleDefault`，两处不各拼一遍。
-*/
-function roleCandidateLabel(role, t) {
-	return t("team.members.lifecycle.candidate", {
-		name: role.name,
-		roleDefault: t("team.members.lifecycle.roleDefault", { lifecycle: memberLifecycleLabel(roleDefaultLifecycle(role), t) })
-	});
-}
-/** 生命周期选项顺序（表单 radio：常驻在前 = 缺省值在前） */
-var ROLE_LIFECYCLES = ["resident", "task"];
-/** 生命周期 → 文案（`roles.lifecycle.resident` / `roles.lifecycle.task`） */
-function lifecycleLabel(lifecycle, t) {
-	return t(`roles.lifecycle.${lifecycle}`);
-}
-/**
-* 表单生命周期选项（value + 已翻译 label 一次给渲染层，照 providerOptions 的「纯函数出选项」
-* 风格——视图只 map，不在 JSX 里拼文案）。
-*/
-function lifecycleOptions(t) {
-	return ROLE_LIFECYCLES.map((value) => ({
-		value,
-		label: lifecycleLabel(value, t)
-	}));
+/** 成员行副标题：说明该策略的运行语义（常驻跨轮复用 / 单任务本轮复用、本轮结束退场） */
+function memberLifecycleHint(override, t) {
+	return t(lifecycleSelectValue(override) === "task" ? "team.members.lifecycle.taskHint" : "team.members.lifecycle.residentHint");
 }
 /**
 * 表单当前值 → 提交草稿（provider/model/effort 去首尾空白；sort 由调用方解析后传入）。
@@ -1875,7 +1793,6 @@ function roleDraftOf(values, sort) {
 		avatar: values.avatar,
 		sort,
 		enabled: values.enabled,
-		lifecycle: values.lifecycle,
 		agentPreset: values.agentPreset
 	};
 }
@@ -1900,7 +1817,6 @@ function roleFormValues(initial) {
 		avatar: normalizeRoleAvatar(initial?.avatar),
 		sortText: String(initial?.sort ?? 0),
 		enabled: initial?.enabled ?? true,
-		lifecycle: initial?.lifecycle ?? "resident",
 		agentPreset: initial?.agentPreset ?? ""
 	};
 }
@@ -1913,7 +1829,7 @@ function isRoleFormDirty(initial, values) {
 /** 预分组表单初值（成员按 team_members.sort 归一，与 TeamForm 的 useState 初值同源） */
 function teamFormValues(initial) {
 	const memberLifecycles = {};
-	if (initial !== null && initial !== void 0) for (const entry of initial.roles) memberLifecycles[entry.roleId] = memberLifecycleOverride(entry);
+	if (initial !== null && initial !== void 0) for (const entry of initial.roles) memberLifecycles[entry.roleId] = lifecycleSelectValue(memberLifecycleOverride(entry));
 	return {
 		name: initial?.name ?? "",
 		description: initial?.description ?? "",
@@ -1932,7 +1848,7 @@ function isTeamFormValuesDirty(base, values) {
 	if (base.prompt.trim() !== values.prompt.trim()) return true;
 	if (base.memberIds.length !== values.memberIds.length) return true;
 	if (base.memberIds.some((id, index) => id !== values.memberIds[index])) return true;
-	return values.memberIds.some((id) => (base.memberLifecycles[id] ?? "") !== (values.memberLifecycles[id] ?? ""));
+	return values.memberIds.some((id) => lifecycleSelectValue(base.memberLifecycles[id] ?? "") !== lifecycleSelectValue(values.memberLifecycles[id] ?? ""));
 }
 /** 预分组表单是否被改动（编辑初值 → TeamFormValues 后走 isTeamFormValuesDirty） */
 function isTeamFormDirty(initial, values) {
@@ -1950,7 +1866,7 @@ function teamDraftOf(values) {
 		prompt: values.prompt.trim(),
 		members: values.memberIds.map((roleId) => ({
 			roleId,
-			lifecycle: values.memberLifecycles[roleId] ?? ""
+			lifecycle: lifecycleSelectValue(values.memberLifecycles[roleId] ?? "")
 		}))
 	};
 }
@@ -1962,24 +1878,24 @@ function cloneSelection(selection) {
 	};
 }
 /**
-* 切换某成员的会话策略（成员行 `<select onChange>` 的纯逻辑）：值先归一
-* （`''`/`task`/`resident` 之外的脏值 → `''` 跟随角色），返回新状态、不改入参。
+* 切换某成员的会话策略（成员行 `<select onChange>` 的纯逻辑）：值归一成两态
+* （`'task'`；其余含 `''` / 脏值一律 `'resident'`），返回新状态、不改入参。
 * roleId 不在名册里也照写（防御；渲染只遍历 memberIds，提交也不会带上它）。
 */
 function withMemberLifecycle(selection, roleId, lifecycle) {
 	const next = cloneSelection(selection);
-	next.memberLifecycles[roleId] = normalizeLifecycleOverride(lifecycle);
+	next.memberLifecycles[roleId] = lifecycleSelectValue(normalizeLifecycleOverride(lifecycle));
 	return next;
 }
 /**
 * 加入成员（「添加」按钮的纯逻辑）：空 id / 已在名册 → 原样返回（去重，顺序不变）；
-* 否则追加到末尾，并把覆盖值重置为「跟随角色」（清掉此前移除同 id 的残留覆盖）。
+* 否则追加到末尾，并把会话策略重置为缺省常驻（清掉此前移除同 id 的残留值）。
 */
 function addTeamMember(selection, roleId) {
 	const next = cloneSelection(selection);
 	if (roleId === "" || selection.memberIds.includes(roleId)) return next;
 	next.memberIds.push(roleId);
-	next.memberLifecycles[roleId] = "";
+	next.memberLifecycles[roleId] = "resident";
 	return next;
 }
 /** 移除成员（「移除」按钮的纯逻辑）：连带删除其覆盖值；不在名册 → 原样返回。 */
@@ -2088,8 +2004,9 @@ function nextTeamCopyName(base, takenNames) {
 * 源角色 → 新建表单的提交草稿（逐字段**原样**复制，不 trim、不改写：
 * §25.1「除 id / name / 创建时间外逐字段原样复制」）。
 *
-* 兼容：旧 Host 的响应可能没有 M8/M9/M11 之后新增的字段（lifecycle / agentPreset / avatar），
-* 运行时按 Partial 读，缺字段按缺省语义降级（常驻 / 继承 Lead / 自动），不崩也不写 undefined。
+* 兼容：旧 Host 的响应可能没有 M9/M11 之后新增的字段（agentPreset / avatar），
+* 运行时按 Partial 读，缺字段按缺省语义降级（继承 Lead / 自动），不崩也不写 undefined。
+* M24（D80）：角色不再有生命周期字段——复制也不再搬运会话策略。
 * `name` 省略时保留原名（纯映射）；复制场景由调用方传入下一个可用副本名。
 */
 function roleDraftFromRole(role, name) {
@@ -2105,7 +2022,6 @@ function roleDraftFromRole(role, name) {
 		avatar: normalizeRoleAvatar(source.avatar),
 		sort: typeof source.sort === "number" && Number.isFinite(source.sort) ? source.sort : 0,
 		enabled: source.enabled ?? true,
-		lifecycle: source.lifecycle === "task" ? "task" : "resident",
 		agentPreset: typeof source.agentPreset === "string" ? source.agentPreset : ""
 	};
 }
@@ -2116,9 +2032,9 @@ function memberSort(entry) {
 }
 /**
 * 源预分组 → 新建表单的提交草稿：`description` + **团队约定** + **成员顺序**（team_members.sort）
-* + 逐成员会话策略覆盖值（三态 `''` / `task` / `resident`，脏值/缺字段 → `''` 跟随角色）。
+* + 逐成员会话策略（三态 `''` / `task` / `resident`，脏值/缺字段 → `''` 未覆盖）。
 *
-* 兼容：旧 Host 的成员条目可能没有 `lifecycleOverride`（M13 之前），一律按「跟随角色」降级；
+* 兼容：旧 Host 的成员条目可能没有 `lifecycleOverride`（M13 之前），一律按「未覆盖（常驻）」降级；
 * 分组没有 `prompt` 字段（M16 之前）→ 归一成 `''`（`teamPromptOf`，§26.5）；形状不认识的成员条目
 * （无 roleId）跳过而不是整包崩。
 * 不改入参（内部先复制数组再排序）；`name` 省略时保留原名。
@@ -2149,11 +2065,11 @@ function roleCopyTarget(role, takenNames) {
 		}
 	};
 }
-/** 预分组复制目标（成员顺序即 team_members.sort；三态覆盖值与团队约定已归一） */
+/** 预分组复制目标（成员顺序即 team_members.sort；逐成员会话策略已归一成两态 + 团队约定已归一） */
 function teamCopyTarget(team, takenNames) {
 	const draft = teamDraftFromTeam(team, nextTeamCopyName(team.name ?? "", takenNames));
 	const memberLifecycles = {};
-	for (const member of draft.members) memberLifecycles[member.roleId] = member.lifecycle;
+	for (const member of draft.members) memberLifecycles[member.roleId] = lifecycleSelectValue(member.lifecycle);
 	return {
 		team: null,
 		copyOf: team,
@@ -2631,8 +2547,6 @@ function RoleForm(props) {
 	const [avatar, setAvatar] = react.useState(normalizeRoleAvatar(initial?.avatar));
 	const [sortText, setSortText] = react.useState(String(initial?.sort ?? 0));
 	const [enabled, setEnabled] = react.useState(initial?.enabled ?? true);
-	/** M8：生命周期（缺省 resident，与 logic.roleFormValues 同源） */
-	const [lifecycle, setLifecycle] = react.useState(initial?.lifecycle ?? "resident");
 	/** M9：Agent 组合（preset id；空串 = 继承 Lead，与 logic.roleFormValues 同源） */
 	const [agentPreset, setAgentPreset] = react.useState(initial?.agentPreset ?? "");
 	/** 首次提交后才显示内联校验错误（输入过程中不打扰） */
@@ -2642,7 +2556,6 @@ function RoleForm(props) {
 	const nameError = attempted && nameIssue !== null ? roleNameIssueText(nameIssue, t) : null;
 	const sortValue = parseSortInput(sortText);
 	const sortError = attempted && sortValue === null ? sortIssueText(t) : null;
-	const lifecycleChoices = lifecycleOptions(t);
 	const values = {
 		name,
 		description,
@@ -2654,7 +2567,6 @@ function RoleForm(props) {
 		avatar,
 		sortText,
 		enabled,
-		lifecycle,
 		agentPreset
 	};
 	const dirty = isRoleFormDirty(initial, values);
@@ -2705,21 +2617,7 @@ function RoleForm(props) {
 		onChange: (event) => setPrompt(event.target.value),
 		disabled: busy,
 		rows: 4
-	}), /* @__PURE__ */ react.createElement("span", { className: "ta-field-hint" }, t("form.prompt.hint"))), /* @__PURE__ */ react.createElement("div", { className: "ta-field ta-field-wide" }, /* @__PURE__ */ react.createElement("span", { className: "ta-field-label" }, t("roles.lifecycle")), /* @__PURE__ */ react.createElement("div", {
-		className: "ta-radios",
-		role: "radiogroup",
-		"aria-label": t("roles.lifecycle")
-	}, lifecycleChoices.map((option) => /* @__PURE__ */ react.createElement("label", {
-		key: option.value,
-		className: "ta-radio"
-	}, /* @__PURE__ */ react.createElement("input", {
-		type: "radio",
-		name: "ta-role-lifecycle",
-		value: option.value,
-		checked: lifecycle === option.value,
-		onChange: () => setLifecycle(option.value),
-		disabled: busy
-	}), /* @__PURE__ */ react.createElement("span", null, option.label)))), /* @__PURE__ */ react.createElement("span", { className: "ta-field-hint" }, t("roles.lifecycle.hint"))), /* @__PURE__ */ react.createElement("label", { className: "ta-field" }, /* @__PURE__ */ react.createElement("span", { className: "ta-field-label" }, t("form.agentPreset")), /* @__PURE__ */ react.createElement("select", {
+	}), /* @__PURE__ */ react.createElement("span", { className: "ta-field-hint" }, t("form.prompt.hint"))), /* @__PURE__ */ react.createElement("label", { className: "ta-field" }, /* @__PURE__ */ react.createElement("span", { className: "ta-field-label" }, t("form.agentPreset")), /* @__PURE__ */ react.createElement("select", {
 		className: "ta-select",
 		value: agentPreset,
 		onChange: (event) => setAgentPreset(event.target.value),
@@ -2885,11 +2783,7 @@ function renderRoleCards(props) {
 		}), /* @__PURE__ */ react.createElement("span", { className: "ta-card-name" }, role.name), /* @__PURE__ */ react.createElement("span", {
 			className: "ta-badge",
 			"data-kind": role.enabled ? "enabled" : "disabled"
-		}, role.enabled ? t("roles.badge.enabled") : t("roles.badge.disabled")), role.lifecycle === "task" && /* @__PURE__ */ react.createElement("span", {
-			className: "ta-badge",
-			"data-kind": "task",
-			title: t("roles.lifecycle.task")
-		}, t("roles.task.badge")), presetBadge !== null && /* @__PURE__ */ react.createElement("span", {
+		}, role.enabled ? t("roles.badge.enabled") : t("roles.badge.disabled")), presetBadge !== null && /* @__PURE__ */ react.createElement("span", {
 			className: "ta-badge",
 			"data-kind": "preset",
 			"data-broken": presetBadge.broken ? "true" : void 0,
@@ -3099,7 +2993,7 @@ function TeamForm(props) {
 	/** M16（§26.4 / D71）：分组级团队约定——空串 = 不注入；开房时固化进房间 */
 	const [prompt, setPrompt] = react.useState(initialValues.prompt);
 	const [memberIds, setMemberIds] = react.useState([...initialValues.memberIds]);
-	/** M13：成员覆盖策略（key = roleId；缺 key / '' = 跟随角色） */
+	/** M13 / M24：成员会话策略（key = roleId；表单只持有两态，缺 key 视为常驻） */
 	const [memberLifecycles, setMemberLifecycles] = react.useState(() => ({ ...initialValues.memberLifecycles }));
 	const [pendingAdd, setPendingAdd] = react.useState("");
 	/** 首次提交后才显示内联校验错误 */
@@ -3197,24 +3091,17 @@ function TeamForm(props) {
 		role: "alert"
 	}, /* @__PURE__ */ react.createElement("span", { className: "ta-field-error-summary" }, promptError.summary), /* @__PURE__ */ react.createElement("span", { className: "ta-field-error-hint" }, promptError.hint))), /* @__PURE__ */ react.createElement("div", { className: "ta-field ta-field-wide" }, /* @__PURE__ */ react.createElement("span", { className: "ta-field-label" }, t("team.members.label")), /* @__PURE__ */ react.createElement("span", { className: "ta-field-hint" }, t("team.members.hint")), /* @__PURE__ */ react.createElement("span", { className: "ta-field-hint" }, t("team.members.lifecycle.hint")), memberIds.length === 0 ? /* @__PURE__ */ react.createElement("p", { className: "ta-form-note" }, t("team.members.empty")) : /* @__PURE__ */ react.createElement("ul", { className: "ta-members" }, memberIds.map((roleId, index) => {
 		const role = roleById.get(roleId);
-		const roleDefault = roleDefaultLifecycle(role);
 		const override = memberLifecycles[roleId] ?? "";
-		const effective = override === "" ? roleDefault : override;
+		const effective = lifecycleSelectValue(override);
 		return /* @__PURE__ */ react.createElement("li", {
 			key: roleId,
 			className: "ta-member",
 			"data-disabled": role?.enabled === false ? "true" : "false",
-			"data-lifecycle": effective,
-			"data-lifecycle-override": override === "" ? "false" : "true"
+			"data-lifecycle": effective
 		}, /* @__PURE__ */ react.createElement(ColorDot, {
 			color: role?.color ?? "",
 			title: role?.name ?? roleId
-		}), /* @__PURE__ */ react.createElement("span", { className: "ta-member-name" }, role?.name ?? roleId), override === "" && roleDefault === "task" && /* @__PURE__ */ react.createElement("span", {
-			className: "ta-badge",
-			"data-kind": "task",
-			"data-source": "role-default",
-			title: t("team.members.lifecycle.roleDefaultHint")
-		}, t("team.members.lifecycle.roleDefault", { lifecycle: memberLifecycleLabel(roleDefault, t) })), role?.enabled === false && /* @__PURE__ */ react.createElement("span", {
+		}), /* @__PURE__ */ react.createElement("span", { className: "ta-member-name" }, role?.name ?? roleId), role?.enabled === false && /* @__PURE__ */ react.createElement("span", {
 			className: "ta-badge",
 			"data-kind": "disabled"
 		}, t("roles.badge.disabled")), /* @__PURE__ */ react.createElement("span", { className: "ta-member-actions" }, /* @__PURE__ */ react.createElement("button", {
@@ -3237,7 +3124,7 @@ function TeamForm(props) {
 			onClick: () => removeMember(roleId)
 		}, t("team.members.remove"))), /* @__PURE__ */ react.createElement("span", { className: "ta-member-lifecycle" }, /* @__PURE__ */ react.createElement("label", { className: "ta-member-lifecycle-field" }, /* @__PURE__ */ react.createElement("span", { className: "ta-field-label" }, t("team.members.lifecycle")), /* @__PURE__ */ react.createElement("select", {
 			className: "ta-select ta-select-mini",
-			value: override,
+			value: effective,
 			disabled: busy,
 			"aria-label": t("team.members.lifecycle.aria", {
 				name: role?.name ?? roleId,
@@ -3247,11 +3134,7 @@ function TeamForm(props) {
 		}, lifecycleChoices.map((option) => /* @__PURE__ */ react.createElement("option", {
 			key: option.value,
 			value: option.value
-		}, option.label)))), /* @__PURE__ */ react.createElement("span", { className: "ta-member-lifecycle-hint" }, memberLifecycleHint(override, roleDefault, t)), override !== "" && /* @__PURE__ */ react.createElement("span", {
-			className: "ta-badge",
-			"data-kind": "override",
-			title: t("team.members.lifecycle.overriddenHint", { lifecycle: memberLifecycleLabel(roleDefault, t) })
-		}, t("team.members.lifecycle.overridden"))));
+		}, option.label)))), /* @__PURE__ */ react.createElement("span", { className: "ta-member-lifecycle-hint" }, memberLifecycleHint(override, t))));
 	})), props.roles.length === 0 ? /* @__PURE__ */ react.createElement("p", { className: "ta-form-note" }, t("team.members.noRoles")) : !hasEnabledRoles && candidates.length === 0 ? /* @__PURE__ */ react.createElement("p", { className: "ta-form-note" }, t("team.members.noneEnabled")) : candidates.length === 0 ? /* @__PURE__ */ react.createElement("p", { className: "ta-form-note" }, t("team.members.noneAvailable")) : /* @__PURE__ */ react.createElement("div", { className: "ta-member-add" }, /* @__PURE__ */ react.createElement("select", {
 		className: "ta-select",
 		value: pendingAdd,
@@ -3260,7 +3143,7 @@ function TeamForm(props) {
 	}, /* @__PURE__ */ react.createElement("option", { value: "" }, t("team.members.selectPlaceholder")), candidates.map((role) => /* @__PURE__ */ react.createElement("option", {
 		key: role.id,
 		value: role.id
-	}, roleCandidateLabel(role, t)))), /* @__PURE__ */ react.createElement("button", {
+	}, role.name))), /* @__PURE__ */ react.createElement("button", {
 		type: "button",
 		className: "ta-btn",
 		disabled: busy || pendingAdd === "",
@@ -3308,7 +3191,7 @@ function renderTeamCards(props) {
 			if (slot.replace) return;
 		}
 		const { enabled, disabledCount } = splitEnabledMembers(team.roles, enabledIds);
-		const overriddenCount = enabled.filter((entry) => memberLifecycleOverride(entry) !== "").length;
+		const taskCount = enabled.filter((entry) => memberEffectiveLifecycle(entry) === "task").length;
 		items.push(/* @__PURE__ */ react.createElement("li", {
 			key: team.id,
 			className: "ta-card"
@@ -3334,7 +3217,7 @@ function renderTeamCards(props) {
 			key: entry.roleId,
 			color: entry.color,
 			title: `${entry.name} · ${memberLifecycleLabel(memberEffectiveLifecycle(entry), t)}`
-		}))), /* @__PURE__ */ react.createElement("span", { className: "ta-team-count" }, t("teams.members", { count: enabled.length })), disabledCount > 0 && /* @__PURE__ */ react.createElement("span", { className: "ta-team-count" }, t("teams.members.disabled", { count: disabledCount })), overriddenCount > 0 && /* @__PURE__ */ react.createElement("span", { className: "ta-team-count" }, t("teams.members.lifecycleOverridden", { count: overriddenCount })), enabled.length > 0 && /* @__PURE__ */ react.createElement("span", {
+		}))), /* @__PURE__ */ react.createElement("span", { className: "ta-team-count" }, t("teams.members", { count: enabled.length })), disabledCount > 0 && /* @__PURE__ */ react.createElement("span", { className: "ta-team-count" }, t("teams.members.disabled", { count: disabledCount })), taskCount > 0 && /* @__PURE__ */ react.createElement("span", { className: "ta-team-count" }, t("teams.members.task", { count: taskCount })), enabled.length > 0 && /* @__PURE__ */ react.createElement("span", {
 			className: "ta-team-names",
 			title: enabled.map((entry) => entry.name).join(", ")
 		}, enabled.map((entry) => entry.name).join(", "))))));
@@ -4055,7 +3938,7 @@ function buildPipelineBar(snapshot) {
 		canRebuild: active !== null && currentStage !== null && currentStage.fresh === false
 	};
 }
-/** 确认弹层文案（skip：取消任务；reset：清一次性成员簿记） */
+/** 确认弹层文案（skip：取消任务；reset：结束本轮并收尾单任务成员） */
 function pipelineConfirmCopy(kind, taskTitle, t) {
 	if (kind === "skip") return {
 		title: t("pipeline.confirm.skip.title", { title: taskTitle }),
@@ -4797,7 +4680,6 @@ function HeroTeamsList(props) {
 	const enabledIds = new Set(props.roles.map((role) => role.id));
 	return /* @__PURE__ */ react.createElement("div", { className: "ta-hero-teams" }, teams.length === 0 && /* @__PURE__ */ react.createElement("div", { className: "ta-empty ta-hero-empty" }, /* @__PURE__ */ react.createElement("p", { className: "ta-empty-title" }, t("hero.picker.empty.title")), /* @__PURE__ */ react.createElement("p", { className: "ta-empty-hint" }, t("hero.picker.empty.hint"))), teams.map((team) => {
 		const { enabled, disabledCount } = splitEnabledMembers(team.roles, enabledIds);
-		const taskCount = enabled.filter((entry) => entry.lifecycle === "task").length;
 		const names = enabled.map((entry) => entry.name).join(", ");
 		return /* @__PURE__ */ react.createElement("button", {
 			type: "button",
@@ -4809,7 +4691,7 @@ function HeroTeamsList(props) {
 			key: entry.roleId,
 			color: entry.color,
 			title: entry.name
-		}))), /* @__PURE__ */ react.createElement("span", { className: "ta-hero-team-count" }, t("teams.members", { count: enabled.length })), taskCount > 0 && /* @__PURE__ */ react.createElement("span", { className: "ta-hero-team-count" }, t("teams.members.task", { count: taskCount })), disabledCount > 0 && /* @__PURE__ */ react.createElement("span", { className: "ta-hero-team-count" }, t("teams.members.disabled", { count: disabledCount }))), enabled.length > 0 ? /* @__PURE__ */ react.createElement("span", {
+		}))), /* @__PURE__ */ react.createElement("span", { className: "ta-hero-team-count" }, t("teams.members", { count: enabled.length })), disabledCount > 0 && /* @__PURE__ */ react.createElement("span", { className: "ta-hero-team-count" }, t("teams.members.disabled", { count: disabledCount }))), enabled.length > 0 ? /* @__PURE__ */ react.createElement("span", {
 			className: "ta-hero-team-members",
 			title: names
 		}, names) : team.roles.length === 0 ? /* @__PURE__ */ react.createElement("span", { className: "ta-hero-team-members ta-hero-team-members-empty" }, t("teams.noMembers")) : null, team.description !== "" && /* @__PURE__ */ react.createElement("span", { className: "ta-hero-team-desc" }, team.description));
@@ -4837,11 +4719,7 @@ function HeroManualList(props) {
 		color: role.color,
 		size: 18,
 		title: ""
-	}), /* @__PURE__ */ react.createElement("span", { className: "ta-hero-role-name" }, role.name), role.lifecycle === "task" && /* @__PURE__ */ react.createElement("span", {
-		className: "ta-badge",
-		"data-kind": "task",
-		title: t("roles.lifecycle.task")
-	}, t("roles.task.badge")), role.description !== "" && /* @__PURE__ */ react.createElement("span", { className: "ta-hero-role-desc" }, role.description))), /* @__PURE__ */ react.createElement("div", { className: "ta-dialog-actions" }, /* @__PURE__ */ react.createElement("button", {
+	}), /* @__PURE__ */ react.createElement("span", { className: "ta-hero-role-name" }, role.name), role.description !== "" && /* @__PURE__ */ react.createElement("span", { className: "ta-hero-role-desc" }, role.description))), /* @__PURE__ */ react.createElement("div", { className: "ta-dialog-actions" }, /* @__PURE__ */ react.createElement("button", {
 		type: "button",
 		className: "ta-btn",
 		disabled: props.busy,
@@ -5151,7 +5029,7 @@ function PipelineBar(props) {
 }
 /**
 * 「重置团队」按钮（D59，房间级、对全部房间可用；设计 §22.9 允许放成员栏头部）：
-* 确认弹层说明「只清一次性成员簿记、常驻成员与历史不动」→ POST /reset-team；
+* 确认弹层说明「只收尾单任务成员、常驻成员与历史不动」→ POST /reset-team；
 * pipeline running 时服务端三段式拒绝，这里按成员栏停止按钮同口径行内展示 summary + hint。
 * 成功后 onChanged() 驱动 RoomTracker.refresh（名册状态回 not_started、计数归零），本地行内提示
 * 「团队已重置：N 个…」（服务端 system 收尾播报仍会随下一拍轮询进群，两者信息一致）。
@@ -5349,9 +5227,9 @@ var selectSessionRunning = (state) => {
 };
 /**
 * 状态徽标：五态文案（locale）+ data-status 样式钩子（灰/绿/品牌色动态/暗/红）；成员卡片复用。
-* M8（§19.1 / D29）：`ended` 的含义按生命周期分叉——一次性任务成员是「已退场」（任务完成、
-* 上下文不再保留，可再次投递开新子会话），常驻成员仍是「已结束」（中断/结束后可继续复用语境）。
-* 生命周期缺省（旧房间/旧服务端）按 resident 文案。
+* M8（§19.1 / D29）；M24 / D80：`ended` 的含义按会话策略分叉——单任务成员是「已退场」
+* （本轮任务结束、下一轮重新拉起），常驻成员仍是「已结束」（中断/结束后可继续复用语境）。
+* 策略缺省（旧房间/旧服务端）按 resident 文案。
 */
 function StatusBadge({ status, t, lifecycle }) {
 	const retired = status === "ended" && lifecycle === "task";
@@ -5693,7 +5571,7 @@ function MemberBarView(props) {
 			t: props.t,
 			status,
 			busy: interactions.busy.has(entry.roleId),
-			canRebuild: entry.lifecycle !== "task" && props.onRebuildMember !== void 0,
+			canRebuild: props.onRebuildMember !== void 0,
 			error: rowError,
 			canStop: stoppableStatus(actual) && props.onStopMember !== void 0,
 			onInsert: props.onInsertMention,

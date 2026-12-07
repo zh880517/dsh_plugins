@@ -166,4 +166,28 @@ describe('subagent/end → 状态机收口（stopReason 分派）', () => {
     expect(applySubagentEnd(seeded.db, null, 't1')).toBe('ignored');
     seeded.db.close();
   });
+
+  // M24 / D80（审查 F1）：`ended` 是本轮退场 / 用户停止 / rebuild 的终态。任何迟到事件
+  //（尤其是错误族）都不能把它翻成 error——error + child 会被投递矩阵判为「可复用」，
+  // 从而复活本应作废的旧会话，让 rebuild / 退场静默失效。
+  it('ended 是终态：错误族 / 未知 / completed 的迟到 end 一律 ignored，不翻回 error 或 idle', async () => {
+    const seeded = await seed();
+    setChild(seeded, 'child-1', 'ended');
+    for (const stopReason of ['error', 'max-tokens', 'refusal', 'unknown-variant', 'completed', 'aborted']) {
+      expect(applySubagentEnd(seeded.db, { id: 'child-1', stopReason }, 't'), stopReason).toBe('ignored');
+      expect(memberStatus(seeded), stopReason).toBe('ended');
+    }
+    expect(systemMessages(seeded)).toEqual(['群聊已开启，共 1 名成员']); // 不落任何新消息
+    seeded.db.close();
+  });
+
+  // M24 / D80（审查 F2）：同一 child 排队的 start 在退场后到达时不能把行翻回 running——
+  // 否则下一次派发会命中复用条件、用回已退场的会话。
+  it('ended 是终态：同一 child 迟到的 subagent/start 不会把行翻回 running', async () => {
+    const seeded = await seed();
+    setChild(seeded, 'child-1', 'ended');
+    expect(applySubagentStart(seeded.db, { id: 'child-1' })).toBe('ignored');
+    expect(memberStatus(seeded)).toBe('ended');
+    seeded.db.close();
+  });
 });

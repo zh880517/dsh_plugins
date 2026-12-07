@@ -298,7 +298,7 @@ describe('state 与 OPTIONS', () => {
     expect(json).toEqual({
       available: true,
       counts: { roles: 0, teams: 0 },
-      db: { version: 10, home: dataHome, path: path.join(home, 'teamagents.db'), migratedFrom: false },
+      db: { version: 11, home: dataHome, path: path.join(home, 'teamagents.db'), migratedFrom: false },
       reason: null,
     });
   });
@@ -414,7 +414,7 @@ describe('roles 路由', () => {
     expect(role.color).toBe('blue');
     expect(role.sort).toBe(0);
     expect(role.enabled).toBe(true);
-    expect(role.lifecycle).toBe('resident'); // M8：缺省常驻成员（D29，REST JSON 直接来自 db.ts 的 Role）
+    expect(Object.hasOwn(role, 'lifecycle')).toBe(false); // M24 / D80：角色不再有会话策略（v11 删列）
     expect(role.agentPreset).toBe(''); // M9：缺省空串 = 继承 Lead 组合（D36，REST JSON 直接来自 db.ts 的 Role）
     expect(role.avatar).toBe(''); // M11：缺省空串 = 自动头像（D41，客户端按角色名散列）
     expect(role.id).toMatch(/^role-[0-9a-f-]{36}$/);
@@ -441,18 +441,25 @@ describe('roles 路由', () => {
       color: 'violet',
       sort: 10,
       enabled: false,
-      lifecycle: 'resident',
     });
+    expect(Object.hasOwn(role, 'lifecycle')).toBe(false); // 角色视图不再有会话策略
   });
 
-  it('POST 带 lifecycle:task → REST 原样读回 task（迁移 v4 列经 db.ts 直接进 JSON）', async () => {
+  it('roles 视图不再有 lifecycle（v11 删列）：请求体里残留的 lifecycle 被忽略、不再 400', async () => {
     const role = await createRole('OneShot', { lifecycle: 'task' });
-    expect(role.lifecycle).toBe('task');
-    const list = (await call(mounted, 'GET', '/teamagents/roles')).json.roles as Array<{ id: string; lifecycle: string }>;
-    expect(list.find((entry) => entry.id === role.id)?.lifecycle).toBe('task');
+    expect(Object.hasOwn(role, 'lifecycle')).toBe(false); // 字段不存在（不是 undefined 值）
+    const list = (await call(mounted, 'GET', '/teamagents/roles')).json.roles as Array<Record<string, unknown>>;
+    expect(Object.hasOwn(list.find((entry) => entry.id === role.id)!, 'lifecycle')).toBe(false);
 
-    const error = expectSelfHealing(await call(mounted, 'POST', '/teamagents/roles', { name: 'BadLifecycle', lifecycle: 'TASK' }), 400);
-    expect(error.summary).toContain('resident 或 task');
+    // 旧客户端可能还在传 lifecycle：读路径不再校验它（v11 删列后无读写方）
+    const legacy = await createRole('LegacyLifecycle', { lifecycle: 'TASK' });
+    expect(legacy.name).toBe('LegacyLifecycle');
+    expect(Object.hasOwn(legacy, 'lifecycle')).toBe(false);
+
+    // PUT 同样不接受：角色其余字段照常更新，视图里依旧没有 lifecycle
+    const updated = (await call(mounted, 'PUT', `/teamagents/roles/${role.id}`, { lifecycle: 'resident', description: '改描述' })).json.role;
+    expect(updated.description).toBe('改描述');
+    expect(Object.hasOwn(updated, 'lifecycle')).toBe(false);
   });
 
   it('POST 带 agentPreset → REST 原样读回；空串 = 继承 Lead；非法格式 → 400 三段式；PUT 可清空回继承', async () => {
@@ -566,7 +573,7 @@ describe('teams 路由与角色级联', () => {
 
   it('PUT /teams 走旧 roleIds 入口保留既有会话策略（F1：不静默清空覆盖）', async () => {
     const a = await createRole('M13F1A');
-    const b = await createRole('M13F1B', { lifecycle: 'task' });
+    const b = await createRole('M13F1B');
     const c = await createRole('M13F1C');
     const team = (
       await call(mounted, 'POST', '/teamagents/teams', {
@@ -595,10 +602,10 @@ describe('teams 路由与角色级联', () => {
     ]);
   });
 
-  it('POST/PUT /teams 接受 members（逐成员生命周期覆盖）：生效值与覆盖值、快照按分组取值', async () => {
-    const resident = await createRole('M13Resident', { lifecycle: 'resident' });
-    const oneShot = await createRole('M13OneShot', { lifecycle: 'task' });
-    // 双向覆盖：resident 角色 → 分组覆盖 task；task 角色 → 分组覆盖 resident
+  it('POST/PUT /teams 接受 members（逐成员会话策略）：生效值与覆盖值、快照按分组取值', async () => {
+    const resident = await createRole('M13Resident');
+    const oneShot = await createRole('M13OneShot');
+    // M24 / D80：角色没有自带策略，members[].lifecycle 是唯一设置位置（覆盖 task / 覆盖 resident）
     const team = (
       await call(mounted, 'POST', '/teamagents/teams', {
         name: '覆盖组',
@@ -619,7 +626,7 @@ describe('teams 路由与角色级联', () => {
     const state = (await call(mounted, 'GET', '/teamagents/sessions/sess-m13-team')).json;
     expect(state.roster.map((entry: any) => entry.lifecycle).sort()).toEqual(['resident', 'task']);
 
-    // PUT 改回「跟随角色」：lifecycleOverride=''，生效值回落到角色库默认
+    // PUT 改回未覆盖：lifecycleOverride=''，生效值回落缺省常驻（不再有角色库默认可跟随）
     const updated = (
       await call(mounted, 'PUT', `/teamagents/teams/${team.id}`, {
         members: [{ roleId: resident.id }, { roleId: oneShot.id, lifecycle: '' }],
@@ -627,7 +634,7 @@ describe('teams 路由与角色级联', () => {
     ).json.team;
     expect(updated.roles.map((entry: any) => [entry.lifecycle, entry.lifecycleOverride])).toEqual([
       ['resident', ''],
-      ['task', ''],
+      ['resident', ''],
     ]);
 
     // members 与 roleIds 同时给 → 400 三段式
@@ -764,20 +771,21 @@ describe('sessions 房间路由（M2-1）', () => {
     expect(state.roster[0].name).toBe('SoloDev');
   });
 
-  it('enable 固化 lifecycle：task 角色进房间后 state roster 带 task；改角色库不影响已开启房间', async () => {
-    const role = await createRole('TaskMember', { lifecycle: 'task' });
+  it('enable 固化会话策略：task 成员进房间后 state roster 带 task；改分组不影响已开启房间', async () => {
+    const role = await createRole('TaskMember');
+    const team = (await call(mounted, 'POST', '/teamagents/teams', { name: '策略组', members: [{ roleId: role.id, lifecycle: 'task' }] })).json.team;
     mounted.sessionQuery.value = blankSessions('sess-lifecycle-1');
     mounted.agents.set('sess-lifecycle-1', fakeAgent('sess-lifecycle-1'));
 
-    const { status } = await call(mounted, 'POST', '/teamagents/sessions/sess-lifecycle-1/enable', { roleIds: [role.id] });
+    const { status } = await call(mounted, 'POST', '/teamagents/sessions/sess-lifecycle-1/enable', { teamId: team.id });
     expect(status).toBe(200);
     const state = (await call(mounted, 'GET', '/teamagents/sessions/sess-lifecycle-1')).json;
     expect(state.enabled).toBe(true);
     expect(state.scratchDir).toBeNull();
     expect(state.roster[0].lifecycle).toBe('task');
 
-    // 快照语义（D3）：角色库改回 resident 不改变已开启房间
-    await call(mounted, 'PUT', `/teamagents/roles/${role.id}`, { lifecycle: 'resident' });
+    // 快照语义（D3）：分组改回常驻不改变已开启房间
+    await call(mounted, 'PUT', `/teamagents/teams/${team.id}`, { members: [{ roleId: role.id, lifecycle: 'resident' }] });
     const after = (await call(mounted, 'GET', '/teamagents/sessions/sess-lifecycle-1')).json;
     expect(after.roster[0].lifecycle).toBe('task');
   });
@@ -1639,7 +1647,7 @@ describe('state 的数据目录与旧库迁移（M10）', () => {
       expect(state.json.counts.roles).toBe(1); // 读的就是复制后的新库
       const target = path.join(dsh, 'teamagents', 'teamagents.db');
       expect(state.json.db).toEqual({
-        version: 10,
+        version: 11,
         home: displayPath(path.join(dsh, 'teamagents')),
         path: target,
         migratedFrom: true,
@@ -1672,7 +1680,7 @@ describe('state 的数据目录与旧库迁移（M10）', () => {
       expect(state.status).toBe(200);
       expect(state.json.available).toBe(true); // 回退旧库继续可用，不丢数据
       expect(state.json.counts.roles).toBe(1);
-      expect(state.json.db.version).toBe(10);
+      expect(state.json.db.version).toBe(11);
       expect(state.json.db.path).toBe(path.resolve(legacyFile));
       expect(state.json.db.home).toBe(displayPath(legacyDir));
       expect(state.json.db.migratedFrom).toBe(false);
@@ -2039,8 +2047,8 @@ describe('流水线自动推进挂点（M12 / T2，设计 §22.6）', () => {
   }
 
   it('agent/created → kick 派发首阶段；subagent/end → 结算后自动派发下一阶段', async () => {
-    const dev = await createRole('PipeDev', { lifecycle: 'task' });
-    const review = await createRole('PipeReview', { lifecycle: 'task' });
+    const dev = await createRole('PipeDev');
+    const review = await createRole('PipeReview');
     const sessionId = 'sess-pipeline-1';
     mounted.sessionQuery.value = blankSessions(sessionId);
     const agent = fakeAgent(sessionId);

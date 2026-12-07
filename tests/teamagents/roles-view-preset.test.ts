@@ -49,7 +49,7 @@ function role(overrides: Partial<Role> = {}): Role {
     avatar: '',
     sort: 10,
     enabled: true,
-    lifecycle: 'resident',
+    // M24（D80）：角色不再有 lifecycle
     agentPreset: '',
     createdAt: '2026-12-01T00:00:00.000Z',
     updatedAt: '2026-12-01T00:00:00.000Z',
@@ -437,7 +437,9 @@ describe('角色表单提交端到端：payload 带 agentPreset（字段接线�
   it('编辑已绑定 preset 的角色 → 提交 payload.agentPreset 原样带上', async () => {
     const draft = await submitPayload(role({ agentPreset: 'cordis' }), availableCatalog());
     expect(draft.agentPreset).toBe('cordis');
-    expect(draft).toMatchObject({ name: 'Reviewer', provider: 'deepseek', model: 'glm-5', lifecycle: 'resident' });
+    // M24（D80）：角色提交 payload 不再带 lifecycle
+    expect(draft).toMatchObject({ name: 'Reviewer', provider: 'deepseek', model: 'glm-5', sort: 10 });
+    expect(draft).not.toHaveProperty('lifecycle');
   });
 
   it('未绑定（继承 Lead）→ 提交 payload.agentPreset = 空串', async () => {

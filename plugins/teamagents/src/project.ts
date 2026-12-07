@@ -94,9 +94,9 @@ export function foldEvent(db: SqlWriter, input: FoldInput): FoldOutcome {
   // compaction/*：一律不进群消息；end 且无 error（压缩真正完成）→ 一条 system 提示
   if (event.type.startsWith('compaction/')) {
     if (event.type === 'compaction/end' && (event.data as { error?: unknown } | undefined)?.error === undefined) {
-      // D58：只有常驻（resident）成员追加「建议 rebuild」；Lead 与 task 成员保持既有文案
-      // （旧 fixture 省略 lifecycle 时按 resident 语义处理，与快照默认值同口径）。
-      const residentMember = !isLead && member!.lifecycle !== 'task';
+      // D58；M24 / D80：两种会话策略的成员都可 rebuild（单任务成员的会话在本轮内同样复用），
+      // 所以「建议 rebuild」对全体成员成立；Lead 不适用（它不是成员会话）。
+      const residentMember = !isLead;
       const content = residentMember
         ? `${subject} ${COMPACTION_NOTICE_SUFFIX}；${COMPACTION_REBUILD_HINT}`
         : `${subject} ${COMPACTION_NOTICE_SUFFIX}`;

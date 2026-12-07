@@ -35,7 +35,7 @@ function role(overrides: Partial<Role> = {}): Role {
     avatar: '',
     sort: 10,
     enabled: true,
-    lifecycle: 'resident',
+    // M24（D80）：角色不再有 lifecycle —— 常驻 / 单任务是预分组里的会话策略
     agentPreset: '',
     createdAt: '2026-12-01T00:00:00.000Z',
     updatedAt: '2026-12-01T00:00:00.000Z',
@@ -412,11 +412,11 @@ describe('预分组表单（成员有序多选 + 上移/下移）', () => {
     expect(html).not.toContain('还没有可选角色');
   });
 
-  // ———————————— M8 / M13：一次性任务成员标签（M13 起角色默认改弱化措辞） ————————————
-  it('成员行：角色库默认 task 在「跟随角色」态标「角色默认：单任务」，常驻成员不标', () => {
+  // ———————————— M24（D80）：成员行只有两态会话策略，不再有「角色默认」派生展示 ————————————
+  it('成员行：会话策略只有常驻 / 单任务两态；覆盖值为空时按常驻回显，不出现「角色默认」徽标', () => {
     const roles = [
       role({ id: 'role-a', name: 'Reviewer', color: 'blue', sort: 0 }),
-      role({ id: 'role-b', name: 'OneShot', color: 'amber', sort: 1, lifecycle: 'task' }),
+      role({ id: 'role-b', name: 'OneShot', color: 'amber', sort: 1 }),
     ];
     const html = render(
       React.createElement(TeamForm, {
@@ -424,8 +424,9 @@ describe('预分组表单（成员有序多选 + 上移/下移）', () => {
         roles,
         initial: team({
           roles: [
-            { roleId: 'role-a', name: 'Reviewer', description: '', color: 'blue', sort: 0, lifecycle: 'resident' },
-            { roleId: 'role-b', name: 'OneShot', description: '', color: 'amber', sort: 1, lifecycle: 'task' },
+            { roleId: 'role-a', name: 'Reviewer', description: '', color: 'blue', sort: 0, lifecycle: 'resident', lifecycleOverride: '' },
+            // 服务端生效值仍是 task（旧数据）：M24 起客户端只认覆盖值 → 按常驻回显
+            { roleId: 'role-b', name: 'OneShot', description: '', color: 'amber', sort: 1, lifecycle: 'task', lifecycleOverride: '' },
           ],
         }),
         onSubmit: async () => true,
@@ -436,28 +437,35 @@ describe('预分组表单（成员有序多选 + 上移/下移）', () => {
     const segments = html.split('class="ta-member"');
     const reviewer = segments.find((segment) => segment.includes('>Reviewer<'));
     const oneShot = segments.find((segment) => segment.includes('>OneShot<'));
-    expect(oneShot).toContain('data-kind="task"');
-    // M13 / M3：角色库默认的 task 不再用「一次性」强措辞（覆盖为常驻时会同屏语义相左），
-    // 改成弱化的「角色默认：单任务」；覆盖态不显示该标签（见 teams-view-lifecycle.test.ts）
-    expect(oneShot).toContain('角色默认：单任务');
-    expect(reviewer).not.toContain('data-kind="task"');
-    expect(reviewer).not.toContain('一次性');
-    // 英文界面：One-shot（走 en 字典）
+    for (const segment of [reviewer, oneShot]) {
+      expect(segment).toContain('<option value="resident" selected="">常驻</option><option value="task">单任务</option>');
+      // 三态派生的「角色默认：…」徽标已删（旧数据也不再显示）
+      expect(segment).not.toContain('data-source="role-default"');
+      expect(segment).not.toContain('角色默认');
+      expect(segment).not.toContain('一次性');
+    }
+    expect(reviewer).toContain('跨轮复用同一会话，保留长期上下文');
+    expect(oneShot).toContain('data-lifecycle="resident"');
+
+    // 英文界面：同一口径（en 字典），旧的三态文案不出现
     const en = render(
       React.createElement(TeamForm, {
         t: tr('en'),
         roles,
         initial: team({
           roles: [
-            { roleId: 'role-a', name: 'Reviewer', description: '', color: 'blue', sort: 0, lifecycle: 'resident' },
-            { roleId: 'role-b', name: 'OneShot', description: '', color: 'amber', sort: 1, lifecycle: 'task' },
+            { roleId: 'role-a', name: 'Reviewer', description: '', color: 'blue', sort: 0, lifecycle: 'resident', lifecycleOverride: '' },
+            { roleId: 'role-b', name: 'OneShot', description: '', color: 'amber', sort: 1, lifecycle: 'task', lifecycleOverride: '' },
           ],
         }),
         onSubmit: async () => true,
         onCancel: () => undefined,
       }),
     );
-    expect(en).toContain('One-shot');
+    expect(en).toContain('Session policy');
+    expect(en).toContain('<option value="resident" selected="">Resident</option>');
+    expect(en).not.toContain('Role default');
+    expect(en).not.toContain('Overridden');
     expect(en).not.toContain('一次性');
   });
 });

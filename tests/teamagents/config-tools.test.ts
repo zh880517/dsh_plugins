@@ -174,7 +174,6 @@ interface RoleView {
   avatar: string;
   sort: number;
   enabled: boolean;
-  lifecycle: 'resident' | 'task';
   agentPreset: string;
   provider: string;
   modelId: string;
@@ -293,7 +292,6 @@ describe('teamagents_role：list 摘要', () => {
       avatar: '',
       sort: 0,
       enabled: true,
-      lifecycle: 'resident',
       agentPreset: '',
       provider: 'deepseek',
       modelId: 'chat',
@@ -371,7 +369,6 @@ describe('teamagents_role：create / update', () => {
       'description',
       'enabled',
       'id',
-      'lifecycle',
       'model',
       'modelId',
       'name',
@@ -426,47 +423,62 @@ describe('teamagents_role：create / update', () => {
   });
 });
 
-describe('teamagents_role：角色生命周期（M8 / D29）', () => {
-  it('create 缺省 resident；显式 task 落库，list 与写回执都带 lifecycle', async () => {
-    const resident = (await toolOf('teamagents_role').execute({ action: 'create', name: 'Resident' }, exec)) as { role: RoleView };
-    expect(resident.role.lifecycle).toBe('resident');
+describe('teamagents_role：不再有生命周期（M24 / D80）', () => {
+  it('create 带的 lifecycle 被静默忽略：回执与落库都没有该键，其它字段照常生效', async () => {
+    const plain = (await toolOf('teamagents_role').execute({ action: 'create', name: 'Resident' }, exec)) as { role: RoleView };
+    expect(plain.role).not.toHaveProperty('lifecycle');
 
-    const created = (await toolOf('teamagents_role').execute({ action: 'create', name: 'OneShot', lifecycle: 'task' }, exec)) as {
+    const legacy = (await toolOf('teamagents_role').execute({ action: 'create', name: 'OneShot', lifecycle: 'task' }, exec)) as {
+      ok: boolean;
       role: RoleView;
     };
-    expect(created.role.lifecycle).toBe('task');
-    expect(getRole(db, created.role.id)?.lifecycle).toBe('task');
+    expect(legacy.ok).toBe(true);
+    expect(legacy.role).not.toHaveProperty('lifecycle');
+    expect(legacy.role).toMatchObject({ name: 'OneShot', color: 'blue', enabled: true });
+    // 落库也没有：角色表已无该列（v11）
+    expect(getRole(db, legacy.role.id)).not.toHaveProperty('lifecycle');
+    expect(Object.keys(getRole(db, legacy.role.id)!)).not.toContain('lifecycle');
 
     const list = (await toolOf('teamagents_role').execute({ action: 'list' }, exec)) as { roles: RoleView[] };
-    expect(list.roles.find((role) => role.id === created.role.id)?.lifecycle).toBe('task');
-    expect(list.roles.find((role) => role.id === resident.role.id)?.lifecycle).toBe('resident');
+    for (const view of list.roles) expect(view).not.toHaveProperty('lifecycle');
   });
 
-  it('update 改 lifecycle → changed 含 lifecycle；同值重复提交 → changed 为空（无实际改动）', async () => {
-    const dev = seedRole('Dev');
+  it('update 只带 lifecycle → changed 为空（无实际改动），角色原样不动', async () => {
+    const dev = seedRole('Dev', { description: '写代码' });
+    const before = getRole(db, dev.id)!;
+
     const updated = (await toolOf('teamagents_role').execute({ action: 'update', id: dev.id, lifecycle: 'task' }, exec)) as {
       role: RoleView;
       changed: string[];
     };
-    expect(updated.role.lifecycle).toBe('task');
-    expect(updated.changed).toEqual(['lifecycle']);
-    expect(getRole(db, dev.id)?.lifecycle).toBe('task');
+    expect(updated.changed).toEqual([]); // lifecycle 不在 ROLE_INPUT_FIELDS 里，补丁是空的
+    expect(updated.role).not.toHaveProperty('lifecycle');
+    expect(getRole(db, dev.id)).toEqual(before);
 
-    const same = (await toolOf('teamagents_role').execute({ action: 'update', id: dev.id, lifecycle: 'task' }, exec)) as {
-      changed: string[];
-    };
-    expect(same.changed).toEqual([]);
+    // 混在真实补丁里同样被忽略：只报真正改了的那一项
+    const mixed = (await toolOf('teamagents_role').execute(
+      { action: 'update', id: dev.id, description: '写更好的代码', lifecycle: 'resident' },
+      exec,
+    )) as { role: RoleView; changed: string[] };
+    expect(mixed.changed).toEqual(['description']);
+    expect(getRole(db, dev.id)?.description).toBe('写更好的代码');
   });
 
-  it('非法 lifecycle → 三段式（summary/hint/state 三行），被拒的创建不落库', async () => {
-    const error = await expectToolError(
-      toolOf('teamagents_role').execute({ action: 'create', name: 'Bad', lifecycle: 'TASK' }, exec),
-      'lifecycle 必须是 resident 或 task 之一',
-      'resident',
-      'task',
-    );
-    expect(errorLines(error)).toHaveLength(3);
-    expect(listRoles(db).some((role) => role.name === 'Bad')).toBe(false);
+  it('工具 schema 里没有 lifecycle：角色入参与输出视图都不再声明该字段', () => {
+    const roleTool = toolOf('teamagents_role');
+    const parameters = roleTool.parameters as { properties?: Record<string, unknown> };
+    expect(Object.keys(parameters.properties ?? {})).not.toContain('lifecycle');
+
+    const output = roleTool.output.schema as {
+      properties?: Record<string, { properties?: Record<string, unknown>; required?: string[] } | unknown>;
+    };
+    const roleProperty = output.properties?.role;
+    const branches = Array.isArray((roleProperty as { oneOf?: unknown[] } | undefined)?.oneOf)
+      ? ((roleProperty as { oneOf: unknown[] }).oneOf as unknown[])
+      : [roleProperty];
+    const viewSchema = branches[0] as { properties?: Record<string, unknown>; required?: string[] };
+    expect(Object.keys(viewSchema.properties ?? {})).not.toContain('lifecycle');
+    expect(viewSchema.required ?? []).not.toContain('lifecycle');
   });
 });
 
@@ -689,12 +701,25 @@ describe('teamagents_role：delete 门槛（D27）', () => {
 });
 
 describe('teamagents_team：list / create / update / delete', () => {
-  it('list：memberCount 与 members（顺序=roleIds 顺序），成员带 enabled（来自角色库）与 lifecycle', async () => {
+  it('list：memberCount 与 members（顺序=roleIds 顺序），成员带 enabled（来自角色库）与分组会话策略', async () => {
     const architect = seedRole('Architect');
     const dev = seedRole('Dev');
     const disabled = seedRole('Retired', { enabled: false });
-    const oneShot = seedRole('OneShot', { lifecycle: 'task' });
-    const team = seedTeam('评审组', [dev.id, architect.id, disabled.id, oneShot.id]);
+    const oneShot = seedRole('OneShot');
+    // 会话策略只来自分组：oneShot 在组里被覆盖成 task，其余成员未覆盖 → 常驻
+    const team = createTeam(
+      db,
+      {
+        name: '评审组',
+        members: [
+          { roleId: dev.id },
+          { roleId: architect.id },
+          { roleId: disabled.id },
+          { roleId: oneShot.id, lifecycle: 'task' },
+        ],
+      },
+      gen,
+    );
 
     const result = (await toolOf('teamagents_team').execute({ action: 'list' }, exec)) as { ok: boolean; teams: TeamView[] };
     expect(result.ok).toBe(true);
@@ -711,7 +736,7 @@ describe('teamagents_team：list / create / update / delete', () => {
         { id: dev.id, name: 'Dev', color: 'blue', enabled: true, lifecycle: 'resident', lifecycleOverride: '' },
         { id: architect.id, name: 'Architect', color: 'blue', enabled: true, lifecycle: 'resident', lifecycleOverride: '' },
         { id: disabled.id, name: 'Retired', color: 'blue', enabled: false, lifecycle: 'resident', lifecycleOverride: '' },
-        { id: oneShot.id, name: 'OneShot', color: 'blue', enabled: true, lifecycle: 'task', lifecycleOverride: '' },
+        { id: oneShot.id, name: 'OneShot', color: 'blue', enabled: true, lifecycle: 'task', lifecycleOverride: 'task' },
       ],
     });
     expect(Object.keys(view).sort()).toEqual(['description', 'hasPrompt', 'id', 'memberCount', 'members', 'name']);
@@ -730,30 +755,49 @@ describe('teamagents_team：list / create / update / delete', () => {
     expect(getTeam(db, result.team.id)?.roles.map((entry) => entry.roleId)).toEqual([dev.id, architect.id]);
   });
 
-  it('create/update 回执的成员带 lifecycle（与 list 同口径）；角色库改 lifecycle 后回执实时反映', async () => {
+  it('create/update 回执的成员策略与 list 同口径：只由分组覆盖决定，角色库改动不影响', async () => {
     const resident = seedRole('Resident');
-    const oneShot = seedRole('OneShot', { lifecycle: 'task' });
-    const created = (await toolOf('teamagents_team').execute({ action: 'create', name: '混合组', roleIds: [resident.id, oneShot.id] }, exec)) as {
-      team: TeamView;
-    };
-    expect(created.team.members.map((member) => member.lifecycle)).toEqual(['resident', 'task']);
+    const oneShot = seedRole('OneShot');
+    const created = (await toolOf('teamagents_team').execute(
+      {
+        action: 'create',
+        name: '混合组',
+        members: [
+          { roleId: resident.id },
+          { roleId: oneShot.id, lifecycle: 'task' },
+        ],
+      },
+      exec,
+    )) as { team: TeamView };
+    expect(created.team.members.map((member) => [member.lifecycle, member.lifecycleOverride])).toEqual([
+      ['resident', ''],
+      ['task', 'task'],
+    ]);
 
+    // 只改描述：成员策略保持（回执不回落、不被角色库顶掉）
     const updated = (await toolOf('teamagents_team').execute({ action: 'update', id: created.team.id, description: '交接用' }, exec)) as {
       team: TeamView;
     };
-    expect(updated.team.members.map((member) => member.lifecycle)).toEqual(['resident', 'task']);
+    expect(updated.team.members.map((member) => [member.lifecycle, member.lifecycleOverride])).toEqual([
+      ['resident', ''],
+      ['task', 'task'],
+    ]);
 
-    // 预分组名册取角色库实时值（不是快照）：改成 task 后回执立刻变
-    updateRole(db, resident.id, { lifecycle: 'task' }, gen);
+    // 角色库没有生命周期字段：改角色的其它字段后回执里的策略仍是分组那两份
+    updateRole(db, resident.id, { agentPreset: 'cordis' }, gen);
+    updateRole(db, oneShot.id, { enabled: false }, gen);
     const after = (await toolOf('teamagents_team').execute({ action: 'update', id: created.team.id, name: '混合组2' }, exec)) as {
       team: TeamView;
     };
-    expect(after.team.members.map((member) => member.lifecycle)).toEqual(['task', 'task']);
+    expect(after.team.members.map((member) => [member.lifecycle, member.lifecycleOverride, member.enabled])).toEqual([
+      ['resident', '', true],
+      ['task', 'task', false],
+    ]);
   });
 
-  it('members 逐成员覆盖生命周期（M13 / D60）：create/update/list 都带生效值与覆盖值；roleIds 旧入口保留覆盖', async () => {
+  it('members 逐成员设置会话策略（M24 / D80：唯一入口）：create/update/list 都带生效值与覆盖值；roleIds 旧入口保留覆盖', async () => {
     const resident = seedRole('Resident');
-    const oneShot = seedRole('OneShot', { lifecycle: 'task' });
+    const oneShot = seedRole('OneShot');
     const created = (await toolOf('teamagents_team').execute(
       {
         action: 'create',
@@ -810,14 +854,14 @@ describe('teamagents_team：list / create / update / delete', () => {
     )) as { changed: string[] };
     expect(noopSameOrder.changed).toEqual([]);
 
-    // update 改回「跟随角色」：覆盖值 ''，生效值回落到角色库默认；changed 报 members
+    // update 改回「未覆盖」：覆盖值 ''，生效值回落到常驻（角色库没有默认值可言）；changed 报 members
     const followed = (await toolOf('teamagents_team').execute(
       { action: 'update', id: created.team.id, members: [{ roleId: resident.id }, { roleId: oneShot.id, lifecycle: '' }] },
       exec,
     )) as { team: TeamView; changed: string[] };
     expect(followed.team.members.map((member) => [member.lifecycle, member.lifecycleOverride])).toEqual([
       ['resident', ''],
-      ['task', ''],
+      ['resident', ''],
     ]);
     expect(followed.changed).toEqual(['members']);
     expect(getTeam(db, created.team.id)?.roles.map((entry) => entry.lifecycleOverride)).toEqual(['', '']);
@@ -846,7 +890,7 @@ describe('teamagents_team：list / create / update / delete', () => {
 
   it('roleIds 旧入口与 changed（F1）：重排覆盖随角色保留且只报 roleIds；移除角色丢覆盖并补报 members', async () => {
     const a = seedRole('F1A');
-    const b = seedRole('F1B', { lifecycle: 'task' });
+    const b = seedRole('F1B');
     const c = seedRole('F1C');
     const team = seedTeam('F1组', [a.id, b.id, c.id]);
     updateTeam(

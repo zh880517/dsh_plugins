@@ -1,5 +1,6 @@
-// 校验层守门（M13 / D60 追加面）：分组输入的 members 形状（roleId 非空、lifecycle 三态白名单、
-// 去重保序）与 members / roleIds 二选一。纯逻辑直测：不碰库、不碰宿主。
+// 校验层守门（M13 / D60 追加面；M24 / D80 收口后重述）：分组输入的 members 形状（roleId 非空、
+// lifecycle 三态白名单、去重保序）与 members / roleIds 二选一。`''` = 未覆盖（按常驻生效），
+// 会话策略只在预分组里设置（角色输入已无 lifecycle）。纯逻辑直测：不碰库、不碰宿主。
 import { describe, expect, it } from 'vitest';
 import {
   FieldValidationError,
@@ -27,7 +28,7 @@ describe('readTeamInput / readTeamPatch：members（M13 / D60）', () => {
     expect(readTeamInput({ name: '组' })).toEqual({ name: '组', description: '', prompt: '', members: [] });
   });
 
-  it('roleIds 旧入口归一成 members（lifecycle 一律 "" = 跟随角色），顺序保持', () => {
+  it('roleIds 旧入口归一成 members（lifecycle 一律 "" = 未覆盖 → 常驻），顺序保持', () => {
     expect(readTeamInput({ name: '组', roleIds: ['role-a', 'role-b'] })).toEqual({
       name: '组',
       description: '',
@@ -39,7 +40,7 @@ describe('readTeamInput / readTeamPatch：members（M13 / D60）', () => {
     });
   });
 
-  it('members 三态：省略 = ""（跟随），显式 "" / task / resident 原样收敛；顺序即数组顺序', () => {
+  it('members 三态：省略 = ""（未覆盖），显式 "" / task / resident 原样收敛；顺序即数组顺序', () => {
     expect(
       readTeamInput({
         name: '组',

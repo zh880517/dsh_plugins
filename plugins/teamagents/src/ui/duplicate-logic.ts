@@ -10,6 +10,7 @@
 import type { Role, Team, TeamRoleEntry } from '../db.js';
 import { DEFAULT_ROLE_COLOR } from '../constants.js';
 import {
+  lifecycleSelectValue,
   normalizeLifecycleOverride,
   normalizeRoleAvatar,
   teamPromptOf,
@@ -64,8 +65,9 @@ export function nextTeamCopyName(base: string, takenNames: readonly string[]): s
  * 源角色 → 新建表单的提交草稿（逐字段**原样**复制，不 trim、不改写：
  * §25.1「除 id / name / 创建时间外逐字段原样复制」）。
  *
- * 兼容：旧 Host 的响应可能没有 M8/M9/M11 之后新增的字段（lifecycle / agentPreset / avatar），
- * 运行时按 Partial 读，缺字段按缺省语义降级（常驻 / 继承 Lead / 自动），不崩也不写 undefined。
+ * 兼容：旧 Host 的响应可能没有 M9/M11 之后新增的字段（agentPreset / avatar），
+ * 运行时按 Partial 读，缺字段按缺省语义降级（继承 Lead / 自动），不崩也不写 undefined。
+ * M24（D80）：角色不再有生命周期字段——复制也不再搬运会话策略。
  * `name` 省略时保留原名（纯映射）；复制场景由调用方传入下一个可用副本名。
  */
 export function roleDraftFromRole(role: Role, name?: string): RoleDraft {
@@ -82,7 +84,6 @@ export function roleDraftFromRole(role: Role, name?: string): RoleDraft {
     avatar: normalizeRoleAvatar(source.avatar),
     sort: typeof source.sort === 'number' && Number.isFinite(source.sort) ? source.sort : 0,
     enabled: source.enabled ?? true,
-    lifecycle: source.lifecycle === 'task' ? 'task' : 'resident',
     agentPreset: typeof source.agentPreset === 'string' ? source.agentPreset : '',
   };
 }
@@ -95,9 +96,9 @@ function memberSort(entry: TeamRoleEntry): number {
 
 /**
  * 源预分组 → 新建表单的提交草稿：`description` + **团队约定** + **成员顺序**（team_members.sort）
- * + 逐成员会话策略覆盖值（三态 `''` / `task` / `resident`，脏值/缺字段 → `''` 跟随角色）。
+ * + 逐成员会话策略（三态 `''` / `task` / `resident`，脏值/缺字段 → `''` 未覆盖）。
  *
- * 兼容：旧 Host 的成员条目可能没有 `lifecycleOverride`（M13 之前），一律按「跟随角色」降级；
+ * 兼容：旧 Host 的成员条目可能没有 `lifecycleOverride`（M13 之前），一律按「未覆盖（常驻）」降级；
  * 分组没有 `prompt` 字段（M16 之前）→ 归一成 `''`（`teamPromptOf`，§26.5）；形状不认识的成员条目
  * （无 roleId）跳过而不是整包崩。
  * 不改入参（内部先复制数组再排序）；`name` 省略时保留原名。
@@ -151,11 +152,13 @@ export interface TeamDuplicateTarget {
   initialValues: TeamFormValues;
 }
 
-/** 预分组复制目标（成员顺序即 team_members.sort；三态覆盖值与团队约定已归一） */
+/** 预分组复制目标（成员顺序即 team_members.sort；逐成员会话策略已归一成两态 + 团队约定已归一） */
 export function teamCopyTarget(team: Team, takenNames: readonly string[]): TeamDuplicateTarget {
   const draft = teamDraftFromTeam(team, nextTeamCopyName(team.name ?? '', takenNames));
   const memberLifecycles: Record<string, TeamLifecycleOverride> = {};
-  for (const member of draft.members) memberLifecycles[member.roleId] = member.lifecycle;
+  // M24 / D80：表单状态的不变式是「只持有两态」——复制路径也把旧数据 `''` 归一成 resident，
+  // 否则复制表单的初值会出现第三人称的「未覆盖」值（显示与提交虽会归一，但脏检查基准不一致）。
+  for (const member of draft.members) memberLifecycles[member.roleId] = lifecycleSelectValue(member.lifecycle);
   return {
     team: null,
     copyOf: team,

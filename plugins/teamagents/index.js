@@ -131,16 +131,6 @@ function readEnabled(object) {
 	return value;
 }
 /**
-* 角色生命周期（M8，D29）：只接受 `resident` / `task` 两个字面量；省略 = 调用方按缺省
-* resident 处理（readRoleInput 补默认、readRolePatch 不改原值）。
-*/
-function readLifecycle(object) {
-	if (!Object.hasOwn(object, "lifecycle")) return void 0;
-	const value = object.lifecycle;
-	if (value === "resident" || value === "task") return value;
-	fail$1("lifecycle", `lifecycle 必须是 resident 或 task 之一（收到 ${JSON.stringify(value)}）`, "lifecycle 传 \"resident\"（常驻成员：跨任务复用同一子会话、保留上下文）或 \"task\"（一次性任务成员：每次投递新开子会话，任务完成即退场）；省略该字段 = resident。");
-}
-/**
 * Agent preset id 的格式（M9，D36）：空串合法（继承 Lead 组合）；非空必须是小写字母/数字
 * 开头、后续可含 `a-z0-9._-`、最长 64 字符（preset id 是 YAML 里的键，禁止空白与路径分隔符）。
 * 这里**只校验格式**——preset 是否存在/可部署由派发时的宿主服务校验（preset 启动期装载，
@@ -178,7 +168,6 @@ function readRoleInput(body) {
 		avatar: readAvatar(object) ?? "",
 		sort: readSort(object) ?? 0,
 		enabled: readEnabled(object) ?? true,
-		lifecycle: readLifecycle(object) ?? "resident",
 		agentPreset: readAgentPreset(object) ?? ""
 	};
 }
@@ -208,8 +197,6 @@ function readRolePatch(body) {
 	if (sort !== void 0) patch.sort = sort;
 	const enabled = readEnabled(object);
 	if (enabled !== void 0) patch.enabled = enabled;
-	const lifecycle = readLifecycle(object);
-	if (lifecycle !== void 0) patch.lifecycle = lifecycle;
 	const agentPreset = readAgentPreset(object);
 	if (agentPreset !== void 0) patch.agentPreset = agentPreset;
 	return patch;
@@ -256,9 +243,9 @@ function readRoleIds(object) {
 	return [...value];
 }
 /**
-* members 元素（M13 / D60）：`{ roleId, lifecycle? }` 形状。`roleId` 非空字符串、数组内去重
-* 保序（数组顺序即成员顺序）；`lifecycle` 省略 = `''`（跟随角色库），出现时只认
-* `'' | 'task' | 'resident'` 三态，其它值（含 null）一律拒绝。
+* members 元素（M13 / D60；M24 / D80 起是会话策略的**唯一**入口）：`{ roleId, lifecycle? }` 形状。
+* `roleId` 非空字符串、数组内去重保序（数组顺序即成员顺序）；`lifecycle` 省略 = `''`（未覆盖，
+* 按常驻生效），出现时只认 `'' | 'task' | 'resident'` 三态，其它值（含 null）一律拒绝。
 */
 function readMembers(object) {
 	if (!Object.hasOwn(object, "members")) return void 0;
@@ -277,7 +264,7 @@ function readMembers(object) {
 		let lifecycle = "";
 		if (Object.hasOwn(entry, "lifecycle")) {
 			const raw = entry.lifecycle;
-			if (raw !== "" && raw !== "task" && raw !== "resident") fail$1(`${field}.lifecycle`, `members 第 ${index + 1} 项的 lifecycle 不合法（收到 ${JSON.stringify(raw)}）`, "lifecycle 三态：省略或 \"\" = 跟随角色库（不覆盖）；\"task\" = 覆盖为一次性任务成员（每轮新会话）；\"resident\" = 覆盖为常驻成员（全程复用）。");
+			if (raw !== "" && raw !== "task" && raw !== "resident") fail$1(`${field}.lifecycle`, `members 第 ${index + 1} 项的 lifecycle 不合法（收到 ${JSON.stringify(raw)}）`, "lifecycle 三态：省略或 \"\" = 常驻（缺省）；\"task\" = 单任务（本轮任务内复用会话，本轮结束退场）；\"resident\" = 常驻（跨轮复用）。");
 			lifecycle = raw;
 		}
 		return {
@@ -759,6 +746,13 @@ var MIGRATIONS = [
   -- 开启为 ''；改分组不影响已开启房间（要生效需重开房间）。旧房间由 DEFAULT 回填空串。
   ALTER TABLE teams ADD COLUMN prompt TEXT NOT NULL DEFAULT '';
   ALTER TABLE rooms ADD COLUMN team_prompt TEXT NOT NULL DEFAULT '';
+  `,
+	`
+  -- v11（M24 / D80）：角色库不再有生命周期设置（设计 §31.2）。lifecycle 从「角色属性」降级为
+  -- 纯分组级会话策略（team_members.lifecycle）——角色只描述「是谁 / 怎么干活」，常驻还是单任务
+  -- 由分组在开房前逐成员决定。roles.lifecycle 已无读写方（v4 增列），直接删列，避免库里留一份
+  -- 会误导配置者的僵尸字段。旧分组与已开启房间不受影响：房间生命周期来自 room_members.snapshot。
+  ALTER TABLE roles DROP COLUMN lifecycle;
   `
 ];
 /**
@@ -774,10 +768,10 @@ function migrateSchema(db) {
 		db.prepare("INSERT INTO ta_migrations (version, applied_at) VALUES (?, ?)").run(v + 1, (/* @__PURE__ */ new Date()).toISOString());
 	})();
 }
-var ROLE_COLUMNS = "id, name, description, prompt, provider, model, reasoning_effort, color, sort, enabled, created_at, updated_at, lifecycle, agent_preset, avatar";
-/** 库列 → lifecycle：只认两个字面量，其它值（历史脏数据）退回缺省 resident，读路径不崩 */
-function toLifecycle(raw) {
-	return raw === "task" ? "task" : "resident";
+var ROLE_COLUMNS = "id, name, description, prompt, provider, model, reasoning_effort, color, sort, enabled, created_at, updated_at, agent_preset, avatar";
+/** `team_members.lifecycle` 原始值 → 覆盖值：只认两个生命周期字面量，其它（脏数据）按未覆盖 */
+function toLifecycleOverride(raw) {
+	return raw === "task" || raw === "resident" ? raw : "";
 }
 function toRole(row) {
 	return {
@@ -792,15 +786,10 @@ function toRole(row) {
 		avatar: row.avatar,
 		sort: row.sort,
 		enabled: row.enabled === 1,
-		lifecycle: toLifecycle(row.lifecycle),
 		agentPreset: row.agent_preset,
 		createdAt: row.created_at,
 		updatedAt: row.updated_at
 	};
-}
-/** `team_members.lifecycle` 原始值 → 覆盖值：只认两个生命周期字面量，其它（脏数据）按未覆盖 */
-function toLifecycleOverride(raw) {
-	return raw === "task" || raw === "resident" ? raw : "";
 }
 function toTeam(base, members) {
 	return {
@@ -816,7 +805,7 @@ function toTeam(base, members) {
 				description: member.description,
 				color: member.color,
 				sort: member.sort,
-				lifecycle: lifecycleOverride === "" ? toLifecycle(member.role_lifecycle) : lifecycleOverride,
+				lifecycle: lifecycleOverride === "" ? "resident" : lifecycleOverride,
 				lifecycleOverride
 			};
 		})
@@ -849,7 +838,7 @@ function createRole(db, input, gen) {
 	assertNameAvailable(db, fields.name, null);
 	const id = gen.roleId();
 	const now = gen.now();
-	db.prepare(`INSERT INTO roles (${ROLE_COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(id, fields.name, fields.description, fields.prompt, fields.provider, fields.model, fields.reasoningEffort, fields.color, fields.sort, fields.enabled ? 1 : 0, now, now, fields.lifecycle, fields.agentPreset, fields.avatar);
+	db.prepare(`INSERT INTO roles (${ROLE_COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(id, fields.name, fields.description, fields.prompt, fields.provider, fields.model, fields.reasoningEffort, fields.color, fields.sort, fields.enabled ? 1 : 0, now, now, fields.agentPreset, fields.avatar);
 	return getRole(db, id);
 }
 /**
@@ -867,7 +856,7 @@ function updateRole(db, id, input, gen) {
 		...patch
 	};
 	const now = gen.now();
-	db.prepare(`UPDATE roles SET name = ?, description = ?, prompt = ?, provider = ?, model = ?, reasoning_effort = ?, color = ?, sort = ?, enabled = ?, updated_at = ?, lifecycle = ?, agent_preset = ?, avatar = ? WHERE id = ?`).run(next.name, next.description, next.prompt, next.provider, next.model, next.reasoningEffort, next.color, next.sort, next.enabled ? 1 : 0, now, next.lifecycle, next.agentPreset, next.avatar, id);
+	db.prepare(`UPDATE roles SET name = ?, description = ?, prompt = ?, provider = ?, model = ?, reasoning_effort = ?, color = ?, sort = ?, enabled = ?, updated_at = ?, agent_preset = ?, avatar = ? WHERE id = ?`).run(next.name, next.description, next.prompt, next.provider, next.model, next.reasoningEffort, next.color, next.sort, next.enabled ? 1 : 0, now, next.agentPreset, next.avatar, id);
 	return {
 		...next,
 		updatedAt: now
@@ -891,7 +880,7 @@ function listTeams(db) {
 	const bases = db.prepare("SELECT id, name, description, prompt FROM teams ORDER BY created_at ASC, id ASC").all();
 	if (bases.length === 0) return [];
 	const members = db.prepare(`SELECT m.team_id, m.role_id, m.sort, r.name, r.description, r.color,
-              r.lifecycle AS role_lifecycle, m.lifecycle AS member_lifecycle
+              m.lifecycle AS member_lifecycle
        FROM team_members m JOIN roles r ON r.id = m.role_id
        ORDER BY m.sort ASC, m.role_id ASC`).all();
 	return bases.map((base) => toTeam(base, members.filter((member) => member.team_id === base.id)));
@@ -909,7 +898,7 @@ function getTeam(db, id) {
 	const base = db.prepare("SELECT id, name, description, prompt FROM teams WHERE id = ?").get(id);
 	if (base === void 0) return void 0;
 	return toTeam(base, db.prepare(`SELECT m.team_id, m.role_id, m.sort, r.name, r.description, r.color,
-              r.lifecycle AS role_lifecycle, m.lifecycle AS member_lifecycle
+              m.lifecycle AS member_lifecycle
        FROM team_members m JOIN roles r ON r.id = m.role_id
        WHERE m.team_id = ?
        ORDER BY m.sort ASC, m.role_id ASC`).all(id));
@@ -1038,7 +1027,8 @@ function nextCopyName(base, taken) {
 /**
 * 角色复制体的字段投影：除 `id` / `name` / 创建时间外**逐字段照抄**（§25.1）——
 * description / prompt / provider / model / reasoningEffort / color / avatar / sort /
-* enabled / lifecycle / agentPreset。空串、`0`、`false`、`task` 都原样保留，不做「补默认」。
+* enabled / agentPreset。空串、`0`、`false` 都原样保留，不做「补默认」。
+* （M24 / D80：角色不再有生命周期字段，会话策略只在分组里设置。）
 */
 function roleFieldsOf(role) {
 	return {
@@ -1051,7 +1041,6 @@ function roleFieldsOf(role) {
 		avatar: role.avatar,
 		sort: role.sort,
 		enabled: role.enabled,
-		lifecycle: role.lifecycle,
 		agentPreset: role.agentPreset
 	};
 }
@@ -1124,10 +1113,10 @@ var RoomError = class extends Error {
 };
 /**
 * 快照列的 json 键序与 Role 字段一一对应（camelCase 出接口，设计 §4.3）。
-* `lifecycle`（M13 / D60）：按分组开启时传**生效值**（分组覆盖 ?? 角色默认），手选角色
-* 开启时省略参数 = 角色库默认——房间快照始终固化生效值，房间内语义稳定（D3）。
+* `lifecycle`（M13 / D60；M24 / D80 收口）：按分组开启时传**分组生效值**，手选角色开启时
+* 取缺省 `resident`——房间快照始终固化生效值，房间内语义稳定（D3）。
 */
-function snapshotOfRole(role, lifecycle = role.lifecycle) {
+function snapshotOfRole(role, lifecycle = "resident") {
 	return JSON.stringify({
 		name: role.name,
 		description: role.description,
@@ -1252,8 +1241,8 @@ function raiseAlreadyEnabled(sessionId) {
 * M8：成员快照同时固化角色的 `lifecycle`（D29，房间内稳定）；`scratchDir` 由 Host 解析并传入
 * （D32，本层只落库；未传/创建失败 = NULL，开启照常成功）。
 * M9：快照同时固化角色的 `agentPreset`（D36，房间内稳定）；空串照原样落库 = 继承 Lead 组合。
-* M13 / D60：按分组开启时 `lifecycle` 固化**生效值**（分组覆盖 ?? 角色默认）；手选 roleIds
-* 开启不受分组覆盖影响（仍取角色库默认）。成员快照结构与语义不变。
+* M13 / D60；M24 / D80 收口：按分组开启时 `lifecycle` 固化**分组生效值**（覆盖 ?? 常驻）；
+* 手选 roleIds 开启没有分组会话策略可继承，一律 `resident`。成员快照结构与语义不变。
 * M16 / D71：按分组开启时同时快照 `teams.prompt` 到 `rooms.team_prompt`（手选 roleIds → `''`）；
 * 此后改分组不影响已开启房间（D3），章程注入读的是快照。
 * 动作（单事务）：插 rooms 行 + room_members 快照（全员 not_started，**不拉起任何子代理**，
@@ -1270,8 +1259,8 @@ async function enableRoom(db, input, deps) {
 	let teamName;
 	let roleIds;
 	/**
-	* 按分组开启时的生效生命周期（M13 / D60）：`member.lifecycleOverride || role.lifecycle`
-	* 由 db 层派生进 `TeamRoleEntry.lifecycle`。手选 roleIds 路径保持 null —— 快照取角色默认。
+	* 按分组开启时的生效会话策略（M13 / D60；M24 / D80）：`member.lifecycleOverride || 'resident'`
+	* 由 db 层派生进 `TeamRoleEntry.lifecycle`。手选 roleIds 路径保持 null —— 快照取缺省常驻。
 	*/
 	let lifecycleByRole = null;
 	/**
@@ -1312,7 +1301,7 @@ async function enableRoom(db, input, deps) {
 		const insertMember = db.prepare("INSERT INTO room_members (room_id, role_id, snapshot, child_session_id, child_name, member_status, joined_at, last_active_at, dispatch_count) VALUES (?, ?, ?, NULL, NULL, ?, NULL, NULL, 0)");
 		for (const roleId of roleIds) {
 			const role = getRole(db, roleId);
-			insertMember.run(sessionId, roleId, snapshotOfRole(role, lifecycleByRole?.get(roleId) ?? role.lifecycle), "not_started");
+			insertMember.run(sessionId, roleId, snapshotOfRole(role, lifecycleByRole?.get(roleId) ?? "resident"), "not_started");
 		}
 		insertRoomMessage(db, {
 			roomId: sessionId,
@@ -1512,22 +1501,44 @@ function markMemberEnded(db, input) {
 	return Number(result.changes) > 0;
 }
 /**
-* 活性对账的成员行收口（M14 / D63，设计 §24.4）：把「running 但其实已不在运行」的行按
-* **未知结束原因**迁移到该生命周期的正常收口态——task 成员置 `ended`（退场，再派即下一轮
-* 新子会话；与 member-status.ts 的 completed+task 口径一致），resident 成员置 `idle`
-* （子会话可继续复用；与 completed+resident 口径一致）。
+* 活性对账的成员行收口（M14 / D63，设计 §24.4）：把「running 但其实已不在运行」的行迁移到
+* **可复用态 `idle`**——M24 / D80 起 resident 与 task 同口径：对账不是用户动作，不能替用户做
+* 「本轮结束」的裁决，所以单任务成员也不在这里退场（退场只由流水线任务结算 / reset_team 触发）。
 *
-* 与 {@link markMemberEnded} 的差别：那是用户主动中断（一律 ended）且无生命周期分叉；
-* 对账不是用户动作，常驻成员必须回到可复用态。
+* 与 {@link markMemberEnded} 的差别：那是用户主动中断（一律 ended）且无生命周期分叉。
 *
 * 守卫口径：`child_session_id` + `member_status='running'` 双条件——成员重拉后旧 child 的
 * 迟到事件/并发状态变化不会覆盖新行；对账可重复调用（第二次 changes=0）。
 * @returns 是否命中并迁移（未命中=false）
 */
 function markMemberInactive(db, input) {
-	const target = input.lifecycle === "task" ? "ended" : "idle";
-	const result = db.prepare("UPDATE room_members SET member_status = ? WHERE room_id = ? AND role_id = ? AND child_session_id = ? AND member_status = 'running'").run(target, input.roomId, input.roleId, input.childSessionId);
+	const result = db.prepare("UPDATE room_members SET member_status = 'idle' WHERE room_id = ? AND role_id = ? AND child_session_id = ? AND member_status = 'running'").run(input.roomId, input.roleId, input.childSessionId);
 	return Number(result.changes) > 0;
+}
+/**
+* 本轮任务结束的成员收尾（M24 / D80，设计 §31.3）：把房间内**单任务**成员置 `ended`，
+* 下一轮派发自然拉起全新子会话；常驻成员一律不动。
+*
+* 收尾口径（只改成员行，**不中断任何在跑的会话**）：
+* - `not_started` / `ended`：本就是未激活 / 已退场，跳过（幂等，重复调用零动作）；
+* - `running`：跳过——它可能在做本轮之外的临时工作（流水线房间允许 ad-hoc 派发），替用户中断
+*   会吞掉正在产出的结果；这一行等它自己结束（回 idle）后，由**下一轮结束时的收尾**统一处理
+*   （本轮内可能被短暂复用，属已知边界，见设计 §31.4）。
+* - `idle` / `error`：置 `ended`（退场），并返回名字供调用方播报。
+*
+* @returns 本次被收尾的成员名（按名册 rowid 顺序；空数组 = 没有可收尾的单任务成员）
+*/
+function retireTaskMembers(db, roomId) {
+	const rows = db.prepare("SELECT role_id, snapshot, member_status FROM room_members WHERE room_id = ? ORDER BY rowid ASC").all(roomId);
+	const retired = [];
+	for (const row of rows) {
+		const snapshot = parseMemberSnapshot(row);
+		if (snapshot.lifecycle !== "task") continue;
+		if (row.member_status === "not_started" || row.member_status === "ended" || row.member_status === "running") continue;
+		db.prepare("UPDATE room_members SET member_status = 'ended' WHERE room_id = ? AND role_id = ?").run(roomId, row.role_id);
+		retired.push(snapshot.name);
+	}
+	return retired;
 }
 /** 全部房间 id（重放对齐遍历用，按 id 升序稳定） */
 function listRoomIds(db) {
@@ -1777,7 +1788,6 @@ var ROLE_INPUT_FIELDS = [
 	"avatar",
 	"sort",
 	"enabled",
-	"lifecycle",
 	"agentPreset"
 ];
 /** 预分组输入字段（members 有序即成员顺序；roleIds 为旧纯选择入口，二者互斥；prompt = 团队约定） */
@@ -1804,11 +1814,6 @@ var ROLE_VIEW_SCHEMA = {
 		},
 		sort: { type: "integer" },
 		enabled: { type: "boolean" },
-		lifecycle: {
-			type: "string",
-			enum: ["resident", "task"],
-			description: "角色生命周期：resident 常驻成员（跨任务保留上下文）/ task 一次性任务成员（每次投递新开子会话，完成即退场）"
-		},
 		agentPreset: {
 			type: "string",
 			description: "绑定的 Agent preset id（该 preset 的 persona/工具/技能集）；空串 = 继承 Lead 组合"
@@ -1847,7 +1852,6 @@ var ROLE_VIEW_SCHEMA = {
 		"avatar",
 		"sort",
 		"enabled",
-		"lifecycle",
 		"agentPreset",
 		"provider",
 		"modelId",
@@ -1885,7 +1889,7 @@ var TEAM_VIEW_SCHEMA = {
 					lifecycle: {
 						type: "string",
 						enum: ["resident", "task"],
-						description: "成员的**生效**生命周期：分组有覆盖时取覆盖，否则取角色库默认（展示用）"
+						description: "成员的**生效**会话策略（展示用）：resident 常驻 / task 单任务（本轮任务内复用会话，本轮结束退场）"
 					},
 					lifecycleOverride: {
 						type: "string",
@@ -1894,7 +1898,7 @@ var TEAM_VIEW_SCHEMA = {
 							"resident",
 							"task"
 						],
-						description: "分组级覆盖值：\"\" = 跟随角色库（未覆盖），task / resident = 本分组对该成员的覆盖（M13 / D60）"
+						description: "分组级覆盖值：\"\" = 未覆盖（按常驻生效），task / resident = 本分组对该成员的覆盖（M13 / D60；M24 起是唯一设置位置）"
 					}
 				},
 				required: [
@@ -2092,7 +2096,6 @@ function roleView(role, withPrompt, teams) {
 		avatar: role.avatar,
 		sort: role.sort,
 		enabled: role.enabled,
-		lifecycle: role.lifecycle,
 		agentPreset: role.agentPreset,
 		provider: role.provider,
 		modelId: role.model,
@@ -2176,7 +2179,6 @@ function roleFields(role) {
 		avatar: role.avatar,
 		sort: role.sort,
 		enabled: role.enabled,
-		lifecycle: role.lifecycle,
 		agentPreset: role.agentPreset
 	};
 }
@@ -2279,11 +2281,6 @@ function roleTool(deps) {
 				enabled: {
 					type: "boolean",
 					description: "停用后不出现在选择器、不能编入新房间（已开启房间不受影响）"
-				},
-				lifecycle: {
-					type: "string",
-					enum: ["resident", "task"],
-					description: "角色生命周期：resident（常驻成员，缺省；跨任务复用同一子会话、保留上下文）/ task（一次性任务成员；每次投递新开子会话，任务完成即退场）"
 				},
 				agentPreset: {
 					type: "string",
@@ -2393,7 +2390,7 @@ function roleTool(deps) {
 function teamTool(deps) {
 	return {
 		name: "teamagents_team",
-		description: "管理预分组（新建/修改/删除/查看/复制）。预分组=开房时选用的角色阵容，成员顺序即群内顺序。可带分组级团队约定（prompt：≤4000 字符，开房时快照进房间、注入 Lead 与每个成员的章程；空=不注入，改它不影响已开启房间）。list 默认只给 hasPrompt（省上下文），要读约定全文加 includePrompt:true；create/update/duplicate 回执恒带全文。成员可逐人覆盖会话策略（members[].lifecycle：省略=跟随角色库，task=单任务每轮新会话，resident=常驻全程复用）。用法：action 选 list/create/update/delete/duplicate；update/delete/duplicate 传 id，delete 还要 confirm: true。duplicate 复制说明、团队约定、成员顺序与逐成员会话策略覆盖，不碰既有房间（快照语义不变）。",
+		description: "管理预分组（新建/修改/删除/查看/复制）。预分组=开房时选用的角色阵容，成员顺序即群内顺序。可带分组级团队约定（prompt：≤4000 字符，开房时快照进房间、注入 Lead 与每个成员的章程；空=不注入，改它不影响已开启房间）。list 默认只给 hasPrompt（省上下文），要读约定全文加 includePrompt:true；create/update/duplicate 回执恒带全文。成员可逐人设置会话策略（members[].lifecycle：省略或 \"\" = 常驻（缺省），task = 单任务（本轮任务内复用同一子会话，本轮结束退场），resident = 常驻（跨轮复用））。用法：action 选 list/create/update/delete/duplicate；update/delete/duplicate 传 id，delete 还要 confirm: true。duplicate 复制说明、团队约定、成员顺序与逐成员会话策略覆盖，不碰既有房间（快照语义不变）。",
 		parameters: {
 			type: "object",
 			properties: {
@@ -2425,7 +2422,7 @@ function teamTool(deps) {
 				},
 				members: {
 					type: "array",
-					description: "成员数组（与 roleIds 二选一，不能同时给）：每项 { roleId, lifecycle? }；lifecycle 省略或 \"\" = 跟随角色库，task = 覆盖为单任务（每轮新会话），resident = 覆盖为常驻（全程复用）。数组顺序即群内成员顺序",
+					description: "成员数组（与 roleIds 二选一，不能同时给）：每项 { roleId, lifecycle? }；lifecycle 省略或 \"\" = 常驻（缺省），task = 单任务（本轮任务内复用会话，本轮结束退场），resident = 常驻（跨轮复用）。数组顺序即群内成员顺序",
 					items: {
 						type: "object",
 						properties: {
@@ -2440,7 +2437,7 @@ function teamTool(deps) {
 									"resident",
 									"task"
 								],
-								description: "该成员在本分组里的会话策略覆盖：\"\" 或省略 = 跟随角色库；task = 单任务（每轮新会话）；resident = 常驻（全程复用）"
+								description: "该成员在本分组里的会话策略：\"\" 或省略 = 常驻（缺省）；task = 单任务（本轮任务内复用同一子会话，本轮结束退场）；resident = 常驻（跨轮复用）"
 							}
 						},
 						required: ["roleId"],
@@ -2579,7 +2576,7 @@ function interruptMember(db, input, deps) {
 	if (room === void 0) throw new RoomError("room-not-enabled", input.sessionId, `会话 ${input.sessionId} 未开启 TeamAgents 群聊`, `只有在房间会话上才能停止成员；GET /teamagents/sessions/${input.sessionId} 确认状态。`);
 	const member = room.members.find((entry) => entry.roleId === input.roleId);
 	if (member === void 0) throw new InterruptError("member-not-found", `名册里没有成员 roleId「${input.roleId}」`, `GET /teamagents/sessions/${input.sessionId} 的 roster 里取成员的 roleId 再停止（成员栏停止按钮传的就是它）。`, roomState$1(room));
-	if (!STOPPABLE_STATUSES.has(member.memberStatus) || member.childSessionId === null) throw new InterruptError("member-not-stoppable", `成员 ${member.name} 当前状态是「${memberStatusText$2(member.memberStatus, member.lifecycle)}」，不可停止`, "只有「执行任务中」或「出错」的成员可停止；未入群成员尚未拉起，空闲成员无需停止。", roomState$1(room));
+	if (!STOPPABLE_STATUSES.has(member.memberStatus) || member.childSessionId === null) throw new InterruptError("member-not-stoppable", `成员 ${member.name} 当前状态是「${memberStatusText$2(member.memberStatus, member.lifecycle)}」，不可停止`, "只有「工作中」或「出错」的成员可停止；「未激活」成员尚未拉起，空闲成员无需停止。", roomState$1(room));
 	if (member.memberStatus === "running") {
 		if (typeof deps.subagents?.interrupt !== "function") throw new InterruptError("interrupt-failed", `停止成员 ${member.name} 失败：宿主 subagents 中断通道不可用`, "当前宿主组合缺少 subagents.interrupt；重启 DSH 或检查插件服务组合后重试。", "请求未被处理，成员状态未改动。");
 		try {
@@ -2612,14 +2609,14 @@ function roomState$1(room) {
 }
 /**
 * member_status 的中文标签（state 段可读性；与 dispatch.ts/mention.ts 同口径）。
-* M8/D30：一次性任务成员（快照 lifecycle='task'）的 `ended` 是「退场」——它还能再投递
-* （下一轮新子会话），与常驻成员的停止语义不同。调用点都从成员快照拿 lifecycle；拿不到
+* M8/D30；M24/D80：单任务成员（快照 lifecycle='task'）的 `ended` 是「退场」（本轮任务结束，
+* 下一轮可再投递），与常驻成员的「已结束」区分。调用点都从成员快照拿 lifecycle；拿不到
 * lifecycle（如未来新增的弱形态调用）按常驻语义显示「已结束」，不猜测。
 */
 function memberStatusText$2(status, lifecycle) {
 	switch (status) {
-		case "not_started": return "未入群";
-		case "running": return "执行任务中";
+		case "not_started": return "未激活";
+		case "running": return "工作中";
 		case "idle": return "空闲";
 		case "ended": return lifecycle === "task" ? "已退场" : "已结束";
 		case "error": return "出错";
@@ -2643,11 +2640,11 @@ function roomTitle(teamName) {
 function renderChatHead(room, sender, content, addressee = "你") {
 	return `[群聊] ${roomTitle(room.teamName)} · ${sender} @${addressee}：${content}`;
 }
-/** 名册段：每成员一行「名：一行描述」，一次性（task）成员行尾标「（一次性）」（D29/§19.1） */
+/** 名册段：每成员一行「名：一行描述」，单任务（task）成员行尾标「（单任务）」（D29/§19.1） */
 function rosterLines(members) {
 	if (members.length === 0) return ["（名册为空）"];
 	return members.map((member) => {
-		const oneOff = member.lifecycle === "task" ? "（一次性）" : "";
+		const oneOff = member.lifecycle === "task" ? "（单任务）" : "";
 		return `- ${member.name}：${member.description === "" ? "（无描述）" : member.description}${oneOff}`;
 	});
 }
@@ -2677,7 +2674,7 @@ function renderLeadCharter(room, members) {
 		...rosterLines(members),
 		`（共 ${members.length} 名成员；成员在首次被派发或首次被 @ 时才入群——未入群前成员栏显示「未激活」，reset_team 清理后显示「已重置（还未激活）」；期间用户消息由你正常应答。）`
 	];
-	if (scratchDir !== null) lines.push("", `本会话临时目录（全群共享，产物与中间文件都放这里）：${scratchDir}`, "- 一次性成员（名册里标「（一次性）」）完成即退场：收到它的结算通知后，由你决定下游并 teamagents_dispatch，把产物路径写进 context；不要重复派发已退场的任务。");
+	if (scratchDir !== null) lines.push("", `本会话临时目录（全群共享，产物与中间文件都放这里）：${scratchDir}`, "- 单任务成员（名册里标「（单任务）」）在本轮任务内复用同一会话：同一任务可以反复派给它（修问题、补测），上下文不丢；本轮任务结束（流水线结算或你调 teamagents_reset_team）后它才退场，下一轮重新拉起。");
 	const teamPrompt = teamPromptOf(room);
 	if (teamPrompt !== null) lines.push("", "团队约定（分组级 · Host 注入）：", teamPrompt);
 	lines.push("", "派发协议：", "- 收到用户任务先判断「自己答」还是「派成员」：直接对话的问题就自己答；需要角色专属视角、并行推进或大量独立工作时派给成员。", "- 用 teamagents_dispatch({role, task, context?}) 派发或追加任务；首次派发会把该成员拉起入群（惰性创建，不占闲余量）。", "- 派发后在群里用 teamagents_post({content}) 汇报进度、澄清、汇总或收尾；成员完成会以原生结算通知回到你这里，由你决定下一步。", "- 用户 @成员 的消息会直接转投给该成员处理，不需要你中转；无 @ 与 @Lead 的消息由你应答。", "", "状态恢复通道（你的外部记忆，比你的上下文更持久）：", "- teamagents_roster：名册 + 各成员状态 + 每人最近一条消息摘要。", "- teamagents_room_context({limit?})：最近 N 条群消息。", "- 你的上下文被压缩后，先调 teamagents_room_context 恢复现场，再继续编排。", "", "你仍有全部原生能力：subagent、send_message、工具调用、文件读写照旧可用；TeamAgents 的派发协议是引导不是约束。");
@@ -2706,7 +2703,7 @@ function renderMemberCharter(room, member, task, context, taskLabel = "Lead 派�
 	const teamPrompt = teamPromptOf(room);
 	if (teamPrompt !== null) lines.push("", "团队约定（分组级 · Host 注入）：", teamPrompt);
 	lines.push("工作方式：独立上下文完成任务；你的最终回复会以你的名义进群展示给用户；", "需要澄清时给出具体问题而不是猜测。");
-	if (oneOff) lines.push("你是一次性任务成员：本次任务完成即退场，上下文不跨任务保留。");
+	if (oneOff) lines.push("你是单任务成员：本轮任务内会一直复用本会话（可被反复派发，上下文保留）；本轮任务结束时退场，下一轮重新拉起。");
 	lines.push("", "群成员名册（@ 交接用）：", ...rosterLines(room.members), "交接规则：任务完成即正常结束（Lead 会收到完成通知并决定下一步）；", "只有当你确知下一步该谁做时才用 teamagents_mention @ 他（含 @Lead）；", "不确定就收尾，不要为了交接而交接。");
 	if (scratchDir !== null) lines.push("", `本会话临时目录（临时文件与中间产物写这里）：${scratchDir}`, "收尾时在回复末尾列出产物路径（每行一个绝对路径）；Lead 会把它们交给下游。");
 	lines.push(`[${taskLabel}]`, task === "" ? "（任务正文为空）" : task);
@@ -3409,8 +3406,7 @@ async function reconcileRoom(deps, roomId, opts = {}) {
 				if (!markMemberInactive(db, {
 					roomId,
 					roleId: member.roleId,
-					childSessionId: member.childSessionId,
-					lifecycle: member.lifecycle
+					childSessionId: member.childSessionId
 				})) continue;
 				correctedMembers += 1;
 				correctedMemberNames.push(member.name);
@@ -3576,7 +3572,7 @@ async function dispatchToMember(db, input, deps) {
 		const refreshed = await refreshRunningMember(db, input.sessionId, member, deliveryDepsOf$1(deps), input.signal);
 		if (refreshed.memberStatus === "running") {
 			const oneShot = member.lifecycle === "task";
-			throw new DispatchError("member-running", input.sessionId, oneShot ? `成员 ${member.name} 正在执行上一个一次性任务` : `成员 ${member.name} 当前正在执行任务`, oneShot ? "等它退场（完成通知会发到群里）后再派，或先派发其他成员；一次性成员每次派发都是新的子会话，不要重复派同一个任务。" : "等待它的完成通知（任务结束后状态回空闲并在群里提示）或稍后重试；期间可先派发其他成员或自己推进。", rosterState(room));
+			throw new DispatchError("member-running", input.sessionId, oneShot ? `成员 ${member.name} 正在执行本轮任务` : `成员 ${member.name} 当前正在执行任务`, oneShot ? "等它这一轮结束（完成通知会发到群里）后再派；它的会话在本轮内保持不变，不等它退场——退场只发生在本轮任务结束时。" : "等待它的完成通知（任务结束后状态回空闲并在群里提示）或稍后重试；期间可先派发其他成员或自己推进。", rosterState(room));
 		}
 		member = refreshed;
 		const reloaded = loadDispatchRoom(db, input.sessionId);
@@ -3628,13 +3624,12 @@ function deliveryDepsOf$1(deps) {
 }
 /**
 * 成员投递矩阵（M4 三处共用；§9.4 统一视图 + M8/D30 生命周期分支）：
-* - resident（缺省）：子会话在群且状态可续投（idle / running / error）→ 复用 `subagents.prompt`
-*   （delivery:'queue'；running 成员本轮忙，queue 天然排到它下一回合；error 可重试→running）；
-*   not_started / ended（及 child 缺失的自愈兜底）→ `startActivation` 拉起（ended 重拉 =
-*   新 childId 覆盖），首 prompt = 成员章程 + 任务；拉起成功落「已入群」system 消息。
-* - task（一次性任务成员）：**只有 running 复用** prompt（同一 run 内追加）；其余任何状态
-*   （not_started / ended / error / 残留 idle）都 `startActivation` 新开子会话——上下文不跨
-*   任务，`ended` 是对外可见的「已退场」终态，再投递即下一轮任务。
+* - resident（缺省）与 task（单任务）共用同一条复用规则（M24 / D80 收口）：子会话在群且状态
+*   可续投（idle / running / error）→ 复用 `subagents.prompt`（delivery:'queue'；running 成员
+*   本轮忙，queue 天然排到它下一回合；error 可重试→running）；not_started / ended →
+*   `startActivation` 拉起（ended 重拉 = 新 childId 覆盖），首 prompt = 成员章程 + 任务。
+*   两者差别只在**退场时机**：resident 跨轮一直复用；task 的本轮任务结束（流水线任务结算 /
+*   reset_team）时被置 `ended`，于是下一轮自然拉起全新子会话——任务内仍可反复派发、上下文不丢。
 * dispatch 工具在调用本函数前先拦 running（M14 / D63 起先对账再拦：真 running 才三段式
 * 「等完成通知或稍后重试」）——那是「派任务」的编排语义；用户 @ 与成员 @ 走同一矩阵的 queue
 * 语义（设计 §9.2「忙碌排队下一回合」）。
@@ -3647,7 +3642,7 @@ function deliveryDepsOf$1(deps) {
 async function deliverToMember(db, delivery, deps) {
 	const { room, signal } = delivery;
 	const member = await refreshRunningMember(db, room.sessionId, delivery.member, deps, signal);
-	if (member.lifecycle === "task" ? member.memberStatus === "running" && member.childSessionId !== null : member.childSessionId !== null && member.memberStatus !== "not_started" && member.memberStatus !== "ended") {
+	if (member.childSessionId !== null && member.memberStatus !== "not_started" && member.memberStatus !== "ended") {
 		const childSessionId = member.childSessionId;
 		try {
 			await deps.subagents.prompt({
@@ -3754,7 +3749,7 @@ async function deliverToMember(db, delivery, deps) {
 * running 行的活性对账助手（M14 / D63，设计 §24.4 触发点①②）：**只在目标成员行 running
 * 时**触发一次房间对账（内部 ≤1 次 `listDescendants`，5s 超时），把「漏 subagent/end →
 * 卡 running」的行按强证据纠正后重新读该成员行；调用方按返回行继续判定/投递
-* （resident 回 idle → 复用 prompt；task 回 ended → 拉起新子会话）。
+* （completed / 对账都回 idle → 复用 prompt；只有 ended 才拉起新子会话——本轮结束 / 停止 / rebuild）。
 *
 * 两个调用方共用这一份实现：`deliverToMember`（@ 路由 / 成员 mention 的复用判定前）与
 * `dispatchToMember`（Lead 重派前的 running 拦截）。成本与保守边界：非 running 行零开销
@@ -3778,7 +3773,7 @@ async function refreshRunningMember(db, sessionId, member, deps, signal) {
 /**
 * 拉起前收集「已被占用的子代理名」（M21 / D77）：房间名册里的**当前** child_name
 * 只是有损快照（每个成员只存最新一个），而宿主 subagent catalog 是**持久**的——
-* 一次性成员退场、reset_team 清空名册后，旧名字仍留在 catalog 里。只按名册判重会让
+* 单任务成员本轮退场、reset_team 清空名册后，旧名字仍留在 catalog 里。只按名册判重会让
 * slug 从 `<base>`/`member-1` 重新开始，连续撞满 5 次后抛 DUPLICATE_AGENT_NAME。
 * 这里把 `listDescendants`（可选服务）里的全部 child 名并入 taken，首次分配即避开历史名。
 * 目录不可用（旧宿主 / 缺 sessionQuery / 取消 / 列举失败）→ 退回名册口径，不把列举
@@ -3875,7 +3870,7 @@ function dispatchSpawnFailure(error, room, member) {
 /** 投递失败 → 三段式映射（prompt 通道：冷恢复不可达/权限/容量等 RemoteError 家族） */
 function dispatchFailure(error, sessionId, member) {
 	const oneShot = member.lifecycle === "task";
-	return new DispatchError("subagent-failed", sessionId, `向成员 ${member.name} 投递任务失败：${errorText$3(error)}`, oneShot ? "稍后重试；若持续失败，等它退场（完成通知）后用 teamagents_dispatch 重新派发（一次性成员会新开子会话），或用 teamagents_roster 查看成员状态；房间尚未锁定时也可 disable 后重新 enable 重建名册。" : "稍后重试；若持续失败，用 teamagents_roster 查看成员状态。子会话可能已失效：在群里 @ 该成员触发重新拉起，或等其置「已结束」后重新派发（ended 会重拉新子会话）；房间尚未锁定时也可 disable 后重新 enable 重建名册。", "请求未被处理，成员状态未改动。");
+	return new DispatchError("subagent-failed", sessionId, `向成员 ${member.name} 投递任务失败：${errorText$3(error)}`, oneShot ? "稍后重试；若持续失败，用 teamagents_roster 查看成员状态。单任务成员的会话在本轮内可复用：等它回空闲后重新派发即可；确需换新会话就等本轮结束（reset_team）或对它用 rebuild。房间尚未锁定时也可 disable 后重新 enable 重建名册。" : "稍后重试；若持续失败，用 teamagents_roster 查看成员状态。子会话可能已失效：在群里 @ 该成员触发重新拉起，或等其置「已结束」后重新派发（ended 会重拉新子会话）；房间尚未锁定时也可 disable 后重新 enable 重建名册。", "请求未被处理，成员状态未改动。");
 }
 /** 宿主 SubagentError 的 code 读取（typed 错误判定；非 typed 返回 undefined） */
 function errorCodeOf(error) {
@@ -3903,13 +3898,13 @@ function presetState(room, member) {
 	return rosterState(room) + binding;
 }
 /**
-* member_status 的中文标签（state 段可读性）。M8/D30：一次性成员的 `ended` 是「退场」
-* 而不是「已结束」——它还能再投递（下一轮新子会话），与常驻成员的停止语义不同。
+* member_status 的中文标签（state 段可读性）。M8/D30；M24/D80：单任务成员的 `ended` 是
+* 「退场」（本轮任务结束，可在下一轮再投递），与常驻成员的「已结束」区分为不同措辞。
 */
 function memberStatusText$1(status, lifecycle) {
 	switch (status) {
-		case "not_started": return "未入群";
-		case "running": return "执行任务中";
+		case "not_started": return "未激活";
+		case "running": return "工作中";
 		case "idle": return "空闲";
 		case "ended": return lifecycle === "task" ? "已退场" : "已结束";
 		case "error": return "出错";
@@ -4206,6 +4201,9 @@ function findMemberByChild(db, childSessionId) {
 }
 /**
 * subagent/start → running。幂等：行已是 running（dispatch 拉起时已置）时不再写。
+*
+* M24 / D80：`ended` 是终态（本轮退场 / 用户停止 / rebuild），同一 child 迟到或排队的 start
+* 一律 ignored——否则行会翻回 running，让下一次派发命中复用条件、复活本应作废的旧会话。
 * @returns updated / ignored（反查未命中=非本插件子代理，或事件形态异常）
 */
 function applySubagentStart(db, info) {
@@ -4213,16 +4211,19 @@ function applySubagentStart(db, info) {
 	if (childSessionId === void 0) return "ignored";
 	const member = findMemberByChild(db, childSessionId);
 	if (member === void 0) return "ignored";
-	if (member.memberStatus === "running") return "ignored";
+	if (member.memberStatus === "running" || member.memberStatus === "ended") return "ignored";
 	db.prepare("UPDATE room_members SET member_status = 'running' WHERE room_id = ? AND role_id = ? AND child_session_id = ?").run(member.roomId, member.roleId, childSessionId);
 	return "updated";
 }
 /**
-* subagent/end → 状态机收口（§4.3）：completed→resident 回 idle + system / task 置 ended
-* （退场）+ system；aborted→ended（M4 复用，无系统消息）；error/max-tokens/refusal/未知→error
-* +system（含结束原因标签；详细错误摘要由 M2-2 的 turn/end(error) 投影消息承载）。幂等：
-* 状态已是目标值时只认第一次（task completed 后同 child 再来 end → 已是 ended → ignored）。
-* @returns updated / ignored（反查未命中=非本插件子代理、形态异常或状态未变）
+* subagent/end → 状态机收口（§4.3）：completed → **idle** + system（两种会话策略同口径；
+* 播报按策略区分措辞）；aborted → ended（M4 复用，无系统消息）；error/max-tokens/refusal/未知 →
+* error + system（含结束原因标签；详细错误摘要由 M2-2 的 turn/end(error) 投影消息承载）。
+*
+* 幂等与终态守卫：`idle` 重复 end 只认第一次；**`ended` 是「本轮已退场」的终态**——同一 child
+* 迟到/重复的 completed 一律 ignored，绝不把已退场成员翻回 idle（否则下一轮会复用旧会话，
+* 与该 child 的 `fresh` 派生相矛盾）。
+* @returns updated / ignored（反查未命中=非本插件子代理、形态异常、状态未变或已退场）
 */
 function applySubagentEnd(db, info, ts) {
 	const childSessionId = typeof info?.id === "string" && info.id !== "" ? info.id : void 0;
@@ -4231,15 +4232,9 @@ function applySubagentEnd(db, info, ts) {
 	const member = findMemberByChild(db, childSessionId);
 	if (member === void 0) return "ignored";
 	if (stopReason === "completed") {
-		if (member.lifecycle === "task") {
-			if (member.memberStatus === "ended") return "ignored";
-			db.prepare("UPDATE room_members SET member_status = 'ended' WHERE room_id = ? AND role_id = ? AND child_session_id = ?").run(member.roomId, member.roleId, childSessionId);
-			insertSystemMessage(db, member.roomId, `${member.name} 已完成任务并退场`, ts);
-			return "updated";
-		}
-		if (member.memberStatus === "idle") return "ignored";
+		if (member.memberStatus === "idle" || member.memberStatus === "ended") return "ignored";
 		db.prepare("UPDATE room_members SET member_status = 'idle' WHERE room_id = ? AND role_id = ? AND child_session_id = ?").run(member.roomId, member.roleId, childSessionId);
-		insertSystemMessage(db, member.roomId, `${member.name} 已完成当前任务`, ts);
+		insertSystemMessage(db, member.roomId, member.lifecycle === "task" ? `${member.name} 已完成本轮这一步（会话保留到本轮结束）` : `${member.name} 已完成当前任务`, ts);
 		return "updated";
 	}
 	if (stopReason === "aborted") {
@@ -4247,6 +4242,7 @@ function applySubagentEnd(db, info, ts) {
 		db.prepare("UPDATE room_members SET member_status = 'ended' WHERE room_id = ? AND role_id = ? AND child_session_id = ?").run(member.roomId, member.roleId, childSessionId);
 		return "updated";
 	}
+	if (member.memberStatus === "ended") return "ignored";
 	if (member.memberStatus === "error") return "ignored";
 	db.prepare("UPDATE room_members SET member_status = 'error' WHERE room_id = ? AND role_id = ? AND child_session_id = ?").run(member.roomId, member.roleId, childSessionId);
 	insertSystemMessage(db, member.roomId, `${member.name} 执行出错：${stopReasonLabel$1(stopReason)}`, ts);
@@ -4298,7 +4294,7 @@ function foldEvent(db, input) {
 	const subject = isLead ? "Lead" : member.name;
 	if (event.type.startsWith("compaction/")) {
 		if (event.type === "compaction/end" && event.data?.error === void 0) {
-			const content = !isLead && member.lifecycle !== "task" ? `${subject} ${COMPACTION_NOTICE_SUFFIX}；${COMPACTION_REBUILD_HINT}` : `${subject} ${COMPACTION_NOTICE_SUFFIX}`;
+			const content = !isLead ? `${subject} ${COMPACTION_NOTICE_SUFFIX}；${COMPACTION_REBUILD_HINT}` : `${subject} ${COMPACTION_NOTICE_SUFFIX}`;
 			return insertProjection(db, room, {
 				roomId: room.sessionId,
 				kind: "system",
@@ -4940,7 +4936,7 @@ function deliveryDepsOf(deps) {
 * 阶段派发（唯一派发函数，设计 §22.5 / D57）：把 active 任务当前 pending 阶段派给阶段角色。
 *
 * 双路径由 deliverToMember 的既有投递矩阵决定（本函数只组装两条正文）：
-* - fresh（task 角色 / resident 首拉起）：`spawnTaskLabel/spawnTask/spawnContext` 走成员章程；
+* - fresh（该成员在本轮内还没有可复用会话）：`spawnTaskLabel/spawnTask/spawnContext` 走成员章程；
 * - sticky（resident 非首次）：`promptText` 紧凑续派（正文头 + 简报 + 交接包；gate 判定协议
 *   段在 taskBody 里重复声明）。两条路径同时提供，由成员行状态裁决，避免本层重复实现矩阵。
 *
@@ -5452,6 +5448,20 @@ async function pipelineOnSettlement(db, info, deps) {
 				ts: now
 			});
 			if (plan.finish === "passed") {
+				const retired = retireTaskMembers(db, roomId);
+				if (retired.length > 0) postPipelineSystemMessage(db, {
+					roomId,
+					content: `流水线 · 本轮任务结束：${retired.join("、")} 已退场（下一轮重新拉起）`,
+					meta: {
+						taskId,
+						seq: task.seq,
+						stage: task.stage,
+						round: plan.round
+					},
+					ts: now
+				});
+			}
+			if (plan.finish === "passed") {
 				const activated = activateNextRoomTask(db, {
 					roomId,
 					now
@@ -5624,18 +5634,28 @@ function firstLines(text, max) {
 	const lines = text.split(/\r\n|\r|\n/);
 	return lines.length <= max ? text : lines.slice(0, max).join("\n");
 }
-/** 名册角色名（大小写不敏感）→ 生命周期；create 已把 role 归一成快照写法，这里再兜一层容错 */
-function lifecycleOf(room, roleName) {
+/**
+* 名册角色名（大小写不敏感）→ 成员行（create 已把 role 归一成快照写法，这里再兜一层容错）。
+* M24 / D80：`fresh` 不再由角色生命周期派生，改由**成员行是否还有可复用会话**派生——
+* not_started / ended（或无 child）→ 下一次派发会拉起新会话（fresh）；idle / running / error
+* → 会走 prompt 复用的 sticky 路径。
+*/
+function memberOf(room, roleName) {
 	const target = roleName.trim().toLowerCase();
-	return room.members.find((member) => member.name.trim().toLowerCase() === target)?.lifecycle;
+	return room.members.find((member) => member.name.trim().toLowerCase() === target);
 }
-/** 阶段行（fresh = 角色快照 lifecycle 为 task；查不到角色按 fresh 降级，与客户端缺省一致） */
+/** 成员行是否会在下一次派发时拉起新会话（= fresh；查不到名册按 fresh 降级，与客户端缺省一致） */
+function freshNextDispatch(member) {
+	if (member === void 0) return true;
+	return member.childSessionId === null || member.memberStatus === "not_started" || member.memberStatus === "ended";
+}
+/** 阶段行（fresh = 该阶段角色下一次派发是否新开会话） */
 function stageViews(definition, room) {
 	return definition.stages.map((stage) => ({
 		id: stage.id,
 		role: stage.role,
 		kind: stage.kind,
-		fresh: room === void 0 ? true : lifecycleOf(room, stage.role) !== "resident",
+		fresh: room === void 0 ? true : freshNextDispatch(memberOf(room, stage.role)),
 		failTo: stage.failTo ?? null
 	}));
 }
@@ -5952,6 +5972,7 @@ async function controlPipeline(deps, input) {
 			if (task.status === "cancelled") throw new PipelineApiError("task-already-cancelled", `任务 #${task.seq}「${task.title}」已被取消，不能重复跳过`, "已被取消/跳过的任务不重复处理；用 teamagents_pipeline_status 查看队列当前状态。", "请求未被处理，数据未改动。");
 			const stop = planStageStop(room, task, stageOf(definition, task.stage), deps);
 			const ts = now();
+			const endsRound = task.status === "active" || task.status === "failed";
 			db.transaction(() => {
 				applyStageStop(db, roomId, stop);
 				if (!cancelRoomTask(db, {
@@ -5959,6 +5980,20 @@ async function controlPipeline(deps, input) {
 					taskId: task.taskId,
 					now: ts
 				})) throw new PipelineApiError("skip-failed", `任务 #${task.seq} 跳过失败：状态已变化`, "刷新 teamagents_pipeline_status 后重试。", "请求未被处理，数据未改动。");
+				if (endsRound) {
+					const retired = retireTaskMembers(db, roomId);
+					if (retired.length > 0) postPipelineSystemMessage(db, {
+						roomId,
+						content: `流水线 · 本轮任务结束：${retired.join("、")} 已退场（下一轮重新拉起）`,
+						meta: {
+							taskId: task.taskId,
+							seq: task.seq,
+							stage: task.stage,
+							round: Math.max(task.attempts, 1)
+						},
+						ts
+					});
+				}
 				activateNextRoomTask(db, {
 					roomId,
 					now: ts
@@ -6021,7 +6056,6 @@ async function controlPipeline(deps, input) {
 			if (stage === void 0) throw new PipelineApiError("stage-unknown", `任务 #${task.seq} 当前阶段「${task.stage}」不在流水线定义里`, "流水线定义可能已损坏：先 teamagents_pipeline_status 核对 stages；修复定义用 teardown 后重新 create，或对 failed 任务用 retry 回 work 段。", "请求未被处理，数据未改动。");
 			const member = stageMemberOf(room, stage);
 			if (member === void 0) throw new PipelineApiError("member-missing", `名册里没有阶段角色「${stage.role}」`, "房间名册快照里找不到该角色（角色被删/改名）；换一个阶段角色，或 teardown 后按当前名册重新 create。", "请求未被处理，数据未改动。");
-			if (member.lifecycle !== "resident") throw new PipelineApiError("rebuild-fresh-stage", `当前阶段「${task.stage}」的角色 ${stage.role} 是一次性（task）成员，每阶段本就是新会话`, "无需 rebuild：重跑当前阶段用 retry；rebuild 只用于常驻（resident / sticky）阶段换新会话（上下文劣化、压缩损失、preset 更新）。", "请求未被处理，数据未改动。");
 			const stop = planStageStop(room, task, stage, deps);
 			if (stop === void 0 && member.memberStatus === "running" && member.childSessionId !== null) interruptMemberSession(deps, member, `成员 ${member.name}（ad-hoc 执行）`);
 			const ts = now();
@@ -6068,10 +6102,26 @@ async function controlPipeline(deps, input) {
 			if (body.confirm !== true) throw new PipelineApiError("confirm-required", "拆除流水线需要确认", "带上 confirm: true 再调用：teardown 会把在途任务收尾为 cancelled 并删除全部任务行（群聊历史保留）。", "请求未被处理，流水线未拆除。");
 			const active = getActiveRoomTask(db, roomId);
 			if (active !== void 0 && active.stageStatus === "running") throw new PipelineApiError("stage-running", `任务 #${active.seq} 的 ${active.stage} 阶段正在执行，不能拆除流水线`, "先 teamagents_pipeline_control({action:\"pause\"}) 暂停并等当前阶段结算，或 skip 跳过该任务后再 teardown。", "请求未被处理，流水线未拆除。");
-			const removed = teardownPipeline(db, {
-				roomId,
-				now: now()
-			});
+			const ts = now();
+			const removed = db.transaction(() => {
+				const result = teardownPipeline(db, {
+					roomId,
+					now: ts
+				});
+				const retired = retireTaskMembers(db, roomId);
+				if (retired.length > 0) postPipelineSystemMessage(db, {
+					roomId,
+					content: `流水线 · 本轮任务结束：${retired.join("、")} 已退场（下一轮重新拉起）`,
+					meta: {
+						taskId: active?.taskId ?? "",
+						seq: active?.seq ?? 0,
+						stage: active?.stage ?? "",
+						round: Math.max(active?.attempts ?? 1, 1)
+					},
+					ts
+				});
+				return result;
+			})();
 			return {
 				ok: true,
 				action,
@@ -6082,11 +6132,12 @@ async function controlPipeline(deps, input) {
 	}
 }
 /**
-* 团队重置（D59，设计 §22.7）：对**全部 task 生命周期成员**清理调度簿记（单事务）——
-* running 先 interrupt（fire-and-return）+ markMemberEnded；随后 child_session_id/child_name
-* 置 NULL、member_status → not_started、dispatch_count 归零。**resident 一律不动**。
+* 团队重置（D59，设计 §22.7；M24 / D80：语义 =「结束本轮」）：对**全部 task 生命周期成员**
+* 清理调度簿记（单事务）——running 先 interrupt（fire-and-return）+ markMemberEnded；随后
+* child_session_id/child_name 置 NULL、member_status → not_started、dispatch_count 归零。
+* **resident 一律不动**。
 * - `pipeline_status=running` 且已声明流水线 → 三段式拒绝（A4，先 pause/teardown）；
-* - 收尾 system 播报「团队已重置：N 个一次性成员已清理（M 个在跑已中断），@成员 将拉起全新子代理」。
+* - 收尾 system 播报「本轮结束：N 个单任务成员已收尾（M 个在跑已中断），下一轮 @/派发将拉起全新子代理」。
 */
 function resetTeam(deps, roomId) {
 	const db = deps.openDb();
@@ -6114,7 +6165,7 @@ function resetTeam(deps, roomId) {
 			});
 			db.prepare("UPDATE room_members SET child_session_id = NULL, child_name = NULL, member_status = 'not_started', dispatch_count = 0, write_scopes = '[]' WHERE room_id = ? AND role_id = ?").run(roomId, member.roleId);
 		}
-		return postSystemMessage(db, roomId, `团队已重置：${taskMembers.length} 个一次性成员已清理（${interrupted} 个在跑已中断），@成员 将拉起全新子代理`, deps.gen);
+		return postSystemMessage(db, roomId, `本轮结束：${taskMembers.length} 个单任务成员已收尾（${interrupted} 个在跑已中断），下一轮 @/派发将拉起全新子代理`, deps.gen);
 	})();
 	return {
 		ok: true,
@@ -6124,10 +6175,10 @@ function resetTeam(deps, roomId) {
 	};
 }
 /**
-* 常驻成员重建（D58，零新状态机）：interrupt（如在跑）+ markMemberEnded；行置 ended 后
-* 下一次派发/@ 自然走 §19.1 resident 分支的 ended → startActivation 新会话。
-* - task 成员：400 三段式（每阶段本就是新会话，无需重建）；
-* - not_started：幂等成功（已是「未入群」等价态，不改行）。
+* 成员重建（D58，零新状态机）：interrupt（如在跑）+ 行收口为 ended；下一次派发/@ 自然走
+* 投递矩阵的 ended → startActivation 新会话。
+* - M24 / D80：单任务成员（task）同样可重建——它的会话在本轮内是复用的，换会话有意义；
+* - not_started：幂等成功（已是「未激活」等价态，不改行）。
 */
 function rebuildMember(deps, input) {
 	const db = deps.openDb();
@@ -6135,7 +6186,6 @@ function rebuildMember(deps, input) {
 	if (room === void 0) throw roomNotEnabled(input.roomId);
 	const member = room.members.find((entry) => entry.roleId === input.roleId);
 	if (member === void 0) throw new PipelineApiError("member-not-found", `名册里没有成员 roleId「${input.roleId}」`, `GET /teamagents/sessions/${input.roomId} 的 roster 取成员的 roleId 后再重建（成员栏重建按钮传的就是它）。`, "请求未被处理，成员状态未改动。", 404);
-	if (member.lifecycle === "task") throw new PipelineApiError("member-is-task", `成员 ${member.name} 是一次性（task）成员，每次派发本就是全新子会话`, "task 成员无需重建：正常派发/@ 即新会话；重建只用于常驻（resident）成员的上下文劣化/压缩损失/preset 更新。", "请求未被处理，成员状态未改动。");
 	if (member.memberStatus === "not_started") return {
 		ok: true,
 		roleId: member.roleId,
@@ -6632,13 +6682,13 @@ function roomState(room) {
 }
 /**
 * member_status 的中文标签（state 段可读性；与 dispatch.ts/interrupt.ts 同口径）。
-* M8/D30：一次性任务成员的 `ended` 是「退场」（可再投递），常驻成员仍是「已结束」。
+* M8/D30；M24/D80：单任务成员的 `ended` 是「退场」（本轮结束，可再投递），常驻成员是「已结束」。
 * 拿不到 lifecycle 时按常驻语义显示「已结束」，不猜测。
 */
 function memberStatusText(status, lifecycle) {
 	switch (status) {
-		case "not_started": return "未入群";
-		case "running": return "执行任务中";
+		case "not_started": return "未激活";
+		case "running": return "工作中";
 		case "idle": return "空闲";
 		case "ended": return lifecycle === "task" ? "已退场" : "已结束";
 		case "error": return "出错";
@@ -6824,7 +6874,7 @@ function rosterTool(deps) {
 								lifecycle: {
 									type: "string",
 									enum: ["resident", "task"],
-									description: "角色生命周期：resident 常驻成员，task 一次性任务成员（完成即退场，可再派）"
+									description: "成员会话策略：resident 常驻（跨轮复用会话），task 单任务（本轮任务内复用会话，本轮结束退场）"
 								},
 								agentPreset: {
 									type: "string",
@@ -6971,7 +7021,7 @@ var DISPATCH_TASK_MAX_CHARS = 8e3;
 function dispatchTool(deps) {
 	return {
 		name: "teamagents_dispatch",
-		description: "把任务派发给群成员（首次派发会拉起该成员入群并收到章程+任务；常驻成员空闲/出错时复用其会话追加任务，一次性任务成员每次派发都是新的子会话、完成即退场）。用法：role 传名册角色名，task 传任务正文，context 可选补充上下文，writeScopes 可选声明本次会改的工作区相对写域（与其它 running 成员重叠时会给一行建议性提示，只提示不阻止）。",
+		description: "把任务派发给群成员（首次派发会拉起该成员入群并收到章程+任务；成员空闲/出错时复用其会话追加任务——常驻成员跨轮复用，单任务成员只在本轮内复用、本轮结束退场）。用法：role 传名册角色名，task 传任务正文，context 可选补充上下文，writeScopes 可选声明本次会改的工作区相对写域（与其它 running 成员重叠时会给一行建议性提示，只提示不阻止）。",
 		parameters: {
 			type: "object",
 			properties: {
@@ -7079,7 +7129,7 @@ function memberSessionIdOf(exec) {
 function mentionTool(deps) {
 	return {
 		name: "teamagents_mention",
-		description: "成员之间交接：按角色名 @ 另一名成员（Host 中转投递，未入群的会自动入群），或 @Lead 让 Lead 决定下一步。用法：role 传名册角色名或 Lead，content 传交接正文。",
+		description: "成员之间交接：按角色名 @ 另一名成员（Host 中转投递，还没入群的会自动拉起），或 @Lead 让 Lead 决定下一步。用法：role 传名册角色名或 Lead，content 传交接正文。",
 		parameters: {
 			type: "object",
 			properties: {
@@ -7227,7 +7277,7 @@ var PIPELINE_STAGE_VIEW_SCHEMA = {
 		},
 		fresh: {
 			type: "boolean",
-			description: "true=task 角色（每阶段新会话）；false=resident 粘滞"
+			description: "true=该角色下一次派发会拉起新子会话；false=会复用已有会话（由成员行是否还有可复用 child 派生，不是角色属性）"
 		},
 		failTo: { oneOf: [{ type: "string" }, { type: "null" }] }
 	},
@@ -7665,7 +7715,7 @@ function pipelineControlTool(deps) {
 function resetTeamTool(deps) {
 	return {
 		name: "teamagents_reset_team",
-		description: "重置团队（阶段边界）：清理全部一次性（task）成员的调度簿记——子会话记录清空、状态回「未入群」、派发计数归零；在跑的会被中断。常驻成员、名册、群聊历史与产物目录不动。用法：无参数。",
+		description: "结束本轮并重置团队（阶段边界）：收尾全部单任务（task）成员的调度簿记——本轮子会话记录清空、状态回「未激活」、派发计数归零；在跑的会被中断，下一轮 @/派发拉起全新子代理。常驻成员、名册、群聊历史与产物目录不动。用法：无参数。",
 		parameters: {
 			type: "object",
 			properties: {},
@@ -7678,7 +7728,7 @@ function resetTeamTool(deps) {
 					ok: { type: "boolean" },
 					cleared: {
 						type: "integer",
-						description: "被清成「未入群」的 task 成员数"
+						description: "被清成「未激活」的 task 成员数"
 					},
 					interrupted: {
 						type: "integer",
@@ -7724,7 +7774,7 @@ function reconcileNotice(result) {
 function reconcileTool(deps) {
 	return {
 		name: "teamagents_reconcile",
-		description: "活性对账（怀疑卡死时主动调）：用宿主子会话目录核对成员与流水线阶段是否真的还在运行——漏结束事件卡在「执行任务中」的成员会按结束处理（一次性成员退场、常驻成员回空闲）并播报；卡住的流水线阶段只暂停、不猜通过/失败。用法：无参数。ok=false 表示对账未跑通（状态未变）。",
+		description: "活性对账（怀疑卡死时主动调）：用宿主子会话目录核对成员与流水线阶段是否真的还在运行——漏结束事件卡在「工作中」的成员会按结束处理（一律回空闲：会话仍可复用，单任务成员的退场只由本轮结束触发）并播报；卡住的流水线阶段只暂停、不猜通过/失败。用法：无参数。ok=false 表示对账未跑通（状态未变）。",
 		parameters: {
 			type: "object",
 			properties: {},
@@ -7745,7 +7795,7 @@ function reconcileTool(deps) {
 					},
 					correctedMembers: {
 						type: "integer",
-						description: "被纠正的成员行数（一次性成员→已退场；常驻成员→空闲）"
+						description: "被纠正的成员行数（置回空闲）"
 					},
 					correctedStages: {
 						type: "integer",

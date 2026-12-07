@@ -272,8 +272,12 @@ function rosterTool(deps: LeadToolsDeps): LeadToolDefinition {
                 // M11/D41：内置头像 id（enable 快照固化）；空串 = 按角色名自动散列（客户端选择）
                 avatar: { type: 'string', description: '内置头像 id；空串 = 按角色名自动' },
                 memberStatus: { type: 'string' },
-                // M8/D29：角色生命周期（resident 常驻 / task 一次性任务成员），房间内按 enable 快照固化
-                lifecycle: { type: 'string', enum: ['resident', 'task'], description: '角色生命周期：resident 常驻成员，task 一次性任务成员（完成即退场，可再派）' },
+                // M8/D29；M24/D80：成员会话策略（resident 常驻 / task 单任务），房间内按 enable 快照固化
+                lifecycle: {
+                  type: 'string',
+                  enum: ['resident', 'task'],
+                  description: '成员会话策略：resident 常驻（跨轮复用会话），task 单任务（本轮任务内复用会话，本轮结束退场）',
+                },
                 // M9/D36：绑定的 Agent preset id（enable 快照固化）；空串 = 继承 Lead 的 Agent 组合
                 agentPreset: { type: 'string', description: '绑定的 Agent preset id；空串 = 继承 Lead 的 Agent 组合' },
                 dispatchCount: { type: 'integer' },
@@ -396,7 +400,7 @@ function dispatchTool(deps: LeadToolsDeps): LeadToolDefinition {
   return {
     name: 'teamagents_dispatch',
     description:
-      '把任务派发给群成员（首次派发会拉起该成员入群并收到章程+任务；常驻成员空闲/出错时复用其会话追加任务，一次性任务成员每次派发都是新的子会话、完成即退场）。用法：role 传名册角色名，task 传任务正文，context 可选补充上下文，writeScopes 可选声明本次会改的工作区相对写域（与其它 running 成员重叠时会给一行建议性提示，只提示不阻止）。',
+      '把任务派发给群成员（首次派发会拉起该成员入群并收到章程+任务；成员空闲/出错时复用其会话追加任务——常驻成员跨轮复用，单任务成员只在本轮内复用、本轮结束退场）。用法：role 传名册角色名，task 传任务正文，context 可选补充上下文，writeScopes 可选声明本次会改的工作区相对写域（与其它 running 成员重叠时会给一行建议性提示，只提示不阻止）。',
     parameters: {
       type: 'object',
       properties: {
@@ -526,7 +530,7 @@ function mentionTool(deps: LeadToolsDeps): LeadToolDefinition {
   return {
     name: 'teamagents_mention',
     description:
-      '成员之间交接：按角色名 @ 另一名成员（Host 中转投递，未入群的会自动入群），或 @Lead 让 Lead 决定下一步。用法：role 传名册角色名或 Lead，content 传交接正文。',
+      '成员之间交接：按角色名 @ 另一名成员（Host 中转投递，还没入群的会自动拉起），或 @Lead 让 Lead 决定下一步。用法：role 传名册角色名或 Lead，content 传交接正文。',
     parameters: {
       type: 'object',
       properties: {
@@ -667,7 +671,7 @@ const PIPELINE_STAGE_VIEW_SCHEMA = {
     id: { type: 'string' },
     role: { type: 'string' },
     kind: { type: 'string', enum: ['work', 'gate'] },
-    fresh: { type: 'boolean', description: 'true=task 角色（每阶段新会话）；false=resident 粘滞' },
+    fresh: { type: 'boolean', description: 'true=该角色下一次派发会拉起新子会话；false=会复用已有会话（由成员行是否还有可复用 child 派生，不是角色属性）' },
     failTo: { oneOf: [{ type: 'string' }, { type: 'null' }] },
   },
   required: ['id', 'role', 'kind', 'fresh', 'failTo'],
@@ -949,14 +953,14 @@ function resetTeamTool(deps: LeadToolsDeps): LeadToolDefinition {
   return {
     name: 'teamagents_reset_team',
     description:
-      '重置团队（阶段边界）：清理全部一次性（task）成员的调度簿记——子会话记录清空、状态回「未入群」、派发计数归零；在跑的会被中断。常驻成员、名册、群聊历史与产物目录不动。用法：无参数。',
+      '结束本轮并重置团队（阶段边界）：收尾全部单任务（task）成员的调度簿记——本轮子会话记录清空、状态回「未激活」、派发计数归零；在跑的会被中断，下一轮 @/派发拉起全新子代理。常驻成员、名册、群聊历史与产物目录不动。用法：无参数。',
     parameters: { type: 'object', properties: {}, additionalProperties: false },
     output: {
       schema: {
         type: 'object',
         properties: {
           ok: { type: 'boolean' },
-          cleared: { type: 'integer', description: '被清成「未入群」的 task 成员数' },
+          cleared: { type: 'integer', description: '被清成「未激活」的 task 成员数' },
           interrupted: { type: 'integer', description: '其中在跑被中断的数量' },
           systemSeq: { type: 'integer', description: '收尾 system 播报的房内 seq' },
         },
@@ -1001,7 +1005,7 @@ function reconcileTool(deps: LeadToolsDeps): LeadToolDefinition {
   return {
     name: 'teamagents_reconcile',
     description:
-      '活性对账（怀疑卡死时主动调）：用宿主子会话目录核对成员与流水线阶段是否真的还在运行——漏结束事件卡在「执行任务中」的成员会按结束处理（一次性成员退场、常驻成员回空闲）并播报；卡住的流水线阶段只暂停、不猜通过/失败。用法：无参数。ok=false 表示对账未跑通（状态未变）。',
+      '活性对账（怀疑卡死时主动调）：用宿主子会话目录核对成员与流水线阶段是否真的还在运行——漏结束事件卡在「工作中」的成员会按结束处理（一律回空闲：会话仍可复用，单任务成员的退场只由本轮结束触发）并播报；卡住的流水线阶段只暂停、不猜通过/失败。用法：无参数。ok=false 表示对账未跑通（状态未变）。',
     parameters: { type: 'object', properties: {}, additionalProperties: false },
     output: {
       schema: {
@@ -1009,7 +1013,7 @@ function reconcileTool(deps: LeadToolsDeps): LeadToolDefinition {
         properties: {
           ok: { type: 'boolean', description: 'true=对账已跑通；false=对账未跑通（unavailable，成员与流水线状态未变）' },
           status: { type: 'string', enum: ['ok', 'unavailable'], description: 'ok=对账已执行；unavailable=列举不可用（服务缺失/超时/抛错），本次零写入' },
-          correctedMembers: { type: 'integer', description: '被纠正的成员行数（一次性成员→已退场；常驻成员→空闲）' },
+          correctedMembers: { type: 'integer', description: '被纠正的成员行数（置回空闲）' },
           correctedStages: { type: 'integer', description: '被暂停的流水线阶段数（只暂停，不判定通过/失败）' },
           unavailable: { type: 'boolean', description: 'true=对账不可用，成员与流水线状态保持原样（未做任何改动）' },
           notice: { type: 'string', description: '人话结论：纠正了什么或为什么不可用；不可用时状态仍按旧记录' },

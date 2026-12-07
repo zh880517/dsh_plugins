@@ -41,7 +41,7 @@ function role(overrides: Partial<Role> = {}): Role {
     avatar: '',
     sort: 0,
     enabled: true,
-    lifecycle: 'resident',
+    // M24（D80）：角色不再有 lifecycle
     agentPreset: '',
     createdAt: '2026-12-01T00:00:00.000Z',
     updatedAt: '2026-12-01T00:00:00.000Z',

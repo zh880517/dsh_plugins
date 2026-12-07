@@ -5,7 +5,7 @@
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { NodeSqliteDb } from '../../plugins/teamagents/src/sqlite.js';
-import { createRole, migrateSchema, type IdGen, type SqlWriter } from '../../plugins/teamagents/src/db.js';
+import { createRole, createTeam, migrateSchema, type IdGen, type SqlWriter } from '../../plugins/teamagents/src/db.js';
 import { enableRoom, insertRoomMessage, type RoomEnableDeps } from '../../plugins/teamagents/src/rooms.js';
 import {
   MENTION_PINGPONG_LIMIT,
@@ -440,11 +440,24 @@ describe('M8：member 气泡产物 artifacts 与 state 文案', () => {
   it('state 段按生命周期标注：task 成员 ended →「已退场」，resident ended 仍「已结束」', async () => {
     const db = openMemoryDb();
     const gen = makeIdGen();
-    const worker = createRole(db, { name: 'Worker', description: '一次性干活', lifecycle: 'task' }, gen);
-    const other = createRole(db, { name: 'OtherTasker', description: '一次性', lifecycle: 'task' }, gen);
+    const worker = createRole(db, { name: 'Worker', description: '单任务干活' }, gen);
+    const other = createRole(db, { name: 'OtherTasker', description: '单任务' }, gen);
     const dev = createRole(db, { name: 'Dev', description: '常驻' }, gen);
+    // 会话策略只能由预分组设置（M24 / D80：角色库已无 lifecycle）
+    const team = createTeam(
+      db,
+      {
+        name: '混合阵容',
+        members: [
+          { roleId: worker.id, lifecycle: 'task' },
+          { roleId: other.id, lifecycle: 'task' },
+          { roleId: dev.id, lifecycle: 'resident' },
+        ],
+      },
+      gen,
+    );
     const roomId = 'room-m8-state';
-    await enableRoom(db, { sessionId: roomId, roleIds: [worker.id, other.id, dev.id] }, ALWAYS);
+    await enableRoom(db, { sessionId: roomId, teamId: team.id }, ALWAYS);
     setMember(db, roomId, worker.id, 'child-worker', 'running'); // 调用者（能反查到房间）
     setMember(db, roomId, other.id, 'child-other', 'ended'); // task + ended = 已退场
     setMember(db, roomId, dev.id, 'child-dev', 'ended'); // resident + ended = 已结束
@@ -455,6 +468,7 @@ describe('M8：member 气泡产物 artifacts 与 state 文案', () => {
     );
     expect(error.state).toContain('OtherTasker（已退场）');
     expect(error.state).toContain('Dev（已结束）');
+    expect(error.state).toContain('Worker（工作中）'); // M24 / D80 中文标签
     db.close();
   });
 });

@@ -49,7 +49,7 @@ function role(overrides: Partial<Role> = {}): Role {
     avatar: '',
     sort: 10,
     enabled: true,
-    lifecycle: 'resident',
+    // M24（D80）：角色不再有 lifecycle
     agentPreset: '',
     createdAt: '2026-12-01T00:00:00.000Z',
     updatedAt: '2026-12-01T00:00:00.000Z',
@@ -393,7 +393,9 @@ describe('角色表单提交端到端：payload 带 avatar（M11 字段接线）
   it('编辑显式头像的角色 → payload.avatar 原样带上（不是回落自动）', async () => {
     const draft = await submitPayload(role({ avatar: 'cap' }));
     expect(draft.avatar).toBe('cap');
-    expect(draft).toMatchObject({ name: 'Reviewer', color: 'blue', lifecycle: 'resident' });
+    // M24（D80）：角色提交 payload 不再带 lifecycle
+    expect(draft).toMatchObject({ name: 'Reviewer', color: 'blue', agentPreset: '' });
+    expect(draft).not.toHaveProperty('lifecycle');
   });
 
   it('自动头像（空串）角色 → payload.avatar 仍是空串（保存后继续按名字散列）', async () => {
@@ -438,7 +440,7 @@ describe('roleFormValues / isRoleFormDirty / roleDraftOf：avatar 字段（M11�
     expect(normalizeRoleAvatar('dragon')).toBe('');
     expect(normalizeRoleAvatar('long')).toBe('long');
     expect(normalizeRoleAvatar(undefined)).toBe('');
-    // 表单初值 / 脏检查 / 提交草稿三处都按归一后的空串走（与 lifecycle/agentPreset 的防御口径一致）
+    // 表单初值 / 脏检查 / 提交草稿三处都按归一后的空串走（与 agentPreset 的防御口径一致）
     expect(roleFormValues(invalid).avatar).toBe('');
     const base = roleFormValues(invalid);
     expect(isRoleFormDirty(invalid, base)).toBe(false); // 归一后与初值同为空串：打开表单不算改动

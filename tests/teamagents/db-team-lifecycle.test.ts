@@ -1,6 +1,7 @@
-// M13 / D60 数据层守门：迁移 v8（team_members.lifecycle 三态覆盖列，只追加、旧分组默认 ''）、
-// 三态往返（create/update/list/get）、members 与 roleIds 二选一、覆盖与角色默认的派生关系、删角色
-// 级联不受影响。纯逻辑直测：内存 node:sqlite（v7→v8 升级用临时文件 + 手工 apply 前 7 段迁移），
+// M13 / D60 数据层守门（M24 / D80 收口后重写）：迁移 v8（team_members.lifecycle 三态覆盖列，只追加、
+// 旧分组默认 ''）与 v11（删 roles.lifecycle——分组覆盖成为会话策略的**唯一**来源）、三态往返
+// （create/update/list/get）、members 与 roleIds 二选一、生效值 = 覆盖 ?? 常驻、删角色级联不受影响。
+// 纯逻辑直测：内存 node:sqlite（v7→v11 升级用临时文件 + 手工 apply 前 7 段迁移），
 // 不碰 TEAMAGENTS_HOME，不碰宿主。
 import fs from 'node:fs';
 import os from 'node:os';
@@ -92,25 +93,25 @@ afterAll(() => {
   fs.rmSync(tmp, { recursive: true, force: true });
 });
 
-describe('迁移 v8（M13：分组级成员生命周期覆盖，只追加）', () => {
-  it('MIGRATIONS 已追加到 10 段；新库 user_version=10、迁移记录 [1..10]；team_members.lifecycle NOT NULL DEFAULT 空串', () => {
-    expect(MIGRATIONS).toHaveLength(10);
+describe('迁移 v8（M13：分组级成员会话策略覆盖，只追加）', () => {
+  it('MIGRATIONS 已追加到 11 段；新库 user_version=11、迁移记录 [1..11]；team_members.lifecycle NOT NULL DEFAULT 空串', () => {
+    expect(MIGRATIONS).toHaveLength(11);
     const db = openMemoryDb();
-    expect(db.userVersion()).toBe(10);
-    expect(migrationVersions(db)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+    expect(db.userVersion()).toBe(11);
+    expect(migrationVersions(db)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
     const columns = db.prepare('PRAGMA table_info(team_members)').all() as Array<{ name: string; notnull: number; dflt_value: string | null }>;
     expect(columns.find((column) => column.name === 'lifecycle')).toMatchObject({ notnull: 1, dflt_value: "''" });
     db.close();
   });
 
-  it('v7 库升级到 v10：既有分组/成员全保留，lifecycle 列由 DEFAULT 回填空串（未覆盖），生效值=角色默认', () => {
+  it('v7 库升级到 v11：既有分组/成员全保留，lifecycle 列由 DEFAULT 回填空串（未覆盖 → 常驻），roles.lifecycle 被删列', () => {
     const file = path.join(tmp, 'v7-upgrade.db');
     seedV7Database(file);
 
     const db = new NodeSqliteDb(file);
     migrateSchema(db);
-    expect(db.userVersion()).toBe(10);
-    expect(migrationVersions(db)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]); // v8/v9 各只追加一条记录
+    expect(db.userVersion()).toBe(11);
+    expect(migrationVersions(db)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]); // v8–v11 各只追加一条记录
 
     // 旧成员行由 DEFAULT 回填 ''（不是 NULL、不是 resident/task 覆盖）
     const raw = db.prepare('SELECT role_id, lifecycle FROM team_members WHERE team_id = ? ORDER BY sort ASC').all('team-old') as Array<{
@@ -122,67 +123,71 @@ describe('迁移 v8（M13：分组级成员生命周期覆盖，只追加）', (
       { role_id: 'role-old-resident', lifecycle: '' },
     ]);
 
-    // 读路径派生：覆盖 '' → 生效值 = 角色库 lifecycle（task 仍 task、resident 仍 resident）
+    // 读路径派生（M24 / D80）：覆盖 '' → 生效值 = 常驻——v7 时代角色库里的 task 不再提供默认值
     const team = getTeam(db, 'team-old')!;
     expect(team.name).toBe('老分组');
     expect(team.roles.map((entry) => [entry.roleId, entry.lifecycle, entry.lifecycleOverride])).toEqual([
-      ['role-old-task', 'task', ''],
+      ['role-old-task', 'resident', ''],
       ['role-old-resident', 'resident', ''],
     ]);
     expect(listTeams(db).find((entry) => entry.id === 'team-old')).toEqual(team);
+    // 角色库侧已无 lifecycle 列：旧角色的 task 设置随 v11 一起消失
+    const roleColumns = db.prepare('PRAGMA table_info(roles)').all() as Array<{ name: string }>;
+    expect(roleColumns.map((column) => column.name)).not.toContain('lifecycle');
+    expect(getRole(db, 'role-old-task')).not.toHaveProperty('lifecycle');
 
     // 旧分组的覆盖值仍可写：升级后立刻能给成员加覆盖
     const updated = updateTeam(db, 'team-old', { members: [{ roleId: 'role-old-resident', lifecycle: 'task' }, { roleId: 'role-old-task' }] }, makeIdGen());
     expect(updated?.roles.map((entry) => [entry.lifecycle, entry.lifecycleOverride])).toEqual([
       ['task', 'task'],
-      ['task', ''],
+      ['resident', ''],
     ]);
     db.close();
 
     // 重开幂等：再次 migrate 不重复追加迁移记录
     const reopened = new NodeSqliteDb(file);
     migrateSchema(reopened);
-    expect(reopened.userVersion()).toBe(10);
-    expect(migrationVersions(reopened)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+    expect(reopened.userVersion()).toBe(11);
+    expect(migrationVersions(reopened)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
     reopened.close();
   });
 
-  it('v8 列的脏数据（未知值）读路径按未覆盖退回角色默认，不崩', () => {
+  it('v8 列的脏数据（未知值）读路径按未覆盖退回常驻，不崩', () => {
     const db = openMemoryDb();
     const gen = makeIdGen();
-    const role = createRole(db, { name: 'Dirty', lifecycle: 'task' }, gen);
+    const role = createRole(db, { name: 'Dirty' }, gen);
     const team = createTeam(db, { name: 'T', roleIds: [role.id] }, gen);
     db.prepare('UPDATE team_members SET lifecycle = ? WHERE team_id = ?').run('weird', team.id);
-    expect(getTeam(db, team.id)?.roles[0]).toMatchObject({ lifecycle: 'task', lifecycleOverride: '' });
+    expect(getTeam(db, team.id)?.roles[0]).toMatchObject({ lifecycle: 'resident', lifecycleOverride: '' });
     db.prepare('UPDATE team_members SET lifecycle = ? WHERE team_id = ?').run('', team.id);
-    expect(getTeam(db, team.id)?.roles[0]).toMatchObject({ lifecycle: 'task', lifecycleOverride: '' });
+    expect(getTeam(db, team.id)?.roles[0]).toMatchObject({ lifecycle: 'resident', lifecycleOverride: '' });
     db.close();
   });
 });
 
-describe('三态往返（M13 / D60：\'\' = 跟随角色，task / resident = 覆盖）', () => {
-  it('createTeam 用 members 落覆盖：生效值=覆盖值，覆盖值原样读回；省略 lifecycle = 跟随角色', () => {
+describe('三态往返（M24 / D80：\'\' = 未覆盖 → 常驻，task / resident = 覆盖）', () => {
+  it('createTeam 用 members 落覆盖：生效值=覆盖值，覆盖值原样读回；省略 lifecycle = 常驻', () => {
     const db = openMemoryDb();
     const gen = makeIdGen();
-    const defaultResident = createRole(db, { name: 'DefaultResident' }, gen);
-    const defaultTask = createRole(db, { name: 'DefaultTask', lifecycle: 'task' }, gen);
-    const follow = createRole(db, { name: 'Follow', lifecycle: 'task' }, gen);
+    const firstRole = createRole(db, { name: 'FirstRole' }, gen);
+    const secondRole = createRole(db, { name: 'SecondRole' }, gen);
+    const thirdRole = createRole(db, { name: 'ThirdRole' }, gen);
     const team = createTeam(
       db,
       {
         name: '三态组',
         members: [
-          { roleId: defaultResident.id, lifecycle: 'task' },
-          { roleId: defaultTask.id, lifecycle: 'resident' },
-          { roleId: follow.id },
+          { roleId: firstRole.id, lifecycle: 'task' },
+          { roleId: secondRole.id, lifecycle: 'resident' },
+          { roleId: thirdRole.id },
         ],
       },
       gen,
     );
     expect(team.roles.map((entry) => [entry.roleId, entry.lifecycle, entry.lifecycleOverride])).toEqual([
-      [defaultResident.id, 'task', 'task'],
-      [defaultTask.id, 'resident', 'resident'],
-      [follow.id, 'task', ''],
+      [firstRole.id, 'task', 'task'],
+      [secondRole.id, 'resident', 'resident'],
+      [thirdRole.id, 'resident', ''],
     ]);
     expect(getTeam(db, team.id)).toEqual(team);
     expect(listTeams(db)).toEqual([team]);
@@ -192,7 +197,7 @@ describe('三态往返（M13 / D60：\'\' = 跟随角色，task / resident = 覆
   it('updateTeam 覆盖三态逐项切换（task → resident → \'\'）；roleIds 路径**沿用既有覆盖**（F1）', () => {
     const db = openMemoryDb();
     const gen = makeIdGen();
-    const role = createRole(db, { name: 'Dev' }, gen); // 角色默认 resident
+    const role = createRole(db, { name: 'Dev' }, gen); // 角色库没有生命周期：未覆盖 = 常驻
     const team = createTeam(db, { name: 'T', members: [{ roleId: role.id, lifecycle: 'task' }] }, gen);
     expect(team.roles[0]).toMatchObject({ lifecycle: 'task', lifecycleOverride: 'task' });
 
@@ -218,9 +223,9 @@ describe('三态往返（M13 / D60：\'\' = 跟随角色，task / resident = 覆
   it('roleIds 路径按成员集合沿用/丢弃覆盖（F1）：保留项覆盖不变、重排不丢、移除项连覆盖丢弃', () => {
     const db = openMemoryDb();
     const gen = makeIdGen();
-    const a = createRole(db, { name: 'KeepA' }, gen); // 默认 resident
-    const b = createRole(db, { name: 'KeepB', lifecycle: 'task' }, gen); // 默认 task
-    const c = createRole(db, { name: 'DropC', lifecycle: 'task' }, gen);
+    const a = createRole(db, { name: 'KeepA' }, gen);
+    const b = createRole(db, { name: 'KeepB' }, gen);
+    const c = createRole(db, { name: 'DropC' }, gen);
     const team = createTeam(
       db,
       {
@@ -228,7 +233,7 @@ describe('三态往返（M13 / D60：\'\' = 跟随角色，task / resident = 覆
         members: [
           { roleId: a.id, lifecycle: 'task' }, // 覆盖成单任务
           { roleId: b.id, lifecycle: 'resident' }, // 覆盖成常驻
-          { roleId: c.id }, // 跟随角色（task）
+          { roleId: c.id }, // 未覆盖 → 常驻
         ],
       },
       gen,
@@ -236,13 +241,13 @@ describe('三态往返（M13 / D60：\'\' = 跟随角色，task / resident = 覆
     expect(team.roles.map((entry) => [entry.roleId, entry.lifecycle, entry.lifecycleOverride])).toEqual([
       [a.id, 'task', 'task'],
       [b.id, 'resident', 'resident'],
-      [c.id, 'task', ''],
+      [c.id, 'resident', ''],
     ]);
 
     // 1) roleIds 重排：覆盖随角色保留（不是随位置）
     const reordered = updateTeam(db, team.id, { roleIds: [c.id, b.id, a.id] }, gen);
     expect(reordered?.roles.map((entry) => [entry.roleId, entry.lifecycle, entry.lifecycleOverride])).toEqual([
-      [c.id, 'task', ''],
+      [c.id, 'resident', ''],
       [b.id, 'resident', 'resident'],
       [a.id, 'task', 'task'],
     ]);
@@ -260,34 +265,35 @@ describe('三态往返（M13 / D60：\'\' = 跟随角色，task / resident = 覆
     db.close();
   });
 
-  it('角色库 lifecycle 变化：未覆盖成员实时跟随，已覆盖成员不受影响（名册非快照）', () => {
+  it('分组覆盖是唯一来源（M24 / D80）：改覆盖立刻反映，未覆盖成员恒为常驻、角色库无 lifecycle 可改', () => {
     const db = openMemoryDb();
     const gen = makeIdGen();
-    const followed = createRole(db, { name: 'Followed' }, gen);
-    const overridden = createRole(db, { name: 'Overridden' }, gen);
+    const first = createRole(db, { name: 'First' }, gen);
+    const second = createRole(db, { name: 'Second' }, gen);
     const team = createTeam(
       db,
       {
         name: '混合组',
         members: [
-          { roleId: followed.id },
-          { roleId: overridden.id, lifecycle: 'task' },
+          { roleId: first.id },
+          { roleId: second.id, lifecycle: 'task' },
         ],
       },
       gen,
     );
     expect(team.roles.map((entry) => entry.lifecycle)).toEqual(['resident', 'task']);
 
-    updateRole(db, followed.id, { lifecycle: 'task' }, gen);
-    updateRole(db, overridden.id, { lifecycle: 'task' }, gen);
+    // 名册不是快照：改分组的覆盖后 listTeams/getTeam 立刻反映
+    updateTeam(db, team.id, { members: [{ roleId: first.id, lifecycle: 'task' }, { roleId: second.id, lifecycle: 'resident' }] }, gen);
     expect(getTeam(db, team.id)?.roles.map((entry) => [entry.lifecycle, entry.lifecycleOverride])).toEqual([
-      ['task', ''],
       ['task', 'task'],
+      ['resident', 'resident'],
     ]);
 
-    updateRole(db, overridden.id, { lifecycle: 'resident' }, gen);
-    // 覆盖为 task 的成员不跟着角色库回落
-    expect(getTeam(db, team.id)?.roles[1]).toMatchObject({ lifecycle: 'task', lifecycleOverride: 'task' });
+    // 角色库侧没有任何生命周期可改：改别的字段不改变生效值
+    updateRole(db, first.id, { description: '改过描述', agentPreset: 'cordis' }, gen);
+    expect(getTeam(db, team.id)?.roles.map((entry) => entry.lifecycle)).toEqual(['task', 'resident']);
+    expect(getRole(db, first.id)).not.toHaveProperty('lifecycle');
     db.close();
   });
 
@@ -441,13 +447,12 @@ const ALWAYS: RoomEnableDeps = {
 };
 
 describe('同一角色在两个分组相反覆盖，各自 enable 得到相反快照（F4）', () => {
-  it('角色库默认不变，A 分组覆盖 task / B 分组覆盖 resident → 两个房间的快照相反', async () => {
+  it('角色库没有生命周期，A 分组覆盖 task / B 分组覆盖 resident → 两个房间的快照相反', async () => {
     const db = openMemoryDb();
     const gen = makeIdGen();
-    // 角色库默认 resident：分组覆盖必须能把它翻成 task（而不是被默认值掩盖）
+    // 两个角色在角色库里完全一样（没有生命周期）：差异只能来自分组覆盖
     const dev = createRole(db, { name: 'SameDev' }, gen);
-    // 角色库默认 task：分组覆盖必须能把它翻成 resident
-    const qa = createRole(db, { name: 'SameQA', lifecycle: 'task' }, gen);
+    const qa = createRole(db, { name: 'SameQA' }, gen);
 
     const teamA = createTeam(
       db,
@@ -471,7 +476,7 @@ describe('同一角色在两个分组相反覆盖，各自 enable 得到相反�
       },
       gen,
     );
-    // 同一个角色的两条分组记录同时存在、互不影响（角色库侧不变）
+    // 同一个角色的两条分组记录同时存在、互不影响（角色库侧没有这份设置）
     expect(getTeam(db, teamA.id)?.roles.map((entry) => [entry.roleId, entry.lifecycleOverride])).toEqual([
       [dev.id, 'task'],
       [qa.id, 'resident'],
@@ -480,8 +485,8 @@ describe('同一角色在两个分组相反覆盖，各自 enable 得到相反�
       [dev.id, 'resident'],
       [qa.id, 'task'],
     ]);
-    expect(getRole(db, dev.id)?.lifecycle).toBe('resident');
-    expect(getRole(db, qa.id)?.lifecycle).toBe('task');
+    expect(getRole(db, dev.id)).not.toHaveProperty('lifecycle');
+    expect(getRole(db, qa.id)).not.toHaveProperty('lifecycle');
 
     await enableRoom(db, { sessionId: 'room-A', teamId: teamA.id }, ALWAYS);
     await enableRoom(db, { sessionId: 'room-B', teamId: teamB.id }, ALWAYS);
@@ -491,7 +496,7 @@ describe('同一角色在两个分组相反覆盖，各自 enable 得到相反�
       if (!state.enabled) throw new Error(`房间 ${sessionId} 未开启`);
       return state.roster.map((entry) => [entry.name, entry.lifecycle]);
     };
-    // A 组快照：dev=task、qa=resident（与角色库默认相反）
+    // A 组快照：dev=task、qa=resident（各自分组覆盖）
     expect(lifecycleOf('room-A')).toEqual([
       ['SameDev', 'task'],
       ['SameQA', 'resident'],
@@ -502,9 +507,9 @@ describe('同一角色在两个分组相反覆盖，各自 enable 得到相反�
       ['SameQA', 'task'],
     ]);
 
-    // 角色库默认仍是原值（快照差异只来自分组覆盖，不是角色库被改）
-    expect(getRole(db, dev.id)?.lifecycle).toBe('resident');
-    expect(getRole(db, qa.id)?.lifecycle).toBe('task');
+    // 角色库始终没有生命周期字段：快照差异只来自分组覆盖
+    expect(getRole(db, dev.id)).not.toHaveProperty('lifecycle');
+    expect(getRole(db, qa.id)).not.toHaveProperty('lifecycle');
     db.close();
   });
 

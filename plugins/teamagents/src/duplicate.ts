@@ -87,7 +87,8 @@ function nextCopyName(base: string, taken: (candidate: string) => boolean): stri
 /**
  * 角色复制体的字段投影：除 `id` / `name` / 创建时间外**逐字段照抄**（§25.1）——
  * description / prompt / provider / model / reasoningEffort / color / avatar / sort /
- * enabled / lifecycle / agentPreset。空串、`0`、`false`、`task` 都原样保留，不做「补默认」。
+ * enabled / agentPreset。空串、`0`、`false` 都原样保留，不做「补默认」。
+ * （M24 / D80：角色不再有生命周期字段，会话策略只在分组里设置。）
  */
 function roleFieldsOf(role: Role): Record<string, unknown> {
   return {
@@ -100,7 +101,6 @@ function roleFieldsOf(role: Role): Record<string, unknown> {
     avatar: role.avatar,
     sort: role.sort,
     enabled: role.enabled,
-    lifecycle: role.lifecycle,
     agentPreset: role.agentPreset,
   };
 }

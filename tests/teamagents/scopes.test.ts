@@ -19,7 +19,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { createRole, MIGRATIONS, migrateSchema, type IdGen } from '../../plugins/teamagents/src/db.js';
+import { createRole, createTeam, MIGRATIONS, migrateSchema, type IdGen } from '../../plugins/teamagents/src/db.js';
 import {
   dispatchToMember,
   type DispatchDeps,
@@ -600,7 +600,7 @@ function writeScopesOf(db: NodeSqliteDb, roomId: string, roleId: string): string
   ).write_scopes;
 }
 
-/** 只含一个 task 生命周期成员的装配（reset_team 的目标：一次性成员会被清理簿记） */
+/** 只含一个单任务（task）成员的装配（reset_team 的目标：单任务成员会被清理簿记） */
 async function mountTaskHarness(): Promise<{
   db: NodeSqliteDb;
   tools: RegisteredTool[];
@@ -610,8 +610,10 @@ async function mountTaskHarness(): Promise<{
 }> {
   const db = openMemoryDb();
   const gen = makeIdGen();
-  const worker = createRole(db, { name: 'Worker', description: '一次性任务', lifecycle: 'task' }, gen);
-  await enableRoom(db, { sessionId: ROOM, teamId: undefined, roleIds: [worker.id] }, ALWAYS);
+  const worker = createRole(db, { name: 'Worker', description: '单任务' }, gen);
+  // 会话策略只能由预分组设置（M24 / D80：角色库已无 lifecycle）
+  const team = createTeam(db, { name: '单任务组', members: [{ roleId: worker.id, lifecycle: 'task' }] }, gen);
+  await enableRoom(db, { sessionId: ROOM, teamId: team.id }, ALWAYS);
   const tools: RegisteredTool[] = [];
   const subagents = fakeSubagents();
   let request = 0;
@@ -705,7 +707,7 @@ describe('所有投递通道都刷新 write_scopes（I1：每次派发覆盖为�
     }
   });
 
-  it('reset_team：一次性成员重拉前旧声明一并清空（write_scopes = []），行回「未入群」', async () => {
+  it('reset_team：单任务成员重拉前旧声明一并清空（write_scopes = []），行回「未激活」', async () => {
     const h = await mountTaskHarness();
     try {
       await toolOf(h, 'teamagents_dispatch').execute({ role: 'Worker', task: '实现', writeScopes: ['src'] }, EXEC);
@@ -768,8 +770,8 @@ afterAll(() => {
   fs.rmSync(tmp, { recursive: true, force: true });
 });
 
-describe('迁移 v9（M14 / D65：room_members.write_scopes，只追加）', () => {
-  it('新库：write_scopes NOT NULL DEFAULT \'[]\'（PRAGMA table_info）', () => {
+describe('迁移 v9–v11（write_scopes 只追加；v11 删 roles.lifecycle）', () => {
+  it("新库：write_scopes NOT NULL DEFAULT '[]'（PRAGMA table_info）", () => {
     const db = openMemoryDb();
     const columns = db.prepare('PRAGMA table_info(room_members)').all() as Array<{
       name: string;
@@ -777,18 +779,18 @@ describe('迁移 v9（M14 / D65：room_members.write_scopes，只追加）', () 
       dflt_value: string | null;
     }>;
     expect(columns.find((column) => column.name === 'write_scopes')).toMatchObject({ notnull: 1, dflt_value: "'[]'" });
-    expect(db.userVersion()).toBe(10);
+    expect(db.userVersion()).toBe(11);
     db.close();
   });
 
-  it('v8 库升级到 v10：旧数据零损失、write_scopes 由 DEFAULT 回填 []、重开幂等', () => {
+  it('v8 库升级到 v11：旧数据零损失、write_scopes 由 DEFAULT 回填 []、roles.lifecycle 删列、重开幂等', () => {
     const file = path.join(tmp, 'v8-upgrade.db');
     openRawV8Database(file);
 
     const db = new NodeSqliteDb(file);
     migrateSchema(db);
-    expect(db.userVersion()).toBe(10);
-    expect(migrationVersions(db)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+    expect(db.userVersion()).toBe(11);
+    expect(migrationVersions(db)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
     // 旧成员行逐字段零损失 + 新列回填 []（不参与重叠比较，行为与 v1.7.0 一致）
     const member = db
       .prepare(
@@ -807,19 +809,18 @@ describe('迁移 v9（M14 / D65：room_members.write_scopes，只追加）', () 
       dispatch_count: 3,
       write_scopes: '[]',
     });
-    expect((db.prepare('SELECT name, lifecycle, avatar FROM roles WHERE id = ?').get('role-old') as Record<string, unknown>)).toEqual({
-      name: 'OldDev',
-      lifecycle: 'task',
-      avatar: 'bun',
-    });
+    // v11：roles.lifecycle 删列（角色库不再有会话策略）；其余角色字段零损失
+    const roleColumns = (db.prepare('PRAGMA table_info(roles)').all() as Array<{ name: string }>).map((column) => column.name);
+    expect(roleColumns).not.toContain('lifecycle');
+    expect(db.prepare('SELECT name, avatar FROM roles WHERE id = ?').get('role-old')).toEqual({ name: 'OldDev', avatar: 'bun' });
     expect((db.prepare('SELECT team_name FROM rooms WHERE id = ?').get('s-old') as { team_name: string }).team_name).toBe('旧组');
     db.close();
 
     // 重开幂等：不重复追加迁移记录、新列保持默认
     const reopened = new NodeSqliteDb(file);
     migrateSchema(reopened);
-    expect(reopened.userVersion()).toBe(10);
-    expect(migrationVersions(reopened)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+    expect(reopened.userVersion()).toBe(11);
+    expect(migrationVersions(reopened)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
     expect((reopened.prepare('SELECT write_scopes FROM room_members WHERE room_id = ?').get('s-old') as { write_scopes: string }).write_scopes).toBe(
       '[]',
     );
