@@ -38,11 +38,11 @@
       "versions": [
         {
           "version": "0.1.5",
-          "publishTimestamp": 1796637645,
+          "publishTimestamp": 1796648408,
           "source": {
             "type": "git",
             "url": "https://github.com/zh880517/dsh_plugins",
-            "commit": "7f392a1b4d8dbbba9b8162589422dabef0c50c8e",
+            "commit": "ec061ee8f42272433012515c8484b1af3aef711a",
             "path": "plugins/aiworkflow"
           }
         },
@@ -54,55 +54,6 @@
             "url": "https://github.com/zh880517/AIWorkFlow",
             "commit": "dc5faf6edc10f568281ed03634086b9815458066",
             "path": "plugins/aiworkflow"
-          }
-        }
-      ]
-    },
-    {
-      "name": "@delete-guard/dsh-plugin",
-      "title": {
-        "en": "Delete guard",
-        "zh": "删除审批"
-      },
-      "description": {
-        "en": "Full access plus a delete-only gate: deletions outside the workspace ask for approval; approved directories are written to the workspace-root .allowlist.",
-        "zh": "完全权限 + 删除审批：只拦工作区外的文件删除，批准后目录写入工作区根 .allowlist。"
-      },
-      "icon": "../plugins/delete-guard/icon.svg",
-      "author": "zh880517",
-      "homepage": "https://github.com/zh880517/dsh_plugins",
-      "repository": {
-        "url": "https://github.com/zh880517/dsh_plugins",
-        "directory": "plugins/delete-guard"
-      },
-      "metadata": {
-        "keywords": [
-          "delete",
-          "guard",
-          "approval",
-          "permission",
-          "dsh"
-        ]
-      },
-      "versions": [
-        {
-          "version": "0.1.1",
-          "publishTimestamp": 1796637645,
-          "source": {
-            "type": "git",
-            "url": "https://github.com/zh880517/dsh_plugins",
-            "commit": "7f392a1b4d8dbbba9b8162589422dabef0c50c8e",
-            "path": "plugins/delete-guard"
-          }
-        },
-        {
-          "version": "0.1.0",
-          "publishTimestamp": 1796633579,
-          "source": {
-            "type": "git",
-            "url": "https://github.com/zh880517/dsh_plugins",
-            "commit": "83baed450ae6cfa23fc7ab0d28397cba5954a866",
-            "path": "plugins/delete-guard"
           }
         }
       ]
@@ -136,11 +87,11 @@
       "versions": [
         {
           "version": "0.1.2",
-          "publishTimestamp": 1796637645,
+          "publishTimestamp": 1796648408,
           "source": {
             "type": "git",
             "url": "https://github.com/zh880517/dsh_plugins",
-            "commit": "7f392a1b4d8dbbba9b8162589422dabef0c50c8e",
+            "commit": "ec061ee8f42272433012515c8484b1af3aef711a",
             "path": "plugins/handoff"
           }
         },
@@ -200,11 +151,11 @@
       "versions": [
         {
           "version": "0.10.5",
-          "publishTimestamp": 1796637645,
+          "publishTimestamp": 1796648408,
           "source": {
             "type": "git",
             "url": "https://github.com/zh880517/dsh_plugins",
-            "commit": "7f392a1b4d8dbbba9b8162589422dabef0c50c8e",
+            "commit": "ec061ee8f42272433012515c8484b1af3aef711a",
             "path": "plugins/kinemesh"
           }
         },
@@ -300,11 +251,11 @@
       "versions": [
         {
           "version": "0.3.5",
-          "publishTimestamp": 1796637645,
+          "publishTimestamp": 1796648408,
           "source": {
             "type": "git",
             "url": "https://github.com/zh880517/dsh_plugins",
-            "commit": "7f392a1b4d8dbbba9b8162589422dabef0c50c8e",
+            "commit": "ec061ee8f42272433012515c8484b1af3aef711a",
             "path": "plugins/stock-push"
           }
         },
@@ -412,11 +363,11 @@
       "versions": [
         {
           "version": "1.10.7",
-          "publishTimestamp": 1796637645,
+          "publishTimestamp": 1796648408,
           "source": {
             "type": "git",
             "url": "https://github.com/zh880517/dsh_plugins",
-            "commit": "7f392a1b4d8dbbba9b8162589422dabef0c50c8e",
+            "commit": "ec061ee8f42272433012515c8484b1af3aef711a",
             "path": "plugins/teamagents"
           }
         },
