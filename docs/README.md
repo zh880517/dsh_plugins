@@ -25,6 +25,7 @@
 | 插件 | 文档入口 | 代码目录 | 市场条目 |
 |---|---|---|---|
 | aiworkflow | [docs/plugins/aiworkflow/README.md](./plugins/aiworkflow/README.md) | `plugins/aiworkflow/` | `@aiworkflow/dsh-plugin` |
+| delete-guard | [docs/plugins/delete-guard/README.md](./plugins/delete-guard/README.md) | `plugins/delete-guard/` | `@delete-guard/dsh-plugin` |
 | handoff | [docs/plugins/handoff/README.md](./plugins/handoff/README.md) | `plugins/handoff/` | `@handoff/dsh-plugin` |
 | kinemesh | [docs/plugins/kinemesh/README.md](./plugins/kinemesh/README.md) | `plugins/kinemesh/` | `@kinemesh/dsh-plugin` |
 | stock-push | [docs/plugins/stock-push/README.md](./plugins/stock-push/README.md) | `plugins/stock-push/` | `@stock-push/dsh-plugin` |
