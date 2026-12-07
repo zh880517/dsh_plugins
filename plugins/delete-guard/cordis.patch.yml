@@ -1,0 +1,24 @@
+# 新增 delete-guard 预设；同时原样保留 base 的 read-only / workspace-write / danger-full-access。
+# 菜单不会少任何原有选项（仅可查看、工作区内修改、完全权限、自动审查都还在），只多一项“删除审批”。
+# 注意：Loader 的 config 覆盖是整体替换；如果你自己加过自定义预设，需要把本表与自定义预设合并。
+- insert:
+    - id: delete-guard
+      name: '@delete-guard/dsh-plugin'
+- id: permission
+  name: '@deepseek-ai/dsh-permission-presets'
+  config:
+    presets:
+      read-only:
+        sandbox: read-only
+        approval: ask
+      workspace-write:
+        sandbox: workspace-write
+        approval: ask
+      danger-full-access:
+        sandbox: danger-full-access
+        approval: never
+      delete-guard:
+        sandbox: danger-full-access
+        approval: ask
+        name: 🗑 删除审批
+        description: 完全权限；仅工作区外的文件删除需要审批，批准后目录写入 .allowlist

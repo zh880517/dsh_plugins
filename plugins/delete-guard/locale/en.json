@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Delete guard",
+    "description": "Full access plus a delete-only gate: deletions outside the workspace ask for approval, and approved directories are written to the workspace-root .allowlist."
+  }
+}
