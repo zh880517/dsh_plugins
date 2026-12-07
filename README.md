@@ -8,7 +8,6 @@ DSH 侧就是 Plugins 里的多张卡片，各自安装、开关、卸载、升�
 | 插件 | 一句话 | 安装 | 文档 |
 |---|---|---|---|
 | aiworkflow | 把流程画成图，Agent 一次只领一步 | `git+https://github.com/zh880517/dsh_plugins.git#main&path:/plugins/aiworkflow` | [docs/plugins/aiworkflow](docs/plugins/aiworkflow/README.md) |
-| delete-guard | 完全权限之外加一个“删除审批”选项：只拦工作区外的文件删除，批准后目录写入工作区根 `.allowlist`；写入、git、npm 照常 | `git+https://github.com/zh880517/dsh_plugins.git#main&path:/plugins/delete-guard` | [docs/plugins/delete-guard](docs/plugins/delete-guard/README.md) |
 | handoff | 用一次摘要把整个会话后缀换成一份可复核的交接单 | `git+https://github.com/zh880517/dsh_plugins.git#main&path:/plugins/handoff` | [docs/plugins/handoff](docs/plugins/handoff/README.md) |
 | kinemesh | 游戏三维模型/动画资源的 AI 预览与分析（动析）：动画片段/骨骼/网格信息、单位体检、按视角截图、动作分析与骨架识别、**独立 mesh 文件绑定**（动作不带 mesh 时按文件内容识别网格文件并按骨骼名绑定，含根朝向校正）、**独立预览页层级列表**（进程内记录、可删除）；三入口（侧边栏独立预览页 / `/kinemesh` 命令 / 会话页签），预览支持显示方式切换、root motion 锁定、轴参考 | `git+https://github.com/zh880517/dsh_plugins.git#main&path:/plugins/kinemesh` | [docs/plugins/kinemesh](docs/plugins/kinemesh/README.md) |
 | stock-push | 接收股票量化服务（node-server）的 AI 选股/持仓与卖出实时推送：宿主持久订阅 SSE，页面走同源增量路由看推送与历史，Agent 可查推送状态、最近事件与历史记录 | `git+https://github.com/zh880517/dsh_plugins.git#main&path:/plugins/stock-push` | [docs/plugins/stock-push](docs/plugins/stock-push/README.md) |
