@@ -20,3 +20,7 @@ tests/fixtures/kinemesh/
 
 # CodeGraph 本地索引（每台机器重建，不提交）
 .codegraph/
+
+# Python 字节码缓存：delete-guard 的 sitecustomize 走 PYTHONPATH 导入，跑起来就会生成
+__pycache__/
+*.pyc

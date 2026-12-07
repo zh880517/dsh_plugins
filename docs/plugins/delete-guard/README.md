@@ -7,7 +7,7 @@
 - 工作区内删除：直接放行；
 - 工作区外删除：弹审批；批准后目录写入工作区根 `.allowlist`，以后该目录下的删除不再询问；
 - 脚本删除：Node / Python 通过删除钩子拦截（MVP 未覆盖 PowerShell 脚本）；
-- `.allowlist` / `.delete-guard` 受保护，防止 Agent 自己改白名单。
+- 工作区根只有一个 `.allowlist`：状态行表示启用/停用，下面是已批准目录；它受保护，防止 Agent 自己改白名单。
 
 ## 安装
 
@@ -54,7 +54,7 @@ python cleanup.py
 - Node：`NODE_OPTIONS=--require <hooks>/node-delete-guard.cjs`；
 - Python：`PYTHONPATH=<hooks>`，加载 `sitecustomize.py`。
 
-钩子只在工作区根存在 `.delete-guard` 时生效；删除工作区外目标时抛 `DELETE_GUARD_DENIED`：
+钩子只在工作区根的 `.allowlist` 状态为 `enabled` 时生效；删除工作区外目标时抛 `DELETE_GUARD_DENIED`：
 
 ```
 DELETE_GUARD_DENIED: delete "C:\...\x" is outside workspace "D:\proj" and not in .allowlist.
@@ -65,24 +65,33 @@ Agent 调 `delete_guard_approve({ directory })` → 原生审批 → 批准后�
 
 ### 状态诊断
 
-`delete_guard_status` 返回：当前预设、权限菜单可选预设、工作区根、`.allowlist` 条目、脚本钩子路径与是否可用。
+`delete_guard_status` 返回：当前预设、权限菜单可选预设、工作区根、守卫文件路径与是否启用、`.allowlist` 条目、脚本钩子路径与是否可用。
 
-## `.allowlist`
+## `.allowlist`（唯一的守卫文件）
 
 工作区根文件，一行一个目录，`#` 注释；相对路径按工作区根解析：
 
 ```
-# delete-guard allowlist
+# delete-guard: enabled
+# 一行一个目录（绝对路径或相对工作区根）；这些目录下的删除不再需要审批。
 C:\Users\admin\AppData\Local\Temp\some-project
 D:\shared\data
 ```
+
+首行是**状态行**，取代了 0.1.0 的独立标记文件 `.delete-guard`：
+
+- `# delete-guard: enabled` → 守卫生效（命令层始终按预设判定，脚本钩子靠它生效）；
+- `# delete-guard: disabled` → 守卫暂停，已批准目录保留，切回预设时直接复用；
+- 没有状态行 → 不是本插件的文件，钩子不会把它当成守卫（项目里别的工具的同名文件不受影响）。
+
+Host 在会话进入"删除审批"时把状态改成 `enabled`；切回其它预设且没有活跃会话时改成 `disabled`；状态为 `disabled` 且一条目录都没有时直接删掉文件，不留空壳。
 
 语义：
 
 - 工作区根本身**隐含允许**；
 - 条目目录及其子目录的删除允许；
-- 审批通过后由 Host 原子追加；
-- `.allowlist` 与 `.delete-guard` 本身被保护：Agent 的 `write`/`edit`/删除、Node/Python 钩子写入都会被拒绝。
+- 审批通过后由 Host 原子追加（必要时一并把状态改回 `enabled`）；
+- `.allowlist` 本身被保护：Agent 的 `write`/`edit`/删除、Node/Python 钩子写入都会被拒绝。
 
 ## 会做什么 / 不会做什么
 
@@ -97,8 +106,8 @@ D:\shared\data
 
 - **不覆盖 PowerShell 脚本（.ps1）**：`pwsh` 固定 `-NoProfile`，没有通用钩子；直接 `Remove-Item` 命令仍会拦。
 - **不是安全边界**：native 模块、`spawn` 的 `cmd`/`pwsh`、清空环境变量的脚本可绕过；防误删足够，防对抗不够。
-- **不拦读、写、git、npm**；`git clean -fdx` 不经过守卫，可能删掉未跟踪的 `.allowlist` / `.delete-guard`。
-- **不自动创建 `.gitignore` 条目**：建议把 `.delete-guard` 加进 `.gitignore`；`.allowlist` 是否提交由你决定。
+- **不拦读、写、git、npm**；`git clean -fdx` 不经过守卫，可能删掉未跟踪的 `.allowlist`（状态与已批准目录一起丢，需要重新审批）。
+- **不自动创建 `.gitignore` 条目**：`.allowlist` 是机器本地状态，建议自行加进 `.gitignore`。
 
 ## 已知限制
 

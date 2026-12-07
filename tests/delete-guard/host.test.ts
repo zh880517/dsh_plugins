@@ -42,17 +42,19 @@ interface Harness {
   readonly handler: (exec: any, next: () => Promise<any>) => Promise<any>;
   readonly approvalCalls: Array<Record<string, unknown>>;
   readonly tools: Map<string, any>;
+  setPreset(preset: string): void;
 }
 
 function harness(preset: string, approvalOutcome: string): Harness {
   const session = { id: 'session-test', header: { cwd: workspace } };
   const approvalCalls: Array<Record<string, unknown>> = [];
   const tools = new Map<string, any>();
+  let current = preset;
   let preExecute: any;
   const ctx: any = {
     sessions: { get: () => session, list: () => [session] },
     workingDirectory: { get: () => workspace },
-    permissionPresets: { current: () => preset },
+    permissionPresets: { current: () => current },
     approval: {
       async request(request: Record<string, unknown>) {
         approvalCalls.push(request);
@@ -86,30 +88,40 @@ function harness(preset: string, approvalOutcome: string): Harness {
   };
   apply(ctx);
   if (preExecute === undefined) throw new Error('pre-execute listener not registered');
-  return { ctx, handler: preExecute, approvalCalls, tools };
+  return {
+    ctx,
+    handler: preExecute,
+    approvalCalls,
+    tools,
+    setPreset(next: string) {
+      current = next;
+    },
+  };
 }
 
 const nextAllow = async (): Promise<unknown> => ({ kind: 'allow' });
+
+function pwshDelete(file: string): any {
+  return {
+    agent: { id: 'session-test' },
+    name: 'pwsh',
+    arguments: { command: `Remove-Item -Force "${file}"` },
+    callId: 'call-x',
+    signal: undefined,
+  };
+}
 
 describe('Host 删除审批接线', () => {
   it('delete-guard 预设下，工作区外删除获批后写入 allowlist 并放行', async () => {
     const h = harness('delete-guard', 'allowed-once');
     const outsideFile = path.join(outside, 'a.txt');
     fs.writeFileSync(outsideFile, 'x');
-    const result = await h.handler(
-      {
-        agent: { id: 'session-test' },
-        name: 'pwsh',
-        arguments: { command: `Remove-Item -Force "${outsideFile}"` },
-        callId: 'call-1',
-        signal: undefined,
-      },
-      nextAllow,
-    );
+    const result = await h.handler(pwshDelete(outsideFile), nextAllow);
     expect(result).toEqual({ kind: 'allow' });
     expect(h.approvalCalls.length).toBe(1);
-    const allowlist = fs.readFileSync(path.join(workspace, '.allowlist'), 'utf8');
-    expect(allowlist).toContain(path.resolve(outside));
+    const text = fs.readFileSync(path.join(workspace, '.allowlist'), 'utf8');
+    expect(text).toContain('# delete-guard: enabled');
+    expect(text).toContain(path.resolve(outside));
   });
 
   it('拒绝审批时返回 deny，不执行', async () => {
@@ -117,19 +129,10 @@ describe('Host 删除审批接线', () => {
     const outsideFile = path.join(outside, 'b.txt');
     fs.writeFileSync(outsideFile, 'x');
     let nextCalled = false;
-    const result = await h.handler(
-      {
-        agent: { id: 'session-test' },
-        name: 'pwsh',
-        arguments: { command: `Remove-Item -Force "${outsideFile}"` },
-        callId: 'call-2',
-        signal: undefined,
-      },
-      async () => {
-        nextCalled = true;
-        return { kind: 'allow' };
-      },
-    );
+    const result = await h.handler(pwshDelete(outsideFile), async () => {
+      nextCalled = true;
+      return { kind: 'allow' };
+    });
     expect(result.kind).toBe('deny');
     expect(nextCalled).toBe(false);
   });
@@ -138,16 +141,7 @@ describe('Host 删除审批接线', () => {
     const h = harness('danger-full-access', 'rejected');
     const outsideFile = path.join(outside, 'c.txt');
     fs.writeFileSync(outsideFile, 'x');
-    const result = await h.handler(
-      {
-        agent: { id: 'session-test' },
-        name: 'pwsh',
-        arguments: { command: `Remove-Item -Force "${outsideFile}"` },
-        callId: 'call-3',
-        signal: undefined,
-      },
-      nextAllow,
-    );
+    const result = await h.handler(pwshDelete(outsideFile), nextAllow);
     expect(result).toEqual({ kind: 'allow' });
     expect(h.approvalCalls.length).toBe(0);
   });
@@ -175,5 +169,21 @@ describe('Host 删除审批接线', () => {
     const result = await tool.execute({ directory: outside }, { agent: { id: 'session-test' }, signal: undefined });
     expect(result.ok).toBe(true);
     expect(fs.readFileSync(path.join(workspace, '.allowlist'), 'utf8')).toContain(path.resolve(outside));
+  });
+
+  it('切回其它预设：同一个文件改成 disabled，已批准目录保留', async () => {
+    const h = harness('delete-guard', 'allowed-once');
+    const outsideFile = path.join(outside, 'd.txt');
+    fs.writeFileSync(outsideFile, 'x');
+    await h.handler(pwshDelete(outsideFile), nextAllow);
+
+    h.setPreset('danger-full-access');
+    const result = await h.handler(pwshDelete(outsideFile), nextAllow);
+    expect(result).toEqual({ kind: 'allow' });
+
+    const text = fs.readFileSync(path.join(workspace, '.allowlist'), 'utf8');
+    expect(text).toContain('# delete-guard: disabled');
+    expect(text).toContain(path.resolve(outside));
+    expect(fs.existsSync(path.join(workspace, '.delete-guard'))).toBe(false);
   });
 });

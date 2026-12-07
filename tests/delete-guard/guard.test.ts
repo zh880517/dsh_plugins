@@ -7,12 +7,18 @@ import { spawnSync } from 'node:child_process';
 import { afterAll, describe, expect, it } from 'vitest';
 
 import {
+  ALLOWLIST_FILE,
   appendAllowlist,
   directoryOfTarget,
+  disableGuardIfIdle,
+  ensureGuardEnabled,
+  guardStateFromText,
   isDeletionAllowed,
+  isGuardEnabled,
   isSafeWorkspace,
   parseDeleteCommand,
   readAllowlist,
+  readGuardState,
   workspacePaths,
 } from '../../plugins/delete-guard/src/policy.js';
 
@@ -36,9 +42,9 @@ function write(file: string, text = 'x'): string {
   return file;
 }
 
-function resetGuardFiles(): void {
-  fs.writeFileSync(path.join(workspace, '.delete-guard'), 'enabled\n', 'utf8');
-  fs.writeFileSync(path.join(workspace, '.allowlist'), '# test\n', 'utf8');
+/** 守卫文件只有一个 .allowlist：首行状态行，下面才是目录。 */
+function resetGuardFiles(state: 'enabled' | 'disabled' = 'enabled'): void {
+  fs.writeFileSync(workspacePaths(workspace).guardFile, `# delete-guard: ${state}\n# test\n`, 'utf8');
 }
 
 afterAll(() => {
@@ -71,12 +77,14 @@ describe('删除命令解析', () => {
     expect(result.outside).toContain(path.resolve(src));
   });
 
-  it('写/删 .allowlist 与 .delete-guard 会被识别为保护文件命中', () => {
+  it('写/删 .allowlist 会被识别为保护文件命中', () => {
     resetGuardFiles();
     expect(parseDeleteCommand(`Set-Content -Path .allowlist -Value x`, workspace, workspace).protectedHits.length).toBe(1);
-    expect(parseDeleteCommand(`Remove-Item .delete-guard -Force`, workspace, workspace).protectedHits.length).toBe(1);
+    expect(parseDeleteCommand(`Remove-Item .allowlist -Force`, workspace, workspace).protectedHits.length).toBe(1);
     expect(parseDeleteCommand(`echo x > .allowlist`, workspace, workspace).protectedHits.length).toBe(1);
     expect(parseDeleteCommand(`Get-Content .allowlist`, workspace, workspace).protectedHits).toEqual([]);
+    // 合并后 .delete-guard 不再是守卫文件，删它不算命中保护。
+    expect(parseDeleteCommand(`Remove-Item .delete-guard -Force`, workspace, workspace).protectedHits).toEqual([]);
   });
 
   it('嵌套 pwsh -Command 会被递归解析', () => {
@@ -111,6 +119,62 @@ describe('删除命令解析', () => {
   });
 });
 
+describe('单一守卫文件（.allowlist）', () => {
+  it('工作区根只有 .allowlist 一个文件，状态行表示启用/停用', () => {
+    const { guardFile } = workspacePaths(workspace);
+    expect(path.basename(guardFile)).toBe(ALLOWLIST_FILE);
+    fs.rmSync(guardFile, { force: true });
+    expect(readGuardState(workspace)).toBe('missing');
+
+    ensureGuardEnabled(workspace);
+    expect(readGuardState(workspace)).toBe('enabled');
+    expect(isGuardEnabled(workspace)).toBe(true);
+    const guardFiles = fs
+      .readdirSync(workspace)
+      .filter((name) => name.includes('allowlist') || name.includes('delete-guard'));
+    expect(guardFiles).toEqual([ALLOWLIST_FILE]);
+  });
+
+  it('停用只改状态行，已批准目录保留；再启用直接复用', () => {
+    fs.rmSync(workspacePaths(workspace).guardFile, { force: true });
+    fs.mkdirSync(granted, { recursive: true });
+    appendAllowlist(workspace, [granted]);
+    expect(readGuardState(workspace)).toBe('enabled');
+
+    disableGuardIfIdle(workspace);
+    expect(readGuardState(workspace)).toBe('disabled');
+    expect(readAllowlist(workspace)).toContain(path.resolve(granted));
+
+    ensureGuardEnabled(workspace);
+    expect(readGuardState(workspace)).toBe('enabled');
+    expect(readAllowlist(workspace)).toContain(path.resolve(granted));
+  });
+
+  it('没有条目时停用直接删文件，不留空壳', () => {
+    const { guardFile } = workspacePaths(workspace);
+    fs.writeFileSync(guardFile, '# delete-guard: enabled\n', 'utf8');
+    disableGuardIfIdle(workspace);
+    expect(fs.existsSync(guardFile)).toBe(false);
+  });
+
+  it('兼容 0.1.0：旧的 .delete-guard 标记会被清掉', () => {
+    const legacy = path.join(workspace, '.delete-guard');
+    fs.writeFileSync(legacy, 'enabled\n', 'utf8');
+    fs.rmSync(workspacePaths(workspace).guardFile, { force: true });
+    ensureGuardEnabled(workspace);
+    expect(fs.existsSync(legacy)).toBe(false);
+    expect(readGuardState(workspace)).toBe('enabled');
+  });
+
+  it('同名的外来 .allowlist（没有状态行）不被当成守卫文件', () => {
+    fs.writeFileSync(workspacePaths(workspace).guardFile, '# other tool\nD:\\x\n', 'utf8');
+    expect(readGuardState(workspace)).toBe('foreign');
+    expect(isGuardEnabled(workspace)).toBe(false);
+    expect(guardStateFromText('# delete-guard: disabled\n')).toBe('disabled');
+    expect(guardStateFromText('nothing here\n')).toBeUndefined();
+  });
+});
+
 describe('Node 删除钩子', () => {
   it('工作区内删除放行、工作区外删除被拒、allowlist 目录放行', () => {
     resetGuardFiles();
@@ -138,6 +202,18 @@ describe('Node 删除钩子', () => {
     expect(fs.existsSync(grantedFile)).toBe(false);
   });
 
+  it('状态 disabled 时完全放行', () => {
+    resetGuardFiles('disabled');
+    const outsideFile = write(path.join(outside, 'node-disabled.txt'));
+    const run = spawnSync(
+      process.execPath,
+      ['-e', "const fs=require('node:fs'); fs.rmSync(process.argv[1], {force:true}); console.log('OK');", outsideFile],
+      { cwd: workspace, env: { ...process.env, NODE_OPTIONS: `--require ${nodeHook}` }, encoding: 'utf8' },
+    );
+    expect(run.stdout.trim()).toBe('OK');
+    expect(fs.existsSync(outsideFile)).toBe(false);
+  });
+
   it('写 .allowlist 被拒，写工作区普通文件放行', () => {
     resetGuardFiles();
     const run = (code: string) =>
@@ -154,7 +230,7 @@ describe('Node 删除钩子', () => {
 const hasPython = spawnSync('python', ['--version'], { encoding: 'utf8' }).status === 0;
 
 describe.skipIf(!hasPython)('Python 删除钩子', () => {
-  it('工作区内放行、工作区外拒绝、写 allowlist 拒绝', () => {
+  it('工作区内放行、工作区外拒绝、写 allowlist 拒绝、disabled 放行', () => {
     resetGuardFiles();
     const insideFile = write(path.join(workspace, 'py-inside.txt'));
     const outsideFile = write(path.join(outside, 'py-outside.txt'));
@@ -179,5 +255,10 @@ describe.skipIf(!hasPython)('Python 删除钩子', () => {
     const writeResult = spawnSync('python', ['-c', writeCode], { cwd: workspace, env: { ...process.env, PYTHONPATH: hooksDir }, encoding: 'utf8' });
     expect(writeResult.status).not.toBe(0);
     expect(writeResult.stderr).toContain('DELETE_GUARD_DENIED');
+
+    resetGuardFiles('disabled');
+    const afterDisable = run(outsideFile);
+    expect(afterDisable.stdout.trim()).toBe('OK');
+    expect(fs.existsSync(outsideFile)).toBe(false);
   });
 });
