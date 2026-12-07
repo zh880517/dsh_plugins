@@ -38,11 +38,11 @@
       "versions": [
         {
           "version": "0.1.5",
-          "publishTimestamp": 1796491527,
+          "publishTimestamp": 1796633579,
           "source": {
             "type": "git",
             "url": "https://github.com/zh880517/dsh_plugins",
-            "commit": "17b5fd8643819846b57859156bff34037cbdbd37",
+            "commit": "83baed450ae6cfa23fc7ab0d28397cba5954a866",
             "path": "plugins/aiworkflow"
           }
         },
@@ -54,6 +54,45 @@
             "url": "https://github.com/zh880517/AIWorkFlow",
             "commit": "dc5faf6edc10f568281ed03634086b9815458066",
             "path": "plugins/aiworkflow"
+          }
+        }
+      ]
+    },
+    {
+      "name": "@delete-guard/dsh-plugin",
+      "title": {
+        "en": "Delete guard",
+        "zh": "删除审批"
+      },
+      "description": {
+        "en": "Full access plus a delete-only gate: deletions outside the workspace ask for approval; approved directories are written to the workspace-root .allowlist.",
+        "zh": "完全权限 + 删除审批：只拦工作区外的文件删除，批准后目录写入工作区根 .allowlist。"
+      },
+      "icon": "../plugins/delete-guard/icon.svg",
+      "author": "zh880517",
+      "homepage": "https://github.com/zh880517/dsh_plugins",
+      "repository": {
+        "url": "https://github.com/zh880517/dsh_plugins",
+        "directory": "plugins/delete-guard"
+      },
+      "metadata": {
+        "keywords": [
+          "delete",
+          "guard",
+          "approval",
+          "permission",
+          "dsh"
+        ]
+      },
+      "versions": [
+        {
+          "version": "0.1.0",
+          "publishTimestamp": 1796633579,
+          "source": {
+            "type": "git",
+            "url": "https://github.com/zh880517/dsh_plugins",
+            "commit": "83baed450ae6cfa23fc7ab0d28397cba5954a866",
+            "path": "plugins/delete-guard"
           }
         }
       ]
@@ -87,11 +126,11 @@
       "versions": [
         {
           "version": "0.1.2",
-          "publishTimestamp": 1796491527,
+          "publishTimestamp": 1796633579,
           "source": {
             "type": "git",
             "url": "https://github.com/zh880517/dsh_plugins",
-            "commit": "17b5fd8643819846b57859156bff34037cbdbd37",
+            "commit": "83baed450ae6cfa23fc7ab0d28397cba5954a866",
             "path": "plugins/handoff"
           }
         },
@@ -151,11 +190,11 @@
       "versions": [
         {
           "version": "0.10.5",
-          "publishTimestamp": 1796491527,
+          "publishTimestamp": 1796633579,
           "source": {
             "type": "git",
             "url": "https://github.com/zh880517/dsh_plugins",
-            "commit": "17b5fd8643819846b57859156bff34037cbdbd37",
+            "commit": "83baed450ae6cfa23fc7ab0d28397cba5954a866",
             "path": "plugins/kinemesh"
           }
         },
@@ -251,11 +290,11 @@
       "versions": [
         {
           "version": "0.3.5",
-          "publishTimestamp": 1796491527,
+          "publishTimestamp": 1796633579,
           "source": {
             "type": "git",
             "url": "https://github.com/zh880517/dsh_plugins",
-            "commit": "17b5fd8643819846b57859156bff34037cbdbd37",
+            "commit": "83baed450ae6cfa23fc7ab0d28397cba5954a866",
             "path": "plugins/stock-push"
           }
         },
@@ -363,11 +402,11 @@
       "versions": [
         {
           "version": "1.10.7",
-          "publishTimestamp": 1796491527,
+          "publishTimestamp": 1796633579,
           "source": {
             "type": "git",
             "url": "https://github.com/zh880517/dsh_plugins",
-            "commit": "17b5fd8643819846b57859156bff34037cbdbd37",
+            "commit": "83baed450ae6cfa23fc7ab0d28397cba5954a866",
             "path": "plugins/teamagents"
           }
         },
