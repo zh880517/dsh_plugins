@@ -716,3 +716,67 @@ describe('产物 chip 接入气泡与页签（M8）', () => {
     expect(html).toContain(`data-artifact-path="${ARTIFACT}"`);
   });
 });
+
+// ———————————————— 气泡时间戳（M25 / D81） ————————————————
+//
+// 口径：当天只给 HH:mm；跨日给 YYYY-MM-DD HH:mm（24 小时制）；system 不显示；解析失败不渲染。
+// 断言用「本地时间构造的 ISO」+ 手动算出的期望串，不依赖机器时区。
+function localIso(year: number, monthIndex: number, day: number, hour: number, minute: number): string {
+  return new Date(year, monthIndex, day, hour, minute, 0, 0).toISOString();
+}
+
+function pad2(value: number): string {
+  return String(value).padStart(2, '0');
+}
+
+describe('气泡时间戳（M25 / D81）', () => {
+  it('当天消息：只显示 HH:mm（不带日期）', () => {
+    const now = new Date();
+    const ts = localIso(now.getFullYear(), now.getMonth(), now.getDate(), 9, 5);
+    const html = renderToStaticMarkup(React.createElement(MessageBubble, { t: tr(), message: message({ kind: 'user', ts }) }));
+    expect(html).toContain('class="ta-bubble-time"');
+    expect(html).toContain(ts); // 静态渲染保留 dateTime 的驼峰 prop；浏览器 DOM 里 React 会写成 datetime 属性
+    expect(html).toContain('>09:05</time>');
+    // 可见文本里不带日期（dateTime 属性本身含 ISO 串，不能拿年份判）
+    expect(html).not.toMatch(/>\d{4}-\d{2}-\d{2} \d{2}:\d{2}<\/time>/);
+  });
+
+  it('跨日消息：显示 YYYY-MM-DD HH:mm（月日补零、24 小时制）', () => {
+    const yesterday = new Date();
+    yesterday.setDate(yesterday.getDate() - 1);
+    yesterday.setHours(21, 30, 0, 0);
+    const ts = yesterday.toISOString();
+    const expected = `${yesterday.getFullYear()}-${pad2(yesterday.getMonth() + 1)}-${pad2(yesterday.getDate())} 21:30`;
+    const html = renderToStaticMarkup(
+      React.createElement(MessageBubble, { t: tr(), message: message({ kind: 'member', authorName: 'Dev', ts }) }),
+    );
+    expect(html).toContain(`>${expected}</time>`);
+  });
+
+  it('三种气泡（user/lead/member）都带时间戳，system 播报不带', () => {
+    for (const kind of ['user', 'lead', 'member'] as const) {
+      const html = renderToStaticMarkup(React.createElement(MessageBubble, { t: tr(), message: message({ kind }) }));
+      expect(html, kind).toContain('class="ta-bubble-time"');
+    }
+    const system = renderToStaticMarkup(
+      React.createElement(MessageBubble, { t: tr(), message: message({ kind: 'system', content: '群聊已开启' }) }),
+    );
+    expect(system).not.toContain('ta-bubble-time');
+  });
+
+  it('时间解析不出来 → 不渲染时间元素（不留空行、不显示假时间）', () => {
+    const html = renderToStaticMarkup(
+      React.createElement(MessageBubble, { t: tr(), message: message({ kind: 'lead', ts: 'not-a-date' }) }),
+    );
+    expect(html).not.toContain('ta-bubble-time');
+  });
+
+  it('样式护栏：时间戳靠气泡右下角、等宽数字、用户气泡反色弱化', () => {
+    const css = fs.readFileSync(new URL('../../plugins/teamagents/src/styles.tsx', import.meta.url), 'utf8');
+    expect(css).toMatch(/\.ta-bubble-time\{[^}]*text-align:right/);
+    expect(css).toMatch(/\.ta-bubble-time\{[^}]*font-variant-numeric:tabular-nums/);
+    expect(css).toMatch(/\.ta-bubble-time\{[^}]*font-size:10px/);
+    expect(css).toMatch(/\.ta-bubble-user \.ta-bubble-time\{[^}]*opacity:\.75/);
+  });
+});
+

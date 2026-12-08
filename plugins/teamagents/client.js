@@ -991,6 +991,12 @@ var css = `
 .ta-bubble-toggle:hover{text-decoration:underline}
 .ta-bubble-toggle:focus-visible{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:2px}
 .ta-bubble-user .ta-bubble-toggle{color:var(--dsw-alias-bg-base)}
+/* M25 / D81：气泡尾部时间戳——当天 HH:mm、跨日 YYYY-MM-DD HH:mm（24 小时制）。
+   靠气泡右下角、等宽数字避免轮询重渲染时抖动；用户气泡用反色弱化，成员/Lead 用次要文字色。 */
+.ta-bubble-time{display:block;margin-top:4px;font-size:10px;line-height:1.2;
+  color:var(--dsw-alias-label-secondary);text-align:right;font-variant-numeric:tabular-nums;
+  white-space:nowrap;user-select:none}
+.ta-bubble-user .ta-bubble-time{color:var(--dsw-alias-bg-base);opacity:.75}
 .ta-bubble-member[data-color="blue"]{border-color:var(--dsw-static-blue-500, #4c8bf5)}
 .ta-bubble-member[data-color="violet"]{border-color:var(--dsw-static-violet-400, #8b5cf6)}
 .ta-bubble-member[data-color="green"]{border-color:var(--dsw-static-green-500, #22a06b)}
@@ -5963,6 +5969,30 @@ async function copyTextToClipboard(text, clipboard) {
 }
 //#endregion
 //#region
+/** 两位补零（小时/分钟/月/日） */
+function pad2(value) {
+	return String(value).padStart(2, "0");
+}
+/** 两个时间是否落在同一个**本地**日历日（跨年时年份也参与比较） */
+function sameLocalDay(left, right) {
+	return left.getFullYear() === right.getFullYear() && left.getMonth() === right.getMonth() && left.getDate() === right.getDate();
+}
+/**
+* 气泡时间戳文案（纯函数，便于直测）。
+* @param ts 消息时间（REST 契约的 ISO 字符串，UTC `Z` 结尾）
+* @param now 判定「当天」的参照时刻（缺省取当前时间；测试注入固定值）
+* @returns `HH:mm`（当天）/ `YYYY-MM-DD HH:mm`（跨日）/ `''`（无法解析）
+*/
+function formatBubbleTime(ts, now = /* @__PURE__ */ new Date()) {
+	if (typeof ts !== "string" || ts === "") return "";
+	const at = new Date(ts);
+	if (Number.isNaN(at.getTime())) return "";
+	const time = `${pad2(at.getHours())}:${pad2(at.getMinutes())}`;
+	if (sameLocalDay(at, now)) return time;
+	return `${at.getFullYear()}-${pad2(at.getMonth() + 1)}-${pad2(at.getDate())} ${time}`;
+}
+//#endregion
+//#region
 /**
 * layout effect 的 SSR 安全别名：静态渲染（renderToStaticMarkup，测试里大量使用）没有
 * window，直接用 useLayoutEffect 会打 React 的落盘警告；浏览器里用 layout effect 才能
@@ -6166,6 +6196,7 @@ function MessageBubble(props) {
 	}
 	const isUser = message.kind === "user";
 	const isRightSide = isUser || message.kind === "lead";
+	const bubbleTime = formatBubbleTime(message.ts);
 	const showToggle = overflowing || expanded;
 	const authorTarget = message.kind === "member" && props.mentionLookup !== void 0 ? props.mentionLookup(message.authorName) : null;
 	const authorAvatar = authorTarget !== null && authorTarget.kind === "member" ? authorTarget.entry.avatar ?? "" : "";
@@ -6209,7 +6240,10 @@ function MessageBubble(props) {
 		artifacts: message.meta?.artifacts ?? [],
 		t,
 		onCopy: props.onCopyPath
-	})));
+	}), bubbleTime !== "" && /* @__PURE__ */ react.createElement("time", {
+		className: "ta-bubble-time",
+		dateTime: message.ts
+	}, bubbleTime)));
 }
 /**
 * 群聊页签根组件（conversation.view 槽位渲染）。

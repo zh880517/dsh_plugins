@@ -47,6 +47,7 @@ import {
   type ChatScrollState,
 } from './chat-scroll.js';
 import { copyTextToClipboard, PATH_TOAST_CLEAR_MS, resolveClipboard } from './clipboard.js';
+import { formatBubbleTime } from './time.js';
 
 /**
  * layout effect 的 SSR 安全别名：静态渲染（renderToStaticMarkup，测试里大量使用）没有
@@ -344,6 +345,8 @@ export function MessageBubble(props: {
   // Lead 仍然带 Lead 徽标；row-reverse 下 author 节点排在主轴起点，即徽标在气泡右侧
   // （与 IM「自己这侧头像在最右」一致），与用户气泡的主色填充区分。
   const isRightSide = isUser || message.kind === 'lead';
+  // M25 / D81：气泡尾部时间戳（当天 HH:mm；跨日 YYYY-MM-DD HH:mm；解析失败 → 空串不渲染）
+  const bubbleTime = formatBubbleTime(message.ts);
   const showToggle = overflowing || expanded;
   // M11（D42 展示面④）：成员的快照头像不在消息体里——用 @解析器（同一份 roster 建）按作者名取；
   // 名册里没有该名字（成员被移出/旧快照）→ '' 走自动散列（同名恒定，观感不会跳）。
@@ -391,6 +394,13 @@ export function MessageBubble(props: {
         )}
         <MessageMetaChips message={message} t={t} mentionLookup={props.mentionLookup} />
         <ArtifactChips artifacts={message.meta?.artifacts ?? []} t={t} onCopy={props.onCopyPath} />
+        {/* M25 / D81：气泡尾部时间戳——当天只给 HH:mm，跨日给 YYYY-MM-DD HH:mm（24 小时制）；
+            解析不出来的旧行不渲染（不留空行/假时间）。`dateTime` 供读屏与 hover 语义。 */}
+        {bubbleTime !== '' && (
+          <time className="ta-bubble-time" dateTime={message.ts}>
+            {bubbleTime}
+          </time>
+        )}
       </div>
     </div>
   );

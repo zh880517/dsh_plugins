@@ -368,6 +368,12 @@ export const css = `
 .ta-bubble-toggle:hover{text-decoration:underline}
 .ta-bubble-toggle:focus-visible{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:2px}
 .ta-bubble-user .ta-bubble-toggle{color:var(--dsw-alias-bg-base)}
+/* M25 / D81：气泡尾部时间戳——当天 HH:mm、跨日 YYYY-MM-DD HH:mm（24 小时制）。
+   靠气泡右下角、等宽数字避免轮询重渲染时抖动；用户气泡用反色弱化，成员/Lead 用次要文字色。 */
+.ta-bubble-time{display:block;margin-top:4px;font-size:10px;line-height:1.2;
+  color:var(--dsw-alias-label-secondary);text-align:right;font-variant-numeric:tabular-nums;
+  white-space:nowrap;user-select:none}
+.ta-bubble-user .ta-bubble-time{color:var(--dsw-alias-bg-base);opacity:.75}
 .ta-bubble-member[data-color="blue"]{border-color:var(--dsw-static-blue-500, #4c8bf5)}
 .ta-bubble-member[data-color="violet"]{border-color:var(--dsw-static-violet-400, #8b5cf6)}
 .ta-bubble-member[data-color="green"]{border-color:var(--dsw-static-green-500, #22a06b)}
