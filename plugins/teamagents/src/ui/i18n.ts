@@ -318,6 +318,12 @@ const ZH: Record<string, string> = {
     '整条流程的公共约定（流程、交接、产物落点、术语与门禁口径）；开房时固化进房间，Lead 与每位成员都会看到。留空 = 不注入；之后改分组不影响已开启房间。',
   'team.promptError.tooLong.summary': '团队约定超长（{count} / {max} 字符）',
   'team.promptError.tooLong.hint': '删减到 {max} 字符以内；更长的材料放产物文件或角色职责提示词里。',
+  // M26（§33.3 / D82）：开发循环声明——只声明角色集合，不声明阶段顺序
+  'team.flow.label': '开发循环（流程，可选）',
+  'team.flow.hint': '勾选参与循环的角色；开房后会快照进房间——未进入循环时不能派这些角色，进入后按问题自由派发，出循环（结束任务）时它们全部重置。不勾选 = 本分组无流程（行为与旧版一致）。',
+  'team.flow.noMembers': '先在下面添加成员，才能勾选流程角色',
+  'team.flow.requireReview': '进入循环前需要方案审阅',
+  'team.flow.requireReviewHint': '勾选后，必须由「任务规划」签发方案审阅批准（覆盖任务清单），Lead 才能开始第一个循环。',
   'team.nameError.required.summary': '分组名不能为空',
   'team.nameError.required.hint': '名字至少填一个字（可以含空格、可以重名）。',
 };
@@ -639,6 +645,14 @@ const EN: Record<string, string> = {
   'team.promptError.tooLong.summary': 'Team convention is too long ({count} / {max} characters)',
   'team.promptError.tooLong.hint':
     'Trim it to {max} characters or fewer; put longer material in artifact files or role duty prompts.',
+  // M26 (§33.3 / D82): development loop declaration — role set only, no stage order
+  'team.flow.label': 'Development loop (flow, optional)',
+  'team.flow.hint':
+    'Tick the roles that take part in the loop. Snapshotted into the room at startup: outside a loop these roles cannot be dispatched; inside a loop the Lead dispatches freely by problem, and ending the loop resets all of them. Unticked = no flow (same as before).',
+  'team.flow.noMembers': 'Add members below before ticking loop roles',
+  'team.flow.requireReview': 'Require a plan review before entering the loop',
+  'team.flow.requireReviewHint':
+    'When ticked, the planning role must sign a plan-review approval (covering the task list) before the Lead can start the first loop.',
   'team.nameError.required.summary': 'Team name cannot be empty',
   'team.nameError.required.hint': 'Enter at least one character (spaces and duplicates are allowed).',
 };

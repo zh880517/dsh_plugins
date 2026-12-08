@@ -287,6 +287,35 @@ function readTeamMemberSource(object) {
 		roleIds
 	};
 }
+/**
+* 分组流程声明（M26 / D82）：`{ roles: string[], requireReview?: boolean }`。
+* - 省略字段 → undefined（不改）；`null` → null（清空流程）；
+* - `roles` 必须是 1–8 个**不重复的非空角色名**（角色名本身禁空白，见 readRoleName）；
+* - `requireReview` 省略 = false（进入循环不需要方案审阅）。
+*/
+function readFlowTemplate(object) {
+	if (!Object.hasOwn(object, "flowTemplate")) return void 0;
+	const value = object.flowTemplate;
+	if (value === null) return null;
+	if (typeof value !== "object" || Array.isArray(value)) fail$1("flowTemplate", `flowTemplate 必须是对象或 null（收到 ${JSON.stringify(value)}）`, "flowTemplate 传 { roles: [\"方案细化\",\"代码开发\",\"代码审查\",\"测试\"], requireReview: true }；null 或省略表示无流程。");
+	const raw = value;
+	const rolesValue = raw.roles;
+	if (!Array.isArray(rolesValue)) fail$1("flowTemplate.roles", "flowTemplate.roles 必须是角色名数组", "例如 { roles: [\"方案细化\",\"代码开发\",\"代码审查\",\"测试\"] }；空数组 = 无流程。");
+	const roles = [];
+	for (const entry of rolesValue) {
+		if (typeof entry !== "string" || entry === "") fail$1("flowTemplate.roles", `flowTemplate.roles 含非字符串或空串（收到 ${JSON.stringify(entry)}）`, "每个元素必须是名册里的角色名（非空字符串），不要传 role id。");
+		if (/\s/.test(entry)) fail$1("flowTemplate.roles", `流程角色名「${entry}」含空白字符`, "角色名不含空白（@ 解析按空白切段）；直接写名册里的角色名。");
+		if (roles.includes(entry)) fail$1("flowTemplate.roles", `流程角色「${entry}」重复`, "每个角色只在 roles 里出现一次；循环内同一角色可以承担多步，不需要重复声明。");
+		roles.push(entry);
+	}
+	if (roles.length > 8) fail$1("flowTemplate.roles", `流程角色最多 8 个（收到 ${roles.length} 个）`, "流程只声明「哪些角色在循环里」；阶段顺序由 Lead 编排，不需要把每一步都列成角色。");
+	const requireReview = raw.requireReview;
+	if (requireReview !== void 0 && typeof requireReview !== "boolean") fail$1("flowTemplate.requireReview", "flowTemplate.requireReview 必须是布尔值", "true = 进入循环前必须有任务规划签发且未消费的方案审阅批准；false / 省略 = 不要求。");
+	return roles.length === 0 ? null : {
+		roles,
+		requireReview: requireReview === true
+	};
+}
 /** POST /teamagents/teams 的请求体 → 全量字段（name 必填，members 缺省 []） */
 function readTeamInput(body) {
 	const object = asObject(body);
@@ -301,6 +330,7 @@ function readTeamInput(body) {
 		name,
 		description: readText(object, "description") ?? "",
 		prompt: readTeamPrompt(object) ?? "",
+		flowTemplate: readFlowTemplate(object) ?? null,
 		members
 	};
 }
@@ -318,6 +348,8 @@ function readTeamPatch(body) {
 	if (description !== void 0) patch.description = description;
 	const prompt = readTeamPrompt(object);
 	if (prompt !== void 0) patch.prompt = prompt;
+	const flowTemplate = readFlowTemplate(object);
+	if (flowTemplate !== void 0) patch.flowTemplate = flowTemplate;
 	const source = readTeamMemberSource(object);
 	if (source?.kind === "members") patch.members = source.members;
 	else if (source?.kind === "roleIds") patch.roleIds = source.roleIds;
@@ -359,7 +391,12 @@ function readRoomEnableInput(body) {
 	if (hasTeamId) {
 		const value = object.teamId;
 		if (typeof value !== "string" || value.trim() === "") fail$1("teamId", "teamId 必须是非空字符串", "teamId 传预分组 id；可用 id 先用 GET /teamagents/teams 查。");
-		return { teamId: value };
+		const flow = object.flow;
+		if (flow !== void 0 && typeof flow !== "boolean") fail$1("flow", "flow 必须是布尔值", "flow=true（缺省）按分组流程声明启用开发循环；flow=false 只建群不启用流程（模板仍留在分组里）。");
+		return {
+			teamId: value,
+			...flow === void 0 ? {} : { flow }
+		};
 	}
 	const roleIds = readRoleIds(object);
 	if (roleIds === void 0 || roleIds.length === 0) fail$1("roleIds", "roleIds 必须是非空的角色 id 数组", "手选角色开启至少要选一个角色：GET /teamagents/roles 查看有效 id 后，按期望的成员顺序提交 roleIds。");
@@ -753,6 +790,21 @@ var MIGRATIONS = [
   -- 由分组在开房前逐成员决定。roles.lifecycle 已无读写方（v4 增列），直接删列，避免库里留一份
   -- 会误导配置者的僵尸字段。旧分组与已开启房间不受影响：房间生命周期来自 room_members.snapshot。
   ALTER TABLE roles DROP COLUMN lifecycle;
+  `,
+	`
+  -- v12（M26 / D82–D84）：分组流程声明 + 房间循环状态（设计 §33）。只追加，不改历史迁移。
+  -- teams.flow_template：{roles:[角色名...], requireReview:boolean} 的 JSON；'' = 无流程，
+  --   旧分组由 DEFAULT 回填空串 → 行为与 v1.12.0 完全一致。
+  -- rooms.flow_decl：开房快照的流程声明 JSON（{roles:[...], requireReview}）；'' = 未启用流程。
+  --   手选角色开启 / flow:false 一律 ''（行为与 v1.12.0 完全一致）。
+  -- rooms.loop_state / loop_task：开发循环状态（idle/active + 当前循环的任务标识）。
+  -- rooms.plan_review：方案审阅批准记录 JSON（planPath/tasks/approvedAt/approvedBy/consumed）；
+  --   '' = 无批准。只有「任务规划」能签发（工具层校验角色）。
+  ALTER TABLE teams ADD COLUMN flow_template TEXT NOT NULL DEFAULT '';
+  ALTER TABLE rooms ADD COLUMN flow_decl TEXT NOT NULL DEFAULT '';
+  ALTER TABLE rooms ADD COLUMN loop_state TEXT NOT NULL DEFAULT 'idle';
+  ALTER TABLE rooms ADD COLUMN loop_task TEXT NOT NULL DEFAULT '';
+  ALTER TABLE rooms ADD COLUMN plan_review TEXT NOT NULL DEFAULT '';
   `
 ];
 /**
@@ -791,12 +843,36 @@ function toRole(row) {
 		updatedAt: row.updated_at
 	};
 }
+/** `teams.flow_template` 原始值 → 模板：空串 / 坏 JSON / roles 空 → null（读路径不崩） */
+function parseFlowTemplate(raw) {
+	if (raw === "") return null;
+	try {
+		const parsed = JSON.parse(raw);
+		const roles = Array.isArray(parsed.roles) ? parsed.roles.filter((role) => typeof role === "string" && role !== "") : [];
+		if (roles.length === 0) return null;
+		return {
+			roles,
+			requireReview: parsed.requireReview === true
+		};
+	} catch {
+		return null;
+	}
+}
+/** 模板 → 库列：null / 空 roles 一律 `''`（无流程） */
+function serializeFlowTemplate(template) {
+	if (template === null || template.roles.length === 0) return "";
+	return JSON.stringify({
+		roles: template.roles,
+		requireReview: template.requireReview
+	});
+}
 function toTeam(base, members) {
 	return {
 		id: base.id,
 		name: base.name,
 		description: base.description,
 		prompt: base.prompt,
+		flowTemplate: parseFlowTemplate(base.flow_template),
 		roles: members.map((member) => {
 			const lifecycleOverride = toLifecycleOverride(member.member_lifecycle);
 			return {
@@ -877,7 +953,7 @@ function deleteRole(db, id) {
 }
 /** 分组列表（按创建顺序），roles 名册按 team_members.sort 排序 */
 function listTeams(db) {
-	const bases = db.prepare("SELECT id, name, description, prompt FROM teams ORDER BY created_at ASC, id ASC").all();
+	const bases = db.prepare("SELECT id, name, description, prompt, flow_template FROM teams ORDER BY created_at ASC, id ASC").all();
 	if (bases.length === 0) return [];
 	const members = db.prepare(`SELECT m.team_id, m.role_id, m.sort, r.name, r.description, r.color,
               m.lifecycle AS member_lifecycle
@@ -895,7 +971,7 @@ function insertMembers(db, teamId, members) {
 }
 /** 读单条预分组（rooms.ts 的 enable 校验也用它：分组存在性 + 名册） */
 function getTeam(db, id) {
-	const base = db.prepare("SELECT id, name, description, prompt FROM teams WHERE id = ?").get(id);
+	const base = db.prepare("SELECT id, name, description, prompt, flow_template FROM teams WHERE id = ?").get(id);
 	if (base === void 0) return void 0;
 	return toTeam(base, db.prepare(`SELECT m.team_id, m.role_id, m.sort, r.name, r.description, r.color,
               m.lifecycle AS member_lifecycle
@@ -921,7 +997,7 @@ function createTeam(db, input, gen) {
 	const id = gen.teamId();
 	const now = gen.now();
 	db.transaction(() => {
-		db.prepare("INSERT INTO teams (id, name, description, prompt, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)").run(id, fields.name, fields.description, fields.prompt, now, now);
+		db.prepare("INSERT INTO teams (id, name, description, prompt, flow_template, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)").run(id, fields.name, fields.description, fields.prompt, serializeFlowTemplate(fields.flowTemplate), now, now);
 		insertMembers(db, id, members);
 	})();
 	return getTeam(db, id);
@@ -953,9 +1029,10 @@ function updateTeam(db, id, input, gen) {
 		lifecycle: entry.lifecycleOverride
 	})));
 	assertRolesExist(db, members.map((member) => member.roleId));
+	const flowTemplate = patch.flowTemplate !== void 0 ? patch.flowTemplate : current.flowTemplate;
 	const now = gen.now();
 	db.transaction(() => {
-		db.prepare("UPDATE teams SET name = ?, description = ?, prompt = ?, updated_at = ? WHERE id = ?").run(name, description, prompt, now, id);
+		db.prepare("UPDATE teams SET name = ?, description = ?, prompt = ?, flow_template = ?, updated_at = ? WHERE id = ?").run(name, description, prompt, serializeFlowTemplate(flowTemplate), now, id);
 		db.prepare("DELETE FROM team_members WHERE team_id = ?").run(id);
 		insertMembers(db, id, members);
 	})();
@@ -1089,6 +1166,7 @@ function duplicateTeam(db, input, gen) {
 		name: input.name ?? nextCopyName(source.name, (candidate) => teamNameTaken(db, candidate)),
 		description: source.description,
 		prompt: source.prompt,
+		flowTemplate: source.flowTemplate,
 		members: source.roles.map((entry) => ({
 			roleId: entry.roleId,
 			lifecycle: entry.lifecycleOverride
@@ -1097,6 +1175,86 @@ function duplicateTeam(db, input, gen) {
 }
 //#endregion
 //#region
+/** `rooms.flow_decl` 原始值 → 流程声明：'' / 坏 JSON / roles 空 → null（读路径不崩） */
+function parseFlowDecl(raw) {
+	if (raw === "") return null;
+	try {
+		const parsed = JSON.parse(raw);
+		const roles = Array.isArray(parsed.roles) ? parsed.roles.filter((role) => typeof role === "string" && role !== "") : [];
+		if (roles.length === 0) return null;
+		return {
+			roles,
+			requireReview: parsed.requireReview === true
+		};
+	} catch {
+		return null;
+	}
+}
+/** 流程声明 → 库列（null / 空 roles 一律 `''`） */
+function serializeFlowDecl(decl) {
+	if (decl === null || decl.roles.length === 0) return "";
+	return JSON.stringify({
+		roles: decl.roles,
+		requireReview: decl.requireReview
+	});
+}
+/** `rooms.plan_review` 原始值 → 批准记录：'' / 坏 JSON → null */
+function parsePlanReview(raw) {
+	if (raw === "") return null;
+	try {
+		const parsed = JSON.parse(raw);
+		if (typeof parsed.planPath !== "string") return null;
+		const tasks = Array.isArray(parsed.tasks) ? parsed.tasks.filter((task) => typeof task === "string" && task !== "") : [];
+		const consumed = Array.isArray(parsed.consumed) ? parsed.consumed.filter((task) => typeof task === "string" && task !== "") : [];
+		return {
+			planPath: parsed.planPath,
+			tasks,
+			consumed,
+			approvedAt: typeof parsed.approvedAt === "string" ? parsed.approvedAt : "",
+			approvedBy: typeof parsed.approvedBy === "string" ? parsed.approvedBy : ""
+		};
+	} catch {
+		return null;
+	}
+}
+/**
+* 房间级流程设置（M26 / D82）：启用/关闭/改角色集合。循环进行中一律拒绝（先 end）。
+* 角色名必须在**房间名册**里（否则循环里派不出去）。
+* @throws RoomError 三段式（未开启 / 循环中 / 角色缺失 / 角色为空）
+*/
+function updateRoomFlow(db, input) {
+	const row = getRoomRow(db, input.roomId);
+	if (row === void 0) throw new RoomError("room-not-enabled", input.roomId, `会话 ${input.roomId} 未开启 TeamAgents 群聊`, "流程是房间级设置；先在空白会话上开启群聊（enable）再配置。");
+	if (row.loop_state === "active") throw new RoomError("loop-active", input.roomId, "循环进行中，不能修改流程设置", "先结束循环（teamagents_loop action:end 或页签上的「结束循环」），再改流程角色 / 开关。");
+	let decl = null;
+	if (input.enabled) {
+		const roles = [...new Set(input.roles.map((role) => role.trim()).filter((role) => role !== ""))];
+		if (roles.length === 0) throw new RoomError("roles-empty", input.roomId, "启用流程至少要选一个流程角色", "roles 传名册里的角色名（例如 [\"方案细化\",\"代码开发\",\"代码审查\",\"测试\"]）；不想启用就传 enabled:false。");
+		const names = new Set(listRoomMemberRows(db, row.id).map((member) => parseMemberSnapshot(member).name.toLowerCase()));
+		const missing = roles.filter((role) => !names.has(role.toLowerCase()));
+		if (missing.length > 0) throw new RoomError("flow-role-missing", input.roomId, `流程角色不在房间名册里：${missing.join("、")}`, "只选名册里的角色（GET /teamagents/sessions/:id 的 roster 可查）；要加角色请重新开房（房间名册是开启时的快照）。");
+		decl = {
+			roles,
+			requireReview: input.requireReview
+		};
+	}
+	db.prepare("UPDATE rooms SET flow_decl = ?, loop_state = 'idle', loop_task = '' WHERE id = ?").run(serializeFlowDecl(decl), row.id);
+	return loadRoomFlow(db, row.id);
+}
+/** 读房间流程状态（房间不存在 → undefined；未启用流程 → enabled=false 的零值） */
+function loadRoomFlow(db, sessionId) {
+	const row = getRoomRow(db, sessionId);
+	if (row === void 0) return void 0;
+	const decl = parseFlowDecl(row.flow_decl);
+	return {
+		enabled: decl !== null,
+		roles: decl?.roles ?? [],
+		requireReview: decl?.requireReview ?? false,
+		loopState: row.loop_state === "active" ? "active" : "idle",
+		loopTask: row.loop_task,
+		planReview: parsePlanReview(row.plan_review)
+	};
+}
 /** 房间层错误（summary/hint 在本层，state 由 describeRoomError 按 code + sessionId 补） */
 var RoomError = class extends Error {
 	code;
@@ -1170,7 +1328,7 @@ function parseWriteScopes(raw) {
 	return parsed.filter((entry) => typeof entry === "string");
 }
 function getRoomRow(db, sessionId) {
-	return db.prepare("SELECT id, team_id, team_name, status, enabled_at, last_activity, scratch_dir, pipeline, team_prompt FROM rooms WHERE id = ?").get(sessionId);
+	return db.prepare("SELECT id, team_id, team_name, status, enabled_at, last_activity, scratch_dir, pipeline, team_prompt, flow_decl, loop_state, loop_task, plan_review FROM rooms WHERE id = ?").get(sessionId);
 }
 function listRoomMemberRows(db, roomId) {
 	return db.prepare("SELECT room_id, role_id, snapshot, child_session_id, child_name, member_status, joined_at, last_active_at, dispatch_count, write_scopes FROM room_members WHERE room_id = ? ORDER BY role_id ASC").all(roomId);
@@ -1192,7 +1350,8 @@ function loadLeadRoom(db, sessionId) {
 			roleId: member.role_id,
 			...parseMemberSnapshot(member)
 		})),
-		pipeline: leadRoomPipelineOf(db, row.id, row.pipeline)
+		pipeline: leadRoomPipelineOf(db, row.id, row.pipeline),
+		flow: loadRoomFlow(db, row.id) ?? null
 	};
 }
 /**
@@ -1268,6 +1427,8 @@ async function enableRoom(db, input, deps) {
 	* （手选没有分组级约定可快照）。与成员快照同事务落库，房间内此后改分组不再生效（D3）。
 	*/
 	let teamPrompt = "";
+	/** M26 / D82：流程声明快照（按分组开启且模板非空、且未显式 flow:false 时写入） */
+	let flowDecl = null;
 	if (input.teamId !== void 0) {
 		const team = getTeam(db, input.teamId);
 		if (team === void 0) throw new RoomError("team-not-found", sessionId, `预分组 ${input.teamId} 不存在`, "它可能已被删除；GET /teamagents/teams 查看当前列表后换一个分组。");
@@ -1280,6 +1441,15 @@ async function enableRoom(db, input, deps) {
 		const disabledIds = new Set(disabledRolesOf(db, teamRoleIds).map((role) => role.id));
 		roleIds = teamRoleIds.filter((roleId) => !disabledIds.has(roleId));
 		if (roleIds.length === 0) throw new RoomError("team-no-enabled-members", sessionId, `预分组「${team.name}」没有启用的成员`, "该分组的角色都处于停用状态；在 TeamAgents 配置页启用至少一个角色，或改用手选角色方式开启。");
+		if (team.flowTemplate !== null && input.flow !== false) {
+			const enabledNames = new Set(team.roles.filter((entry) => !disabledIds.has(entry.roleId)).map((entry) => entry.name.toLowerCase()));
+			const missing = team.flowTemplate.roles.filter((role) => !enabledNames.has(role.toLowerCase()));
+			if (missing.length > 0) throw new RoomError("flow-role-missing", sessionId, `分组「${team.name}」的流程声明引用了不在名册里的角色：${missing.join("、")}`, "把这些角色加进分组并启用，或修改分组的流程声明（teamagents_team action:update 传 flowTemplate）后再开启房间。");
+			flowDecl = {
+				roles: [...team.flowTemplate.roles],
+				requireReview: team.flowTemplate.requireReview
+			};
+		}
 	} else {
 		teamId = null;
 		teamName = null;
@@ -1297,7 +1467,7 @@ async function enableRoom(db, input, deps) {
 	const now = deps.gen.now();
 	return db.transaction(() => {
 		if (getRoomRow(db, sessionId) !== void 0) raiseAlreadyEnabled(sessionId);
-		db.prepare("INSERT INTO rooms (id, team_id, team_name, status, enabled_at, last_activity, scratch_dir, team_prompt) VALUES (?, ?, ?, ?, ?, ?, ?, ?)").run(sessionId, teamId, teamName, "active", now, now, scratchDir, teamPrompt);
+		db.prepare("INSERT INTO rooms (id, team_id, team_name, status, enabled_at, last_activity, scratch_dir, team_prompt, flow_decl) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)").run(sessionId, teamId, teamName, "active", now, now, scratchDir, teamPrompt, serializeFlowDecl(flowDecl));
 		const insertMember = db.prepare("INSERT INTO room_members (room_id, role_id, snapshot, child_session_id, child_name, member_status, joined_at, last_active_at, dispatch_count) VALUES (?, ?, ?, NULL, NULL, ?, NULL, NULL, 0)");
 		for (const roleId of roleIds) {
 			const role = getRole(db, roleId);
@@ -1308,7 +1478,7 @@ async function enableRoom(db, input, deps) {
 			kind: "system",
 			authorRoleId: null,
 			authorName: "TeamAgents",
-			content: `群聊已开启，共 ${roleIds.length} 名成员`,
+			content: flowDecl === null ? `群聊已开启，共 ${roleIds.length} 名成员` : `群聊已开启，共 ${roleIds.length} 名成员；流程已启用：${flowDecl.roles.join(" → ")}（循环外不可派这些角色${flowDecl.requireReview ? "；进入循环前需方案审阅批准" : ""}）`,
 			ts: now,
 			sourceSession: null,
 			sourceSeq: null,
@@ -1628,7 +1798,15 @@ function getRoomState(db, sessionId) {
 			};
 		}),
 		locked: isRoomLocked(db, row.id),
-		counts: { messages: countRoomMessages(db, row.id) }
+		counts: { messages: countRoomMessages(db, row.id) },
+		flow: loadRoomFlow(db, row.id) ?? {
+			enabled: false,
+			roles: [],
+			requireReview: false,
+			loopState: "idle",
+			loopTask: "",
+			planReview: null
+		}
 	};
 }
 /**
@@ -1754,6 +1932,8 @@ function roomErrorState(code, sessionId) {
 		case "roles-empty":
 		case "roles-duplicate": return "请求未被处理，数据未改动；手选角色清单校验未通过。";
 		case "role-disabled": return "请求未被处理，数据未改动；清单里有已停用的角色。";
+		case "flow-role-missing": return "请求未被处理，房间未开启；分组的流程声明与名册不一致。";
+		case "loop-active": return "请求未被处理，房间仍处于循环中；先结束循环（teamagents_loop action:end）。";
 		case "room-not-enabled": return `该会话尚未开启 TeamAgents 群聊（GET /teamagents/sessions/${sessionId} 返回 enabled:false）。`;
 		case "room-locked": return `该房间已有用户消息（锁定），无法取消；GET /teamagents/sessions/${sessionId} 可查看当前状态。`;
 	}
@@ -1795,6 +1975,7 @@ var TEAM_INPUT_FIELDS = [
 	"name",
 	"description",
 	"prompt",
+	"flowTemplate",
 	"roleIds",
 	"members"
 ];
@@ -1877,6 +2058,29 @@ var TEAM_VIEW_SCHEMA = {
 			description: "团队约定全文（M16 / D71；≤4000 字符，换行原样）：**仅 list + includePrompt:true 或 create/update/duplicate 回执时返回**；list 默认省略该键（用 hasPrompt 判断有无）"
 		},
 		memberCount: { type: "integer" },
+		hasFlow: {
+			type: "boolean",
+			description: "是否声明了开发循环流程（M26 / D82）：true = 开房时快照进房间，循环内只能派 roles 里的角色。list 默认只给这个布尔值，要读全文加 includePrompt:true"
+		},
+		flowTemplate: {
+			oneOf: [{
+				type: "object",
+				properties: {
+					roles: {
+						type: "array",
+						items: { type: "string" },
+						description: "循环内可被派发的角色名（顺序无意义）"
+					},
+					requireReview: {
+						type: "boolean",
+						description: "进入循环前是否必须有任务规划签发的方案审阅批准"
+					}
+				},
+				required: ["roles", "requireReview"],
+				additionalProperties: false
+			}, { type: "null" }],
+			description: "流程声明全文（M26 / D82）：**仅 list + includePrompt:true 或 create/update/duplicate 回执时返回**；null = 无流程"
+		},
 		members: {
 			type: "array",
 			items: {
@@ -1918,6 +2122,7 @@ var TEAM_VIEW_SCHEMA = {
 		"name",
 		"description",
 		"hasPrompt",
+		"hasFlow",
 		"memberCount",
 		"members"
 	],
@@ -1986,7 +2191,7 @@ function jsonSafe$1(value) {
 	return JSON.parse(JSON.stringify(value));
 }
 /** args 归一成对象（宿主按 schema 校验，这里只防御非对象形态） */
-function argsOf(args) {
+function argsOf$1(args) {
 	return args !== null && typeof args === "object" && !Array.isArray(args) ? args : {};
 }
 /** 只取出现的字段（未出现的键由 db 层保持原值/补默认值） */
@@ -2130,10 +2335,14 @@ function teamView(team, roles, withPrompt) {
 		name: team.name,
 		description: team.description,
 		hasPrompt: team.prompt !== "",
+		hasFlow: team.flowTemplate !== null,
 		memberCount: members.length,
 		members
 	};
-	if (withPrompt) view.prompt = team.prompt;
+	if (withPrompt) {
+		view.prompt = team.prompt;
+		view.flowTemplate = team.flowTemplate;
+	}
 	return view;
 }
 /** 删角色回执的级联影响：team id → team name（团队仍存在，删角色不删分组） */
@@ -2157,9 +2366,10 @@ function teamNamesByRole(db) {
 	}
 	return names;
 }
-/** 字段比较：数组按元素逐个比（order 也算改动），其余按值比——`changed` 判定用 */
+/** 字段比较：数组按元素逐个比（order 也算改动），对象按结构比（M26 的 flowTemplate），其余按值比 */
 function sameFieldValue(before, after) {
 	if (Array.isArray(before) && Array.isArray(after)) return before.length === after.length && before.every((value, index) => value === after[index]);
+	if (before !== null && typeof before === "object" || after !== null && typeof after === "object") return JSON.stringify(before) === JSON.stringify(after);
 	return before === after;
 }
 /** update 回执的 changed：只统计补丁里出现的字段，且值确实变了（空数组=补丁与库中原值相同） */
@@ -2188,6 +2398,7 @@ function teamFields(team) {
 		name: team.name,
 		description: team.description,
 		prompt: team.prompt,
+		flowTemplate: team.flowTemplate,
 		roleIds: team.roles.map((entry) => entry.roleId)
 	};
 }
@@ -2330,7 +2541,7 @@ function roleTool(deps) {
 		},
 		async execute(args, exec) {
 			rejectRoomMemberCaller(deps, exec);
-			const input = argsOf(args);
+			const input = argsOf$1(args);
 			const action = actionOf(deps, input);
 			const id = requiredIdOf(deps, input, action, "role");
 			const db = openOrExplain$1(deps);
@@ -2415,6 +2626,25 @@ function teamTool(deps) {
 					type: "string",
 					description: "团队约定（分组级，可选，≤4000 字符）：整条流程的公共约定（每轮流程/交接规矩/产物落点/术语与门禁口径），开房时快照进房间并注入 Lead 与**每个成员**的章程；空串 = 无约定（零注入）；创建时省略 = 空约定，更新时省略 = 不改（传 \"\" 清空）。改它不影响已开启房间（要生效需重开房间）"
 				},
+				flowTemplate: {
+					oneOf: [{
+						type: "object",
+						properties: {
+							roles: {
+								type: "array",
+								items: { type: "string" },
+								description: "循环内可被派发的角色名（1–8 个、不重复、不含空白；顺序无意义）"
+							},
+							requireReview: {
+								type: "boolean",
+								description: "进入循环前是否必须有任务规划签发的方案审阅批准（缺省 false）"
+							}
+						},
+						required: ["roles"],
+						additionalProperties: false
+					}, { type: "null" }],
+					description: "开发循环声明（M26）：只声明「哪些角色在循环里」，不声明阶段顺序；开房时快照进房间，循环内 Lead 只能派这些角色（+ 常驻角色），出循环重置。null / 省略（更新时）= 无流程 / 不改；改它不影响已开启房间"
+				},
 				roleIds: {
 					type: "array",
 					items: { type: "string" },
@@ -2446,7 +2676,7 @@ function teamTool(deps) {
 				},
 				includePrompt: {
 					type: "boolean",
-					description: "list 时是否返回每个分组的团队约定全文（缺省 false：只给 hasPrompt 布尔值，省上下文；要读约定原文时传 true）。create/update/duplicate 回执不受此开关影响，恒带 prompt"
+					description: "list 时是否返回每个分组的团队约定与流程声明全文（缺省 false：只给 hasPrompt / hasFlow 布尔值，省上下文；要读原文时传 true）。create/update/duplicate 回执不受此开关影响，恒带全文"
 				},
 				confirm: {
 					type: "boolean",
@@ -2483,7 +2713,7 @@ function teamTool(deps) {
 		},
 		async execute(args, exec) {
 			rejectRoomMemberCaller(deps, exec);
-			const input = argsOf(args);
+			const input = argsOf$1(args);
 			const action = actionOf(deps, input);
 			const id = requiredIdOf(deps, input, action, "team");
 			const db = openOrExplain$1(deps);
@@ -2680,6 +2910,11 @@ function renderLeadCharter(room, members) {
 	lines.push("", "派发协议：", "- 收到用户任务先判断「自己答」还是「派成员」：直接对话的问题就自己答；需要角色专属视角、并行推进或大量独立工作时派给成员。", "- 用 teamagents_dispatch({role, task, context?}) 派发或追加任务；首次派发会把该成员拉起入群（惰性创建，不占闲余量）。", "- 派发后在群里用 teamagents_post({content}) 汇报进度、澄清、汇总或收尾；成员完成会以原生结算通知回到你这里，由你决定下一步。", "- 用户 @成员 的消息会直接转投给该成员处理，不需要你中转；无 @ 与 @Lead 的消息由你应答。", "", "状态恢复通道（你的外部记忆，比你的上下文更持久）：", "- teamagents_roster：名册 + 各成员状态 + 每人最近一条消息摘要。", "- teamagents_room_context({limit?})：最近 N 条群消息。", "- 你的上下文被压缩后，先调 teamagents_room_context 恢复现场，再继续编排。", "", "你仍有全部原生能力：subagent、send_message、工具调用、文件读写照旧可用；TeamAgents 的派发协议是引导不是约束。");
 	const pipeline = room.pipeline;
 	if (pipeline !== void 0 && pipeline !== null) lines.push("", `本房间已声明开发流水线（${pipeline.stages} 阶段 / ${pipeline.tasks} 任务，自动推进 ${pipeline.autoAdvance ? "开" : "关"}）：自动推进中的成员结算通知是播报，无需你转发或派发；用户问进度用 teamagents_pipeline_status；暂停/跳过/重试/重建用 teamagents_pipeline_control（sticky 阶段上下文劣化时用 rebuild 换新会话）。`);
+	const flow = room.flow;
+	if (flow !== void 0 && flow !== null && flow.enabled) {
+		const loop = flow.loopState === "active" ? `循环中：${flow.loopTask}` : "当前空闲（未进入循环）";
+		lines.push("", `本房间已启用开发循环（流程角色：${flow.roles.join("、")}；${loop}）：`, "- 未进入循环时不能派这些角色（teamagents_dispatch 会被拒绝）；用 teamagents_loop({action:\"start\", task}) 进入循环，action:\"end\" 结束并把它们重置。", "- 循环内顺序由你决定：谁先谁后、回退给谁按问题派发即可；角色只负责自己那份分工，发现问题报给你，由你决定派谁。", ...flow.requireReview ? ["- 进入循环前需要「任务规划」签发方案审阅批准（teamagents_plan_approve）；没有批准时 start 会被拒绝。"] : []);
+	}
 	return lines.join("\n");
 }
 /**
@@ -3438,6 +3673,163 @@ async function reconcileRoom(deps, roomId, opts = {}) {
 		reason: ""
 	};
 }
+//#endregion
+//#region
+/** 循环层的可预期失败（三段式；status 供 REST 用） */
+var LoopError = class extends Error {
+	code;
+	summary;
+	hint;
+	state;
+	status;
+	constructor(code, summary, hint, state, status = 400) {
+		super(summary);
+		this.code = code;
+		this.summary = summary;
+		this.hint = hint;
+		this.state = state;
+		this.status = status;
+	}
+};
+function roomStateOf(roomId, flow) {
+	if (flow === void 0) return `会话 ${roomId} 未开启 TeamAgents 群聊。`;
+	if (!flow.enabled) return "本房间未启用流程（未声明流程角色）。";
+	const loop = flow.loopState === "active" ? `循环中：${flow.loopTask}` : "空闲（未进入循环）";
+	return `本房间流程角色：${flow.roles.join("、")}；当前状态：${loop}。`;
+}
+/**
+* 进入循环（Lead 工具 / REST）：校验流程已启用、当前空闲、方案审阅已批准（如需要）。
+* @returns 回执（任务 + 流程角色）
+* @throws LoopError 三段式
+*/
+function startLoop(db, input) {
+	const flow = loadRoomFlow(db, input.roomId);
+	if (flow === void 0) throw new LoopError("room-not-enabled", `会话 ${input.roomId} 未开启 TeamAgents 群聊`, "先在空白会话上开启群聊（enable）再进入循环。", "请求未被处理，数据未改动。");
+	if (!flow.enabled) throw new LoopError("flow-disabled", "本房间未启用流程，不能进入循环", "先给分组声明流程（teamagents_team action:update 传 flowTemplate），开房时启用；或在房间设置里启用流程。", roomStateOf(input.roomId, flow));
+	if (flow.loopState === "active") throw new LoopError("loop-active", `本房间已在循环中（任务：${flow.loopTask}）`, "先用 teamagents_loop action:end 结束当前循环（会重置流程角色），再开始下一个任务。", roomStateOf(input.roomId, flow));
+	const task = input.task.trim();
+	if (task === "") throw new LoopError("task-required", "开始循环需要任务标识（task）", "task 传任务标题或编号（例如「T5 Web 控制台」），它用于播报与任务板对齐。", roomStateOf(input.roomId, flow));
+	let nextPlanReview = flow.planReview;
+	if (flow.requireReview) {
+		const review = flow.planReview;
+		if (review === null) throw new LoopError("review-required", "本房间要求「进入循环前有方案审阅批准」，当前没有批准记录", "让「任务规划」审阅总方案与任务清单后调用 teamagents_plan_approve（只有任务规划能签发）。", roomStateOf(input.roomId, flow));
+		if (review.tasks.length > 0 && !review.tasks.some((entry) => entry === task)) throw new LoopError("review-task-missing", `方案审阅批准里没有任务「${task}」`, `批准覆盖的任务：${review.tasks.join("、")}；让任务规划重新批准并包含该任务。`, roomStateOf(input.roomId, flow));
+		if (review.consumed.includes(task)) throw new LoopError("review-task-consumed", `任务「${task}」已经用掉了方案审阅批准`, "同一个任务只能进入一次循环；再开一轮需要任务规划重新审阅批准。", roomStateOf(input.roomId, flow));
+		nextPlanReview = {
+			...review,
+			consumed: [...review.consumed, task]
+		};
+	}
+	const now = input.gen.now();
+	db.transaction(() => {
+		db.prepare("UPDATE rooms SET loop_state = 'active', loop_task = ?, last_activity = ? WHERE id = ?").run(task, now, input.roomId);
+		if (nextPlanReview !== null) db.prepare("UPDATE rooms SET plan_review = ? WHERE id = ?").run(JSON.stringify(nextPlanReview), input.roomId);
+		postSystemMessage(db, input.roomId, `任务「${task}」进入开发循环（流程角色：${flow.roles.join("、")}）`, input.gen);
+	})();
+	return {
+		ok: true,
+		task,
+		roles: flow.roles,
+		requireReview: flow.requireReview
+	};
+}
+/** 流程角色对应的成员行（按名册顺序；名字大小写不敏感） */
+function flowMembersOf(db, roomId, roles) {
+	const room = loadDispatchRoom(db, roomId);
+	if (room === void 0) return [];
+	const wanted = new Set(roles.map((role) => role.toLowerCase()));
+	return room.members.filter((member) => wanted.has(member.name.toLowerCase()));
+}
+/**
+* 退出循环（Lead 工具 / REST）：把这些流程角色重置为「未激活」并清空簿记——
+* 在跑的先 interrupt（不静默丢弃运行），随后 child/状态/计数归零（与 reset_team 单成员同口径）。
+* @throws LoopError 三段式（未在循环 / 中断不可用 / 中断失败）
+*/
+function endLoop(db, deps, input) {
+	const flow = loadRoomFlow(db, input.roomId);
+	if (flow === void 0) throw new LoopError("room-not-enabled", `会话 ${input.roomId} 未开启 TeamAgents 群聊`, "先开启群聊再结束循环。", "请求未被处理，数据未改动。");
+	if (!flow.enabled) throw new LoopError("flow-disabled", "本房间未启用流程", "未启用流程的房间没有循环状态，无需结束循环。", roomStateOf(input.roomId, flow));
+	if (flow.loopState !== "active") throw new LoopError("loop-idle", "当前没有进行中的循环", "只有循环中（active）才需要结束；用 teamagents_loop action:status 查看状态。", roomStateOf(input.roomId, flow));
+	const resetTargets = flowMembersOf(db, input.roomId, flow.roles).filter((member) => member.lifecycle !== "resident");
+	const running = resetTargets.filter((member) => member.memberStatus === "running" && member.childSessionId !== null);
+	const subagents = deps.subagents;
+	if (running.length > 0 && (subagents === void 0 || typeof subagents.interrupt !== "function")) throw new LoopError("interrupt-unavailable", "结束循环失败：宿主 subagents 中断通道不可用", "当前宿主组合缺少 subagents.interrupt；重启 DSH 或检查插件服务组合后重试（循环状态未改动）。", roomStateOf(input.roomId, flow));
+	let interrupted = 0;
+	for (const member of running) try {
+		subagents.interrupt(member.childSessionId, { kind: "user" });
+		interrupted += 1;
+	} catch (error) {
+		throw new LoopError("interrupt-failed", `中断成员 ${member.name} 失败：${error instanceof Error ? error.message : String(error)}`, "稍后重试；已发出的中断指令不会回滚，刷新名册确认成员状态后再操作。", roomStateOf(input.roomId, flow));
+	}
+	const now = deps.gen.now();
+	const systemSeq = db.transaction(() => {
+		for (const member of resetTargets) db.prepare("UPDATE room_members SET child_session_id = NULL, child_name = NULL, member_status = 'not_started', dispatch_count = 0, write_scopes = '[]' WHERE room_id = ? AND role_id = ?").run(input.roomId, member.roleId);
+		db.prepare("UPDATE rooms SET loop_state = 'idle', loop_task = '', last_activity = ? WHERE id = ?").run(now, input.roomId);
+		const detail = input.summary === void 0 || input.summary.trim() === "" ? "" : `：${input.summary.trim()}`;
+		return postSystemMessage(db, input.roomId, `循环结束（${input.verdict === "done" ? "完成" : "未完成"}）${detail}；${resetTargets.length} 个流程角色已重置`, deps.gen);
+	})();
+	return {
+		ok: true,
+		verdict: input.verdict,
+		reset: resetTargets.length,
+		interrupted,
+		systemSeq
+	};
+}
+/**
+* 方案审阅批准（M26 / D84）：由「任务规划」在房间里签发；Lead 不能代写（工具层校验角色）。
+* 批准覆盖给定的任务清单，`loop_start` 逐个消费。
+* @throws LoopError 三段式（未启用流程 / 方案路径为空 / 任务清单为空）
+*/
+function approvePlan(db, input) {
+	const flow = loadRoomFlow(db, input.roomId);
+	if (flow === void 0) throw new LoopError("room-not-enabled", `会话 ${input.roomId} 未开启 TeamAgents 群聊`, "只有房间内的流程角色才能签发方案审阅批准。", "请求未被处理，数据未改动。");
+	if (!flow.enabled) throw new LoopError("flow-disabled", "本房间未启用流程，方案审阅批准无意义", "先启用流程（分组 flowTemplate / 房间设置），再让任务规划批准方案。", roomStateOf(input.roomId, flow));
+	const planPath = input.planPath.trim();
+	if (planPath === "") throw new LoopError("task-required", "方案审阅批准需要方案路径（planPath）", "planPath 传方案文件的绝对路径或仓库相对路径，便于审计。", roomStateOf(input.roomId, flow));
+	const tasks = [...new Set(input.tasks.map((task) => task.trim()).filter((task) => task !== ""))];
+	if (tasks.length === 0) throw new LoopError("task-required", "方案审阅批准需要任务清单（tasks）", "tasks 传本批任务标题或编号（与 loop_start 的 task 一致），批准按任务逐个消费。", roomStateOf(input.roomId, flow));
+	const now = input.gen.now();
+	const review = {
+		planPath,
+		tasks,
+		approvedAt: now,
+		approvedBy: input.approvedBy,
+		consumed: []
+	};
+	db.transaction(() => {
+		db.prepare("UPDATE rooms SET plan_review = ?, last_activity = ? WHERE id = ?").run(JSON.stringify(review), now, input.roomId);
+		postSystemMessage(db, input.roomId, `方案审阅已批准（${input.approvedBy}）：${planPath}，覆盖任务：${tasks.join("、")}`, input.gen);
+	})();
+	return {
+		ok: true,
+		planPath,
+		tasks,
+		approvedAt: now
+	};
+}
+/**
+* 循环内派发闸门（供 `dispatch` 工具在投递前调用）：返回拒绝理由；null = 放行。
+* 规则（M26 / D83）：
+* - 未启用流程 → 一律放行（旧行为不变）；
+* - 流程角色 → 必须在 `active` 循环里，否则拒绝；
+* - 非流程角色 → 只有常驻角色放行（任务型非流程角色也拒绝，避免绕过流程）。
+*/
+function flowDispatchRejection(flow, member) {
+	if (!flow.enabled) return null;
+	if (member.lifecycle === "resident") return null;
+	if (flow.roles.some((role) => role.toLowerCase() === member.name.toLowerCase())) {
+		if (flow.loopState === "active") return null;
+		return {
+			summary: `「${member.name}」是本房间的流程角色，但当前没有进行中的循环`,
+			hint: "先用 teamagents_loop action:start（task 传任务标识）进入循环，再按问题派发；循环内顺序由你决定。"
+		};
+	}
+	return {
+		summary: `「${member.name}」既不是流程角色，也不是常驻角色，本房间不允许手动派发`,
+		hint: `本房间流程角色：${flow.roles.join("、")}；只读取证请用常驻角色（如代码阅读），或把该角色加进流程声明。`
+	};
+}
 function fail(summary, hint) {
 	throw new FieldValidationError({
 		field: "writeScopes",
@@ -3568,6 +3960,11 @@ async function dispatchToMember(db, input, deps) {
 	const found = room.members.find((entry) => entry.name.toLowerCase() === input.role.toLowerCase());
 	if (found === void 0) throw new DispatchError("member-not-found", input.sessionId, `名册里没有角色「${input.role}」`, "role 传名册里的角色名（不区分大小写）；先用 teamagents_roster 查看当前名册。", rosterState(room));
 	let member = found;
+	const roomFlow = loadRoomFlow(db, room.sessionId);
+	if (roomFlow !== void 0) {
+		const rejection = flowDispatchRejection(roomFlow, found);
+		if (rejection !== null) throw new DispatchError("flow-locked", input.sessionId, rejection.summary, rejection.hint, rosterState(room));
+	}
 	if (member.memberStatus === "running") {
 		const refreshed = await refreshRunningMember(db, input.sessionId, member, deliveryDepsOf$1(deps), input.signal);
 		if (refreshed.memberStatus === "running") {
@@ -6707,12 +7104,14 @@ function registerLeadTools(ctx, deps) {
 		roomContextTool(deps),
 		dispatchTool(deps),
 		mentionTool(deps),
+		loopTool(deps),
+		planApproveTool(deps),
 		pipelineCreateTool(deps),
 		pipelineStatusTool(deps),
 		pipelineControlTool(deps),
 		resetTeamTool(deps),
 		reconcileTool(deps)
-	].map((definition) => ctx.tools.register(definition, { when: definition.name === "teamagents_mention" ? whenMember : when }));
+	].map((definition) => ctx.tools.register(definition, { when: definition.name === "teamagents_mention" || definition.name === "teamagents_plan_approve" ? whenMember : when }));
 	return () => {
 		for (const dispose of disposers.reverse()) try {
 			dispose();
@@ -6743,8 +7142,11 @@ function textResult(value) {
 		text: typeof value === "string" ? value : JSON.stringify(value, null, 2)
 	}];
 }
-/**
-* 三段式拼接成工具错误 message（宿主把 Error message 原样回给模型）。
+/** 工具入参 → 普通对象（宿主保证是对象；防御非对象形态） */
+function argsOf(value) {
+	return typeof value === "object" && value !== null && !Array.isArray(value) ? value : {};
+}
+/** 三段式拼接成工具错误 message（宿主把 Error message 原样回给模型）。
 * M5-2 #14：段间用换行分隔而不是直接拼接——长 hint / state 首尾相连时模型与日志都难读；
 * 空段跳过（state 段理论上总有值，防御空串不产生空行）。
 */
@@ -7712,6 +8114,255 @@ function pipelineControlTool(deps) {
 		}
 	};
 }
+/**
+* 开发循环工具（M26 / D83）：status / start / end。
+* 循环 = 一个任务；循环内 Lead 自由派发（顺序由 Lead 决定），本工具只管边界与重置。
+*/
+function loopTool(deps) {
+	return {
+		name: "teamagents_loop",
+		description: "开发循环（M26）：status 查看流程与循环状态；start 进入循环（一个任务一轮，需流程已启用；要求审阅时须先有任务规划签发的批准）；end 结束循环并重置流程角色（在跑的先中断）。循环内用 teamagents_dispatch 自由派发——谁先谁后、回退给谁由你按问题决定。用法：action 传 status / start（配 task）/ end（可选 verdict 与 summary）。",
+		parameters: {
+			type: "object",
+			properties: {
+				action: {
+					type: "string",
+					enum: [
+						"status",
+						"start",
+						"end"
+					],
+					description: "status 查看 / start 进入循环 / end 结束循环"
+				},
+				task: {
+					type: "string",
+					description: "start 必填：当前循环的任务标识（标题或编号，例如「T5 Web 控制台」）"
+				},
+				verdict: {
+					type: "string",
+					enum: ["done", "failed"],
+					description: "end 可选：本轮是否完成（缺省 done）"
+				},
+				summary: {
+					type: "string",
+					description: "end 可选：一句话结论（进 system 播报，便于事后回溯）"
+				}
+			},
+			required: ["action"],
+			additionalProperties: false
+		},
+		output: {
+			schema: {
+				type: "object",
+				properties: {
+					ok: { type: "boolean" },
+					action: { type: "string" },
+					flow: {
+						type: "object",
+						properties: {
+							enabled: { type: "boolean" },
+							roles: {
+								type: "array",
+								items: { type: "string" }
+							},
+							requireReview: { type: "boolean" },
+							loopState: {
+								type: "string",
+								enum: ["idle", "active"]
+							},
+							loopTask: { type: "string" },
+							approvedTasks: {
+								type: "array",
+								items: { type: "string" }
+							},
+							consumedTasks: {
+								type: "array",
+								items: { type: "string" }
+							}
+						},
+						required: [
+							"enabled",
+							"roles",
+							"requireReview",
+							"loopState",
+							"loopTask",
+							"approvedTasks",
+							"consumedTasks"
+						],
+						additionalProperties: false
+					},
+					task: { type: "string" },
+					reset: { type: "integer" },
+					interrupted: { type: "integer" }
+				},
+				required: ["ok", "action"],
+				additionalProperties: false
+			},
+			render: (_args, value) => textResult(value)
+		},
+		async execute(args, exec) {
+			const sessionId = leadSessionIdOf(exec);
+			const input = argsOf(args);
+			const action = input.action;
+			if (action !== "status" && action !== "start" && action !== "end") toolError("teamagents_loop 的 action 必须是 status / start / end", "action 传 status（看状态）、start（进入循环）或 end（结束循环）。", "请求未被处理，数据未改动。");
+			const db = openOrExplain(deps);
+			try {
+				if (action === "status") {
+					const flow = loadRoomFlow(db, sessionId);
+					if (flow === void 0) toolError(`会话 ${sessionId} 未开启 TeamAgents 群聊`, "只有已开启的房间才有流程与循环状态。", "请求未被处理，数据未改动。");
+					return jsonSafe({
+						ok: true,
+						action,
+						flow: {
+							enabled: flow.enabled,
+							roles: flow.roles,
+							requireReview: flow.requireReview,
+							loopState: flow.loopState,
+							loopTask: flow.loopTask,
+							approvedTasks: flow.planReview?.tasks ?? [],
+							consumedTasks: flow.planReview?.consumed ?? []
+						}
+					});
+				}
+				if (action === "start") return jsonSafe({
+					ok: true,
+					action,
+					task: startLoop(db, {
+						roomId: sessionId,
+						task: typeof input.task === "string" ? input.task : "",
+						gen: deps.gen
+					}).task,
+					flow: loopFlowView(db, sessionId)
+				});
+				const verdict = input.verdict === "failed" ? "failed" : "done";
+				const summary = typeof input.summary === "string" ? input.summary : void 0;
+				const ended = endLoop(db, {
+					gen: deps.gen,
+					subagents: deps.subagents
+				}, {
+					roomId: sessionId,
+					verdict,
+					...summary === void 0 ? {} : { summary }
+				});
+				return jsonSafe({
+					ok: true,
+					action,
+					reset: ended.reset,
+					interrupted: ended.interrupted,
+					flow: loopFlowView(db, sessionId)
+				});
+			} catch (error) {
+				if (error instanceof LoopError) toolError(error.summary, error.hint, error.state);
+				throw error;
+			}
+		}
+	};
+}
+/** loop 回执里的 flow 视图（集中一处，避免每个分支重复拼） */
+function loopFlowView(db, sessionId) {
+	const flow = loadRoomFlow(db, sessionId);
+	if (flow === void 0) return {
+		enabled: false,
+		roles: [],
+		requireReview: false,
+		loopState: "idle",
+		loopTask: "",
+		approvedTasks: [],
+		consumedTasks: []
+	};
+	return {
+		enabled: flow.enabled,
+		roles: flow.roles,
+		requireReview: flow.requireReview,
+		loopState: flow.loopState,
+		loopTask: flow.loopTask,
+		approvedTasks: flow.planReview?.tasks ?? [],
+		consumedTasks: flow.planReview?.consumed ?? []
+	};
+}
+/** 方案审阅批准只允许「任务规划」签发（M26 / D84） */
+var PLAN_APPROVER_ROLE = "任务规划";
+/**
+* 方案审阅批准工具（M26 / D84）：成员可见，但只有「任务规划」能签发；Lead 不能代写。
+* 批准覆盖任务清单，`loop_start` 逐个消费。
+*/
+function planApproveTool(deps) {
+	return {
+		name: "teamagents_plan_approve",
+		description: "方案审阅批准（M26）：只有「任务规划」能调用。审阅总方案与任务拆分后，把方案路径与本批任务清单写进房间；Lead 的 teamagents_loop action:start 会消费它。用法：planPath 传方案路径，tasks 传本批任务清单。",
+		parameters: {
+			type: "object",
+			properties: {
+				planPath: {
+					type: "string",
+					description: "方案文件路径（绝对路径或仓库相对路径），用于审计与回溯"
+				},
+				tasks: {
+					type: "array",
+					items: { type: "string" },
+					description: "本批任务清单（标题或编号，与 loop_start 的 task 一致）"
+				},
+				note: {
+					type: "string",
+					description: "可选：一句话审阅结论"
+				}
+			},
+			required: ["planPath", "tasks"],
+			additionalProperties: false
+		},
+		output: {
+			schema: {
+				type: "object",
+				properties: {
+					ok: { type: "boolean" },
+					planPath: { type: "string" },
+					tasks: {
+						type: "array",
+						items: { type: "string" }
+					},
+					approvedAt: { type: "string" }
+				},
+				required: [
+					"ok",
+					"planPath",
+					"tasks",
+					"approvedAt"
+				],
+				additionalProperties: false
+			},
+			render: (_args, value) => textResult(value)
+		},
+		async execute(args, exec) {
+			const callerId = typeof exec.agent?.id === "string" ? exec.agent.id : "";
+			if (callerId === "") toolError("无法识别调用者会话", "本工具只能在房间成员子会话里调用。", "请求未被处理，数据未改动。");
+			const db = openOrExplain(deps);
+			const found = loadMemberRoomByChildSession(db, callerId);
+			if (found === void 0) toolError("只有房间成员能签发方案审阅批准", "在房间群聊里由成员子代理调用；Lead 不能代写批准。", "请求未被处理，数据未改动。");
+			if (found.member.name !== PLAN_APPROVER_ROLE) toolError(`只有「${PLAN_APPROVER_ROLE}」能签发方案审阅批准（当前调用者是「${found.member.name}」）`, "让任务规划审阅方案后自行调用；其他角色把审阅意见报给 Lead，由 Lead 转给任务规划。", `房间 ${found.room.sessionId} 的名册与流程状态可用 teamagents_loop action:status 查看。`);
+			const input = argsOf(args);
+			const planPath = typeof input.planPath === "string" ? input.planPath : "";
+			const tasks = Array.isArray(input.tasks) ? input.tasks.filter((task) => typeof task === "string") : [];
+			try {
+				const result = approvePlan(db, {
+					roomId: found.room.sessionId,
+					planPath,
+					tasks,
+					approvedBy: found.member.name,
+					gen: deps.gen
+				});
+				return jsonSafe({
+					ok: true,
+					planPath: result.planPath,
+					tasks: result.tasks,
+					approvedAt: result.approvedAt
+				});
+			} catch (error) {
+				if (error instanceof LoopError) toolError(error.summary, error.hint, error.state);
+				throw error;
+			}
+		}
+	};
+}
 function resetTeamTool(deps) {
 	return {
 		name: "teamagents_reset_team",
@@ -8481,6 +9132,31 @@ async function handleRequest(req, res) {
 					if (error instanceof InterruptError && error.code === "member-not-found") throw new NotFoundError("member", roleId);
 					throw error;
 				}
+				return;
+			}
+			if (parts.length === 3 && parts[2] === "flow") {
+				const sessionId = decodeSegment(parts[1]);
+				const db = openDb();
+				if (method === "GET") {
+					const flow = loadRoomFlow(db, sessionId);
+					send(res, 200, { flow: flow === void 0 ? {
+						enabled: false,
+						roles: [],
+						requireReview: false,
+						loopState: "idle",
+						loopTask: "",
+						planReview: null
+					} : flow });
+					return;
+				}
+				if (method !== "PUT") return methodNotAllowed(res, "GET, PUT");
+				const body = await readJsonBody(req);
+				send(res, 200, { flow: updateRoomFlow(db, {
+					roomId: sessionId,
+					enabled: body?.enabled === true,
+					roles: Array.isArray(body?.roles) ? body.roles.filter((role) => typeof role === "string") : [],
+					requireReview: body?.requireReview === true
+				}) });
 				return;
 			}
 			if (parts.length === 3 && (parts[2] === "enable" || parts[2] === "disable")) {

@@ -3,7 +3,7 @@
 // 三段式自愈的前两段在这里产出：issue.summary = 错在哪、issue.hint = 正确姿势；
 // state 段（当前状态）由路由层补——只有它知道库里现在有什么。
 import { DEFAULT_ROLE_COLOR, ROLE_AVATARS, ROLE_COLORS, isRoleAvatar, isRoleColor } from './constants.js';
-import type { LifecycleOverride, RoleLifecycle } from './db.js';
+import type { FlowTemplate, LifecycleOverride, RoleLifecycle } from './db.js';
 
 /** POST /teamagents/roles 收敛后的角色字段（全量、已补默认值） */
 export interface RoleFields {
@@ -41,6 +41,8 @@ export interface TeamInput {
    * `rooms.team_prompt`，再注入 Lead 与每个成员的章程；空串零注入。
    */
   prompt: string;
+  /** 分组流程声明（M26 / D82）：null = 无流程；开房时快照进房间 */
+  flowTemplate: FlowTemplate | null;
   members: TeamMemberInput[];
 }
 
@@ -56,6 +58,8 @@ export interface TeamPatch {
   description?: string;
   /** 团队约定（M16 / D71）：省略 = 不改；`null` / 纯空白 = 置空（归一成 `''`） */
   prompt?: string;
+  /** 分组流程声明（M26 / D82）：省略 = 不改；`null` = 清空（无流程） */
+  flowTemplate?: FlowTemplate | null;
   roleIds?: string[];
   members?: TeamMemberInput[];
 }
@@ -415,6 +419,54 @@ function readTeamMemberSource(object: Record<string, unknown>): TeamMemberSource
   return roleIds === undefined ? undefined : { kind: 'roleIds', roleIds };
 }
 
+/** 流程角色集合上限（M26 / D82）：与流水线阶段数上限同量级，够表达常见分工 */
+export const FLOW_ROLE_LIMIT = 8;
+
+/**
+ * 分组流程声明（M26 / D82）：`{ roles: string[], requireReview?: boolean }`。
+ * - 省略字段 → undefined（不改）；`null` → null（清空流程）；
+ * - `roles` 必须是 1–8 个**不重复的非空角色名**（角色名本身禁空白，见 readRoleName）；
+ * - `requireReview` 省略 = false（进入循环不需要方案审阅）。
+ */
+function readFlowTemplate(object: Record<string, unknown>): FlowTemplate | null | undefined {
+  if (!Object.hasOwn(object, 'flowTemplate')) return undefined;
+  const value = object.flowTemplate;
+  if (value === null) return null;
+  if (typeof value !== 'object' || Array.isArray(value)) {
+    fail(
+      'flowTemplate',
+      `flowTemplate 必须是对象或 null（收到 ${JSON.stringify(value)}）`,
+      'flowTemplate 传 { roles: ["方案细化","代码开发","代码审查","测试"], requireReview: true }；null 或省略表示无流程。',
+    );
+  }
+  const raw = value as Record<string, unknown>;
+  const rolesValue = raw.roles;
+  if (!Array.isArray(rolesValue)) {
+    fail('flowTemplate.roles', 'flowTemplate.roles 必须是角色名数组', '例如 { roles: ["方案细化","代码开发","代码审查","测试"] }；空数组 = 无流程。');
+  }
+  const roles: string[] = [];
+  for (const entry of rolesValue) {
+    if (typeof entry !== 'string' || entry === '') {
+      fail('flowTemplate.roles', `flowTemplate.roles 含非字符串或空串（收到 ${JSON.stringify(entry)}）`, '每个元素必须是名册里的角色名（非空字符串），不要传 role id。');
+    }
+    if (/\s/.test(entry)) {
+      fail('flowTemplate.roles', `流程角色名「${entry}」含空白字符`, '角色名不含空白（@ 解析按空白切段）；直接写名册里的角色名。');
+    }
+    if (roles.includes(entry)) {
+      fail('flowTemplate.roles', `流程角色「${entry}」重复`, '每个角色只在 roles 里出现一次；循环内同一角色可以承担多步，不需要重复声明。');
+    }
+    roles.push(entry);
+  }
+  if (roles.length > FLOW_ROLE_LIMIT) {
+    fail('flowTemplate.roles', `流程角色最多 ${FLOW_ROLE_LIMIT} 个（收到 ${roles.length} 个）`, '流程只声明「哪些角色在循环里」；阶段顺序由 Lead 编排，不需要把每一步都列成角色。');
+  }
+  const requireReview = raw.requireReview;
+  if (requireReview !== undefined && typeof requireReview !== 'boolean') {
+    fail('flowTemplate.requireReview', 'flowTemplate.requireReview 必须是布尔值', 'true = 进入循环前必须有任务规划签发且未消费的方案审阅批准；false / 省略 = 不要求。');
+  }
+  return roles.length === 0 ? null : { roles, requireReview: requireReview === true };
+}
+
 /** POST /teamagents/teams 的请求体 → 全量字段（name 必填，members 缺省 []） */
 export function readTeamInput(body: unknown): TeamInput {
   const object = asObject(body);
@@ -435,6 +487,8 @@ export function readTeamInput(body: unknown): TeamInput {
     description: readText(object, 'description') ?? '',
     // M16 / D71：团队约定缺省 = 无约定（空串零注入）
     prompt: readTeamPrompt(object) ?? '',
+    // M26 / D82：流程声明缺省 = 无流程
+    flowTemplate: readFlowTemplate(object) ?? null,
     members,
   };
 }
@@ -454,6 +508,9 @@ export function readTeamPatch(body: unknown): TeamPatch {
   // M16 / D71：团队约定——省略 = 不改，null / 纯空白 = 置空（''）
   const prompt = readTeamPrompt(object);
   if (prompt !== undefined) patch.prompt = prompt;
+  // M26 / D82：流程声明——省略 = 不改，null = 清空
+  const flowTemplate = readFlowTemplate(object);
+  if (flowTemplate !== undefined) patch.flowTemplate = flowTemplate;
   const source = readTeamMemberSource(object);
   if (source?.kind === 'members') patch.members = source.members;
   else if (source?.kind === 'roleIds') patch.roleIds = source.roleIds;
@@ -501,6 +558,8 @@ export function readDuplicateInput(body: unknown, kind: 'role' | 'team'): Duplic
 export interface RoomEnableInput {
   teamId?: string;
   roleIds?: string[];
+  /** M26 / D82：按分组开启时是否启用分组流程（缺省 true）；手选角色开启忽略 */
+  flow?: boolean;
 }
 
 /**
@@ -530,7 +589,11 @@ export function readRoomEnableInput(body: unknown): RoomEnableInput {
     if (typeof value !== 'string' || value.trim() === '') {
       fail('teamId', 'teamId 必须是非空字符串', 'teamId 传预分组 id；可用 id 先用 GET /teamagents/teams 查。');
     }
-    return { teamId: value };
+    const flow = object.flow;
+    if (flow !== undefined && typeof flow !== 'boolean') {
+      fail('flow', 'flow 必须是布尔值', 'flow=true（缺省）按分组流程声明启用开发循环；flow=false 只建群不启用流程（模板仍留在分组里）。');
+    }
+    return { teamId: value, ...(flow === undefined ? {} : { flow }) };
   }
   const roleIds = readRoleIds(object);
   if (roleIds === undefined || roleIds.length === 0) {

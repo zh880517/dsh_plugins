@@ -326,8 +326,9 @@ describe('预分组表单（成员有序多选 + 上移/下移）', () => {
     );
     expect(html).toContain('Reviewer');
     expect(html).toContain('Dev');
-    // 首行上移 + 末行下移 + 未选候选时的「添加」按钮（pendingAdd 为空）共 3 处禁用属性
-    expect(html.match(/disabled=""/g)?.length).toBe(3);
+    // 首行上移 + 末行下移 + 未选候选时的「添加」按钮（pendingAdd 为空）共 3 处禁用属性；
+    // M26 起流程勾选区还有 1 处——未勾任何流程角色时「进入循环前需要方案审阅」开关禁用
+    expect(html.match(/disabled=""/g)?.length).toBe(4);
     // 添加下拉不含已加入的 Reviewer/Dev，只含 QA
     expect(html).toContain('value="role-c"');
     expect(html).not.toContain('value="role-a"');
@@ -433,8 +434,9 @@ describe('预分组表单（成员有序多选 + 上移/下移）', () => {
         onCancel: () => undefined,
       }),
     );
-    // 按成员行（<li class="ta-member" …>）切段核对，避免被表单其它文案命中
-    const segments = html.split('class="ta-member"');
+    // 按成员行（<li class="ta-member" …>）切段核对，避免被表单其它文案命中；
+    // 第 0 段是表单头部（M26 起含流程角色勾选区，也会出现角色名），跳过
+    const segments = html.split('class="ta-member"').slice(1);
     const reviewer = segments.find((segment) => segment.includes('>Reviewer<'));
     const oneShot = segments.find((segment) => segment.includes('>OneShot<'));
     for (const segment of [reviewer, oneShot]) {

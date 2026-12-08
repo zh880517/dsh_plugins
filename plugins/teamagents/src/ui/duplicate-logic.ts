@@ -118,6 +118,8 @@ export function teamDraftFromTeam(team: Team, name?: string): TeamDraft {
     description: source.description ?? '',
     // M16（§26.2 / D71）：duplicateTeam 与 Client 复制都必须带上团队约定
     prompt: teamPromptOf(team),
+    // M26 / D82：流程声明一并复制（null 原样带过）
+    flowTemplate: team.flowTemplate ?? null,
     members,
   };
 }
@@ -169,6 +171,9 @@ export function teamCopyTarget(team: Team, takenNames: readonly string[]): TeamD
       prompt: draft.prompt,
       memberIds: draft.members.map((member) => member.roleId),
       memberLifecycles,
+      // M26 / D82：流程声明随复制预填（否则副本会丢流程）
+      flowRoles: draft.flowTemplate?.roles ?? [],
+      flowRequireReview: draft.flowTemplate?.requireReview ?? false,
     },
   };
 }

@@ -86,7 +86,7 @@ const ROLE_INPUT_FIELDS = [
 ] as const;
 
 /** 预分组输入字段（members 有序即成员顺序；roleIds 为旧纯选择入口，二者互斥；prompt = 团队约定） */
-const TEAM_INPUT_FIELDS = ['name', 'description', 'prompt', 'roleIds', 'members'] as const;
+const TEAM_INPUT_FIELDS = ['name', 'description', 'prompt', 'flowTemplate', 'roleIds', 'members'] as const;
 
 /** action 的统一说明（两个工具共用：必填项随动作变化） */
 const ACTION_DESCRIPTION =
@@ -160,6 +160,26 @@ const TEAM_VIEW_SCHEMA = {
         '团队约定全文（M16 / D71；≤4000 字符，换行原样）：**仅 list + includePrompt:true 或 create/update/duplicate 回执时返回**；list 默认省略该键（用 hasPrompt 判断有无）',
     },
     memberCount: { type: 'integer' },
+    hasFlow: {
+      type: 'boolean',
+      description:
+        '是否声明了开发循环流程（M26 / D82）：true = 开房时快照进房间，循环内只能派 roles 里的角色。list 默认只给这个布尔值，要读全文加 includePrompt:true',
+    },
+    flowTemplate: {
+      oneOf: [
+        {
+          type: 'object',
+          properties: {
+            roles: { type: 'array', items: { type: 'string' }, description: '循环内可被派发的角色名（顺序无意义）' },
+            requireReview: { type: 'boolean', description: '进入循环前是否必须有任务规划签发的方案审阅批准' },
+          },
+          required: ['roles', 'requireReview'],
+          additionalProperties: false,
+        },
+        { type: 'null' },
+      ],
+      description: '流程声明全文（M26 / D82）：**仅 list + includePrompt:true 或 create/update/duplicate 回执时返回**；null = 无流程',
+    },
     members: {
       type: 'array',
       items: {
@@ -185,7 +205,7 @@ const TEAM_VIEW_SCHEMA = {
       },
     },
   },
-  required: ['id', 'name', 'description', 'hasPrompt', 'memberCount', 'members'],
+  required: ['id', 'name', 'description', 'hasPrompt', 'hasFlow', 'memberCount', 'members'],
   additionalProperties: false,
 } as const;
 
@@ -481,10 +501,15 @@ function teamView(team: Team, roles: Map<string, Role>, withPrompt: boolean): Re
     name: team.name,
     description: team.description,
     hasPrompt: team.prompt !== '',
+    // M26 / D82：流程声明——list 默认只给布尔值（省上下文），withPrompt 时给全文
+    hasFlow: team.flowTemplate !== null,
     memberCount: members.length,
     members,
   };
-  if (withPrompt) view.prompt = team.prompt;
+  if (withPrompt) {
+    view.prompt = team.prompt;
+    view.flowTemplate = team.flowTemplate;
+  }
   return view;
 }
 
@@ -515,11 +540,14 @@ function teamNamesByRole(db: SqlWriter): Map<string, string[]> {
   return names;
 }
 
-/** 字段比较：数组按元素逐个比（order 也算改动），其余按值比——`changed` 判定用 */
+/** 字段比较：数组按元素逐个比（order 也算改动），对象按结构比（M26 的 flowTemplate），其余按值比 */
 function sameFieldValue(before: unknown, after: unknown): boolean {
   if (Array.isArray(before) && Array.isArray(after)) {
     return before.length === after.length && before.every((value, index) => value === after[index]);
   }
+  const beforeObject = before !== null && typeof before === 'object';
+  const afterObject = after !== null && typeof after === 'object';
+  if (beforeObject || afterObject) return JSON.stringify(before) === JSON.stringify(after);
   return before === after;
 }
 
@@ -555,6 +583,8 @@ function teamFields(team: Team): Record<string, unknown> {
     name: team.name,
     description: team.description,
     prompt: team.prompt,
+    // M26 / D82：流程声明也参与 `changed` 判定（对象由 sameFieldValue 做结构比较）
+    flowTemplate: team.flowTemplate,
     roleIds: team.roles.map((entry) => entry.roleId),
   };
 }
@@ -736,6 +766,26 @@ function teamTool(deps: ConfigToolsDeps): ConfigToolDefinition {
           description:
             '团队约定（分组级，可选，≤4000 字符）：整条流程的公共约定（每轮流程/交接规矩/产物落点/术语与门禁口径），开房时快照进房间并注入 Lead 与**每个成员**的章程；空串 = 无约定（零注入）；创建时省略 = 空约定，更新时省略 = 不改（传 "" 清空）。改它不影响已开启房间（要生效需重开房间）',
         },
+        flowTemplate: {
+          oneOf: [
+            {
+              type: 'object',
+              properties: {
+                roles: {
+                  type: 'array',
+                  items: { type: 'string' },
+                  description: '循环内可被派发的角色名（1–8 个、不重复、不含空白；顺序无意义）',
+                },
+                requireReview: { type: 'boolean', description: '进入循环前是否必须有任务规划签发的方案审阅批准（缺省 false）' },
+              },
+              required: ['roles'],
+              additionalProperties: false,
+            },
+            { type: 'null' },
+          ],
+          description:
+            '开发循环声明（M26）：只声明「哪些角色在循环里」，不声明阶段顺序；开房时快照进房间，循环内 Lead 只能派这些角色（+ 常驻角色），出循环重置。null / 省略（更新时）= 无流程 / 不改；改它不影响已开启房间',
+        },
         roleIds: {
           type: 'array',
           items: { type: 'string' },
@@ -763,7 +813,7 @@ function teamTool(deps: ConfigToolsDeps): ConfigToolDefinition {
         includePrompt: {
           type: 'boolean',
           description:
-            'list 时是否返回每个分组的团队约定全文（缺省 false：只给 hasPrompt 布尔值，省上下文；要读约定原文时传 true）。create/update/duplicate 回执不受此开关影响，恒带 prompt',
+            'list 时是否返回每个分组的团队约定与流程声明全文（缺省 false：只给 hasPrompt / hasFlow 布尔值，省上下文；要读原文时传 true）。create/update/duplicate 回执不受此开关影响，恒带全文',
         },
         confirm: { type: 'boolean', description: '删除确认：delete 必须为 true，否则拒绝且不删除' },
       },

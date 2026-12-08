@@ -63,6 +63,8 @@ export function renderLeadCharter(
     teamName: string | null;
     scratchDir?: string | null;
     pipeline?: LeadRoomPipeline | null;
+    /** M26 / D82：房间流程与循环状态（省略/null/未启用 = 不渲染流程段） */
+    flow?: LeadRoom['flow'];
     /** M16 / D71：团队约定快照（省略/空串 = 无约定，零注入） */
     teamPrompt?: string | null;
   },
@@ -114,6 +116,21 @@ export function renderLeadCharter(
     lines.push(
       '',
       `本房间已声明开发流水线（${pipeline.stages} 阶段 / ${pipeline.tasks} 任务，自动推进 ${pipeline.autoAdvance ? '开' : '关'}）：自动推进中的成员结算通知是播报，无需你转发或派发；用户问进度用 teamagents_pipeline_status；暂停/跳过/重试/重建用 teamagents_pipeline_control（sticky 阶段上下文劣化时用 rebuild 换新会话）。`,
+    );
+  }
+  // M26（设计 §33.5 / D83）：只有启用流程的房间才追加本段；未启用房间章程一字不变。
+  // 口径是「只焊边界，不焊顺序」——告诉 Lead 循环内外能派谁、怎么进出，不规定阶段顺序。
+  const flow = room.flow;
+  if (flow !== undefined && flow !== null && flow.enabled) {
+    const loop = flow.loopState === 'active' ? `循环中：${flow.loopTask}` : '当前空闲（未进入循环）';
+    lines.push(
+      '',
+      `本房间已启用开发循环（流程角色：${flow.roles.join('、')}；${loop}）：`,
+      '- 未进入循环时不能派这些角色（teamagents_dispatch 会被拒绝）；用 teamagents_loop({action:"start", task}) 进入循环，action:"end" 结束并把它们重置。',
+      '- 循环内顺序由你决定：谁先谁后、回退给谁按问题派发即可；角色只负责自己那份分工，发现问题报给你，由你决定派谁。',
+      ...(flow.requireReview
+        ? ['- 进入循环前需要「任务规划」签发方案审阅批准（teamagents_plan_approve）；没有批准时 start 会被拒绝。']
+        : []),
     );
   }
   return lines.join('\n');

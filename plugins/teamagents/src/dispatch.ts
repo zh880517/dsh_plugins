@@ -40,10 +40,12 @@ import {
   recordDispatchReuse,
   recordDispatchSpawn,
   RoomError,
+  loadRoomFlow,
   setMemberWriteScopes,
   type DispatchMember,
   type DispatchRoom,
 } from './rooms.js';
+import { flowDispatchRejection } from './loop.js';
 import { findScopeConflicts, formatWriteScopeNotice, normalizeWriteScopes } from './scopes.js';
 
 /** 拉起子代理的模型覆盖（宿主 AgentOptions 的插件侧子集；空=继承 Lead 当前路由） */
@@ -175,6 +177,7 @@ export type DispatchErrorCode =
   | 'task-invalid'
   | 'member-not-found'
   | 'member-running'
+  | 'flow-locked'
   | 'model-config'
   | 'model-preflight'
   | 'agent-preset'
@@ -288,6 +291,16 @@ export async function dispatchToMember(db: SqlWriter, input: DispatchInput, deps
     );
   }
   let member: DispatchMember = found;
+  // M26 / D83：流程闸门——未启用流程 → 放行（旧行为）；流程角色必须在活动循环里；
+  // 非流程角色只放行常驻角色。闸门只作用于 teamagents_dispatch（流水线内部派发走
+  // deliverToMember，用户 @ 走 pre-step 路由，均不经过这里）。
+  const roomFlow = loadRoomFlow(db, room.sessionId);
+  if (roomFlow !== undefined) {
+    const rejection = flowDispatchRejection(roomFlow, found);
+    if (rejection !== null) {
+      throw new DispatchError('flow-locked', input.sessionId, rejection.summary, rejection.hint, rosterState(room));
+    }
+  }
   if (member.memberStatus === 'running') {
     // M14 / D63 修复轮：卡 running 最常被触发的场景就是「Lead 重派同一成员」——先做一次
     // 活性对账（与 deliverToMember 共用同一助手，≤1 次 listDescendants）。行被强证据纠正

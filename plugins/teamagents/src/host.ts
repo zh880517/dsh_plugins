@@ -66,11 +66,13 @@ import {
   listRoomMessages,
   loadLeadRoom,
   loadProjectionRoom,
+  loadRoomFlow,
   postSystemMessage,
   resolveRoomForSession,
   roomErrorState,
   roomExists,
   setScratchDir,
+  updateRoomFlow,
 } from './rooms.js';
 import { ensureScratchDir, scratchDirFor } from './scratch.js';
 import { openDatabase, closeDatabase, databasePath, describeOpenError, displayPath, lastMigration } from './sqlite.js';
@@ -839,6 +841,33 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise
           if (error instanceof InterruptError && error.code === 'member-not-found') throw new NotFoundError('member', roleId);
           throw error;
         }
+        return;
+      }
+      // M26 / D82–D84：房间级流程设置（GET 读 / PUT 改；循环中 PUT 被拒）
+      if (parts.length === 3 && parts[2] === 'flow') {
+        const sessionId = decodeSegment(parts[1]!);
+        const db = openDb();
+        if (method === 'GET') {
+          const flow = loadRoomFlow(db, sessionId);
+          send(res, 200, {
+            flow:
+              flow === undefined
+                ? { enabled: false, roles: [], requireReview: false, loopState: 'idle', loopTask: '', planReview: null }
+                : flow,
+          });
+          return;
+        }
+        if (method !== 'PUT') return methodNotAllowed(res, 'GET, PUT');
+        const body = (await readJsonBody(req)) as {
+          enabled?: unknown;
+          roles?: unknown;
+          requireReview?: unknown;
+        } | null;
+        const enabled = body?.enabled === true;
+        const roles = Array.isArray(body?.roles) ? body.roles.filter((role): role is string => typeof role === 'string') : [];
+        const requireReview = body?.requireReview === true;
+        const flow = updateRoomFlow(db, { roomId: sessionId, enabled, roles, requireReview });
+        send(res, 200, { flow });
         return;
       }
       if (parts.length === 3 && (parts[2] === 'enable' || parts[2] === 'disable')) {

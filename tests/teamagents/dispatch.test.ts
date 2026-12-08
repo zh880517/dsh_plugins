@@ -7,8 +7,9 @@
 // 「未激活 / 工作中 / 空闲 / 已结束」。
 import { describe, expect, it } from 'vitest';
 import { NodeSqliteDb } from '../../plugins/teamagents/src/sqlite.js';
-import { createRole, migrateSchema, type IdGen, type SqlWriter } from '../../plugins/teamagents/src/db.js';
+import { createRole, createTeam, migrateSchema, type IdGen, type SqlWriter } from '../../plugins/teamagents/src/db.js';
 import { enableRoom, type RoomEnableDeps } from '../../plugins/teamagents/src/rooms.js';
+import { startLoop } from '../../plugins/teamagents/src/loop.js';
 import {
   DispatchError,
   childSlug,
@@ -608,5 +609,69 @@ describe('childSlug（子代理名 slug，§7.1）', () => {
 
   it('超长名截断到 32（宿主 NAME_PATTERN 上限）', () => {
     expect(childSlug('d' + 'x'.repeat(40), [])).toBe('d' + 'x'.repeat(31));
+  });
+});
+
+// ---- M26 / D83：开发循环派发闸门（flow 启用时；纯函数矩阵在 loop.test.ts） ----------------
+describe('流程派发闸门（M26 / D83）', () => {
+  /** 流程房间：FlowDev 是流程角色（task），FlowArch task 但不在流程里，FlowPlanner 常驻 */
+  async function seedFlowRoom(db: NodeSqliteDb): Promise<{ roomId: string }> {
+    const gen = makeIdGen();
+    const dev = createRole(db, { name: 'FlowGateDev', description: '写代码' }, gen);
+    const arch = createRole(db, { name: 'FlowGateArch', description: '把关' }, gen);
+    const planner = createRole(db, { name: 'FlowGatePlanner', description: '审方案' }, gen);
+    const team = createTeam(
+      db,
+      {
+        name: '闸门组',
+        flowTemplate: { roles: ['FlowGateDev'], requireReview: false },
+        members: [
+          { roleId: dev.id, lifecycle: 'task' },
+          { roleId: arch.id, lifecycle: 'task' },
+          { roleId: planner.id, lifecycle: 'resident' },
+        ],
+      },
+      gen,
+    );
+    await enableRoom(db, { sessionId: 'room-flow', teamId: team.id }, ALWAYS);
+    return { roomId: 'room-flow' };
+  }
+
+  it('循环外派流程角色 → flow-locked 三段式（不拉起）；循环内放行；task 非流程角色拒；常驻放行', async () => {
+    const db = openMemoryDb();
+    try {
+      const subagents = fakeSubagents();
+      const { roomId } = await seedFlowRoom(db);
+
+      const locked = await expectDispatchError(
+        dispatch(db, roomId, subagents, { role: 'FlowGateDev', task: '写代码' }),
+        'flow-locked',
+        '流程角色',
+        'teamagents_loop action:start',
+        '未激活',
+      );
+      expect(locked.summary).toContain('没有进行中的循环');
+      // 拒绝的派发零副作用：没有 startActivation、成员行仍 not_started
+      expect(subagents.starts).toHaveLength(0);
+      expect(
+        db.prepare('SELECT member_status, dispatch_count FROM room_members WHERE room_id = ? AND snapshot LIKE ?').get(roomId, '%FlowGateDev%'),
+      ).toEqual({ member_status: 'not_started', dispatch_count: 0 });
+
+      // 常驻角色不受循环边界约束（即便不在流程角色集合里）
+      const planner = await dispatch(db, roomId, subagents, { role: 'FlowGatePlanner', task: '审方案' });
+      expect(planner).toMatchObject({ ok: true, member: { name: 'FlowGatePlanner', status: 'running' } });
+
+      // 非流程的 task 角色：循环外也拒（避免绕过流程）
+      await expectDispatchError(dispatch(db, roomId, subagents, { role: 'FlowGateArch', task: '把关' }), 'flow-locked', '既不是流程角色');
+
+      // 进入循环后流程角色放行（顺序由 Lead 决定，闸门只看集合与循环状态）
+      startLoop(db, { roomId, task: 'T1', gen: makeIdGen() });
+      const allowed = await dispatch(db, roomId, subagents, { role: 'FlowGateDev', task: '写代码' });
+      expect(allowed).toMatchObject({ ok: true, member: { name: 'FlowGateDev', status: 'running' } });
+      // 循环内非流程 task 角色仍然拒（闸门口径不随循环状态放宽）
+      await expectDispatchError(dispatch(db, roomId, subagents, { role: 'FlowGateArch', task: '把关' }), 'flow-locked');
+    } finally {
+      db.close();
+    }
   });
 });

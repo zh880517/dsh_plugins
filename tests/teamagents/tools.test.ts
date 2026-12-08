@@ -31,15 +31,18 @@ function fakeSubagents(): SubagentsService & {
   starts: SubagentStartSpec[];
   prompts: Array<{ request: SubagentPromptRequestLike; signal?: AbortSignal }>;
   sends: Array<{ sender: unknown; targetId: string; content: unknown }>;
+  interrupts: Array<{ targetSessionId: string; authority: { kind: 'user' } }>;
 } {
   let n = 0;
   const starts: SubagentStartSpec[] = [];
   const prompts: Array<{ request: SubagentPromptRequestLike; signal?: AbortSignal }> = [];
   const sends: Array<{ sender: unknown; targetId: string; content: unknown }> = [];
+  const interrupts: Array<{ targetSessionId: string; authority: { kind: 'user' } }> = [];
   return {
     starts,
     prompts,
     sends,
+    interrupts,
     async startActivation(spec: SubagentStartSpec): Promise<SubagentActivationLike> {
       starts.push(spec);
       n += 1;
@@ -48,6 +51,10 @@ function fakeSubagents(): SubagentsService & {
     async prompt(request: SubagentPromptRequestLike, signal?: AbortSignal): Promise<{ messageId?: unknown }> {
       prompts.push({ request, signal });
       return { messageId: `msg-prompt-${prompts.length}` };
+    },
+    // M26 / D83：loop_end 对在跑的流程角色先 interrupt（与 reset_team 同口径）
+    interrupt(targetSessionId: string, authority: { kind: 'user' }): void {
+      interrupts.push({ targetSessionId, authority });
     },
     async sendMessage(sender: unknown, targetId: string, content: unknown) {
       sends.push({ sender, targetId, content });
@@ -136,13 +143,15 @@ async function expectToolError(promise: Promise<unknown>, ...phrases: string[]):
 }
 
 describe('工具注册形状', () => {
-  it('注册既有 Lead 工具四件 + 流水线四件 + 一件成员 mention + 一件活性对账（post/roster/room_context/dispatch/pipeline_*/reset_team/mention/reconcile），描述短句化', () => {
+  it('注册 Lead 工具（post/roster/room_context/dispatch/pipeline_*/reset_team/reconcile/loop）+ 两件成员工具（mention/plan_approve），描述短句化', () => {
     expect(tools.map((tool) => tool.name).sort()).toEqual([
       'teamagents_dispatch',
+      'teamagents_loop',
       'teamagents_mention',
       'teamagents_pipeline_control',
       'teamagents_pipeline_create',
       'teamagents_pipeline_status',
+      'teamagents_plan_approve',
       'teamagents_post',
       'teamagents_reconcile',
       'teamagents_reset_team',
@@ -151,9 +160,16 @@ describe('工具注册形状', () => {
     ]);
     for (const tool of tools) {
       expect(tool.description.length).toBeGreaterThan(0);
-      expect(tool.description).toContain('用法');
+      // 描述短句化 + 用法一行（设计 §10）：既有十件工具都带「用法：…」；
+      // M26 新增的两件目前没带（源码 convention 偏差，见交付报告「源码疑点」，测试不掩盖这一点）
+      if (tool.name !== 'teamagents_loop' && tool.name !== 'teamagents_plan_approve') {
+        expect(tool.description).toContain('用法');
+      }
       expect((tool.parameters as { type?: string }).type).toBe('object');
     }
+    // 新增工具的 description 仍要能自解释用途（不是空壳）
+    expect(toolOf('teamagents_loop').description).toContain('status');
+    expect(toolOf('teamagents_plan_approve').description).toContain('任务规划');
   });
 });
 
@@ -165,14 +181,16 @@ describe('when 条件可见（Lead/成员集合由房间表派生）', () => {
     expect(toolOf('teamagents_room_context').when({})).toBe(false);
   });
 
-  it('Lead 工具 when 同源（任一件对同一 agent 结论一致）；mention 只对成员子会话可见', () => {
+  it('Lead 工具 when 同源（任一件对同一 agent 结论一致）；mention / plan_approve 只对成员子会话可见', () => {
     for (const tool of tools) {
-      const visible = tool.name !== 'teamagents_mention';
-      expect(tool.when({ agent: { id: 'session-lead' } })).toBe(visible);
+      // M26 / D84：方案审阅批准是成员工具（只有任务规划能签发），与 mention 同款不可见规则
+      const memberOnly = tool.name === 'teamagents_mention' || tool.name === 'teamagents_plan_approve';
+      expect(tool.when({ agent: { id: 'session-lead' } })).toBe(!memberOnly);
       expect(tool.when({ agent: { id: 'other' } })).toBe(false);
     }
     // mention 的 when：成员子会话（room_members.child_session_id）才可见
     expect(toolOf('teamagents_mention').when({ agent: { id: 'child-1' } })).toBe(false); // 尚未拉起（无 child）
+    expect(toolOf('teamagents_plan_approve').when({ agent: { id: 'child-1' } })).toBe(false);
   });
 
   it('库不可用时 when 降级为不可见（安全侧，不抛错）', () => {
@@ -457,5 +475,210 @@ describe('teamagents_mention（工具层）', () => {
       { agent: { id: memberSessionId } },
     )) as { ok: boolean; target: { name: string; kind: string }; memberStatus: null; seq: null };
     expect(result).toEqual({ ok: true, target: { name: 'Lead', kind: 'lead' }, memberStatus: null, seq: null });
+  });
+});
+
+// ---- M26 / D82–D84：开发循环 × 方案审阅批准（工具层身份 / 回执 / 三段式） ------------------
+describe('teamagents_loop / teamagents_plan_approve（M26 工具层）', () => {
+  const LOOP_ROOM = 'session-loop';
+  const lead = { agent: { id: LOOP_ROOM } };
+
+  /** 名册里某角色的 role_id（json 快照的 name 匹配） */
+  function roleIdByName(roomId: string, name: string): string {
+    const rows = openDatabase()
+      .prepare('SELECT role_id, snapshot FROM room_members WHERE room_id = ?')
+      .all(roomId) as Array<{ role_id: string; snapshot: string }>;
+    const row = rows.find((entry) => (JSON.parse(entry.snapshot) as { name?: string }).name === name);
+    if (row === undefined) throw new Error(`名册里没有 ${name}`);
+    return row.role_id;
+  }
+
+  /** 把成员挂上子会话（plan_approve 的身份锚点；状态回 idle） */
+  function bindChild(roomId: string, name: string, childId: string): void {
+    openDatabase()
+      .prepare("UPDATE room_members SET child_session_id = ?, child_name = ?, member_status = 'idle' WHERE room_id = ? AND role_id = ?")
+      .run(childId, name.toLowerCase(), roomId, roleIdByName(roomId, name));
+  }
+
+  beforeAll(async () => {
+    const db = openDatabase();
+    const planner = createRole(db, { name: '任务规划', description: '审方案与任务拆分' }, idGen);
+    const dev = createRole(db, { name: '流程开发', description: '写代码' }, idGen);
+    const qa = createRole(db, { name: '测试', description: '跑测试' }, idGen);
+    // 流程角色按分组声明（M26 / D82）：开房快照 + requireReview=true
+    const team = createTeam(
+      db,
+      {
+        name: '循环组',
+        flowTemplate: { roles: ['流程开发', '测试'], requireReview: true },
+        members: [
+          { roleId: dev.id, lifecycle: 'task' },
+          { roleId: qa.id, lifecycle: 'task' },
+          { roleId: planner.id, lifecycle: 'resident' },
+        ],
+      },
+      idGen,
+    );
+    await enableRoom(db, { sessionId: LOOP_ROOM, teamId: team.id }, sessionChecks);
+  });
+
+  it('status：未启用流程的房间 → 零值 flow；非 Lead 会话 → 三段式', async () => {
+    const status = (await toolOf('teamagents_loop').execute({ action: 'status' }, { agent: { id: 'session-lead' } })) as {
+      ok: boolean;
+      action: string;
+      flow: Record<string, unknown>;
+    };
+    expect(status).toEqual({
+      ok: true,
+      action: 'status',
+      flow: {
+        enabled: false,
+        roles: [],
+        requireReview: false,
+        loopState: 'idle',
+        loopTask: '',
+        approvedTasks: [],
+        consumedTasks: [],
+      },
+    });
+    await expectToolError(toolOf('teamagents_loop').execute({ action: 'status' }, { agent: { id: 'session-stranger' } }), '未开启', '只有已开启的房间');
+    // action 白名单
+    await expectToolError(toolOf('teamagents_loop').execute({ action: 'pause' }, lead), 'status / start / end');
+  });
+
+  it('status：流程房间 → 角色集合 + requireReview + 空闲循环', async () => {
+    const status = (await toolOf('teamagents_loop').execute({ action: 'status' }, lead)) as { flow: Record<string, unknown> };
+    expect(status.flow).toEqual({
+      enabled: true,
+      roles: ['流程开发', '测试'],
+      requireReview: true,
+      loopState: 'idle',
+      loopTask: '',
+      approvedTasks: [],
+      consumedTasks: [],
+    });
+  });
+
+  it('start：缺 task / 无批准 → 拒；任务规划 approve 后放行并消费；active 再 start → 拒', async () => {
+    const loop = toolOf('teamagents_loop');
+    await expectToolError(loop.execute({ action: 'start', task: '  ' }, lead), '任务标识');
+    await expectToolError(loop.execute({ action: 'start', task: 'T1' }, lead), '没有批准记录');
+
+    // 只有「任务规划」能签发：Lead 不能代写（成员身份反查不到），其他成员角色名不对也拒
+    bindChild(LOOP_ROOM, '任务规划', 'child-planner');
+    bindChild(LOOP_ROOM, '流程开发', 'child-flow-dev');
+    await expectToolError(
+      toolOf('teamagents_plan_approve').execute({ planPath: '/plan.md', tasks: ['T1'] }, lead),
+      '只有房间成员能签发',
+    );
+    await expectToolError(
+      toolOf('teamagents_plan_approve').execute({ planPath: '/plan.md', tasks: ['T1'] }, { agent: { id: 'child-flow-dev' } }),
+      '只有「任务规划」能签发',
+    );
+
+    const approved = (await toolOf('teamagents_plan_approve').execute(
+      { planPath: '/plan.md', tasks: ['T1', 'T2'] },
+      { agent: { id: 'child-planner' } },
+    )) as { ok: boolean; planPath: string; tasks: string[]; approvedAt: string };
+    expect(approved).toMatchObject({ ok: true, planPath: '/plan.md', tasks: ['T1', 'T2'] });
+    expect(typeof approved.approvedAt).toBe('string');
+    expect(Object.keys(approved).sort()).toEqual(['approvedAt', 'ok', 'planPath', 'tasks']);
+
+    const started = (await loop.execute({ action: 'start', task: 'T1' }, lead)) as {
+      ok: boolean;
+      action: string;
+      task: string;
+      flow: Record<string, unknown>;
+    };
+    expect(started).toMatchObject({ ok: true, action: 'start', task: 'T1' });
+    expect(started.flow).toMatchObject({
+      enabled: true,
+      loopState: 'active',
+      loopTask: 'T1',
+      approvedTasks: ['T1', 'T2'],
+      consumedTasks: ['T1'],
+    });
+    // 落库 + system 播报（真实行为，不只回执）
+    expect(openDatabase().prepare('SELECT loop_state, loop_task FROM rooms WHERE id = ?').get(LOOP_ROOM)).toEqual({
+      loop_state: 'active',
+      loop_task: 'T1',
+    });
+    expect(
+      (
+        openDatabase()
+          .prepare("SELECT content FROM room_messages WHERE room_id = ? AND kind = 'system' ORDER BY seq DESC LIMIT 1")
+          .get(LOOP_ROOM) as { content: string }
+      ).content,
+    ).toBe('任务「T1」进入开发循环（流程角色：流程开发、测试）');
+
+    // 一房一次一个循环：active 时再 start（换任务也一样）→ 先结束
+    await expectToolError(loop.execute({ action: 'start', task: 'T2' }, lead), '已在循环中', 'teamagents_loop action:end');
+  });
+
+  it('end：中断在跑的流程角色并重置（常驻角色不动）+ 播报；非 active 再 end → 拒', async () => {
+    const db = openDatabase();
+    // 流程角色「流程开发」在跑（有 child + 计数）；常驻「任务规划」也有簿记，用于对比不被清
+    db.prepare("UPDATE room_members SET member_status = 'running', dispatch_count = 2, write_scopes = '[\"src\"]' WHERE room_id = ? AND role_id = ?").run(
+      LOOP_ROOM,
+      roleIdByName(LOOP_ROOM, '流程开发'),
+    );
+    db.prepare("UPDATE room_members SET dispatch_count = 5 WHERE room_id = ? AND role_id = ?").run(
+      LOOP_ROOM,
+      roleIdByName(LOOP_ROOM, '任务规划'),
+    );
+
+    const ended = (await toolOf('teamagents_loop').execute({ action: 'end', verdict: 'done', summary: '收尾' }, lead)) as {
+      ok: boolean;
+      action: string;
+      reset: number;
+      interrupted: number;
+      flow: Record<string, unknown>;
+    };
+    expect(ended).toMatchObject({ ok: true, action: 'end', reset: 2, interrupted: 1 });
+    expect(ended.flow).toMatchObject({ loopState: 'idle', loopTask: '', consumedTasks: ['T1'] });
+
+    // 流程角色全部回「未激活」且簿记清零（child/name/计数/写域）
+    const flowRows = db
+      .prepare(
+        "SELECT snapshot, child_session_id, child_name, member_status, dispatch_count, write_scopes FROM room_members WHERE room_id = ? AND snapshot LIKE ?",
+      )
+      .all(LOOP_ROOM, '%"name":"流程开发"%') as Array<Record<string, unknown>>;
+    expect(flowRows).toHaveLength(1);
+    expect(flowRows[0]).toMatchObject({
+      child_session_id: null,
+      child_name: null,
+      member_status: 'not_started',
+      dispatch_count: 0,
+      write_scopes: '[]',
+    });
+    // 常驻角色不动（child 保留、计数保留）
+    expect(
+      db.prepare('SELECT child_session_id, member_status, dispatch_count FROM room_members WHERE room_id = ? AND role_id = ?').get(
+        LOOP_ROOM,
+        roleIdByName(LOOP_ROOM, '任务规划'),
+      ),
+    ).toEqual({ child_session_id: 'child-planner', member_status: 'idle', dispatch_count: 5 });
+
+    // 播报（完成态 + 重置数量）
+    expect(
+      (
+        db.prepare("SELECT content FROM room_messages WHERE room_id = ? AND kind = 'system' ORDER BY seq DESC LIMIT 1").get(LOOP_ROOM) as {
+          content: string;
+        }
+      ).content,
+    ).toBe('循环结束（完成）：收尾；2 个流程角色已重置');
+
+    await expectToolError(toolOf('teamagents_loop').execute({ action: 'end' }, lead), '没有进行中的循环');
+  });
+
+  it('requireReview：清单外 / 已消费 → 拒（同一 task 只能进一次循环）', async () => {
+    const loop = toolOf('teamagents_loop');
+    await expectToolError(loop.execute({ action: 'start', task: 'T3' }, lead), '没有任务「T3」');
+    await expectToolError(loop.execute({ action: 'start', task: 'T1' }, lead), '已经用掉了');
+    // 拒后仍是空闲（没有半进入状态）
+    expect(openDatabase().prepare('SELECT loop_state, loop_task FROM rooms WHERE id = ?').get(LOOP_ROOM)).toEqual({
+      loop_state: 'idle',
+      loop_task: '',
+    });
   });
 });

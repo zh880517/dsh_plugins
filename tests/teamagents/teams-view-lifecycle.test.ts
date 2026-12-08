@@ -107,9 +107,10 @@ function render(element: React.ReactElement): string {
   return renderToStaticMarkup(element);
 }
 
-/** 按成员行切段（静态标记里 <li class="ta-member" …>；切到下一个成员行前） */
+/** 按成员行切段（静态标记里 <li class="ta-member" …>；切到下一个成员行前）。
+ *  第 0 段是表单头部（M26 起含流程角色勾选区，也会出现角色名），跳过以免误命中。 */
 function memberRow(html: string, name: string): string {
-  const segments = html.split('class="ta-member"');
+  const segments = html.split('class="ta-member"').slice(1);
   const hit = segments.find((segment) => segment.includes(`>${name}<`));
   expect(hit, name).toBeDefined();
   return hit!;
@@ -206,10 +207,27 @@ describe('teamFormValues：成员覆盖策略随初值带出（旧数据空串�
     expect(dirty.memberLifecycles).toEqual({ 'role-a': 'resident' });
   });
 
-  it('新建表单：无成员、无覆盖值、无团队约定', () => {
+  it('新建表单：无成员、无覆盖值、无团队约定、无流程', () => {
     // M16：prompt 是 M16 字段，缺省空串（'' = 不注入，§26.5）
-    expect(teamFormValues(null)).toEqual({ name: '', description: '', prompt: '', memberIds: [], memberLifecycles: {} });
-    expect(teamFormValues(undefined)).toEqual({ name: '', description: '', prompt: '', memberIds: [], memberLifecycles: {} });
+    // M26：flowRoles 空数组 + flowRequireReview false（空角色 = 无流程）
+    expect(teamFormValues(null)).toEqual({
+      name: '',
+      description: '',
+      prompt: '',
+      memberIds: [],
+      memberLifecycles: {},
+      flowRoles: [],
+      flowRequireReview: false,
+    });
+    expect(teamFormValues(undefined)).toEqual({
+      name: '',
+      description: '',
+      prompt: '',
+      memberIds: [],
+      memberLifecycles: {},
+      flowRoles: [],
+      flowRequireReview: false,
+    });
   });
 });
 
@@ -275,25 +293,29 @@ describe('teamDraftOf：保存 payload = members: [{roleId, lifecycle}]', () => 
       prompt: '每轮先出简报再交接',
       memberIds: ['role-b', 'role-a'],
       memberLifecycles: { 'role-a': 'task', 'role-b': 'resident' },
+      flowRoles: [],
+      flowRequireReview: false,
     });
     expect(draft).toEqual({
       name: '评审组',
       description: '代码评审阵容',
       prompt: '每轮先出简报再交接',
+      // M26：无流程分组 → flowTemplate null（不是空数组）
+      flowTemplate: null,
       members: [
         { roleId: 'role-b', lifecycle: 'resident' },
         { roleId: 'role-a', lifecycle: 'task' },
       ],
     });
-    // 字段集合显式锁死（服务端只认 members 这一种写形状）
-    expect(Object.keys(draft).sort()).toEqual(['description', 'members', 'name', 'prompt']);
+    // 字段集合显式锁死（服务端只认 members 这一种写形状；M26 起多 flowTemplate）
+    expect(Object.keys(draft).sort()).toEqual(['description', 'flowTemplate', 'members', 'name', 'prompt']);
     expect(draft).not.toHaveProperty('roleIds');
     expect(Object.keys(draft.members[0]!).sort()).toEqual(['lifecycle', 'roleId']);
   });
 
   it('提交恒为两态：缺值 / 旧值空串 / 脏值都由 teamDraftOf 归一成显式 resident（设计 §31.2）', () => {
     const draftOf = (memberLifecycles: Record<string, TeamLifecycleOverride>) =>
-      teamDraftOf({ name: 't', description: '', prompt: '', memberIds: ['role-a'], memberLifecycles });
+      teamDraftOf({ name: 't', description: '', prompt: '', memberIds: ['role-a'], memberLifecycles, flowRoles: [], flowRequireReview: false });
     // 缺覆盖值 / 旧值空串 → 显式 resident（不再把 '' 写进请求体）
     expect(draftOf({}).members).toEqual([{ roleId: 'role-a', lifecycle: 'resident' }]);
     expect(draftOf({ 'role-a': '' }).members).toEqual([{ roleId: 'role-a', lifecycle: 'resident' }]);
@@ -307,7 +329,7 @@ describe('teamDraftOf：保存 payload = members: [{roleId, lifecycle}]', () => 
 
   it('上移/下移后的顺序原样进 payload（成员顺序不被两态控件破坏）', () => {
     const moved = moveMember(['role-a', 'role-b', 'role-c'], 0, 1);
-    const draft = teamDraftOf({ name: 't', description: '', prompt: '', memberIds: moved, memberLifecycles: {} });
+    const draft = teamDraftOf({ name: 't', description: '', prompt: '', memberIds: moved, memberLifecycles: {}, flowRoles: [], flowRequireReview: false });
     expect(draft.members.map((entry) => entry.roleId)).toEqual(['role-b', 'role-a', 'role-c']);
     // 同一成员不会重复（memberIds 由有序数组维护）
     expect(new Set(draft.members.map((entry) => entry.roleId)).size).toBe(draft.members.length);
@@ -381,7 +403,7 @@ describe('成员选择状态变更的纯函数路径（M1）', () => {
     // 1) 把 Reviewer 从常驻切成单任务（成员行 onChange 的语义）
     const switched = withMemberLifecycle(base, 'role-a', 'task');
     expect(
-      teamDraftOf({ name: 't', description: '', prompt: '', memberIds: switched.memberIds, memberLifecycles: switched.memberLifecycles }).members,
+      teamDraftOf({ name: 't', description: '', prompt: '', memberIds: switched.memberIds, memberLifecycles: switched.memberLifecycles, flowRoles: [], flowRequireReview: false }).members,
     ).toEqual([
       { roleId: 'role-a', lifecycle: 'task' },
       { roleId: 'role-b', lifecycle: 'resident' },
@@ -390,7 +412,7 @@ describe('成员选择状态变更的纯函数路径（M1）', () => {
     // 2) 新增成员默认常驻，追加在末尾
     const added = addTeamMember(switched, 'role-c');
     expect(
-      teamDraftOf({ name: 't', description: '', prompt: '', memberIds: added.memberIds, memberLifecycles: added.memberLifecycles }).members,
+      teamDraftOf({ name: 't', description: '', prompt: '', memberIds: added.memberIds, memberLifecycles: added.memberLifecycles, flowRoles: [], flowRequireReview: false }).members,
     ).toEqual([
       { roleId: 'role-a', lifecycle: 'task' },
       { roleId: 'role-b', lifecycle: 'resident' },
@@ -400,7 +422,7 @@ describe('成员选择状态变更的纯函数路径（M1）', () => {
     // 3) 移除成员后既不出现在 payload，也不再带其覆盖值
     const removed = removeTeamMember(added, 'role-a');
     expect(
-      teamDraftOf({ name: 't', description: '', prompt: '', memberIds: removed.memberIds, memberLifecycles: removed.memberLifecycles }).members,
+      teamDraftOf({ name: 't', description: '', prompt: '', memberIds: removed.memberIds, memberLifecycles: removed.memberLifecycles, flowRoles: [], flowRequireReview: false }).members,
     ).toEqual([
       { roleId: 'role-b', lifecycle: 'resident' },
       { roleId: 'role-c', lifecycle: 'resident' },
@@ -431,6 +453,9 @@ describe('F3：成员策略 select 的 onChange 接线（切换 → 状态 → p
       prompt: base.prompt,
       memberIds: next.memberIds,
       memberLifecycles: next.memberLifecycles,
+      // M26：流程声明同样进表单 values（换成员策略不影响流程）
+      flowRoles: base.flowRoles,
+      flowRequireReview: base.flowRequireReview,
     };
     return { base, next, values, draft: teamDraftOf(values), dirty: isTeamFormDirty(initial, values) };
   }
@@ -772,6 +797,8 @@ describe('TeamForm 提交端到端：onSubmit 收到的 payload（M24 字段接�
       description: '代码评审阵容',
       // M16：编辑态也会带上团队约定（此处源分组没有约定 → 空串，不会写 undefined）
       prompt: '',
+      // M26：源分组没有流程声明 → 显式 null（不是漏字段/undefined）
+      flowTemplate: null,
       members: [
         { roleId: 'role-a', lifecycle: 'resident' },
         { roleId: 'role-b', lifecycle: 'resident' },

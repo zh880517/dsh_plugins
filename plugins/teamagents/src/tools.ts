@@ -32,6 +32,8 @@ import { PipelineDataError, ROOM_TASK_LIMIT } from './pipeline-tasks.js';
 import { WRITE_SCOPE_LIMIT, WRITE_SCOPE_MAX_CHARS } from './scopes.js';
 import {
   isRoomMemberSession,
+  loadMemberRoomByChildSession,
+  loadRoomFlow,
   RoomError,
   describeRoomError,
   postLeadMessage,
@@ -39,6 +41,7 @@ import {
   rosterSummary,
   roomExists,
 } from './rooms.js';
+import { approvePlan, endLoop, LoopError, startLoop } from './loop.js';
 import { describeOpenError } from './sqlite.js';
 import { FieldValidationError } from './validation.js';
 
@@ -96,13 +99,20 @@ export function registerLeadTools(ctx: { tools: { register(definition: LeadToolD
     roomContextTool(deps),
     dispatchTool(deps),
     mentionTool(deps),
+    loopTool(deps),
+    planApproveTool(deps),
     pipelineCreateTool(deps),
     pipelineStatusTool(deps),
     pipelineControlTool(deps),
     resetTeamTool(deps),
     reconcileTool(deps),
   ].map((definition) =>
-    ctx.tools.register(definition, { when: definition.name === 'teamagents_mention' ? whenMember : when }),
+    ctx.tools.register(definition, {
+      when:
+        definition.name === 'teamagents_mention' || definition.name === 'teamagents_plan_approve'
+          ? whenMember
+          : when,
+    }),
   );
   return () => {
     for (const dispose of disposers.reverse()) {
@@ -139,8 +149,14 @@ function textResult(value: unknown): Array<{ type: 'text'; text: string }> {
   return [{ type: 'text', text: typeof value === 'string' ? value : JSON.stringify(value, null, 2) }];
 }
 
-/**
- * 三段式拼接成工具错误 message（宿主把 Error message 原样回给模型）。
+/** 工具入参 → 普通对象（宿主保证是对象；防御非对象形态） */
+function argsOf(value: unknown): Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : {};
+}
+
+/** 三段式拼接成工具错误 message（宿主把 Error message 原样回给模型）。
  * M5-2 #14：段间用换行分隔而不是直接拼接——长 hint / state 首尾相连时模型与日志都难读；
  * 空段跳过（state 段理论上总有值，防御空串不产生空行）。
  */
@@ -944,6 +960,194 @@ function pipelineControlTool(deps: LeadToolsDeps): LeadToolDefinition {
         return jsonSafe(result);
       } catch (error) {
         adaptPipelineError(error);
+      }
+    },
+  };
+}
+
+/**
+ * 开发循环工具（M26 / D83）：status / start / end。
+ * 循环 = 一个任务；循环内 Lead 自由派发（顺序由 Lead 决定），本工具只管边界与重置。
+ */
+function loopTool(deps: LeadToolsDeps): LeadToolDefinition {
+  return {
+    name: 'teamagents_loop',
+    description:
+      '开发循环（M26）：status 查看流程与循环状态；start 进入循环（一个任务一轮，需流程已启用；要求审阅时须先有任务规划签发的批准）；end 结束循环并重置流程角色（在跑的先中断）。循环内用 teamagents_dispatch 自由派发——谁先谁后、回退给谁由你按问题决定。用法：action 传 status / start（配 task）/ end（可选 verdict 与 summary）。',
+    parameters: {
+      type: 'object',
+      properties: {
+        action: { type: 'string', enum: ['status', 'start', 'end'], description: 'status 查看 / start 进入循环 / end 结束循环' },
+        task: { type: 'string', description: 'start 必填：当前循环的任务标识（标题或编号，例如「T5 Web 控制台」）' },
+        verdict: { type: 'string', enum: ['done', 'failed'], description: 'end 可选：本轮是否完成（缺省 done）' },
+        summary: { type: 'string', description: 'end 可选：一句话结论（进 system 播报，便于事后回溯）' },
+      },
+      required: ['action'],
+      additionalProperties: false,
+    },
+    output: {
+      schema: {
+        type: 'object',
+        properties: {
+          ok: { type: 'boolean' },
+          action: { type: 'string' },
+          flow: {
+            type: 'object',
+            properties: {
+              enabled: { type: 'boolean' },
+              roles: { type: 'array', items: { type: 'string' } },
+              requireReview: { type: 'boolean' },
+              loopState: { type: 'string', enum: ['idle', 'active'] },
+              loopTask: { type: 'string' },
+              approvedTasks: { type: 'array', items: { type: 'string' } },
+              consumedTasks: { type: 'array', items: { type: 'string' } },
+            },
+            required: ['enabled', 'roles', 'requireReview', 'loopState', 'loopTask', 'approvedTasks', 'consumedTasks'],
+            additionalProperties: false,
+          },
+          task: { type: 'string' },
+          reset: { type: 'integer' },
+          interrupted: { type: 'integer' },
+        },
+        required: ['ok', 'action'],
+        additionalProperties: false,
+      },
+      render: (_args, value) => textResult(value),
+    },
+    async execute(args, exec) {
+      const sessionId = leadSessionIdOf(exec);
+      const input = argsOf(args);
+      const action = input.action;
+      if (action !== 'status' && action !== 'start' && action !== 'end') {
+        toolError('teamagents_loop 的 action 必须是 status / start / end', 'action 传 status（看状态）、start（进入循环）或 end（结束循环）。', '请求未被处理，数据未改动。');
+      }
+      const db = openOrExplain(deps);
+      try {
+        if (action === 'status') {
+          const flow = loadRoomFlow(db, sessionId);
+          if (flow === undefined) {
+            toolError(`会话 ${sessionId} 未开启 TeamAgents 群聊`, '只有已开启的房间才有流程与循环状态。', '请求未被处理，数据未改动。');
+          }
+          return jsonSafe({
+            ok: true,
+            action,
+            flow: {
+              enabled: flow.enabled,
+              roles: flow.roles,
+              requireReview: flow.requireReview,
+              loopState: flow.loopState,
+              loopTask: flow.loopTask,
+              approvedTasks: flow.planReview?.tasks ?? [],
+              consumedTasks: flow.planReview?.consumed ?? [],
+            },
+          });
+        }
+        if (action === 'start') {
+          const task = typeof input.task === 'string' ? input.task : '';
+          const started = startLoop(db, { roomId: sessionId, task, gen: deps.gen });
+          return jsonSafe({ ok: true, action, task: started.task, flow: loopFlowView(db, sessionId) });
+        }
+        const verdict = input.verdict === 'failed' ? 'failed' : 'done';
+        const summary = typeof input.summary === 'string' ? input.summary : undefined;
+        const ended = endLoop(db, { gen: deps.gen, subagents: deps.subagents }, {
+          roomId: sessionId,
+          verdict,
+          ...(summary === undefined ? {} : { summary }),
+        });
+        return jsonSafe({ ok: true, action, reset: ended.reset, interrupted: ended.interrupted, flow: loopFlowView(db, sessionId) });
+      } catch (error) {
+        if (error instanceof LoopError) toolError(error.summary, error.hint, error.state);
+        throw error;
+      }
+    },
+  };
+}
+
+/** loop 回执里的 flow 视图（集中一处，避免每个分支重复拼） */
+function loopFlowView(db: SqlWriter, sessionId: string): Record<string, unknown> {
+  const flow = loadRoomFlow(db, sessionId);
+  if (flow === undefined) {
+    return { enabled: false, roles: [], requireReview: false, loopState: 'idle', loopTask: '', approvedTasks: [], consumedTasks: [] };
+  }
+  return {
+    enabled: flow.enabled,
+    roles: flow.roles,
+    requireReview: flow.requireReview,
+    loopState: flow.loopState,
+    loopTask: flow.loopTask,
+    approvedTasks: flow.planReview?.tasks ?? [],
+    consumedTasks: flow.planReview?.consumed ?? [],
+  };
+}
+
+/** 方案审阅批准只允许「任务规划」签发（M26 / D84） */
+const PLAN_APPROVER_ROLE = '任务规划';
+
+/**
+ * 方案审阅批准工具（M26 / D84）：成员可见，但只有「任务规划」能签发；Lead 不能代写。
+ * 批准覆盖任务清单，`loop_start` 逐个消费。
+ */
+function planApproveTool(deps: LeadToolsDeps): LeadToolDefinition {
+  return {
+    name: 'teamagents_plan_approve',
+    description:
+      '方案审阅批准（M26）：只有「任务规划」能调用。审阅总方案与任务拆分后，把方案路径与本批任务清单写进房间；Lead 的 teamagents_loop action:start 会消费它。用法：planPath 传方案路径，tasks 传本批任务清单。',
+    parameters: {
+      type: 'object',
+      properties: {
+        planPath: { type: 'string', description: '方案文件路径（绝对路径或仓库相对路径），用于审计与回溯' },
+        tasks: { type: 'array', items: { type: 'string' }, description: '本批任务清单（标题或编号，与 loop_start 的 task 一致）' },
+        note: { type: 'string', description: '可选：一句话审阅结论' },
+      },
+      required: ['planPath', 'tasks'],
+      additionalProperties: false,
+    },
+    output: {
+      schema: {
+        type: 'object',
+        properties: {
+          ok: { type: 'boolean' },
+          planPath: { type: 'string' },
+          tasks: { type: 'array', items: { type: 'string' } },
+          approvedAt: { type: 'string' },
+        },
+        required: ['ok', 'planPath', 'tasks', 'approvedAt'],
+        additionalProperties: false,
+      },
+      render: (_args, value) => textResult(value),
+    },
+    async execute(args, exec) {
+      const callerId = typeof exec.agent?.id === 'string' ? exec.agent.id : '';
+      if (callerId === '') toolError('无法识别调用者会话', '本工具只能在房间成员子会话里调用。', '请求未被处理，数据未改动。');
+      const db = openOrExplain(deps);
+      const found = loadMemberRoomByChildSession(db, callerId);
+      if (found === undefined) {
+        toolError('只有房间成员能签发方案审阅批准', '在房间群聊里由成员子代理调用；Lead 不能代写批准。', '请求未被处理，数据未改动。');
+      }
+      if (found.member.name !== PLAN_APPROVER_ROLE) {
+        toolError(
+          `只有「${PLAN_APPROVER_ROLE}」能签发方案审阅批准（当前调用者是「${found.member.name}」）`,
+          '让任务规划审阅方案后自行调用；其他角色把审阅意见报给 Lead，由 Lead 转给任务规划。',
+          `房间 ${found.room.sessionId} 的名册与流程状态可用 teamagents_loop action:status 查看。`,
+        );
+      }
+      const input = argsOf(args);
+      const planPath = typeof input.planPath === 'string' ? input.planPath : '';
+      const tasks = Array.isArray(input.tasks)
+        ? input.tasks.filter((task): task is string => typeof task === 'string')
+        : [];
+      try {
+        const result = approvePlan(db, {
+          roomId: found.room.sessionId,
+          planPath,
+          tasks,
+          approvedBy: found.member.name,
+          gen: deps.gen,
+        });
+        return jsonSafe({ ok: true, planPath: result.planPath, tasks: result.tasks, approvedAt: result.approvedAt });
+      } catch (error) {
+        if (error instanceof LoopError) toolError(error.summary, error.hint, error.state);
+        throw error;
       }
     },
   };

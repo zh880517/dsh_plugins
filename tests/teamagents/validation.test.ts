@@ -24,8 +24,8 @@ function issueOf(fn: () => unknown): ValidationIssue {
 }
 
 describe('readTeamInput / readTeamPatch：members（M13 / D60）', () => {
-  it('缺省 members = []（旧请求 body 不带成员）；description / prompt 缺省空串（M16）', () => {
-    expect(readTeamInput({ name: '组' })).toEqual({ name: '组', description: '', prompt: '', members: [] });
+  it('缺省 members = []（旧请求 body 不带成员）；description / prompt 缺省空串（M16）；flowTemplate 缺省 null（M26）', () => {
+    expect(readTeamInput({ name: '组' })).toEqual({ name: '组', description: '', prompt: '', flowTemplate: null, members: [] });
   });
 
   it('roleIds 旧入口归一成 members（lifecycle 一律 "" = 未覆盖 → 常驻），顺序保持', () => {
@@ -33,6 +33,7 @@ describe('readTeamInput / readTeamPatch：members（M13 / D60）', () => {
       name: '组',
       description: '',
       prompt: '',
+      flowTemplate: null,
       members: [
         { roleId: 'role-a', lifecycle: '' },
         { roleId: 'role-b', lifecycle: '' },
@@ -109,5 +110,50 @@ describe('readTeamInput / readTeamPatch：members（M13 / D60）', () => {
     expect(() => readTeamInput(['x'])).toThrow(FieldValidationError);
     expect(() => readTeamPatch('x')).toThrow(FieldValidationError);
     expect(() => readTeamInput({ members: [{ roleId: 'role-a' }] })).toThrow(FieldValidationError);
+  });
+});
+
+// M26 / D82：分组流程声明 `{roles:[角色名...], requireReview?: boolean}`——只声明角色集合，
+// 不声明阶段顺序；空 roles 归一成 null（无流程），null 显式清空。
+describe('readTeamInput / readTeamPatch：flowTemplate（M26 / D82）', () => {
+  it('合法形态：roles 原样保序 + requireReview 缺省 false；空 roles / 显式 null = 无流程', () => {
+    expect(readTeamInput({ name: '组', flowTemplate: { roles: ['方案细化', '代码开发'], requireReview: true } }).flowTemplate).toEqual({
+      roles: ['方案细化', '代码开发'],
+      requireReview: true,
+    });
+    expect(readTeamInput({ name: '组', flowTemplate: { roles: ['测试'] } }).flowTemplate).toEqual({ roles: ['测试'], requireReview: false });
+    // 空数组 = 无流程（落库为 ''，开房不启用）；null 同样 = 清空
+    expect(readTeamInput({ name: '组', flowTemplate: { roles: [], requireReview: true } }).flowTemplate).toBeNull();
+    expect(readTeamInput({ name: '组', flowTemplate: null }).flowTemplate).toBeNull();
+  });
+
+  it('非对象 / roles 非数组 / 元素非法（非字符串、空串、含空白）/ 重复 / 超上限 → 三段式且指明字段', () => {
+    for (const flowTemplate of ['x', 42, [], true]) {
+      expect(issueOf(() => readTeamInput({ name: '组', flowTemplate })).field).toBe('flowTemplate');
+    }
+    expect(issueOf(() => readTeamInput({ name: '组', flowTemplate: { roles: 'Dev' } })).field).toBe('flowTemplate.roles');
+    for (const roles of [[42], [''], [null], ['代 码开发']]) {
+      expect(issueOf(() => readTeamInput({ name: '组', flowTemplate: { roles } })).field).toBe('flowTemplate.roles');
+    }
+    const duplicate = issueOf(() => readTeamInput({ name: '组', flowTemplate: { roles: ['Dev', 'Dev'] } }));
+    expect(duplicate.field).toBe('flowTemplate.roles');
+    expect(duplicate.summary).toContain('重复');
+    // 上限 8 个角色（FLOW_ROLE_LIMIT）：第 9 个拒绝
+    const nine = Array.from({ length: 9 }, (_unused, index) => `R${index}`);
+    const tooMany = issueOf(() => readTeamInput({ name: '组', flowTemplate: { roles: nine } }));
+    expect(tooMany.field).toBe('flowTemplate.roles');
+    expect(tooMany.summary).toContain('8');
+  });
+
+  it('requireReview 非布尔 → 拒绝；readTeamPatch：省略无键、null 清空、给出则原样写回', () => {
+    const bad = issueOf(() => readTeamInput({ name: '组', flowTemplate: { roles: ['Dev'], requireReview: 'yes' } }));
+    expect(bad.field).toBe('flowTemplate.requireReview');
+
+    // 省略 = 不改（patch 里没有该键，与 members/roleIds 同口径）
+    expect(readTeamPatch({ name: '改名' })).not.toHaveProperty('flowTemplate');
+    // null = 清空流程
+    expect(readTeamPatch({ flowTemplate: null })).toEqual({ flowTemplate: null });
+    // 合法声明原样进 patch（requireReview 缺省补 false）
+    expect(readTeamPatch({ flowTemplate: { roles: ['Dev'] } })).toEqual({ flowTemplate: { roles: ['Dev'], requireReview: false } });
   });
 });

@@ -319,6 +319,11 @@ var ZH = {
 	"team.prompt.hint": "整条流程的公共约定（流程、交接、产物落点、术语与门禁口径）；开房时固化进房间，Lead 与每位成员都会看到。留空 = 不注入；之后改分组不影响已开启房间。",
 	"team.promptError.tooLong.summary": "团队约定超长（{count} / {max} 字符）",
 	"team.promptError.tooLong.hint": "删减到 {max} 字符以内；更长的材料放产物文件或角色职责提示词里。",
+	"team.flow.label": "开发循环（流程，可选）",
+	"team.flow.hint": "勾选参与循环的角色；开房后会快照进房间——未进入循环时不能派这些角色，进入后按问题自由派发，出循环（结束任务）时它们全部重置。不勾选 = 本分组无流程（行为与旧版一致）。",
+	"team.flow.noMembers": "先在下面添加成员，才能勾选流程角色",
+	"team.flow.requireReview": "进入循环前需要方案审阅",
+	"team.flow.requireReviewHint": "勾选后，必须由「任务规划」签发方案审阅批准（覆盖任务清单），Lead 才能开始第一个循环。",
 	"team.nameError.required.summary": "分组名不能为空",
 	"team.nameError.required.hint": "名字至少填一个字（可以含空格、可以重名）。"
 };
@@ -569,6 +574,11 @@ var EN = {
 	"team.prompt.hint": "Shared conventions for the whole flow (process, handoff, artifact locations, terms and gates); frozen into the room at enable time and shown to the Lead and every member. Empty = not injected; later team edits do not affect rooms already open.",
 	"team.promptError.tooLong.summary": "Team convention is too long ({count} / {max} characters)",
 	"team.promptError.tooLong.hint": "Trim it to {max} characters or fewer; put longer material in artifact files or role duty prompts.",
+	"team.flow.label": "Development loop (flow, optional)",
+	"team.flow.hint": "Tick the roles that take part in the loop. Snapshotted into the room at startup: outside a loop these roles cannot be dispatched; inside a loop the Lead dispatches freely by problem, and ending the loop resets all of them. Unticked = no flow (same as before).",
+	"team.flow.noMembers": "Add members below before ticking loop roles",
+	"team.flow.requireReview": "Require a plan review before entering the loop",
+	"team.flow.requireReviewHint": "When ticked, the planning role must sign a plan-review approval (covering the task list) before the Lead can start the first loop.",
 	"team.nameError.required.summary": "Team name cannot be empty",
 	"team.nameError.required.hint": "Enter at least one character (spaces and duplicates are allowed)."
 };
@@ -1841,7 +1851,9 @@ function teamFormValues(initial) {
 		description: initial?.description ?? "",
 		prompt: teamPromptOf(initial),
 		memberIds: initial === null || initial === void 0 ? [] : teamMemberIds(initial),
-		memberLifecycles
+		memberLifecycles,
+		flowRoles: initial?.flowTemplate?.roles ?? [],
+		flowRequireReview: initial?.flowTemplate?.requireReview ?? false
 	};
 }
 /**
@@ -1854,7 +1866,13 @@ function isTeamFormValuesDirty(base, values) {
 	if (base.prompt.trim() !== values.prompt.trim()) return true;
 	if (base.memberIds.length !== values.memberIds.length) return true;
 	if (base.memberIds.some((id, index) => id !== values.memberIds[index])) return true;
-	return values.memberIds.some((id) => lifecycleSelectValue(base.memberLifecycles[id] ?? "") !== lifecycleSelectValue(values.memberLifecycles[id] ?? ""));
+	if (values.memberIds.some((id) => lifecycleSelectValue(base.memberLifecycles[id] ?? "") !== lifecycleSelectValue(values.memberLifecycles[id] ?? ""))) return true;
+	if (base.flowRequireReview !== values.flowRequireReview) return true;
+	const baseRoles = new Set(base.flowRoles);
+	const valueRoles = new Set(values.flowRoles);
+	if (baseRoles.size !== valueRoles.size) return true;
+	for (const role of valueRoles) if (!baseRoles.has(role)) return true;
+	return false;
 }
 /** 预分组表单是否被改动（编辑初值 → TeamFormValues 后走 isTeamFormValuesDirty） */
 function isTeamFormDirty(initial, values) {
@@ -1870,6 +1888,10 @@ function teamDraftOf(values) {
 		name: values.name,
 		description: values.description,
 		prompt: values.prompt.trim(),
+		flowTemplate: values.flowRoles.length === 0 ? null : {
+			roles: [...values.flowRoles],
+			requireReview: values.flowRequireReview
+		},
 		members: values.memberIds.map((roleId) => ({
 			roleId,
 			lifecycle: lifecycleSelectValue(values.memberLifecycles[roleId] ?? "")
@@ -2055,6 +2077,7 @@ function teamDraftFromTeam(team, name) {
 		name: name ?? source.name ?? "",
 		description: source.description ?? "",
 		prompt: teamPromptOf(team),
+		flowTemplate: team.flowTemplate ?? null,
 		members
 	};
 }
@@ -2084,7 +2107,9 @@ function teamCopyTarget(team, takenNames) {
 			description: draft.description,
 			prompt: draft.prompt,
 			memberIds: draft.members.map((member) => member.roleId),
-			memberLifecycles
+			memberLifecycles,
+			flowRoles: draft.flowTemplate?.roles ?? [],
+			flowRequireReview: draft.flowTemplate?.requireReview ?? false
 		}
 	};
 }
@@ -3002,6 +3027,9 @@ function TeamForm(props) {
 	/** M13 / M24：成员会话策略（key = roleId；表单只持有两态，缺 key 视为常驻） */
 	const [memberLifecycles, setMemberLifecycles] = react.useState(() => ({ ...initialValues.memberLifecycles }));
 	const [pendingAdd, setPendingAdd] = react.useState("");
+	/** M26（§33.3 / D82）：流程角色名（顺序无意义）+ 是否要求方案审阅 */
+	const [flowRoles, setFlowRoles] = react.useState([...initialValues.flowRoles]);
+	const [flowRequireReview, setFlowRequireReview] = react.useState(initialValues.flowRequireReview);
 	/** 首次提交后才显示内联校验错误 */
 	const [attempted, setAttempted] = react.useState(false);
 	const [busy, setBusy] = react.useState(false);
@@ -3021,7 +3049,9 @@ function TeamForm(props) {
 		description,
 		prompt,
 		memberIds,
-		memberLifecycles
+		memberLifecycles,
+		flowRoles: flowRoles.filter((roleName) => memberIds.some((id) => (roleById.get(id)?.name ?? id) === roleName)),
+		flowRequireReview
 	};
 	const dirty = props.initialValues !== void 0 ? isTeamFormValuesDirty(props.initialValues, values) : isTeamFormDirty(initial, values);
 	const reportDirty = props.onDirtyChange;
@@ -3095,7 +3125,26 @@ function TeamForm(props) {
 	})), /* @__PURE__ */ react.createElement("span", { className: "ta-field-hint" }, t("team.prompt.hint")), promptError !== null && /* @__PURE__ */ react.createElement("span", {
 		className: "ta-field-error",
 		role: "alert"
-	}, /* @__PURE__ */ react.createElement("span", { className: "ta-field-error-summary" }, promptError.summary), /* @__PURE__ */ react.createElement("span", { className: "ta-field-error-hint" }, promptError.hint))), /* @__PURE__ */ react.createElement("div", { className: "ta-field ta-field-wide" }, /* @__PURE__ */ react.createElement("span", { className: "ta-field-label" }, t("team.members.label")), /* @__PURE__ */ react.createElement("span", { className: "ta-field-hint" }, t("team.members.hint")), /* @__PURE__ */ react.createElement("span", { className: "ta-field-hint" }, t("team.members.lifecycle.hint")), memberIds.length === 0 ? /* @__PURE__ */ react.createElement("p", { className: "ta-form-note" }, t("team.members.empty")) : /* @__PURE__ */ react.createElement("ul", { className: "ta-members" }, memberIds.map((roleId, index) => {
+	}, /* @__PURE__ */ react.createElement("span", { className: "ta-field-error-summary" }, promptError.summary), /* @__PURE__ */ react.createElement("span", { className: "ta-field-error-hint" }, promptError.hint))), /* @__PURE__ */ react.createElement("div", { className: "ta-field ta-field-wide" }, /* @__PURE__ */ react.createElement("span", { className: "ta-field-label" }, t("team.flow.label")), /* @__PURE__ */ react.createElement("span", { className: "ta-field-hint" }, t("team.flow.hint")), memberIds.length === 0 ? /* @__PURE__ */ react.createElement("p", { className: "ta-form-note" }, t("team.flow.noMembers")) : /* @__PURE__ */ react.createElement("div", { className: "ta-checkboxes" }, memberIds.map((roleId) => {
+		const roleName = roleById.get(roleId)?.name ?? roleId;
+		const checked = flowRoles.includes(roleName);
+		return /* @__PURE__ */ react.createElement("label", {
+			key: roleId,
+			className: "ta-checkbox"
+		}, /* @__PURE__ */ react.createElement("input", {
+			type: "checkbox",
+			checked,
+			disabled: busy,
+			onChange: () => {
+				setFlowRoles((current) => current.includes(roleName) ? current.filter((name) => name !== roleName) : [...current, roleName]);
+			}
+		}), /* @__PURE__ */ react.createElement("span", null, roleName));
+	})), /* @__PURE__ */ react.createElement("label", { className: "ta-switch" }, /* @__PURE__ */ react.createElement("input", {
+		type: "checkbox",
+		checked: flowRequireReview,
+		disabled: busy || flowRoles.length === 0,
+		onChange: (event) => setFlowRequireReview(event.target.checked)
+	}), /* @__PURE__ */ react.createElement("span", null, t("team.flow.requireReview"))), /* @__PURE__ */ react.createElement("span", { className: "ta-field-hint" }, t("team.flow.requireReviewHint"))), /* @__PURE__ */ react.createElement("div", { className: "ta-field ta-field-wide" }, /* @__PURE__ */ react.createElement("span", { className: "ta-field-label" }, t("team.members.label")), /* @__PURE__ */ react.createElement("span", { className: "ta-field-hint" }, t("team.members.hint")), /* @__PURE__ */ react.createElement("span", { className: "ta-field-hint" }, t("team.members.lifecycle.hint")), memberIds.length === 0 ? /* @__PURE__ */ react.createElement("p", { className: "ta-form-note" }, t("team.members.empty")) : /* @__PURE__ */ react.createElement("ul", { className: "ta-members" }, memberIds.map((roleId, index) => {
 		const role = roleById.get(roleId);
 		const override = memberLifecycles[roleId] ?? "";
 		const effective = lifecycleSelectValue(override);
@@ -3996,6 +4045,24 @@ var MEMBER_DISPLAY_STATUSES = /* @__PURE__ */ new Set([
 	"ended",
 	"error"
 ]);
+/** 解析 `flow` 字段（容错：缺字段/形状不对 → 未启用流程的零值，不让整包失败） */
+function parseRoomFlow(raw) {
+	if (!isObject(raw)) return {
+		enabled: false,
+		roles: [],
+		requireReview: false,
+		loopState: "idle",
+		loopTask: ""
+	};
+	const roles = Array.isArray(raw.roles) ? raw.roles.filter((role) => typeof role === "string" && role !== "") : [];
+	return {
+		enabled: raw.enabled === true,
+		roles,
+		requireReview: raw.requireReview === true,
+		loopState: raw.loopState === "active" ? "active" : "idle",
+		loopTask: typeof raw.loopTask === "string" ? raw.loopTask : ""
+	};
+}
 var MESSAGE_KINDS = /* @__PURE__ */ new Set([
 	"user",
 	"lead",
@@ -4139,7 +4206,8 @@ function parseRoomState(body) {
 		teamName,
 		roster,
 		locked: body.locked,
-		counts: { messages: counts.messages }
+		counts: { messages: counts.messages },
+		flow: parseRoomFlow(body.flow)
 	};
 }
 /** GET /sessions/:id/messages 响应体 → MessagesPage（dropped `?? 0`）；非契约形状 → null */

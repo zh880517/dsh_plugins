@@ -104,6 +104,16 @@ export interface TeamRoleEntry {
   lifecycleOverride: LifecycleOverride;
 }
 
+/**
+ * 分组流程声明（M26 / D82）：一组「流程角色」+ 进入循环前是否需要方案审阅。
+ * 只声明角色集合，**不声明阶段顺序**——循环内顺序由 Lead 按问题编排。
+ * `roles` 为空 = 无流程（归一成 `''` 落库）。
+ */
+export interface FlowTemplate {
+  roles: string[];
+  requireReview: boolean;
+}
+
 /** 预分组（roles 即有序名册；不暴露 roleIds，名册就是排序本身） */
 export interface Team {
   id: string;
@@ -114,6 +124,8 @@ export interface Team {
    * `rooms.team_prompt`（D3），此后改分组不影响已开启房间；`duplicateTeam` 一并复制。
    */
   prompt: string;
+  /** 分组流程声明（M26 / D82）：null = 无流程（旧分组缺省）；开房时快照进房间 */
+  flowTemplate: FlowTemplate | null;
   roles: TeamRoleEntry[];
 }
 
@@ -316,6 +328,21 @@ export const MIGRATIONS: readonly string[] = [
   -- 会误导配置者的僵尸字段。旧分组与已开启房间不受影响：房间生命周期来自 room_members.snapshot。
   ALTER TABLE roles DROP COLUMN lifecycle;
   `,
+  `
+  -- v12（M26 / D82–D84）：分组流程声明 + 房间循环状态（设计 §33）。只追加，不改历史迁移。
+  -- teams.flow_template：{roles:[角色名...], requireReview:boolean} 的 JSON；'' = 无流程，
+  --   旧分组由 DEFAULT 回填空串 → 行为与 v1.12.0 完全一致。
+  -- rooms.flow_decl：开房快照的流程声明 JSON（{roles:[...], requireReview}）；'' = 未启用流程。
+  --   手选角色开启 / flow:false 一律 ''（行为与 v1.12.0 完全一致）。
+  -- rooms.loop_state / loop_task：开发循环状态（idle/active + 当前循环的任务标识）。
+  -- rooms.plan_review：方案审阅批准记录 JSON（planPath/tasks/approvedAt/approvedBy/consumed）；
+  --   '' = 无批准。只有「任务规划」能签发（工具层校验角色）。
+  ALTER TABLE teams ADD COLUMN flow_template TEXT NOT NULL DEFAULT '';
+  ALTER TABLE rooms ADD COLUMN flow_decl TEXT NOT NULL DEFAULT '';
+  ALTER TABLE rooms ADD COLUMN loop_state TEXT NOT NULL DEFAULT 'idle';
+  ALTER TABLE rooms ADD COLUMN loop_task TEXT NOT NULL DEFAULT '';
+  ALTER TABLE rooms ADD COLUMN plan_review TEXT NOT NULL DEFAULT '';
+  `,
 ];
 
 /**
@@ -391,8 +418,29 @@ function toRole(row: RoleRow): Role {
   };
 }
 
+/** `teams.flow_template` 原始值 → 模板：空串 / 坏 JSON / roles 空 → null（读路径不崩） */
+export function parseFlowTemplate(raw: string): FlowTemplate | null {
+  if (raw === '') return null;
+  try {
+    const parsed = JSON.parse(raw) as { roles?: unknown; requireReview?: unknown };
+    const roles = Array.isArray(parsed.roles)
+      ? parsed.roles.filter((role): role is string => typeof role === 'string' && role !== '')
+      : [];
+    if (roles.length === 0) return null;
+    return { roles, requireReview: parsed.requireReview === true };
+  } catch {
+    return null;
+  }
+}
+
+/** 模板 → 库列：null / 空 roles 一律 `''`（无流程） */
+export function serializeFlowTemplate(template: FlowTemplate | null): string {
+  if (template === null || template.roles.length === 0) return '';
+  return JSON.stringify({ roles: template.roles, requireReview: template.requireReview });
+}
+
 function toTeam(
-  base: { id: string; name: string; description: string; prompt: string },
+  base: { id: string; name: string; description: string; prompt: string; flow_template: string },
   members: MemberRow[],
 ): Team {
   return {
@@ -400,6 +448,7 @@ function toTeam(
     name: base.name,
     description: base.description,
     prompt: base.prompt,
+    flowTemplate: parseFlowTemplate(base.flow_template),
     roles: members.map((member) => {
       const lifecycleOverride = toLifecycleOverride(member.member_lifecycle);
       return {
@@ -522,11 +571,12 @@ export function deleteRole(db: SqlWriter, id: string): { removedFromTeams: strin
 
 /** 分组列表（按创建顺序），roles 名册按 team_members.sort 排序 */
 export function listTeams(db: SqlDatabase): Team[] {
-  const bases = db.prepare('SELECT id, name, description, prompt FROM teams ORDER BY created_at ASC, id ASC').all() as Array<{
+  const bases = db.prepare('SELECT id, name, description, prompt, flow_template FROM teams ORDER BY created_at ASC, id ASC').all() as Array<{
     id: string;
     name: string;
     description: string;
     prompt: string;
+    flow_template: string;
   }>;
   if (bases.length === 0) return [];
   const members = db
@@ -558,8 +608,8 @@ function insertMembers(db: SqlWriter, teamId: string, members: readonly TeamMemb
 
 /** 读单条预分组（rooms.ts 的 enable 校验也用它：分组存在性 + 名册） */
 export function getTeam(db: SqlDatabase, id: string): Team | undefined {
-  const base = db.prepare('SELECT id, name, description, prompt FROM teams WHERE id = ?').get(id) as
-    | { id: string; name: string; description: string; prompt: string }
+  const base = db.prepare('SELECT id, name, description, prompt, flow_template FROM teams WHERE id = ?').get(id) as
+    | { id: string; name: string; description: string; prompt: string; flow_template: string }
     | undefined;
   if (base === undefined) return undefined;
   const members = db
@@ -593,14 +643,9 @@ export function createTeam(db: SqlWriter, input: unknown, gen: IdGen): Team {
   const id = gen.teamId();
   const now = gen.now();
   db.transaction(() => {
-    db.prepare('INSERT INTO teams (id, name, description, prompt, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)').run(
-      id,
-      fields.name,
-      fields.description,
-      fields.prompt,
-      now,
-      now,
-    );
+    db.prepare(
+      'INSERT INTO teams (id, name, description, prompt, flow_template, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
+    ).run(id, fields.name, fields.description, fields.prompt, serializeFlowTemplate(fields.flowTemplate), now, now);
     insertMembers(db, id, members);
   })();
   return getTeam(db, id)!;
@@ -633,15 +678,13 @@ export function updateTeam(db: SqlWriter, id: string, input: unknown, gen: IdGen
       ? patch.roleIds.map((roleId) => ({ roleId, lifecycle: previousByRole.get(roleId) ?? '' }))
       : current.roles.map((entry) => ({ roleId: entry.roleId, lifecycle: entry.lifecycleOverride })));
   assertRolesExist(db, members.map((member) => member.roleId));
+  // M26 / D82：流程模板与其它字段同口径——省略 = 沿用当前值（改成员/改名不会误清流程）
+  const flowTemplate = patch.flowTemplate !== undefined ? patch.flowTemplate : current.flowTemplate;
   const now = gen.now();
   db.transaction(() => {
-    db.prepare('UPDATE teams SET name = ?, description = ?, prompt = ?, updated_at = ? WHERE id = ?').run(
-      name,
-      description,
-      prompt,
-      now,
-      id,
-    );
+    db.prepare(
+      'UPDATE teams SET name = ?, description = ?, prompt = ?, flow_template = ?, updated_at = ? WHERE id = ?',
+    ).run(name, description, prompt, serializeFlowTemplate(flowTemplate), now, id);
     db.prepare('DELETE FROM team_members WHERE team_id = ?').run(id);
     insertMembers(db, id, members);
   })();

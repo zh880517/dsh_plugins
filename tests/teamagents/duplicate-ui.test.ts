@@ -95,6 +95,8 @@ function team(overrides: Partial<Team> = {}): Team {
     name: '评审组',
     description: '代码评审阵容',
     prompt: '',
+    // M26 / D82：分组流程声明（缺省 = 无流程）
+    flowTemplate: null,
     roles: [member('role-b', 'OneShot', 1, 'task', ''), member('role-a', 'Reviewer', 0, 'resident', ''), member('role-c', 'Dev', 2, 'resident', 'task')],
     ...overrides,
   };
@@ -323,6 +325,8 @@ describe('teamDraftFromTeam：源分组 → 副本草稿（顺序 + 逐成员会
       description: '代码评审阵容',
       // M16：团队约定随复制带出（此处源分组无约定 → 空串）
       prompt: '',
+      // M26 / D82：流程声明随复制带出（此处源分组无流程 → null）
+      flowTemplate: null,
       members: [
         { roleId: 'role-a', lifecycle: '' }, // sort 0，未覆盖（常驻）
         { roleId: 'role-b', lifecycle: '' }, // sort 1，未覆盖（常驻）
@@ -365,6 +369,7 @@ describe('teamDraftFromTeam：源分组 → 副本草稿（顺序 + 逐成员会
       name: '空组-副本',
       description: '代码评审阵容',
       prompt: '',
+      flowTemplate: null,
       members: [],
     });
     const messy = {
@@ -441,6 +446,20 @@ describe('teamCopyTarget：新建语义 + 成员顺序/覆盖值预填', () => {
     const target = teamCopyTarget(source, ['评审组']);
     expect(target.initialValues.memberIds).toEqual(['role-off', 'role-a']);
     expect(target.initialValues.memberLifecycles).toEqual({ 'role-off': 'resident', 'role-a': 'resident' });
+  });
+
+  // M26 / D82：流程声明是分组内容——复制草稿带上，复制表单初值预填（否则副本会丢流程）
+  it('流程声明随复制（M26 / D82）：draft 带 flowTemplate，copyTarget 预填 flowRoles/flowRequireReview', () => {
+    const source = team({ flowTemplate: { roles: ['Reviewer', 'Dev'], requireReview: true } });
+    expect(teamDraftFromTeam(source, '评审组-副本').flowTemplate).toEqual({ roles: ['Reviewer', 'Dev'], requireReview: true });
+    const target = teamCopyTarget(source, [source.name]);
+    expect(target.initialValues.flowRoles).toEqual(['Reviewer', 'Dev']);
+    expect(target.initialValues.flowRequireReview).toBe(true);
+
+    // 无流程分组：预填为空数组 + 不要求审阅
+    const plain = teamCopyTarget(team(), [team().name]);
+    expect(plain.initialValues.flowRoles).toEqual([]);
+    expect(plain.initialValues.flowRequireReview).toBe(false);
   });
 });
 
@@ -739,6 +758,7 @@ describe('复制零副作用（不预建行、取消不调 create）', () => {
       name: '评审组-副本',
       description: '代码评审阵容',
       prompt: '',
+      flowTemplate: null,
       members: [
         { roleId: 'role-a', lifecycle: 'resident' },
         { roleId: 'role-b', lifecycle: 'resident' },

@@ -153,6 +153,8 @@ export function duplicateTeam(db: SqlWriter, input: DuplicateInput, gen: IdGen):
       description: source.description,
       // M16 / D71：团队约定一并复制（faithful copy，空串也原样带过）
       prompt: source.prompt,
+      // M26 / D82：流程声明一并复制（null 原样带过）
+      flowTemplate: source.flowTemplate,
       // 名册顺序 = team.roles 顺序；lifecycleOverride 三态（'' / task / resident）原样带过
       members: source.roles.map((entry) => ({ roleId: entry.roleId, lifecycle: entry.lifecycleOverride })),
     },

@@ -334,12 +334,21 @@ describe('getRoomState 两态', () => {
     db.close();
   });
 
-  it('已开启 → 契约形状（teamName/roster/locked/counts；roster 行含 M3-1 的 model 合成行）', async () => {
+  it('已开启 → 契约形状（teamName/roster/locked/counts/flow；roster 行含 M3-1 的 model 合成行）', async () => {
     const db = openMemoryDb();
     const { teamId } = seedTeam(db);
     await enableRoom(db, { sessionId: 's-1', teamId }, ALWAYS);
     const state = getRoomState(db, 's-1');
-    expect(Object.keys(state).sort()).toEqual(['counts', 'enabled', 'locked', 'roster', 'scratchDir', 'teamName']);
+    expect(Object.keys(state).sort()).toEqual(['counts', 'enabled', 'flow', 'locked', 'roster', 'scratchDir', 'teamName']);
+    // M26 / D82–D84：无流程房间的 flow 是零值（不是缺键）——REST/客户端可无条件读
+    expect(state.enabled && state.flow).toEqual({
+      enabled: false,
+      roles: [],
+      requireReview: false,
+      loopState: 'idle',
+      loopTask: '',
+      planReview: null,
+    });
     expect(state.enabled && Object.keys(state.roster[0]!).sort()).toEqual([
       'agentPreset',
       'avatar',

@@ -1,6 +1,7 @@
 // M24 / D80 数据层守门（重写自 M8 的「角色生命周期」用例，该特性已被删除）：
-// - 迁移 v11 只删列 `ALTER TABLE roles DROP COLUMN lifecycle`（只追加，不改历史迁移）：MIGRATIONS 11 段、
-//   新库 user_version=11、迁移记录 [1..11]、升级后 roles 表再无 lifecycle 列且其余字段零损失；
+// - 迁移 v11 只删列 `ALTER TABLE roles DROP COLUMN lifecycle`（只追加，不改历史迁移）：MIGRATIONS 12 段
+//   （v12 = M26 的流程列，见 loop.test.ts / scopes.test.ts）、新库 user_version=12、迁移记录 [1..12]、
+//   升级后 roles 表再无 lifecycle 列且其余字段零损失；
 // - 角色输入/补丁不再有 lifecycle：`readRoleInput` / `readRolePatch` 既不产出该键也不因它报错
 //   （静默忽略——角色只描述「是谁 / 怎么干活」）；
 // - 角色 CRUD 不再读写该列：`createRole` / `updateRole` 的入参里带 lifecycle 无效、返回对象与落库行都没有它；
@@ -84,26 +85,26 @@ afterAll(() => {
 });
 
 describe('迁移 v11（M24 / D80：删 roles.lifecycle，只追加）', () => {
-  it('MIGRATIONS 已追加到 11 段，v11 只做 DROP COLUMN；新库 user_version=11、迁移记录 [1..11]，roles 无 lifecycle 列', () => {
-    expect(MIGRATIONS).toHaveLength(11);
+  it('MIGRATIONS 已追加到 12 段，v11 只做 DROP COLUMN（v12 = M26 流程列）；新库 user_version=12、迁移记录 [1..12]，roles 无 lifecycle 列', () => {
+    expect(MIGRATIONS).toHaveLength(12);
     expect(MIGRATIONS[10]).toContain('ALTER TABLE roles DROP COLUMN lifecycle');
     const db = openMemoryDb();
-    expect(db.userVersion()).toBe(11);
-    expect(migrationVersions(db)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
-    // v11 之后 roles 只剩「谁 / 怎么干活」的列：生命周期已整体挪到 team_members
+    expect(db.userVersion()).toBe(12);
+    expect(migrationVersions(db)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
+    // v12 之后 roles 只剩「谁 / 怎么干活」的列：生命周期已整体挪到 team_members
     expect(roleColumnNames(db)).not.toContain('lifecycle');
     expect(() => db.prepare('SELECT lifecycle FROM roles')).toThrow(/no such column/i);
     db.close();
   });
 
-  it('v3 库升级到 v11：既有角色其余字段零损失、lifecycle 列被删；旧房间 scratch_dir 仍为 NULL；重开幂等', () => {
+  it('v3 库升级到 v12：既有角色其余字段零损失、lifecycle 列被删；旧房间 scratch_dir 仍为 NULL；重开幂等', () => {
     const file = path.join(tmp, 'v3-upgrade.db');
     seedV3Database(file);
 
     const db = new NodeSqliteDb(file);
     migrateSchema(db);
-    expect(db.userVersion()).toBe(11);
-    expect(migrationVersions(db)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]); // v4–v11 各只追加一条记录
+    expect(db.userVersion()).toBe(12);
+    expect(migrationVersions(db)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]); // v4–v12 各只追加一条记录
 
     // 数据原样保留，只有 lifecycle 一列消失（v4 加、v11 删，净零）
     expect(getRole(db, 'role-old')).toEqual({
@@ -134,8 +135,8 @@ describe('迁移 v11（M24 / D80：删 roles.lifecycle，只追加）', () => {
     // 重开幂等：再次 migrate 不重复追加迁移记录
     const reopened = new NodeSqliteDb(file);
     migrateSchema(reopened);
-    expect(reopened.userVersion()).toBe(11);
-    expect(migrationVersions(reopened)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
+    expect(reopened.userVersion()).toBe(12);
+    expect(migrationVersions(reopened)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
     expect(getRole(reopened, 'role-old')?.name).toBe('OldDev');
     reopened.close();
   });

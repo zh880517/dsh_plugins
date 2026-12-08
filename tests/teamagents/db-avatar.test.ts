@@ -109,11 +109,11 @@ afterAll(() => {
 });
 
 describe('迁移 v6（M11：角色内置卡通头像）', () => {
-  it('MIGRATIONS 只追加到 11 段；新库 user_version=11、迁移记录 [1..11]；roles.avatar NOT NULL DEFAULT 空串', () => {
-    expect(MIGRATIONS).toHaveLength(11);
+  it('MIGRATIONS 只追加到 12 段；新库 user_version=12、迁移记录 [1..12]；roles.avatar NOT NULL DEFAULT 空串', () => {
+    expect(MIGRATIONS).toHaveLength(12);
     const db = openMemoryDb();
-    expect(db.userVersion()).toBe(11);
-    expect(migrationVersions(db)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
+    expect(db.userVersion()).toBe(12);
+    expect(migrationVersions(db)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
     const roleColumns = db.prepare('PRAGMA table_info(roles)').all() as Array<{
       name: string;
       notnull: number;
@@ -126,14 +126,14 @@ describe('迁移 v6（M11：角色内置卡通头像）', () => {
     db.close();
   });
 
-  it('v5 库升级到 v11：既有角色 avatar 回填空串（自动头像），其余字段不丢、lifecycle 列被删除；重开幂等', () => {
+  it('v5 库升级到 v12：既有角色 avatar 回填空串（自动头像），其余字段不丢、lifecycle 列被删除；重开幂等', () => {
     const file = path.join(tmp, 'v5-upgrade.db');
     seedV5Database(file);
 
     const db = new NodeSqliteDb(file);
     migrateSchema(db);
-    expect(db.userVersion()).toBe(11);
-    expect(migrationVersions(db)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]); // v6–v11 各只追加一条记录
+    expect(db.userVersion()).toBe(12);
+    expect(migrationVersions(db)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]); // v6–v12 各只追加一条记录
 
     // M9 角色数据原样保留；新列由 DEFAULT 回填空串——老角色升级后自动获得头像（客户端按名散列）
     expect(getRole(db, 'role-old')).toMatchObject({
@@ -161,19 +161,19 @@ describe('迁移 v6（M11：角色内置卡通头像）', () => {
     // 重开幂等：再次 migrate 不重复追加迁移记录
     const reopened = new NodeSqliteDb(file);
     migrateSchema(reopened);
-    expect(reopened.userVersion()).toBe(11);
-    expect(migrationVersions(reopened)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
+    expect(reopened.userVersion()).toBe(12);
+    expect(migrationVersions(reopened)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
     reopened.close();
   });
 
-  it('v3 库跨三代升级到 v11：agent_preset 与 avatar 回填空串、lifecycle 列被删除，记录 [1..11]', () => {
+  it('v3 库跨三代升级到 v12：agent_preset 与 avatar 回填空串、lifecycle 列被删除，记录 [1..12]', () => {
     const file = path.join(tmp, 'v3-upgrade.db');
     seedV3Database(file);
 
     const db = new NodeSqliteDb(file);
     migrateSchema(db);
-    expect(db.userVersion()).toBe(11);
-    expect(migrationVersions(db)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
+    expect(db.userVersion()).toBe(12);
+    expect(migrationVersions(db)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
     expect(getRole(db, 'role-v3')).toMatchObject({ name: 'V3Dev', agentPreset: '', avatar: '' });
     expect(getRole(db, 'role-v3')).not.toHaveProperty('lifecycle');
     db.close();

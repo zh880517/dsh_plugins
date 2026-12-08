@@ -104,6 +104,9 @@ export function TeamForm(props: {
     ...initialValues.memberLifecycles,
   }));
   const [pendingAdd, setPendingAdd] = React.useState('');
+  /** M26（§33.3 / D82）：流程角色名（顺序无意义）+ 是否要求方案审阅 */
+  const [flowRoles, setFlowRoles] = React.useState<string[]>([...initialValues.flowRoles]);
+  const [flowRequireReview, setFlowRequireReview] = React.useState(initialValues.flowRequireReview);
   /** 首次提交后才显示内联校验错误 */
   const [attempted, setAttempted] = React.useState(false);
   const [busy, setBusy] = React.useState(false);
@@ -129,7 +132,16 @@ export function TeamForm(props: {
   // 与提交共用同一份 values：脏检查与 payload 的字段集合不会漂移（M13 起含成员覆盖策略，
   // M16 起含团队约定）。
   // M15：复制态以预填值为基准（否则恒脏/恒不脏都会错）。
-  const values = { name, description, prompt, memberIds, memberLifecycles };
+  const values = {
+    name,
+    description,
+    prompt,
+    memberIds,
+    memberLifecycles,
+    // M26：只保留仍在名册里的流程角色（成员被移除后退回无流程，而不是留一个派不出去的名字）
+    flowRoles: flowRoles.filter((roleName) => memberIds.some((id) => (roleById.get(id)?.name ?? id) === roleName)),
+    flowRequireReview,
+  };
   const dirty =
     props.initialValues !== undefined
       ? isTeamFormValuesDirty(props.initialValues, values)
@@ -236,6 +248,49 @@ export function TeamForm(props: {
           </span>
         )}
       </label>
+
+      {/* M26 / D82：开发循环声明——只声明「哪些角色在循环里」，不声明阶段顺序。
+          角色候选只列当前名册成员（房间名册是开启时快照，不在名册的角色选了也派不出去）。 */}
+      <div className="ta-field ta-field-wide">
+        <span className="ta-field-label">{t('team.flow.label')}</span>
+        <span className="ta-field-hint">{t('team.flow.hint')}</span>
+        {memberIds.length === 0 ? (
+          <p className="ta-form-note">{t('team.flow.noMembers')}</p>
+        ) : (
+          <div className="ta-checkboxes">
+            {memberIds.map((roleId) => {
+              const role = roleById.get(roleId);
+              const roleName = role?.name ?? roleId;
+              const checked = flowRoles.includes(roleName);
+              return (
+                <label key={roleId} className="ta-checkbox">
+                  <input
+                    type="checkbox"
+                    checked={checked}
+                    disabled={busy}
+                    onChange={() => {
+                      setFlowRoles((current) =>
+                        current.includes(roleName) ? current.filter((name) => name !== roleName) : [...current, roleName],
+                      );
+                    }}
+                  />
+                  <span>{roleName}</span>
+                </label>
+              );
+            })}
+          </div>
+        )}
+        <label className="ta-switch">
+          <input
+            type="checkbox"
+            checked={flowRequireReview}
+            disabled={busy || flowRoles.length === 0}
+            onChange={(event) => setFlowRequireReview(event.target.checked)}
+          />
+          <span>{t('team.flow.requireReview')}</span>
+        </label>
+        <span className="ta-field-hint">{t('team.flow.requireReviewHint')}</span>
+      </div>
 
       <div className="ta-field ta-field-wide">
         <span className="ta-field-label">{t('team.members.label')}</span>

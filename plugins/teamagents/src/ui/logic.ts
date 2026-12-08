@@ -65,6 +65,8 @@ export interface TeamDraft {
    * 真要置空由用户在文本框里删空后提交 `''`。
    */
   prompt: string;
+  /** M26（§33.3 / D82）：分组流程声明；null = 无流程 */
+  flowTemplate: { roles: string[]; requireReview: boolean } | null;
   members: TeamMemberDraft[];
 }
 
@@ -650,6 +652,10 @@ export interface TeamFormValues {
    * 只是为了兼容调用方传入的旧值——比较与提交都会先归一。
    */
   memberLifecycles: Readonly<Record<string, TeamLifecycleOverride>>;
+  /** M26（§33.3 / D82）：流程角色名（顺序无意义）；空数组 = 无流程 */
+  flowRoles: readonly string[];
+  /** M26：进入循环前是否要求任务规划签发的方案审阅批准 */
+  flowRequireReview: boolean;
 }
 
 /** 预分组表单初值（成员按 team_members.sort 归一，与 TeamForm 的 useState 初值同源） */
@@ -667,6 +673,9 @@ export function teamFormValues(initial?: Team | null): TeamFormValues {
     prompt: teamPromptOf(initial),
     memberIds: initial === null || initial === undefined ? [] : teamMemberIds(initial),
     memberLifecycles,
+    // M26：旧 Host 没有 flowTemplate 字段 → 无流程（空数组 + 不要求审阅）
+    flowRoles: initial?.flowTemplate?.roles ?? [],
+    flowRequireReview: initial?.flowTemplate?.requireReview ?? false,
   };
 }
 
@@ -685,11 +694,19 @@ export function isTeamFormValuesDirty(base: TeamFormValues, values: TeamFormValu
   if (base.memberIds.some((id, index) => id !== values.memberIds[index])) return true;
   // 只比较当前成员：已移除成员的残留覆盖值不应把表单一直标脏（提交时也不会带上它们）。
   // 两侧都先归一成两态——旧数据 `''` 与 `'resident'` 是同一策略，来回切换不应产生假脏。
-  return values.memberIds.some(
+  const memberDirty = values.memberIds.some(
     (id) =>
       lifecycleSelectValue(base.memberLifecycles[id] ?? '') !==
       lifecycleSelectValue(values.memberLifecycles[id] ?? ''),
   );
+  if (memberDirty) return true;
+  // M26：流程角色按集合比较（顺序无意义），审阅开关按值比较
+  if (base.flowRequireReview !== values.flowRequireReview) return true;
+  const baseRoles = new Set(base.flowRoles);
+  const valueRoles = new Set(values.flowRoles);
+  if (baseRoles.size !== valueRoles.size) return true;
+  for (const role of valueRoles) if (!baseRoles.has(role)) return true;
+  return false;
 }
 
 /** 预分组表单是否被改动（编辑初值 → TeamFormValues 后走 isTeamFormValuesDirty） */
@@ -710,6 +727,11 @@ export function teamDraftOf(values: TeamFormValues): TeamDraft {
     // trim 后计）。表单与计数仍显示原文，这里只削首尾、不动内部换行——不 trim 会让首尾空白
     // 在保存时被 Host 悄悄吃掉，形成「这次保存与下次装载的值不一致」的口径分叉。
     prompt: values.prompt.trim(),
+    // M26：流程角色为空 = 无流程（null），与 Host `serializeFlowTemplate` 同口径
+    flowTemplate:
+      values.flowRoles.length === 0
+        ? null
+        : { roles: [...values.flowRoles], requireReview: values.flowRequireReview },
     members: values.memberIds.map((roleId) => ({
       roleId,
       // M24 / D80：提交两态（旧值 `''` → 显式 `'resident'`），与表单显示同一口径，

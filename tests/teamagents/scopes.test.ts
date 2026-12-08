@@ -770,7 +770,7 @@ afterAll(() => {
   fs.rmSync(tmp, { recursive: true, force: true });
 });
 
-describe('迁移 v9–v11（write_scopes 只追加；v11 删 roles.lifecycle）', () => {
+describe('迁移 v9–v12（write_scopes 只追加；v11 删 roles.lifecycle；v12 加 M26 流程列）', () => {
   it("新库：write_scopes NOT NULL DEFAULT '[]'（PRAGMA table_info）", () => {
     const db = openMemoryDb();
     const columns = db.prepare('PRAGMA table_info(room_members)').all() as Array<{
@@ -779,18 +779,35 @@ describe('迁移 v9–v11（write_scopes 只追加；v11 删 roles.lifecycle）'
       dflt_value: string | null;
     }>;
     expect(columns.find((column) => column.name === 'write_scopes')).toMatchObject({ notnull: 1, dflt_value: "'[]'" });
-    expect(db.userVersion()).toBe(11);
+    expect(db.userVersion()).toBe(12);
+    // M26 / D82–D84（v12）：流程声明 + 循环状态四列全部 NOT NULL 且带 DEFAULT；
+    // teams.flow_template 是分组侧声明，其余三列 + plan_review 是房间侧快照/运行时状态
+    const roomColumns = db.prepare('PRAGMA table_info(rooms)').all() as Array<{
+      name: string;
+      notnull: number;
+      dflt_value: string | null;
+    }>;
+    expect(roomColumns.find((column) => column.name === 'flow_decl')).toMatchObject({ notnull: 1, dflt_value: "''" });
+    expect(roomColumns.find((column) => column.name === 'loop_state')).toMatchObject({ notnull: 1, dflt_value: "'idle'" });
+    expect(roomColumns.find((column) => column.name === 'loop_task')).toMatchObject({ notnull: 1, dflt_value: "''" });
+    expect(roomColumns.find((column) => column.name === 'plan_review')).toMatchObject({ notnull: 1, dflt_value: "''" });
+    const teamColumns = db.prepare('PRAGMA table_info(teams)').all() as Array<{
+      name: string;
+      notnull: number;
+      dflt_value: string | null;
+    }>;
+    expect(teamColumns.find((column) => column.name === 'flow_template')).toMatchObject({ notnull: 1, dflt_value: "''" });
     db.close();
   });
 
-  it('v8 库升级到 v11：旧数据零损失、write_scopes 由 DEFAULT 回填 []、roles.lifecycle 删列、重开幂等', () => {
+  it('v8 库升级到 v12：旧数据零损失、write_scopes 由 DEFAULT 回填 []、roles.lifecycle 删列、v12 流程列回填零值、重开幂等', () => {
     const file = path.join(tmp, 'v8-upgrade.db');
     openRawV8Database(file);
 
     const db = new NodeSqliteDb(file);
     migrateSchema(db);
-    expect(db.userVersion()).toBe(11);
-    expect(migrationVersions(db)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
+    expect(db.userVersion()).toBe(12);
+    expect(migrationVersions(db)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
     // 旧成员行逐字段零损失 + 新列回填 []（不参与重叠比较，行为与 v1.7.0 一致）
     const member = db
       .prepare(
@@ -814,13 +831,17 @@ describe('迁移 v9–v11（write_scopes 只追加；v11 删 roles.lifecycle）'
     expect(roleColumns).not.toContain('lifecycle');
     expect(db.prepare('SELECT name, avatar FROM roles WHERE id = ?').get('role-old')).toEqual({ name: 'OldDev', avatar: 'bun' });
     expect((db.prepare('SELECT team_name FROM rooms WHERE id = ?').get('s-old') as { team_name: string }).team_name).toBe('旧组');
+    // v12（M26）：旧房间由 DEFAULT 回填「未启用流程 + 空闲循环 + 无批准」——旧房间行为逐条不变
+    expect(
+      db.prepare('SELECT flow_decl, loop_state, loop_task, plan_review FROM rooms WHERE id = ?').get('s-old'),
+    ).toEqual({ flow_decl: '', loop_state: 'idle', loop_task: '', plan_review: '' });
     db.close();
 
     // 重开幂等：不重复追加迁移记录、新列保持默认
     const reopened = new NodeSqliteDb(file);
     migrateSchema(reopened);
-    expect(reopened.userVersion()).toBe(11);
-    expect(migrationVersions(reopened)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
+    expect(reopened.userVersion()).toBe(12);
+    expect(migrationVersions(reopened)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
     expect((reopened.prepare('SELECT write_scopes FROM room_members WHERE room_id = ?').get('s-old') as { write_scopes: string }).write_scopes).toBe(
       '[]',
     );

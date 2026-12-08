@@ -687,7 +687,15 @@ describe('teamagents_role：delete 门槛（D27）', () => {
     });
     expect([...result.removedFromTeams].sort()).toEqual(['前端组', '评审组'].sort());
     expect(getRole(db, dev.id)).toBeUndefined();
-    expect(getTeam(db, teamA.id)).toEqual({ id: teamA.id, name: '前端组', description: '', prompt: '', roles: [] });
+    expect(getTeam(db, teamA.id)).toEqual({
+      id: teamA.id,
+      name: '前端组',
+      description: '',
+      prompt: '',
+      // M26 / D82：分组流程声明缺省 = 无流程（null）
+      flowTemplate: null,
+      roles: [],
+    });
     expect(listTeams(db).map((team) => team.id)).toEqual([teamA.id, teamB.id]);
   });
 
@@ -731,6 +739,8 @@ describe('teamagents_team：list / create / update / delete', () => {
       description: '',
       // M16 / D71：list 默认不返回团队约定全文，只给 hasPrompt 布尔
       hasPrompt: false,
+      // M26 / D82：流程声明同样只给布尔（list 默认省略 flowTemplate 全文）
+      hasFlow: false,
       memberCount: 4,
       members: [
         { id: dev.id, name: 'Dev', color: 'blue', enabled: true, lifecycle: 'resident', lifecycleOverride: '' },
@@ -739,7 +749,61 @@ describe('teamagents_team：list / create / update / delete', () => {
         { id: oneShot.id, name: 'OneShot', color: 'blue', enabled: true, lifecycle: 'task', lifecycleOverride: 'task' },
       ],
     });
-    expect(Object.keys(view).sort()).toEqual(['description', 'hasPrompt', 'id', 'memberCount', 'members', 'name']);
+    expect(Object.keys(view).sort()).toEqual(['description', 'hasFlow', 'hasPrompt', 'id', 'memberCount', 'members', 'name']);
+  });
+
+  // M26 / D82：流程声明与团队约定同款——list 默认只给 hasFlow 布尔，includePrompt:true 才带全文；
+  // create/update/duplicate 回执恒带全文（含 null = 无流程）
+  it('flowTemplate（M26 / D82）：写回执带全文；list 默认只给 hasFlow；includePrompt:true 才给全文；null 清空', async () => {
+    const dev = seedRole('FlowTplDev');
+    const qa = seedRole('FlowTplQA');
+    const created = (await toolOf('teamagents_team').execute(
+      {
+        action: 'create',
+        name: '流程组',
+        flowTemplate: { roles: ['FlowTplDev', 'FlowTplQA'], requireReview: true },
+        roleIds: [dev.id, qa.id],
+      },
+      exec,
+    )) as { team: TeamView & { hasFlow: boolean; flowTemplate: unknown } };
+    expect(created.team.hasFlow).toBe(true);
+    expect(created.team.flowTemplate).toEqual({ roles: ['FlowTplDev', 'FlowTplQA'], requireReview: true });
+    expect(getTeam(db, created.team.id)?.flowTemplate).toEqual({ roles: ['FlowTplDev', 'FlowTplQA'], requireReview: true });
+
+    // list 默认：只有 hasFlow（键集合由上面那条用例守住），没有 flowTemplate 全文
+    const list = (await toolOf('teamagents_team').execute({ action: 'list' }, exec)) as { teams: TeamView[] };
+    const summary = list.teams.find((team) => team.id === created.team.id)!;
+    expect(summary).toMatchObject({ hasFlow: true });
+    expect(summary).not.toHaveProperty('flowTemplate');
+
+    // includePrompt:true（与团队约定同款开关）→ 全文
+    const full = (await toolOf('teamagents_team').execute({ action: 'list', includePrompt: true }, exec)) as {
+      teams: Array<TeamView & { flowTemplate: unknown }>;
+    };
+    expect(full.teams.find((team) => team.id === created.team.id)?.flowTemplate).toEqual({
+      roles: ['FlowTplDev', 'FlowTplQA'],
+      requireReview: true,
+    });
+
+    // update：改角色集合（requireReview 省略 → false）
+    // 源码疑点：`changed` 目前不会报 flowTemplate——config-tools.ts:578 的 teamFields() 未收录该字段，
+    // changedFields 比较 before/after 时两侧都是 undefined，差异被吞（详见交付报告 ③），此处不硬断言。
+    const updated = (await toolOf('teamagents_team').execute(
+      { action: 'update', id: created.team.id, flowTemplate: { roles: ['FlowTplQA'] } },
+      exec,
+    )) as { team: TeamView & { hasFlow: boolean; flowTemplate: unknown } };
+    expect(updated.team.hasFlow).toBe(true);
+    expect(updated.team.flowTemplate).toEqual({ roles: ['FlowTplQA'], requireReview: false });
+    expect(getTeam(db, created.team.id)?.flowTemplate).toEqual({ roles: ['FlowTplQA'], requireReview: false });
+
+    // null 清空 → hasFlow:false、flowTemplate:null；落库也是 null
+    const cleared = (await toolOf('teamagents_team').execute(
+      { action: 'update', id: created.team.id, flowTemplate: null },
+      exec,
+    )) as { team: TeamView & { hasFlow: boolean; flowTemplate: unknown } };
+    expect(cleared.team.hasFlow).toBe(false);
+    expect(cleared.team.flowTemplate).toBeNull();
+    expect(getTeam(db, created.team.id)?.flowTemplate).toBeNull();
   });
 
   it('create：name + 有序 roleIds；返回 {ok, team}', async () => {

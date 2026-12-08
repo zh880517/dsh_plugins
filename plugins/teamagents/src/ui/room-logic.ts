@@ -99,6 +99,30 @@ export interface RoomStateEnabled {
   roster: MemberBarEntry[];
   locked: boolean;
   counts: { messages: number };
+  /** M26 / D82–D84：房间流程与循环状态（旧 Host 缺字段 → 未启用流程的零值） */
+  flow: RoomFlow;
+}
+
+/** 房间流程状态（Client 视角，M26） */
+export interface RoomFlow {
+  enabled: boolean;
+  roles: string[];
+  requireReview: boolean;
+  loopState: 'idle' | 'active';
+  loopTask: string;
+}
+
+/** 解析 `flow` 字段（容错：缺字段/形状不对 → 未启用流程的零值，不让整包失败） */
+export function parseRoomFlow(raw: unknown): RoomFlow {
+  if (!isObject(raw)) return { enabled: false, roles: [], requireReview: false, loopState: 'idle', loopTask: '' };
+  const roles = Array.isArray(raw.roles) ? raw.roles.filter((role): role is string => typeof role === 'string' && role !== '') : [];
+  return {
+    enabled: raw.enabled === true,
+    roles,
+    requireReview: raw.requireReview === true,
+    loopState: raw.loopState === 'active' ? 'active' : 'idle',
+    loopTask: typeof raw.loopTask === 'string' ? raw.loopTask : '',
+  };
 }
 
 /** messages 轮询一页（dropped 仅截断时出现，客户端 `?? 0`） */
@@ -256,7 +280,14 @@ export function parseRoomState(body: unknown): RoomState | null {
   if (typeof body.locked !== 'boolean') return null;
   const counts = body.counts;
   if (!isObject(counts) || typeof counts.messages !== 'number') return null;
-  return { enabled: true, teamName, roster, locked: body.locked, counts: { messages: counts.messages } };
+  return {
+    enabled: true,
+    teamName,
+    roster,
+    locked: body.locked,
+    counts: { messages: counts.messages },
+    flow: parseRoomFlow(body.flow),
+  };
 }
 
 /** GET /sessions/:id/messages 响应体 → MessagesPage（dropped `?? 0`）；非契约形状 → null */

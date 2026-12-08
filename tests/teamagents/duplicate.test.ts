@@ -369,6 +369,32 @@ describe('服务层：duplicateTeam（§25.1 / §25.2）', () => {
     expect([first.name, second.name]).toEqual(['空 组-副本', '空 组-副本2']);
   });
 
+  // M26 / D82：流程声明是分组内容的一部分，复制体与源逐字段一致（faithful copy，null 也照带）
+  it('流程声明随复制带过（M26 / D82）：flowTemplate 逐字段复制，源分组零变化', () => {
+    const dev = createRole(db, { name: 'FlowDev' }, gen);
+    const qa = createRole(db, { name: 'FlowQA' }, gen);
+    const source = createTeam(
+      db,
+      {
+        name: '循环组',
+        flowTemplate: { roles: ['FlowDev', 'FlowQA'], requireReview: true },
+        members: [
+          { roleId: dev.id, lifecycle: 'task' },
+          { roleId: qa.id, lifecycle: 'task' },
+        ],
+      },
+      gen,
+    );
+    const copy = duplicateTeam(db, { sourceId: source.id }, gen)!;
+    expect(copy.flowTemplate).toEqual({ roles: ['FlowDev', 'FlowQA'], requireReview: true });
+    expect(copy.flowTemplate).not.toBe(source.flowTemplate); // 深结构独立，不是共享引用
+    expect(getTeam(db, source.id)).toEqual(source); // 源分组零变化
+
+    // 无流程分组：复制体同样是无流程（null 原样带过，不臆造空模板）
+    const plain = createTeam(db, { name: '无流程组', roleIds: [dev.id] }, gen);
+    expect(duplicateTeam(db, { sourceId: plain.id }, gen)!.flowTemplate).toBeNull();
+  });
+
   it('显式 name：按该名创建；与既有分组重名允许（分组名不唯一，复制态与常规 create 对齐，裁决 R1）', () => {
     const source = createTeam(db, { name: '评审组' }, gen);
     createTeam(db, { name: '发布组' }, gen);
@@ -455,19 +481,19 @@ describe('复制不改引用：已开启房间名册快照与房间数据零变�
 
 // ————————————————————————— 迁移无关 —————————————————————————
 
-describe('迁移无关（§25.4：M15 只增内容、无新迁移；v11 之后再无新增）', () => {
-  it('MIGRATIONS 仍是 11 段（v11 只删列）；复制前后 user_version / ta_migrations 不变', () => {
+describe('迁移无关（§25.4：M15 只增内容、无新迁移；v12 之后再无新增）', () => {
+  it('MIGRATIONS 仍是 12 段（v12 = M26 流程列）；复制前后 user_version / ta_migrations 不变', () => {
     const db = openMemoryDb();
     const gen = makeIdGen();
     try {
-      expect(MIGRATIONS).toHaveLength(11);
-      expect(db.userVersion()).toBe(11);
+      expect(MIGRATIONS).toHaveLength(12);
+      expect(db.userVersion()).toBe(12);
       const source = createRole(db, { name: 'Dev' }, gen);
       duplicateRole(db, { sourceId: source.id }, gen);
       const team = createTeam(db, { name: '组', members: [{ roleId: source.id }] }, gen);
       duplicateTeam(db, { sourceId: team.id }, gen);
-      expect(db.userVersion()).toBe(11);
-      expect((db.prepare('SELECT COUNT(*) AS n FROM ta_migrations').get() as { n: number }).n).toBe(11);
+      expect(db.userVersion()).toBe(12);
+      expect((db.prepare('SELECT COUNT(*) AS n FROM ta_migrations').get() as { n: number }).n).toBe(12);
     } finally {
       db.close();
     }
@@ -1029,15 +1055,15 @@ describe('REST：POST /teamagents/{roles,teams}/duplicate', () => {
     }
   });
 
-  it('state 计数随复制增长；db.version 仍是 11（复制不新增迁移）', async () => {
+  it('state 计数随复制增长；db.version 仍是 12（复制不新增迁移）', async () => {
     const before = await call('GET', '/teamagents/state');
-    expect(before.json.db.version).toBe(11);
+    expect(before.json.db.version).toBe(12);
     const role = await seedRole({ name: 'RestStateRole' });
     await call('POST', '/teamagents/roles/duplicate', { sourceId: role.id });
     const team = (await call('POST', '/teamagents/teams', { name: 'RestStateTeam', members: [{ roleId: role.id }] })).json.team;
     await call('POST', '/teamagents/teams/duplicate', { sourceId: team.id });
     const after = await call('GET', '/teamagents/state');
     expect(after.json.counts).toEqual({ roles: before.json.counts.roles + 2, teams: before.json.counts.teams + 2 });
-    expect(after.json.db.version).toBe(11);
+    expect(after.json.db.version).toBe(12);
   });
 });

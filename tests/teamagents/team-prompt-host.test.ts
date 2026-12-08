@@ -1,7 +1,7 @@
 // M16 / D71–D72 分组级团队约定（Host 面）守门：设计 §26 + §26.6 验收逐条。
 // 覆盖：
 // ① 迁移 v10——只追加 `teams.prompt` / `rooms.team_prompt`（NOT NULL DEFAULT ''），且 v11（M24/D80
-//    删 roles.lifecycle）之后 user_version=11、迁移记录 [1..11]；v9 库原地升级：既有数据零损失、
+//    删 roles.lifecycle）之后 user_version=12、迁移记录 [1..12]；v9 库原地升级：既有数据零损失、
 //    两列由 DEFAULT 回填空串、roles 不再有 lifecycle 列、重开幂等；
 // ② 校验——create 缺省 ''、null/纯空白归一 ''、trim 后 ≤4000（边界 4000 过 / 4001 三段式拒绝）、
 //    非字符串拒绝；update 省略 = 不改、null = 置空；
@@ -143,24 +143,24 @@ function seedV9Database(file: string): void {
 }
 
 describe('迁移 v10（M16：teams.prompt + rooms.team_prompt，只追加）', () => {
-  it('MIGRATIONS 追加到 11 段；新库 user_version=11、迁移记录 [1..11]；两列 NOT NULL DEFAULT 空串', () => {
-    expect(MIGRATIONS).toHaveLength(11);
+  it('MIGRATIONS 追加到 12 段；新库 user_version=12、迁移记录 [1..12]；两列 NOT NULL DEFAULT 空串', () => {
+    expect(MIGRATIONS).toHaveLength(12);
     const db = openMemoryDb();
-    expect(db.userVersion()).toBe(11);
-    expect(migrationVersions(db)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
+    expect(db.userVersion()).toBe(12);
+    expect(migrationVersions(db)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
     expect(columnInfo(db, 'teams', 'prompt')).toEqual({ notnull: 1, dflt_value: "''" });
     expect(columnInfo(db, 'rooms', 'team_prompt')).toEqual({ notnull: 1, dflt_value: "''" });
     db.close();
   });
 
-  it('v9 库升级到 v11：既有分组/房间/成员全保留，两列由 DEFAULT 回填空串（无回填）、roles 无 lifecycle 列、重开幂等', () => {
+  it('v9 库升级到 v12：既有分组/房间/成员全保留，两列由 DEFAULT 回填空串（无回填）、roles 无 lifecycle 列、重开幂等', () => {
     const file = path.join(tmp, 'v9-upgrade.db');
     seedV9Database(file);
 
     const db = new NodeSqliteDb(file);
     migrateSchema(db);
-    expect(db.userVersion()).toBe(11);
-    expect(migrationVersions(db)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]); // v10 / v11 各只追加一条记录
+    expect(db.userVersion()).toBe(12);
+    expect(migrationVersions(db)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]); // v10–v12 各只追加一条记录
 
     // 旧分组行原样保留，prompt 由 DEFAULT 回填 ''
     const team = getTeam(db, 'team-old')!;
@@ -185,8 +185,8 @@ describe('迁移 v10（M16：teams.prompt + rooms.team_prompt，只追加）', (
     // 重开幂等：再次 migrate 不重复追加迁移记录、数据不丢
     const reopened = new NodeSqliteDb(file);
     migrateSchema(reopened);
-    expect(reopened.userVersion()).toBe(11);
-    expect(migrationVersions(reopened)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
+    expect(reopened.userVersion()).toBe(12);
+    expect(migrationVersions(reopened)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
     expect(getTeam(reopened, 'team-old')?.prompt).toBe('');
     reopened.close();
   });
