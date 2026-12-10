@@ -604,6 +604,52 @@ button.ta-md-mention:focus-visible{outline:2px solid var(--dsw-alias-brand-prima
   overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 
 
+/* ---- M28-4 配置页二分（普通 / 流程两区块）+ 普通组表单 + 流程编辑器壳 ----
+   取色只用 DSH token + color-mix（亮暗两套主题共用一份规则，不写色值字面量、不建二层变量）。
+   两区块各自标题 + 右侧新建按钮；流程卡片徽标行（N 节点 · M 分支 / 被 N 个房间使用）。 */
+.ta-groups{display:flex;flex-direction:column;gap:16px}
+.ta-group-section{display:flex;flex-direction:column;gap:8px;min-width:0}
+/* 区块标题后的口径说明（次要文字，窄屏整体换行） */
+.ta-view-hint{margin-left:8px;font-size:10.5px;font-weight:400;color:var(--dsw-alias-label-tertiary)}
+/* 区块空态：一句话 + 该区块自己的新建按钮（比整页空态紧凑，两个区块可以同时空） */
+.ta-group-empty{display:flex;align-items:center;gap:10px;flex-wrap:wrap;min-width:0;
+  padding:10px 12px;border:1px dashed var(--dsw-alias-border-l2);
+  border-radius:var(--dsw-radius-sm, 8px);background:var(--dsw-alias-bg-layer-1)}
+.ta-group-empty-text{margin:0;flex:1;min-width:180px;font-size:11.5px;line-height:1.5;
+  color:var(--dsw-alias-label-secondary);word-break:break-word}
+/* 流程卡片徽标行：节点/分支数、成员推导行、被房间使用 */
+.ta-flow-card-meta{display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0;
+  font-size:10.5px;line-height:1.45;color:var(--dsw-alias-label-secondary)}
+.ta-flow-card-members{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+/* 坏图的 flow 组：徽标位报异常（红色描边，与 enabled/disabled 徽标不撞色） */
+.ta-badge[data-kind="flow-broken"]{color:var(--dsw-alias-state-error-primary);
+  border-color:var(--dsw-alias-state-error-primary)}
+/* 列表装载骨架（§7.4：2 行；不做扫光动效，避免与 prefers-reduced-motion 打架） */
+.ta-group-skeleton{display:flex;flex-direction:column;gap:8px;min-width:0}
+.ta-skeleton-row{height:56px;flex:none;border:1px solid var(--dsw-alias-border-l1);
+  border-radius:var(--dsw-radius-md, 12px);
+  background:color-mix(in srgb, var(--dsw-alias-label-tertiary) 10%, transparent)}
+/* 流程编辑器：整页替换 .ta-layout（页头保留），工具条 + body 占位（M28-5 换成画布） */
+.ta-editor-page{display:flex;flex-direction:column;gap:10px;flex:1 1 auto;min-height:0;padding-top:14px}
+.ta-flow-editor{display:flex;flex-direction:column;gap:10px;flex:1 1 auto;min-height:0}
+.ta-flow-toolbar{display:flex;align-items:center;gap:8px;flex-wrap:wrap;flex:none}
+.ta-flow-name{width:auto;flex:0 1 320px;min-width:160px}
+.ta-flow-status{margin-left:auto;flex:none;font-size:10.5px;line-height:1.4;
+  color:var(--dsw-alias-label-tertiary);white-space:nowrap}
+.ta-flow-body{display:flex;align-items:center;justify-content:center;flex:1 1 auto;min-height:240px;
+  border:1px dashed var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-md, 12px);
+  background:var(--dsw-alias-bg-layer-1)}
+.ta-flow-empty{margin:0;padding:24px;font-size:12px;line-height:1.5;
+  color:var(--dsw-alias-label-tertiary);text-align:center}
+/* 编辑器装载骨架：一条工具条占位 + 画布块（与就绪后的布局同高，避免跳动） */
+.ta-flow-skeleton{display:flex;flex-direction:column;gap:10px;flex:1 1 auto;min-height:0}
+.ta-flow-skeleton-bar{height:26px;width:220px;flex:none;border-radius:var(--dsw-radius-sm, 8px);
+  background:color-mix(in srgb, var(--dsw-alias-label-tertiary) 10%, transparent)}
+.ta-flow-skeleton-body{flex:1 1 auto;min-height:240px;border:1px dashed var(--dsw-alias-border-l2);
+  border-radius:var(--dsw-radius-md, 12px);
+  background:color-mix(in srgb, var(--dsw-alias-label-tertiary) 6%, transparent)}
+
+
 /* ---- M17：composer overlay 契约下的底部净空 ----
    根节点声明 data-conversation-composer-overlay 后，宿主把输入区改成绝对定位的浮层
    （ConversationRoot.module.css），消息流与成员栏都要自己让出 --dsh-composer-height

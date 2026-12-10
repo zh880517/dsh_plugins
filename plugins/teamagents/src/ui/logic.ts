@@ -56,6 +56,12 @@ export type ApiResult = { ok: true } | { ok: false; error: unknown };
 /** 删角色附带「被移出了哪些预分组」（DELETE 响应的 removedFromTeams 计数） */
 export type DeleteRoleResult = { ok: true; removedFromTeams: number } | { ok: false; error: unknown };
 
+/**
+ * 复制分组的回执（M28-4）：Host 的 `POST /teams/duplicate` **立即创建**副本，
+ * 回执带新分组（名字由 Host 递增成 `<原名>-副本`），提示层用 `name` 展示。
+ */
+export type DuplicateTeamResult = { ok: true; name: string } | { ok: false; error: unknown };
+
 /** 视图层的变更入口（config-page 用 taJson 实现；测试里传 noop） */
 export interface ConfigApi {
   createRole(draft: RoleDraft): Promise<ApiResult>;
@@ -64,6 +70,33 @@ export interface ConfigApi {
   createTeam(draft: TeamDraft): Promise<ApiResult>;
   updateTeam(id: string, draft: TeamDraft): Promise<ApiResult>;
   deleteTeam(id: string): Promise<ApiResult>;
+  /**
+   * 立即复制一个分组（M28-4 / flow-dev-plan §7.2、§2.4）：`POST /teams/duplicate`，body `{ sourceId }`。
+   * **不传 name**——Host 负责 `<原名>-副本` 递增（角色/分组同一套 NOCASE 口径）。
+   * flow 组的图由 Host 深拷贝（节点/边 id 重生、名册按图推导），所以 flow 卡片复制走这条路，
+   * 不会退化成「预填普通组表单 → 保存后落成 plain 组、图丢失」。
+   */
+  duplicateTeam(sourceId: string): Promise<DuplicateTeamResult>;
+}
+
+/**
+ * `POST /teams/duplicate` 的请求分派（M28-4）：把「复制 flow 组」这件事抽成可直测的纯接线——
+ * 假 `post` 记录 URL/body，测试据此钉死「复制走 duplicate 而不是 create / 预填表单」。
+ * @param post - 发请求的函数（config-page 传 `taJson` 的薄包装；测试传记录器）
+ * @param sourceId - 源分组 id（请求体只有它；name 交给 Host 递增）
+ */
+export async function duplicateTeamVia(
+  post: (suffix: string, body: { sourceId: string }) => Promise<unknown>,
+  sourceId: string,
+): Promise<DuplicateTeamResult> {
+  try {
+    const response = await post('/teams/duplicate', { sourceId });
+    const team = (response as { team?: { name?: unknown } } | null | undefined)?.team;
+    const name = typeof team?.name === 'string' ? team.name : '';
+    return { ok: true, name };
+  } catch (error) {
+    return { ok: false, error };
+  }
 }
 
 // ———————— 表单保存的 create / update 分派（M15 起含「复制 = 新建语义」） ————————
@@ -110,9 +143,37 @@ export function validateRoleName(name: string): RoleNameIssue | null {
   return null;
 }
 
-/** 分组名校验：trim 后非空即可（分组名允许内部空白与重名，不参与 @ 解析） */
-export function validateTeamName(name: string): 'required' | null {
-  return name.trim() === '' ? 'required' : null;
+/**
+ * 普通任务组名称上限（M28-4 / flow-dev-plan §7.3）：60 字符，**按 `trim()` 后长度计**
+ * （首尾空白不算内容；名称允许内部空白与重名，不参与 @ 解析）。
+ */
+export const TEAM_NAME_MAX_LENGTH = 60;
+
+/**
+ * 普通任务组身份描述上限（M28-4 / §7.3）：200 字符，`trim()` 后计——与名称同口径。
+ */
+export const TEAM_DESCRIPTION_MAX_LENGTH = 200;
+
+/** 分组名问题：required = 空；too-long = trim 后超过 {@link TEAM_NAME_MAX_LENGTH} */
+export type TeamNameIssue = 'required' | 'too-long';
+
+/**
+ * 分组名校验（M28-4 / §7.3）：trim 后非空、且 ≤60 字符（分组名允许内部空白与重名，
+ * 不参与 @ 解析）。Host 侧 `readTeamName` 目前只挡空串——60 是配置页的输入约束
+ * （见 flow-dev-plan §7.3 表格），提交前先在这里挡住，服务端仍会兜底接受/拒绝。
+ */
+export function validateTeamName(name: string): TeamNameIssue | null {
+  const text = name.trim();
+  if (text === '') return 'required';
+  return text.length > TEAM_NAME_MAX_LENGTH ? 'too-long' : null;
+}
+
+/** 身份描述问题：too-long = trim 后超过 {@link TEAM_DESCRIPTION_MAX_LENGTH} */
+export type TeamDescriptionIssue = 'too-long';
+
+/** 身份描述校验（M28-4 / §7.3）：可选字段，只挡超长（200 字符，trim 后计） */
+export function validateTeamDescription(description: string): TeamDescriptionIssue | null {
+  return description.trim().length > TEAM_DESCRIPTION_MAX_LENGTH ? 'too-long' : null;
 }
 
 /**
@@ -687,11 +748,30 @@ export function roleNameIssueText(issue: RoleNameIssue, t: (key: string) => stri
   };
 }
 
-/** 分组名问题 → 三段式前两段文案 */
-export function teamNameIssueText(issue: 'required', t: (key: string) => string): IssueText {
+/**
+ * 分组名问题 → 三段式前两段文案（key 前缀 `team.nameError.<rule>`）。
+ * `count` 只给超长分支用（summary 带实测字符数，用户不用自己数列）；空名分支无占位符，
+ * 但两侧字典都带 `{max}` 的参数位，插值时未出现的占位符原样保留、不报错。
+ */
+export function teamNameIssueText(
+  issue: TeamNameIssue,
+  t: (key: string, params?: Record<string, string | number>) => string,
+  count?: number,
+): IssueText {
   return {
-    summary: t('team.nameError.required.summary'),
-    hint: t('team.nameError.required.hint'),
+    summary: t(`team.nameError.${issue}.summary`, { count: count ?? 0, max: TEAM_NAME_MAX_LENGTH }),
+    hint: t(`team.nameError.${issue}.hint`, { max: TEAM_NAME_MAX_LENGTH }),
+  };
+}
+
+/** 身份描述超长 → 三段式前两段文案（summary 带实测字符数） */
+export function teamDescriptionIssueText(
+  count: number,
+  t: (key: string, params?: Record<string, string | number>) => string,
+): IssueText {
+  return {
+    summary: t('team.descriptionError.tooLong.summary', { count, max: TEAM_DESCRIPTION_MAX_LENGTH }),
+    hint: t('team.descriptionError.tooLong.hint', { max: TEAM_DESCRIPTION_MAX_LENGTH }),
   };
 }
 

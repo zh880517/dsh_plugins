@@ -51,7 +51,7 @@ import {
   type TeamDraft,
 } from '../../plugins/teamagents/src/ui/logic.js';
 import { RoleForm, RolesView } from '../../plugins/teamagents/src/ui/roles-view.js';
-import { TeamForm, TeamsView } from '../../plugins/teamagents/src/ui/teams-view.js';
+import { GroupsView, TeamForm } from '../../plugins/teamagents/src/ui/groups-view.js';
 
 function tr(locale: 'zh' | 'en' = 'zh'): Translate {
   return (key, params) => interpolate(TEXTS[locale][key] ?? key, params);
@@ -109,6 +109,7 @@ const noopApi: ConfigApi = {
   createTeam: async () => ({ ok: true }),
   updateTeam: async () => ({ ok: true }),
   deleteTeam: async () => ({ ok: true }),
+  duplicateTeam: async () => ({ ok: true, name: '' }),
 };
 
 function render(element: React.ReactElement): string {
@@ -417,12 +418,12 @@ describe('卡片「复制」按钮（角色 / 分组）', () => {
     for (const button of copyButtons) expect(typeof button.props['onClick']).toBe('function');
   });
 
-  it('每个预分组卡都有一个「复制」按钮；英文界面走 en 字典（Duplicate）', () => {
-    const zhHtml = render(React.createElement(TeamsView, { t: tr(), roles: ROLES, teams: [team()], api: noopApi }));
+  it('每个分组卡都有一个「复制」按钮；英文界面走 en 字典（Duplicate）', () => {
+    const zhHtml = render(React.createElement(GroupsView, { t: tr(), roles: ROLES, teams: [team()], api: noopApi }));
     expect(zhHtml.match(/>复制</g)?.length).toBe(1);
-    const enHtml = render(React.createElement(TeamsView, { t: tr('en'), roles: ROLES, teams: [team()], api: noopApi }));
+    const enHtml = render(React.createElement(GroupsView, { t: tr('en'), roles: ROLES, teams: [team()], api: noopApi }));
     expect(enHtml.match(/>Duplicate</g)?.length).toBe(1);
-    const tree = captureElement(() => TeamsView({ t: tr(), roles: ROLES, teams: [team()], api: noopApi }));
+    const tree = captureElement(() => GroupsView({ t: tr(), roles: ROLES, teams: [team()], api: noopApi }));
     const copyButtons = buttons(tree, '复制');
     expect(copyButtons).toHaveLength(1);
     expect(typeof copyButtons[0]?.props['onClick']).toBe('function');
@@ -515,12 +516,12 @@ describe('复制分组表单：标题 / 来源 / 成员顺序与覆盖值预填'
   it('标题「复制分组」+ 来源提示 + 描述预填', () => {
     const html = copyFormHtml();
     expect(html).toContain('>复制分组<');
-    expect(html).toContain('根据预分组「评审组」复制');
+    expect(html).toContain('根据任务组「评审组」复制');
     expect(html).toContain('value="评审组-副本"');
     expect(html).toContain('value="代码评审阵容"');
     // 编辑态标题不变
     const editHtml = render(React.createElement(TeamForm, { t: tr(), roles: ROLES, initial: source, onSubmit: async () => true, onCancel: () => undefined }));
-    expect(editHtml).toContain('>编辑预分组<');
+    expect(editHtml).toContain('>编辑普通任务组<');
     expect(editHtml).not.toContain('复制分组');
   });
 
@@ -566,6 +567,7 @@ describe('复制零副作用（不预建行、取消不调 create）', () => {
       createTeam: vi.fn(async () => ({ ok: true as const })),
       updateTeam: vi.fn(async () => ({ ok: true as const })),
       deleteTeam: vi.fn(async () => ({ ok: true as const })),
+      duplicateTeam: vi.fn(async () => ({ ok: true as const, name: '' })),
     };
     const tree = captureElement(() => RolesView({ t: tr(), roles: ROLES, models: CATALOG, api }));
     const copyButtons = buttons(tree, '复制');
@@ -576,7 +578,7 @@ describe('复制零副作用（不预建行、取消不调 create）', () => {
     expect(api.deleteRole).not.toHaveBeenCalled();
   });
 
-  it('点分组卡「复制」不发任何写请求', () => {
+  it('点普通组卡「复制」不发任何写请求（含 /teams/duplicate：plain 组只打开预填表单）', () => {
     const api: ConfigApi = {
       createRole: vi.fn(async () => ({ ok: true as const })),
       updateRole: vi.fn(async () => ({ ok: true as const })),
@@ -584,13 +586,16 @@ describe('复制零副作用（不预建行、取消不调 create）', () => {
       createTeam: vi.fn(async () => ({ ok: true as const })),
       updateTeam: vi.fn(async () => ({ ok: true as const })),
       deleteTeam: vi.fn(async () => ({ ok: true as const })),
+      duplicateTeam: vi.fn(async () => ({ ok: true as const, name: '' })),
     };
-    const tree = captureElement(() => TeamsView({ t: tr(), roles: ROLES, teams: [team()], api }));
+    const tree = captureElement(() => GroupsView({ t: tr(), roles: ROLES, teams: [team()], api }));
     const copyButtons = buttons(tree, '复制');
     expect(copyButtons).toHaveLength(1);
     (copyButtons[0]?.props['onClick'] as () => void)();
     expect(api.createTeam).not.toHaveBeenCalled();
     expect(api.updateTeam).not.toHaveBeenCalled();
+    // M28-4 修正：plain 组复制仍走「预填表单」，绝不落到 Host duplicate（那是 flow 组的路）
+    expect(api.duplicateTeam).not.toHaveBeenCalled();
   });
 
   it('复制角色表单：取消只调 onCancel，不提交（不创建）', () => {
@@ -849,7 +854,7 @@ describe('复制 → 保存整链分派（复制走 POST create，绝不对源 i
 // 靠源码静态守门夹住：把 requestCopy 改成编辑语义（requestEdit({ role })）会让复制后保存走 PUT，
 // 静态断言直接红。仓库既有同款手法（i18n 静态 t('key') 扫描 / styles 类名守卫）。
 
-function uiViewSource(file: 'roles-view.tsx' | 'teams-view.tsx'): string {
+function uiViewSource(file: 'roles-view.tsx' | 'groups-view.tsx'): string {
   return fs.readFileSync(path.resolve(import.meta.dirname, '..', '..', 'plugins', 'teamagents', 'src', 'ui', file), 'utf8');
 }
 
@@ -872,8 +877,8 @@ describe('视图接线静态守门（复制改编辑语义 / 保存绕过分派�
     expect(submitSection).toContain('submitRoleDraft(');
   });
 
-  it('teams-view：requestCopy 走 teamCopyTarget，submitTeam 走 submitTeamDraft', () => {
-    const source = uiViewSource('teams-view.tsx');
+  it('groups-view：requestCopy 走 teamCopyTarget，submitTeam 走 submitTeamDraft', () => {
+    const source = uiViewSource('groups-view.tsx');
     const copySection = sourceSection(source, 'const requestCopy', 'const submitTeam');
     expect(copySection).toContain('teamCopyTarget(');
     expect(copySection).not.toContain('requestEdit({ team })');
@@ -952,21 +957,21 @@ describe('Host / Client 自动名交叉一致（§25.2 / 裁决 R2：角色与�
 
 describe('M15 客户端新增文案（zh/en 双字典）', () => {
   it('按钮 / 标题 / 来源提示的静态 key 两侧都有且非空', () => {
-    const keys = ['roles.copy', 'roles.copy.title', 'roles.copy.source', 'teams.copy', 'teams.copy.title', 'teams.copy.source'];
+    const keys = ['roles.copy', 'roles.copy.title', 'roles.copy.source', 'groups.copy', 'groups.copy.title', 'groups.copy.source'];
     for (const key of keys) {
       expect(TEXTS.zh[key]?.trim(), `zh:${key}`).not.toBe('');
       expect(TEXTS.en[key]?.trim(), `en:${key}`).not.toBe('');
     }
     expect(TEXTS.zh['roles.copy.title']).toBe('复制角色');
     expect(TEXTS.en['roles.copy.title']).toBe('Duplicate role');
-    expect(TEXTS.zh['teams.copy.title']).toBe('复制分组');
-    expect(TEXTS.en['teams.copy.title']).toBe('Duplicate team');
+    expect(TEXTS.zh['groups.copy.title']).toBe('复制分组');
+    expect(TEXTS.en['groups.copy.title']).toBe('Duplicate group');
   });
 
   it('来源提示的占位符插值：角色名 / 分组名各自落到文案里（且说明「保存才创建」）', () => {
     expect(interpolate(TEXTS.zh['roles.copy.source'] ?? '', { name: 'Reviewer' })).toContain('「Reviewer」');
     expect(interpolate(TEXTS.zh['roles.copy.source'] ?? '', { name: 'Reviewer' })).toContain('保存后才创建');
-    expect(interpolate(TEXTS.en['teams.copy.source'] ?? '', { name: 'Review Team' })).toContain('Review Team');
+    expect(interpolate(TEXTS.en['groups.copy.source'] ?? '', { name: 'Review Team' })).toContain('Review Team');
     expect(interpolate(TEXTS.en['roles.copy.source'] ?? '', { name: 'Reviewer' })).toContain('only after you save');
   });
 });

@@ -66,6 +66,7 @@ const noopApi: ConfigApi = {
   createTeam: async () => ({ ok: true }),
   updateTeam: async () => ({ ok: true }),
   deleteTeam: async () => ({ ok: true }),
+  duplicateTeam: async () => ({ ok: true, name: '' }),
 };
 
 /** 一份「服务可用」的目录：一条正常 preset + 一条 broken + 一条只有 id */

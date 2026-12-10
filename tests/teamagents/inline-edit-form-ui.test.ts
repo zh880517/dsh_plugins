@@ -22,7 +22,7 @@ import { TEXTS, interpolate, type Translate } from '../../plugins/teamagents/src
 import { roleFormSlot, teamFormSlot } from '../../plugins/teamagents/src/ui/logic.js';
 import { teamCopyTarget } from '../../plugins/teamagents/src/ui/duplicate-logic.js';
 import { RoleForm, renderRoleCards } from '../../plugins/teamagents/src/ui/roles-view.js';
-import { TeamForm, renderTeamCards } from '../../plugins/teamagents/src/ui/teams-view.js';
+import { TeamForm, renderTeamCards } from '../../plugins/teamagents/src/ui/groups-view.js';
 
 function tr(locale: 'zh' | 'en' = 'zh'): Translate {
   return (key, params) => interpolate(TEXTS[locale][key] ?? key, params);
@@ -261,25 +261,25 @@ describe('renderTeamCards：编辑表单替换被编辑分组原位（与角色�
     const html = renderTeams({ team: TEAMS[1]! });
     expect(cardCount(html)).toBe(2);
     expect(formCount(html)).toBe(1);
-    expectOrder(html, ['<span class="ta-card-name">评审组</span>', 'aria-label="编辑预分组"', '<span class="ta-card-name">测试组</span>']);
+    expectOrder(html, ['<span class="ta-card-name">评审组</span>', 'aria-label="编辑普通任务组"', '<span class="ta-card-name">测试组</span>']);
     expect(html).not.toContain('<span class="ta-card-name">发布组</span>');
-    expect(html).toMatch(/<ul class="ta-cards">[\s\S]*aria-label="编辑预分组"/);
+    expect(html).toMatch(/<ul class="ta-cards">[\s\S]*aria-label="编辑普通任务组"/);
   });
 
   it('编辑首项 / 末项 → 表单分别在最前 / 最后', () => {
     const first = renderTeams({ team: TEAMS[0]! });
-    expectOrder(first, ['aria-label="编辑预分组"', '<span class="ta-card-name">发布组</span>', '<span class="ta-card-name">测试组</span>']);
+    expectOrder(first, ['aria-label="编辑普通任务组"', '<span class="ta-card-name">发布组</span>', '<span class="ta-card-name">测试组</span>']);
     expect(first).not.toContain('<span class="ta-card-name">评审组</span>');
 
     const last = renderTeams({ team: TEAMS[2]! });
-    expectOrder(last, ['<span class="ta-card-name">评审组</span>', '<span class="ta-card-name">发布组</span>', 'aria-label="编辑预分组"']);
+    expectOrder(last, ['<span class="ta-card-name">评审组</span>', '<span class="ta-card-name">发布组</span>', 'aria-label="编辑普通任务组"']);
     expect(last).not.toContain('<span class="ta-card-name">测试组</span>');
   });
 
   it('新建 → 表单置顶；复制 → 表单插在源分组之后（源卡保留）', () => {
     const created = renderTeams({ team: null });
     expect(cardCount(created)).toBe(3);
-    expectOrder(created, ['aria-label="新建预分组"', '<span class="ta-card-name">评审组</span>', '<span class="ta-card-name">发布组</span>', '<span class="ta-card-name">测试组</span>']);
+    expectOrder(created, ['aria-label="新建普通任务组"', '<span class="ta-card-name">评审组</span>', '<span class="ta-card-name">发布组</span>', '<span class="ta-card-name">测试组</span>']);
 
     const source = TEAMS[1]!;
     const copy = renderTeams({ team: null, copyOf: source, initialValues: teamCopyTarget(source, ['评审组']).initialValues });
@@ -321,11 +321,11 @@ describe('空列表：空态保持；正在新建时只渲染表单', () => {
   });
 
   it('分组：空库 + 列表态 → 空态文案；空库 + 新建 → 表单置顶、无空态', () => {
-    expect(renderTeams(null, [])).toContain('还没有预分组');
+    expect(renderTeams(null, [])).toContain('还没有普通任务组');
     const html = renderTeams({ team: null }, []);
-    expect(html).not.toContain('还没有预分组');
+    expect(html).not.toContain('还没有普通任务组');
     expect(formCount(html)).toBe(1);
-    expect(html).toContain('aria-label="新建预分组"');
+    expect(html).toContain('aria-label="新建普通任务组"');
   });
 
   it('全库只有一项且正在编辑它 → 只剩表单（无空态文案，卡片被替换）', () => {
@@ -337,7 +337,7 @@ describe('空列表：空态保持；正在新建时只渲染表单', () => {
 
     const onlyTeam = [team({ id: 'team-only', name: '独组' })];
     const teamsHtml = renderTeams({ team: onlyTeam[0]! }, onlyTeam);
-    expect(teamsHtml).not.toContain('还没有预分组');
+    expect(teamsHtml).not.toContain('还没有普通任务组');
     expect(formCount(teamsHtml)).toBe(1);
     expect(cardCount(teamsHtml)).toBe(0);
   });
@@ -357,8 +357,8 @@ describe('视图接线：表单作为 form 传入渲染函数、列表不再内�
     expect(src).not.toContain('props.roles.map((role)');
   });
 
-  it('teams-view：renderTeamCards({...form:<TeamForm...>...})，且不再内联 props.teams.map 渲染列表', () => {
-    const src = srcOf('teams-view.tsx');
+  it('groups-view：renderTeamCards({...form:<TeamForm...>...})，且不再内联 props.teams.map 渲染列表', () => {
+    const src = srcOf('groups-view.tsx');
     expect(src).toContain('renderTeamCards({');
     expect(src).toMatch(/renderTeamCards\(\{[\s\S]{0,400}?<TeamForm/);
     expect(src).toMatch(/renderTeamCards\(\{[\s\S]{0,400}?\bediting,/);

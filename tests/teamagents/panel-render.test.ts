@@ -13,7 +13,7 @@ import type { Role, Team } from '../../plugins/teamagents/src/db.js';
 import { TEXTS, interpolate, type Translate } from '../../plugins/teamagents/src/ui/i18n.js';
 import { TeamAgentsConfigPage, UnavailablePanel } from '../../plugins/teamagents/src/ui/config-page.js';
 import { RoleForm, RolesView } from '../../plugins/teamagents/src/ui/roles-view.js';
-import { TeamForm, TeamsView } from '../../plugins/teamagents/src/ui/teams-view.js';
+import { GroupsView, TeamForm } from '../../plugins/teamagents/src/ui/groups-view.js';
 import { ConfirmDialog, ErrorBanner } from '../../plugins/teamagents/src/ui/widgets.js';
 import type { ConfigApi, ErrorView, ModelCatalogEntry } from '../../plugins/teamagents/src/ui/logic.js';
 
@@ -63,6 +63,7 @@ const noopApi: ConfigApi = {
   createTeam: async () => ({ ok: true }),
   updateTeam: async () => ({ ok: true }),
   deleteTeam: async () => ({ ok: true }),
+  duplicateTeam: async () => ({ ok: true, name: '' }),
 };
 
 const CATALOG: ModelCatalogEntry[] = [
@@ -249,10 +250,10 @@ describe('角色表单', () => {
   });
 });
 
-describe('预分组视图', () => {
+describe('分组视图', () => {
   it('列表：名称 + 描述 + 成员色点序列 + 成员数', () => {
     const html = render(
-      React.createElement(TeamsView, {
+      React.createElement(GroupsView, {
         t: tr(),
         roles: [role(), role({ id: 'role-b', name: 'Dev', color: 'green' })],
         teams: [team()],
@@ -270,7 +271,7 @@ describe('预分组视图', () => {
 
   it('P1-9：配置页卡片补成员名一行（CSS 截断 + title 全文），不再只有色点 + 计数', () => {
     const html = render(
-      React.createElement(TeamsView, {
+      React.createElement(GroupsView, {
         t: tr(),
         roles: [role(), role({ id: 'role-b', name: 'Dev', color: 'green' })],
         teams: [team()],
@@ -282,22 +283,24 @@ describe('预分组视图', () => {
     expect(html).toContain('>Reviewer, Dev<');
   });
 
-  it('空态：引导新建预分组', () => {
-    const html = render(React.createElement(TeamsView, { t: tr(), roles: [], teams: [], api: noopApi }));
-    expect(html).toContain('还没有预分组');
-    expect(html).toContain('新建预分组');
+  it('空态：两区块各自引导新建（普通 / 流程）', () => {
+    const html = render(React.createElement(GroupsView, { t: tr(), roles: [], teams: [], api: noopApi }));
+    expect(html).toContain('还没有普通任务组');
+    expect(html).toContain('新建普通任务组');
+    expect(html).toContain('还没有流程任务组');
+    expect(html).toContain('新建流程任务组');
   });
 
   it('无成员的分组显示「未选成员」', () => {
     const html = render(
-      React.createElement(TeamsView, { t: tr(), roles: [], teams: [team({ roles: [] })], api: noopApi }),
+      React.createElement(GroupsView, { t: tr(), roles: [], teams: [team({ roles: [] })], api: noopApi }),
     );
     expect(html).toContain('未选成员');
   });
 
   it('I2：卡片计数只数启用成员，并标注被 enable 跳过的停用成员（与 hero 卡片同口径）', () => {
     const html = render(
-      React.createElement(TeamsView, {
+      React.createElement(GroupsView, {
         t: tr(),
         // role-b（Dev）在角色库里停用 → enable 会跳过
         roles: [role(), role({ id: 'role-b', name: 'Dev', color: 'green', enabled: false })],
@@ -313,7 +316,7 @@ describe('预分组视图', () => {
   });
 });
 
-describe('预分组表单（成员有序多选 + 上移/下移）', () => {
+describe('分组表单（成员有序多选 + 上移/下移）', () => {
   const roles = [
     role({ id: 'role-a', name: 'Reviewer', color: 'blue', sort: 0 }),
     role({ id: 'role-b', name: 'Dev', color: 'green', sort: 1 }),
@@ -526,9 +529,9 @@ describe('诊断空态与页面壳', () => {
 
   it('页面壳：静态渲染（effects 不跑）显示 loading 相位与标题', () => {
     const html = render(React.createElement(TeamAgentsConfigPage, { t: tr() }));
-    expect(html).toContain('TeamAgents · 角色与预分组');
+    expect(html).toContain('TeamAgents · 角色与分组');
     expect(html).toContain('读取中');
-    // loading 相位下导航与视图尚未挂载（「新建角色」不在），刷新按钮在头部
+    // loading 相位下视图尚未挂载（「新建角色」不在）——导航已经在（切换视图会看到分组骨架）
     expect(html).not.toContain('新建角色');
     expect(html).toContain('刷新');
     // P2 #7：装载中刷新按钮禁用（in-flight 语义；就绪后连点也不会交错两批 allSettled）
@@ -543,12 +546,12 @@ describe('诊断空态与页面壳', () => {
     expect(page).toContain('const [pendingView, setPendingView]');
     expect(page).toContain('const requestView = (next:');
     expect(page).toContain("onClick={() => requestView('roles')}");
-    expect(page).toContain("onClick={() => requestView('teams')}");
+    expect(page).toContain("onClick={() => requestView('groups')}");
     expect(page).toContain('onDirtyChange={onRolesDirty}');
-    expect(page).toContain('onDirtyChange={onTeamsDirty}');
+    expect(page).toContain('onDirtyChange={onGroupsDirty}');
     expect(page).toContain("title={t('form.discard.title')}");
     // 两个视图把「正在编辑且表单有改动」上报给 config-page
-    for (const name of ['roles-view.tsx', 'teams-view.tsx']) {
+    for (const name of ['roles-view.tsx', 'groups-view.tsx']) {
       const view = src(name);
       expect(view, name).toContain('onDirtyChange?: (dirty: boolean) => void');
       expect(view, name).toContain('reportViewDirty?.(editingDirty)');

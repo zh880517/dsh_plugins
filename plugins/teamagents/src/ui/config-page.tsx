@@ -1,24 +1,32 @@
 // TeamAgents 主面板（main 槽位，root 作用域、无会话）：页面壳 = 状态探测（GET /state，
-// available=false → 诊断空态）+ 左侧两视图导航（角色 / 预分组）+ 数据装载与变更入口。
+// available=false → 诊断空态）+ 左侧两视图导航（角色 / 分组）+ 数据装载与变更入口。
 // 数据只经 REST（taJson）；列表由 Host 排序（roles 按 sort 升序、teams 按 created_at 升序）。
+//
+// v1.14 / M28-4（flow-dev-plan §7.1）：
+// - 视图 'teams' 改名 'groups'（分组视图内部再分普通/流程两区块，见 groups-view.tsx）；
+// - `viewDirty` 两个视图各自脏；编辑器打开时**整页替换** `.ta-layout`（保留页头、隐藏左导航）；
+// - 打开流程编辑器：`GET /teams/:id` → loading 骨架 → 就绪；失败 → 顶部 ErrorBanner + 空画布
+//   （创建态没有内容，编辑态失败则画布保持空，不把列表/表单内容写进去）；
+// - 返回：编辑器自己管未保存修改的确认（FlowEditor 内 `ConfirmDialog`），这里只负责关掉整页。
 import * as React from 'react';
 
-import type { Role, Team } from '../db.js';
+import type { FlowGraph, Role, Team } from '../db.js';
 import { Styles } from '../styles.js';
 import type { Translate } from './i18n.js';
 import {
   classifyTaError,
+  duplicateTeamVia,
   isLatestLoad,
   type ApiResult,
   type ConfigApi,
   type DeleteRoleResult,
   type ModelCatalogEntry,
   type RoleDraft,
-  type TeamDraft,
 } from './logic.js';
 import { taJson } from './ta-fetch.js';
+import { FlowEditor, FlowEditorSkeleton, type FlowEditorApi } from './flow-editor.js';
+import { GroupsSkeleton, GroupsView, isFlowGraphBroken, type TeamListRow } from './groups-view.js';
 import { RolesView } from './roles-view.js';
-import { TeamsView } from './teams-view.js';
 import { ConfirmDialog, ErrorBanner, LoadingState } from './widgets.js';
 
 /** GET /teamagents/state 的响应体（REST 契约） */
@@ -31,6 +39,27 @@ interface StatePayload {
 
 /** 页面相位：首载中 / 就绪 / 库不可用（诊断空态）/ 装载失败（网络等） */
 export type PagePhase = 'loading' | 'ready' | 'unavailable' | 'failed';
+
+/** 配置页的两个视图：角色 / 分组（分组内部再分两个区块，视图层不再有第三种「流程」视图） */
+export type View = 'roles' | 'groups';
+
+/**
+ * 流程编辑器的打开目标（§7.1 原样）：`null` = 列表态；`create` = 新建（不发请求，直接进空图
+ * 编辑器）；`edit` = 编辑既有 flow 组（`GET /teams/:id` 装图）。
+ */
+export type EditorState = { mode: 'create' } | { mode: 'edit'; teamId: string } | null;
+
+/** 非 null 的打开目标（打开动作的入参；state 本身允许 null = 列表态） */
+type EditorTarget = Exclude<EditorState, null>;
+
+/** 编辑器相位：装载中 / 就绪 / 装载失败（顶部 banner + 空画布） */
+type EditorPhase = 'loading' | 'ready' | 'failed';
+
+/**
+ * `GET /teamagents/teams/:id` 的行（§6.3）：列表行 + 可选 `graph`。
+ * flow 组的图可解析时带 `graph`；坏图组只有 `graphError`（`storedKind:'flow'`、`kind` 降级成 plain）。
+ */
+export type TeamDetailRow = TeamListRow & { graph?: FlowGraph | null };
 
 /**
  * 诊断空态（available=false）：Host 给的 reason 原样展示 + 重试。
@@ -52,6 +81,11 @@ export function UnavailablePanel(props: { t: Translate; reason: string | null; o
   );
 }
 
+/** 详情行 → Team（编辑器 props 要 Team 形状；坏图组没有 graph，按 null 传） */
+function teamOfDetail(row: TeamDetailRow): Team {
+  return { ...row, graph: row.graph ?? null };
+}
+
 /**
  * TeamAgents 配置页根组件。
  * @param props - `t` 由 main 槽位按 `locale: NS` 下发（translateOf 包过兜底）。
@@ -61,24 +95,33 @@ export function TeamAgentsConfigPage(props: { t: Translate }): React.ReactElemen
   const [phase, setPhase] = React.useState<PagePhase>('loading');
   const [stateInfo, setStateInfo] = React.useState<StatePayload | null>(null);
   const [roles, setRoles] = React.useState<Role[]>([]);
-  const [teams, setTeams] = React.useState<Team[]>([]);
+  const [teams, setTeams] = React.useState<TeamListRow[]>([]);
   const [models, setModels] = React.useState<ModelCatalogEntry[]>([]);
-  const [view, setView] = React.useState<'roles' | 'teams'>('roles');
+  const [view, setView] = React.useState<View>('roles');
   const [loadError, setLoadError] = React.useState<unknown>(null);
   /** 手动刷新的 in-flight 标记（M5-2 P2 #7：ready 态连点「刷新」不再交错两批 allSettled） */
   const [refreshing, setRefreshing] = React.useState(false);
   const refreshInFlight = React.useRef(false);
   /** 装载轮次序号：只有最新一轮的响应允许落地（过期批次丢弃，防混批） */
   const loadSeq = React.useRef(0);
-  /** 两个视图各自的「有未保存表单」状态（M5-2 M5：切视图会卸载视图 → 表单静默消失） */
-  const [viewDirty, setViewDirty] = React.useState<{ roles: boolean; teams: boolean }>({ roles: false, teams: false });
+  /** 两个视图各自的「有未保存表单」状态（切视图会卸载视图 → 表单静默消失） */
+  const [viewDirty, setViewDirty] = React.useState<{ roles: boolean; groups: boolean }>({ roles: false, groups: false });
   /** 等确认的视图切换目标（null = 没有待确认） */
-  const [pendingView, setPendingView] = React.useState<'roles' | 'teams' | null>(null);
+  const [pendingView, setPendingView] = React.useState<View | null>(null);
+  /** 整页流程编辑器（null = 列表态；非 null 时 `.ta-layout` 被编辑器整页替换，页头保留） */
+  const [editor, setEditor] = React.useState<EditorState>(null);
+  const [editorPhase, setEditorPhase] = React.useState<EditorPhase>('ready');
+  const [editorTeam, setEditorTeam] = React.useState<TeamDetailRow | null>(null);
+  const [editorError, setEditorError] = React.useState<unknown>(null);
+  /** 等确认的「打开编辑器」（普通组表单有未保存修改时先确认，卸载会丢表单） */
+  const [pendingEditor, setPendingEditor] = React.useState<EditorState>(null);
+  /** 编辑器装载轮次：关闭/换目标后，在飞的 GET 响应作废 */
+  const editorSeq = React.useRef(0);
   const onRolesDirty = React.useCallback((dirty: boolean) => {
     setViewDirty((current) => (current.roles === dirty ? current : { ...current, roles: dirty }));
   }, []);
-  const onTeamsDirty = React.useCallback((dirty: boolean) => {
-    setViewDirty((current) => (current.teams === dirty ? current : { ...current, teams: dirty }));
+  const onGroupsDirty = React.useCallback((dirty: boolean) => {
+    setViewDirty((current) => (current.groups === dirty ? current : { ...current, groups: dirty }));
   }, []);
 
   /**
@@ -92,7 +135,7 @@ export function TeamAgentsConfigPage(props: { t: Translate }): React.ReactElemen
     const [stateRes, rolesRes, teamsRes, modelsRes] = await Promise.allSettled([
       taJson<StatePayload>('/state'),
       taJson<{ roles: Role[] }>('/roles'),
-      taJson<{ teams: Team[] }>('/teams'),
+      taJson<{ teams: TeamListRow[] }>('/teams'),
       taJson<{ models: ModelCatalogEntry[] }>('/models'),
     ]);
     // M5-2 #7：期间又发起了新一轮装载 → 本批 allSettled 已过期，丢弃（否则会把新数据盖回旧值）
@@ -145,13 +188,13 @@ export function TeamAgentsConfigPage(props: { t: Translate }): React.ReactElemen
   }, [load]);
 
   /** 真正切视图：重置两侧脏标记（旧视图即将卸载，表单随组件销毁） */
-  const switchView = (next: 'roles' | 'teams'): void => {
-    setViewDirty({ roles: false, teams: false });
+  const switchView = (next: View): void => {
+    setViewDirty({ roles: false, groups: false });
     setView(next);
   };
 
-  /** 导航点击：当前视图有未保存表单时先确认（M5-2 M5，与 P1-7 同主题） */
-  const requestView = (next: 'roles' | 'teams'): void => {
+  /** 导航点击：当前视图有未保存表单时先确认（与 P1-7 同主题） */
+  const requestView = (next: View): void => {
     if (next === view) return;
     if (viewDirty[view]) {
       setPendingView(next);
@@ -159,6 +202,55 @@ export function TeamAgentsConfigPage(props: { t: Translate }): React.ReactElemen
     }
     switchView(next);
   };
+
+  /**
+   * 真正打开编辑器：先切到整页（置 `editor`），编辑态再 `GET /teams/:id` 装图。
+   * - 创建态：**不发请求**，直接进空图编辑器（§7.1）；
+   * - 装载中：`FlowEditorSkeleton`（§7.4）；
+   * - 失败：顶部 ErrorBanner + 空画布（不把列表内容写进编辑器）。
+   */
+  const openEditorNow = React.useCallback(async (target: EditorTarget): Promise<void> => {
+    const seq = ++editorSeq.current;
+    // 分组视图随整页替换卸载 → 普通组表单的脏标记作废（开编辑器前已确认过丢弃）
+    setViewDirty({ roles: false, groups: false });
+    setEditor(target);
+    setEditorTeam(null);
+    setEditorError(null);
+    if (target.mode === 'create') {
+      setEditorPhase('ready');
+      return;
+    }
+    setEditorPhase('loading');
+    try {
+      const response = await taJson<{ team: TeamDetailRow }>(`/teams/${encodeURIComponent(target.teamId)}`);
+      if (seq !== editorSeq.current) return;
+      setEditorTeam(response.team ?? null);
+      setEditorPhase('ready');
+    } catch (error) {
+      if (seq !== editorSeq.current) return;
+      setEditorError(error);
+      setEditorPhase('failed');
+    }
+  }, []);
+
+  /** 打开编辑器的入口：普通组表单有未保存修改时先确认（整页替换会卸载它） */
+  const requestOpenEditor = (target: EditorTarget): void => {
+    if (viewDirty.groups) {
+      setPendingEditor(target);
+      return;
+    }
+    void openEditorNow(target);
+  };
+
+  /** 关闭编辑器：回分组列表（编辑器内的未保存修改确认已由 FlowEditor 自己做） */
+  const closeEditor = React.useCallback((): void => {
+    editorSeq.current += 1; // 作废在飞的装载
+    setEditor(null);
+    setEditorTeam(null);
+    setEditorError(null);
+    setEditorPhase('ready');
+    setViewDirty({ roles: false, groups: false });
+  }, []);
 
   /** 变更入口：成功后静默刷新列表；失败原样带回错误（视图层分类成三段式/兜底文案） */
   const api = React.useMemo<ConfigApi>(() => {
@@ -190,8 +282,46 @@ export function TeamAgentsConfigPage(props: { t: Translate }): React.ReactElemen
       createTeam: (draft) => mutate('/teams', 'POST', draft),
       updateTeam: (id, draft) => mutate(`/teams/${encodeURIComponent(id)}`, 'PUT', draft),
       deleteTeam: (id) => mutate(`/teams/${encodeURIComponent(id)}`, 'DELETE'),
+      // M28-4（§7.2 / §2.4）：flow 卡片的「复制」= Host 立即深拷贝（图 + 节点/边 id 重生 + 名册推导）。
+      // 请求分派在 logic.duplicateTeamVia（URL/body 可直测）；这里只补 taJson 与列表静默刷新。
+      duplicateTeam: async (sourceId) => {
+        const result = await duplicateTeamVia(
+          (suffix, body) => taJson<{ team: Team }>(suffix, { method: 'POST', body }),
+          sourceId,
+        );
+        if (result.ok) await load(false);
+        return result;
+      },
     };
   }, [load]);
+
+  /**
+   * 流程编辑器的写入口（§8.1 的 `api`）：`POST/PUT /teams` 带 `kind:'flow'` + graph。
+   * M28-4 只做接线（编辑器壳没有保存按钮），M28-5 的保存直接调这两个方法。
+   */
+  const flowApi = React.useMemo<FlowEditorApi>(() => {
+    const mutate = async (suffix: string, method: string, body: unknown): Promise<ApiResult> => {
+      try {
+        await taJson(suffix, { method, body });
+      } catch (error) {
+        return { ok: false, error };
+      }
+      await load(false);
+      return { ok: true };
+    };
+    return {
+      createFlowTeam: (draft) => mutate('/teams', 'POST', draft),
+      updateFlowTeam: (id, draft) => mutate(`/teams/${encodeURIComponent(id)}`, 'PUT', draft),
+    };
+  }, [load]);
+
+  /** 编辑器的图坏了（detail 只有 graphError）：空画布 + 顶部红色 banner（§7.4） */
+  const editorGraphError =
+    editorTeam !== null && isFlowGraphBroken(editorTeam) && typeof editorTeam.graphError === 'string'
+      ? editorTeam.graphError
+      : null;
+
+  const inEditor = editor !== null;
 
   return (
     <div className="ta-page">
@@ -202,7 +332,7 @@ export function TeamAgentsConfigPage(props: { t: Translate }): React.ReactElemen
           <p className="ta-subtitle">{t('page.subtitle')}</p>
         </div>
         <div className="ta-header-side">
-          {phase === 'ready' && stateInfo !== null && (
+          {phase === 'ready' && stateInfo !== null && !inEditor && (
             <span className="ta-stat">
               {/* P2：配置页 header 不暴露 schema 版本（开发者信息；诊断空态里的 reason 仍保留） */}
               {t('page.statLine', { roles: stateInfo.counts.roles, teams: stateInfo.counts.teams })}
@@ -212,7 +342,7 @@ export function TeamAgentsConfigPage(props: { t: Translate }): React.ReactElemen
             type="button"
             className="ta-btn"
             onClick={() => void refresh()}
-            disabled={phase === 'loading' || refreshing}
+            disabled={phase === 'loading' || refreshing || inEditor}
             aria-busy={refreshing}
           >
             {refreshing ? t('page.refreshing') : t('page.refresh')}
@@ -220,52 +350,92 @@ export function TeamAgentsConfigPage(props: { t: Translate }): React.ReactElemen
         </div>
       </header>
 
-      {phase === 'failed' && (
-        <div className="ta-phase-error">
-          <ErrorBanner view={classifyTaError(loadError)} t={t} />
-          <button type="button" className="ta-btn ta-btn-primary" onClick={() => void load(true)}>
-            {t('page.retry')}
-          </button>
+      {inEditor ? (
+        // §7.1：编辑器整页替换 `.ta-layout`（页头保留、左侧导航隐藏）
+        <div className="ta-editor-page">
+          {editorError !== null && <ErrorBanner view={classifyTaError(editorError)} t={t} />}
+          {editorGraphError !== null && (
+            <div className="ta-error" role="alert">
+              <p className="ta-error-summary">{t('groups.flow.broken')}</p>
+              <p className="ta-error-detail">{`${editorGraphError}\n${t('flow.editor.graphBrokenHint')}`}</p>
+            </div>
+          )}
+          {editorPhase === 'loading' ? (
+            <FlowEditorSkeleton t={t} />
+          ) : (
+            <FlowEditor
+              t={t}
+              roles={roles}
+              team={editorTeam === null ? undefined : teamOfDetail(editorTeam)}
+              mode={editor.mode}
+              api={flowApi}
+              onClose={closeEditor}
+              onSaved={() => void load(false)}
+            />
+          )}
         </div>
+      ) : (
+        <>
+          {phase === 'failed' && (
+            <div className="ta-phase-error">
+              <ErrorBanner view={classifyTaError(loadError)} t={t} />
+              <button type="button" className="ta-btn ta-btn-primary" onClick={() => void load(true)}>
+                {t('page.retry')}
+              </button>
+            </div>
+          )}
+
+          {phase === 'unavailable' && <UnavailablePanel t={t} reason={stateInfo?.reason ?? null} onRetry={() => void load(true)} />}
+
+          {(phase === 'loading' || phase === 'ready') && (
+            <div className="ta-layout">
+              <nav className="ta-sidenav" aria-label={t('page.title')}>
+                <button
+                  type="button"
+                  className="ta-nav-item"
+                  data-active={view === 'roles'}
+                  onClick={() => requestView('roles')}
+                >
+                  <span className="ta-nav-label">{t('nav.roles')}</span>
+                  <span className="ta-nav-count">{roles.length}</span>
+                </button>
+                <button
+                  type="button"
+                  className="ta-nav-item"
+                  data-active={view === 'groups'}
+                  onClick={() => requestView('groups')}
+                >
+                  <span className="ta-nav-label">{t('nav.groups')}</span>
+                  <span className="ta-nav-count">{teams.length}</span>
+                </button>
+              </nav>
+              <section className="ta-content">
+                {/* §7.4：列表加载 = 分组视图的 2 行骨架（角色视图仍是页面级 loading 文案） */}
+                {phase === 'loading' ? (
+                  view === 'roles' ? (
+                    <LoadingState text={t('page.loading')} />
+                  ) : (
+                    <GroupsSkeleton t={t} />
+                  )
+                ) : view === 'roles' ? (
+                  <RolesView t={t} roles={roles} models={models} api={api} onDirtyChange={onRolesDirty} />
+                ) : (
+                  <GroupsView
+                    t={t}
+                    roles={roles}
+                    teams={teams}
+                    api={api}
+                    onDirtyChange={onGroupsDirty}
+                    onOpenFlowEditor={requestOpenEditor}
+                  />
+                )}
+              </section>
+            </div>
+          )}
+        </>
       )}
 
-      {phase === 'loading' && <LoadingState text={t('page.loading')} />}
-
-      {phase === 'unavailable' && <UnavailablePanel t={t} reason={stateInfo?.reason ?? null} onRetry={() => void load(true)} />}
-
-      {phase === 'ready' && (
-        <div className="ta-layout">
-          <nav className="ta-sidenav" aria-label={t('page.title')}>
-            <button
-              type="button"
-              className="ta-nav-item"
-              data-active={view === 'roles'}
-              onClick={() => requestView('roles')}
-            >
-              <span className="ta-nav-label">{t('nav.roles')}</span>
-              <span className="ta-nav-count">{roles.length}</span>
-            </button>
-            <button
-              type="button"
-              className="ta-nav-item"
-              data-active={view === 'teams'}
-              onClick={() => requestView('teams')}
-            >
-              <span className="ta-nav-label">{t('nav.teams')}</span>
-              <span className="ta-nav-count">{teams.length}</span>
-            </button>
-          </nav>
-          <section className="ta-content">
-            {view === 'roles' ? (
-              <RolesView t={t} roles={roles} models={models} api={api} onDirtyChange={onRolesDirty} />
-            ) : (
-              <TeamsView t={t} roles={roles} teams={teams} api={api} onDirtyChange={onTeamsDirty} />
-            )}
-          </section>
-        </div>
-      )}
-
-      {/* M5-2 M5：切视图会卸载当前视图 → 有未保存表单时先确认（与 P1-7 同一主题） */}
+      {/* 切视图会卸载当前视图 → 有未保存表单时先确认（与 P1-7 同一主题） */}
       {pendingView !== null && (
         <ConfirmDialog
           title={t('form.discard.title')}
@@ -278,6 +448,22 @@ export function TeamAgentsConfigPage(props: { t: Translate }): React.ReactElemen
             switchView(next);
           }}
           onCancel={() => setPendingView(null)}
+        />
+      )}
+
+      {/* 打开整页编辑器会卸载分组视图（内联表单随之销毁）→ 同样先确认 */}
+      {pendingEditor !== null && (
+        <ConfirmDialog
+          title={t('form.discard.title')}
+          body={t('form.discard.body')}
+          confirmLabel={t('form.discard.confirm')}
+          cancelLabel={t('form.discard.cancel')}
+          onConfirm={() => {
+            const next = pendingEditor;
+            setPendingEditor(null);
+            void openEditorNow(next);
+          }}
+          onCancel={() => setPendingEditor(null)}
         />
       )}
     </div>

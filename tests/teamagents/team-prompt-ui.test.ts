@@ -9,8 +9,9 @@
 // ⑤ 渲染——分组表单「团队约定（可选）」多行文本框 + 计数器 + 说明，超限给三段式前两段并挡提交；
 //    卡片「含团队约定」徽标；M15 复制预填带上约定；
 // ⑥ i18n——新增 key 中英双侧对齐（`client-logic.test.ts` 的静态 t('key') 扫描也会兜住漏字典）。
-// 手法同 teams-view-lifecycle.test.ts：renderToStaticMarkup + 真字典 t，不引入 jsdom；
+// 手法同既有渲染测试：renderToStaticMarkup + 真字典 t，不引入 jsdom；
 // vitest 只收 *.test.ts，JSX 一律用 React.createElement。
+// M28-4：视图由 teams-view.tsx 重写为 groups-view.tsx（普通 / 流程两区块），表单组件仍是 TeamForm。
 import * as React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
@@ -29,7 +30,7 @@ import {
   type TeamDraft,
 } from '../../plugins/teamagents/src/ui/logic.js';
 import { teamCopyTarget, teamDraftFromTeam } from '../../plugins/teamagents/src/ui/duplicate-logic.js';
-import { TeamForm, TeamsView } from '../../plugins/teamagents/src/ui/teams-view.js';
+import { GroupsView, TeamForm } from '../../plugins/teamagents/src/ui/groups-view.js';
 
 function tr(locale: 'zh' | 'en' = 'zh'): Translate {
   return (key, params) => interpolate(TEXTS[locale][key] ?? key, params);
@@ -83,6 +84,7 @@ const noopApi: ConfigApi = {
   createTeam: async () => ({ ok: true }),
   updateTeam: async () => ({ ok: true }),
   deleteTeam: async () => ({ ok: true }),
+  duplicateTeam: async () => ({ ok: true, name: '' }),
 };
 
 function render(element: React.ReactElement): string {
@@ -394,7 +396,7 @@ describe('复制分组表单：团队约定预填（M15 × M16）', () => {
       }),
     );
     expect(html).toContain('复制分组');
-    expect(html).toContain('根据预分组「评审组」复制');
+    expect(html).toContain('根据任务组「评审组」复制');
     expect(html).toContain('每轮流程：先出简报');
     expect(html).toContain(`${CONVENTION.length} / 4000 字符`);
     expect(target.team).toBeNull(); // 保存走 POST create，不预建行
@@ -404,26 +406,26 @@ describe('复制分组表单：团队约定预填（M15 × M16）', () => {
 describe('分组卡片：「含团队约定」徽标（空约定不占位）', () => {
   it('有约定 → 徽标（ta-badge 基础样式）+ title 说明；无约定 → 不出现', () => {
     const withPrompt = render(
-      React.createElement(TeamsView, { t: tr(), roles: ROLES, teams: [team({ prompt: CONVENTION })], api: noopApi }),
+      React.createElement(GroupsView, { t: tr(), roles: ROLES, teams: [team({ prompt: CONVENTION })], api: noopApi }),
     );
     expect(withPrompt).toContain('含团队约定');
     // 沿用既有 ta-badge 基础样式，但不引入没有 CSS 规则的新 data-kind
     expect(withPrompt).toContain(`class="ta-badge" title="开房时固化进房间`);
     expect(withPrompt).not.toContain('data-kind="prompt"');
-    const withoutPrompt = render(React.createElement(TeamsView, { t: tr(), roles: ROLES, teams: [team()], api: noopApi }));
+    const withoutPrompt = render(React.createElement(GroupsView, { t: tr(), roles: ROLES, teams: [team()], api: noopApi }));
     expect(withoutPrompt).not.toContain('含团队约定');
   });
 
   it('旧 Host 的 team 缺 prompt 字段 → 不报错、不显示徽标（§26.5）', () => {
     const legacy = { id: 'team-old', name: '旧组', description: '', roles: [] } as unknown as Team;
-    const html = render(React.createElement(TeamsView, { t: tr(), roles: ROLES, teams: [legacy], api: noopApi }));
+    const html = render(React.createElement(GroupsView, { t: tr(), roles: ROLES, teams: [legacy], api: noopApi }));
     expect(html).toContain('旧组');
     expect(html).not.toContain('含团队约定');
   });
 
   it('英文界面徽标走 en 字典', () => {
     const html = render(
-      React.createElement(TeamsView, { t: tr('en'), roles: ROLES, teams: [team({ prompt: CONVENTION })], api: noopApi }),
+      React.createElement(GroupsView, { t: tr('en'), roles: ROLES, teams: [team({ prompt: CONVENTION })], api: noopApi }),
     );
     expect(html).toContain('Has team convention');
   });
@@ -436,7 +438,7 @@ describe('TeamForm 提交端到端：团队约定不丢（M16 字段接线）', 
   type FormElement = React.ReactElement<{ onSubmit: (event: SubmitEvent) => Promise<void> }>;
 
   /**
-   * 触发 TeamForm 的真实提交路径（与 teams-view-lifecycle.test.ts 同款 Probe 手法）：
+   * 触发 TeamForm 的真实提交路径（与 duplicate-ui.test.ts 同款 Probe 手法）：
    * 无 hook 的探针组件在真实渲染期调用 TeamForm，渲染结束后调表单 onSubmit——
    * 走组件自己的闭包（同步校验 → setBusy → props.onSubmit(teamDraftOf(values))）。
    */

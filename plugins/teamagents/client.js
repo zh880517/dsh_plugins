@@ -74,18 +74,18 @@ function TeamAgentsGlyph({ size = 18, active = false }) {
 var NS = "teamagents";
 var ZH = {
 	"panel.label": "TeamAgents",
-	"page.title": "TeamAgents · 角色与预分组",
-	"page.subtitle": "角色是预定义的 Agent 人格，预分组是预先编好的阵容；新建会话时选一个预分组即组建群聊。这里只做配置，不影响已开启的房间。",
+	"page.title": "TeamAgents · 角色与分组",
+	"page.subtitle": "角色是预定义的 Agent 人格；任务组是预编好的阵容（普通组手选角色，流程组用流程图编排每一步）。新建会话时选一个任务组即组建群聊。这里只做配置，不影响已开启的房间。",
 	"page.refresh": "刷新",
 	"page.refreshing": "刷新中…",
 	"page.loading": "读取中…",
 	"page.retry": "重试",
-	"page.statLine": "角色 {roles} · 预分组 {teams}",
+	"page.statLine": "角色 {roles} · 分组 {teams}",
 	"page.unavailable.title": "TeamAgents 数据库暂不可用",
 	"page.unavailable.hint": "稍后重试；若持续失败，检查数据目录权限或升级 TeamAgents 插件后重启 DSH。",
 	"page.unavailable.reason": "诊断：{reason}",
 	"nav.roles": "角色",
-	"nav.teams": "预分组",
+	"nav.groups": "分组",
 	"error.network": "连不上 TeamAgents 路由，请确认 DSH 正在运行。",
 	"error.unrecognized": "返回体无法识别（HTTP {status}），请稍后重试。",
 	"error.unknown": "操作失败，原因未知。",
@@ -130,24 +130,49 @@ var ZH = {
 	"roles.delete.confirm": "删除",
 	"roles.deleted": "已删除「{name}」",
 	"roles.deleted.removed": "已删除「{name}」，并被移出 {count} 个预分组",
-	"teams.new": "新建预分组",
-	"teams.edit": "编辑预分组",
-	"teams.copy": "复制",
-	"teams.copy.title": "复制分组",
-	"teams.copy.source": "根据预分组「{name}」复制；保存后才创建新分组，取消无副作用。",
-	"teams.delete": "删除",
-	"teams.empty.title": "还没有预分组",
-	"teams.empty.hint": "预分组是预先编好的角色阵容：新建会话时选一个，该会话就成为 TeamAgents 群聊房间。",
+	"groups.plain.title": "普通任务组",
+	"groups.plain.hint": "表单配置角色与团队约定，由 Lead 自行编排",
+	"groups.plain.new": "＋ 新建普通任务组",
+	"groups.plain.empty": "还没有普通任务组。新建一个，配置角色与团队约定即可开房。",
+	"groups.plain.edit": "编辑",
+	"groups.plain.form.new": "新建普通任务组",
+	"groups.plain.form.edit": "编辑普通任务组",
+	"groups.flow.title": "流程任务组",
+	"groups.flow.hint": "用流程图编排每一步的角色与分支，运行时按图强制推进",
+	"groups.flow.new": "＋ 新建流程任务组",
+	"groups.flow.empty": "还没有流程任务组。新建一个，用流程图编排每一步的角色与分支。",
+	"groups.flow.meta": "{nodes} 节点 · {edges} 分支",
+	"groups.flow.members": "成员由节点推导：{names}",
+	"groups.flow.broken": "流程图损坏",
+	"groups.usedBy": "被 {count} 个房间使用（快照运行）",
+	"groups.copy": "复制",
+	"groups.copy.title": "复制分组",
+	"groups.copy.source": "根据任务组「{name}」复制；保存后才创建新任务组，取消无副作用。",
+	"groups.copied": "已复制「{name}」",
+	"groups.copy.brokenHint": "流程图损坏，复制不出可用的流程组；先在编辑器里修好流程图再复制。",
+	"groups.delete": "删除",
+	"groups.delete.title": "删除任务组「{name}」？",
+	"groups.delete.body": "删除仅影响此后开启的会话；已开启的房间继续使用启用时的快照。",
+	"groups.delete.usedBy": "（有 {count} 个房间正在使用它的快照）",
+	"groups.delete.cancel": "取消",
+	"groups.delete.confirm": "删除",
+	"groups.deleted": "已删除「{name}」",
+	"groups.loading": "读取分组…",
 	"teams.members": "{count} 名成员",
 	"teams.members.disabled": "{count} 名已停用（开启时跳过）",
+	"teams.noMembers": "未选成员",
 	"teams.prompt.present": "含团队约定",
 	"teams.prompt.presentHint": "开房时固化进房间：Lead 与每位成员都会看到；之后改分组不影响已开启房间。",
-	"teams.noMembers": "未选成员",
-	"teams.delete.title": "删除预分组「{name}」？",
-	"teams.delete.body": "删除仅影响此后开启的会话；已开启的房间继续使用启用时的快照。",
-	"teams.delete.cancel": "取消",
-	"teams.delete.confirm": "删除",
-	"teams.deleted": "已删除「{name}」",
+	"flow.editGraph": "编辑流程图",
+	"flow.members.derived": "成员由节点角色自动生成，无需单独配置",
+	"flow.editor.back": "← 返回",
+	"flow.editor.name": "分组名称",
+	"flow.editor.namePlaceholder": "未命名流程任务组",
+	"flow.editor.ready": "就绪",
+	"flow.editor.save": "保存",
+	"flow.editor.loading": "读取流程图…",
+	"flow.editor.placeholder": "流程编辑器（M28-5）",
+	"flow.editor.graphBrokenHint": "用一份合法的流程图重新保存即可修复（模式创建后不可更改，不能改成普通任务组）。",
 	"hero.option.label": "角色群组",
 	"hero.probing": "读取房间状态…",
 	"hero.probeRetry": "重试读取房间状态",
@@ -257,7 +282,7 @@ var ZH = {
 	"form.pickProviderFirst": "先选提供方，再选模型。",
 	"form.pickModelFirst": "先选模型，再选推理强度。",
 	"team.members.label": "成员角色（顺序即名册顺序）",
-	"team.members.hint": "上移/下移调整顺序；提交顺序就是成员顺序。",
+	"team.members.hint": "上移/下移调整顺序；提交顺序就是成员顺序。可以留空，开房后再添加。",
 	"team.members.empty": "尚未选择成员",
 	"team.members.noneAvailable": "全部角色都已加入",
 	"team.members.noneEnabled": "没有启用的角色可以加入：停用的角色不出现在候选里。",
@@ -275,22 +300,26 @@ var ZH = {
 	"team.promptError.tooLong.summary": "团队约定超长（{count} / {max} 字符）",
 	"team.promptError.tooLong.hint": "删减到 {max} 字符以内；更长的材料放产物文件或角色职责提示词里。",
 	"team.nameError.required.summary": "分组名不能为空",
-	"team.nameError.required.hint": "名字至少填一个字（可以含空格、可以重名）。"
+	"team.nameError.required.hint": "名字至少填一个字（可以含空格、可以重名）。",
+	"team.nameError.too-long.summary": "分组名超长（{count} / {max} 字符）",
+	"team.nameError.too-long.hint": "删减到 {max} 字符以内；更长的说明写在身份描述或团队约定里。",
+	"team.descriptionError.tooLong.summary": "身份描述超长（{count} / {max} 字符）",
+	"team.descriptionError.tooLong.hint": "删减到 {max} 字符以内；更长的材料放团队约定或产物文件里。"
 };
 var EN = {
 	"panel.label": "TeamAgents",
-	"page.title": "TeamAgents · Roles & teams",
-	"page.subtitle": "Roles are predefined agent personas and teams are prebuilt line-ups; pick a team when starting a conversation to turn it into a group chat. This page is configuration only and never touches open rooms.",
+	"page.title": "TeamAgents · Roles & groups",
+	"page.subtitle": "Roles are predefined agent personas; groups are prebuilt line-ups (plain groups hand-pick roles, flow groups orchestrate each step with a flow chart). Pick a group when starting a conversation to turn it into a group chat. This page is configuration only and never touches open rooms.",
 	"page.refresh": "Refresh",
 	"page.refreshing": "Refreshing…",
 	"page.loading": "Loading…",
 	"page.retry": "Retry",
-	"page.statLine": "Roles: {roles} · Teams: {teams}",
+	"page.statLine": "Roles: {roles} · Groups: {teams}",
 	"page.unavailable.title": "TeamAgents database is unavailable",
 	"page.unavailable.hint": "Try again later; if it keeps failing, check the data directory permissions or upgrade the TeamAgents plugin and restart DSH.",
 	"page.unavailable.reason": "Diagnostics: {reason}",
 	"nav.roles": "Roles",
-	"nav.teams": "Teams",
+	"nav.groups": "Groups",
 	"error.network": "Cannot reach the TeamAgents route. Make sure DSH is running.",
 	"error.unrecognized": "Unrecognized response body (HTTP {status}). Try again later.",
 	"error.unknown": "The operation failed for an unknown reason.",
@@ -335,24 +364,49 @@ var EN = {
 	"roles.delete.confirm": "Delete",
 	"roles.deleted": "Deleted “{name}”",
 	"roles.deleted.removed": "Deleted “{name}”; team references removed: {count}",
-	"teams.new": "New team",
-	"teams.edit": "Edit team",
-	"teams.copy": "Duplicate",
-	"teams.copy.title": "Duplicate team",
-	"teams.copy.source": "Copied from team “{name}”. The new team is created only after you save; cancelling changes nothing.",
-	"teams.delete": "Delete",
-	"teams.empty.title": "No teams yet",
-	"teams.empty.hint": "A team is a prebuilt role line-up: pick one when starting a conversation and it becomes a TeamAgents group chat room.",
+	"groups.plain.title": "Plain groups",
+	"groups.plain.hint": "Roles and the team convention are configured in a form; the Lead decides how to use them",
+	"groups.plain.new": "+ New plain group",
+	"groups.plain.empty": "No plain groups yet. Create one, configure roles and the team convention, then start a room.",
+	"groups.plain.edit": "Edit",
+	"groups.plain.form.new": "New plain group",
+	"groups.plain.form.edit": "Edit plain group",
+	"groups.flow.title": "Flow groups",
+	"groups.flow.hint": "Choreograph each step and its branches in a flow chart; runs advance strictly by the graph",
+	"groups.flow.new": "+ New flow group",
+	"groups.flow.empty": "No flow groups yet. Create one and choreograph each step’s roles and branches in a flow chart.",
+	"groups.flow.meta": "{nodes} nodes · {edges} branches",
+	"groups.flow.members": "Members derived from nodes: {names}",
+	"groups.flow.broken": "Flow chart is broken",
+	"groups.usedBy": "Used by {count} rooms (snapshot run)",
+	"groups.copy": "Duplicate",
+	"groups.copy.title": "Duplicate group",
+	"groups.copy.source": "Copied from group “{name}”. The new group is created only after you save; cancelling changes nothing.",
+	"groups.copied": "Duplicated “{name}”",
+	"groups.copy.brokenHint": "The flow chart is broken, so duplicating it would produce an unusable group; repair the chart in the editor first.",
+	"groups.delete": "Delete",
+	"groups.delete.title": "Delete group “{name}”?",
+	"groups.delete.body": "Deletion only affects conversations started afterwards; open rooms keep their snapshot.",
+	"groups.delete.usedBy": " ({count} rooms are using its snapshot)",
+	"groups.delete.cancel": "Cancel",
+	"groups.delete.confirm": "Delete",
+	"groups.deleted": "Deleted “{name}”",
+	"groups.loading": "Loading groups…",
 	"teams.members": "Members: {count}",
 	"teams.members.disabled": "{count} disabled (skipped on enable)",
-	"teams.prompt.present": "Has team convention",
-	"teams.prompt.presentHint": "Frozen into the room at enable time: shown to the Lead and every member. Later team edits do not affect open rooms.",
 	"teams.noMembers": "No members",
-	"teams.delete.title": "Delete team “{name}”?",
-	"teams.delete.body": "Deletion only affects conversations started afterwards; open rooms keep their snapshot.",
-	"teams.delete.cancel": "Cancel",
-	"teams.delete.confirm": "Delete",
-	"teams.deleted": "Deleted “{name}”",
+	"teams.prompt.present": "Has team convention",
+	"teams.prompt.presentHint": "Frozen into the room at enable time: shown to the Lead and every member. Later group edits do not affect open rooms.",
+	"flow.editGraph": "Edit flow chart",
+	"flow.members.derived": "Members are derived from node roles automatically; there is nothing to configure separately",
+	"flow.editor.back": "← Back",
+	"flow.editor.name": "Group name",
+	"flow.editor.namePlaceholder": "Untitled flow group",
+	"flow.editor.ready": "Ready",
+	"flow.editor.save": "Save",
+	"flow.editor.loading": "Loading flow chart…",
+	"flow.editor.placeholder": "Flow editor (M28-5)",
+	"flow.editor.graphBrokenHint": "Saving a valid flow chart again repairs it (the mode cannot change after creation, so it cannot become a plain group).",
 	"hero.option.label": "Role group",
 	"hero.probing": "Checking room…",
 	"hero.probeRetry": "Retry reading room state",
@@ -462,7 +516,7 @@ var EN = {
 	"form.pickProviderFirst": "Pick a provider first, then a model.",
 	"form.pickModelFirst": "Pick a model first, then a reasoning effort.",
 	"team.members.label": "Member roles (order = roster order)",
-	"team.members.hint": "Move up/down to reorder; the submitted order is the member order.",
+	"team.members.hint": "Move up/down to reorder; the submitted order is the member order. It may stay empty; add roles after starting a room.",
 	"team.members.empty": "No members selected yet",
 	"team.members.noneAvailable": "All roles have joined",
 	"team.members.noneEnabled": "No enabled roles to add: disabled roles are hidden from the list.",
@@ -479,8 +533,12 @@ var EN = {
 	"team.prompt.hint": "Shared conventions for the whole flow (process, handoff, artifact locations, terms and gates); frozen into the room at enable time and shown to the Lead and every member. Empty = not injected; later team edits do not affect rooms already open.",
 	"team.promptError.tooLong.summary": "Team convention is too long ({count} / {max} characters)",
 	"team.promptError.tooLong.hint": "Trim it to {max} characters or fewer; put longer material in artifact files or role duty prompts.",
-	"team.nameError.required.summary": "Team name cannot be empty",
-	"team.nameError.required.hint": "Enter at least one character (spaces and duplicates are allowed)."
+	"team.nameError.required.summary": "Group name cannot be empty",
+	"team.nameError.required.hint": "Enter at least one character (spaces and duplicates are allowed).",
+	"team.nameError.too-long.summary": "Group name is too long ({count} / {max} characters)",
+	"team.nameError.too-long.hint": "Trim it to {max} characters or fewer; put longer explanations in the identity description or the team convention.",
+	"team.descriptionError.tooLong.summary": "Identity description is too long ({count} / {max} characters)",
+	"team.descriptionError.tooLong.hint": "Trim it to {max} characters or fewer; put longer material in the team convention or in artifact files."
 };
 /** `{name}` 占位符插值（宿主 t 未插值/回退字典时兜底） */
 function interpolate(text, params) {
@@ -1137,6 +1195,52 @@ button.ta-md-mention:focus-visible{outline:2px solid var(--dsw-alias-brand-prima
   overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 
 
+/* ---- M28-4 配置页二分（普通 / 流程两区块）+ 普通组表单 + 流程编辑器壳 ----
+   取色只用 DSH token + color-mix（亮暗两套主题共用一份规则，不写色值字面量、不建二层变量）。
+   两区块各自标题 + 右侧新建按钮；流程卡片徽标行（N 节点 · M 分支 / 被 N 个房间使用）。 */
+.ta-groups{display:flex;flex-direction:column;gap:16px}
+.ta-group-section{display:flex;flex-direction:column;gap:8px;min-width:0}
+/* 区块标题后的口径说明（次要文字，窄屏整体换行） */
+.ta-view-hint{margin-left:8px;font-size:10.5px;font-weight:400;color:var(--dsw-alias-label-tertiary)}
+/* 区块空态：一句话 + 该区块自己的新建按钮（比整页空态紧凑，两个区块可以同时空） */
+.ta-group-empty{display:flex;align-items:center;gap:10px;flex-wrap:wrap;min-width:0;
+  padding:10px 12px;border:1px dashed var(--dsw-alias-border-l2);
+  border-radius:var(--dsw-radius-sm, 8px);background:var(--dsw-alias-bg-layer-1)}
+.ta-group-empty-text{margin:0;flex:1;min-width:180px;font-size:11.5px;line-height:1.5;
+  color:var(--dsw-alias-label-secondary);word-break:break-word}
+/* 流程卡片徽标行：节点/分支数、成员推导行、被房间使用 */
+.ta-flow-card-meta{display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0;
+  font-size:10.5px;line-height:1.45;color:var(--dsw-alias-label-secondary)}
+.ta-flow-card-members{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+/* 坏图的 flow 组：徽标位报异常（红色描边，与 enabled/disabled 徽标不撞色） */
+.ta-badge[data-kind="flow-broken"]{color:var(--dsw-alias-state-error-primary);
+  border-color:var(--dsw-alias-state-error-primary)}
+/* 列表装载骨架（§7.4：2 行；不做扫光动效，避免与 prefers-reduced-motion 打架） */
+.ta-group-skeleton{display:flex;flex-direction:column;gap:8px;min-width:0}
+.ta-skeleton-row{height:56px;flex:none;border:1px solid var(--dsw-alias-border-l1);
+  border-radius:var(--dsw-radius-md, 12px);
+  background:color-mix(in srgb, var(--dsw-alias-label-tertiary) 10%, transparent)}
+/* 流程编辑器：整页替换 .ta-layout（页头保留），工具条 + body 占位（M28-5 换成画布） */
+.ta-editor-page{display:flex;flex-direction:column;gap:10px;flex:1 1 auto;min-height:0;padding-top:14px}
+.ta-flow-editor{display:flex;flex-direction:column;gap:10px;flex:1 1 auto;min-height:0}
+.ta-flow-toolbar{display:flex;align-items:center;gap:8px;flex-wrap:wrap;flex:none}
+.ta-flow-name{width:auto;flex:0 1 320px;min-width:160px}
+.ta-flow-status{margin-left:auto;flex:none;font-size:10.5px;line-height:1.4;
+  color:var(--dsw-alias-label-tertiary);white-space:nowrap}
+.ta-flow-body{display:flex;align-items:center;justify-content:center;flex:1 1 auto;min-height:240px;
+  border:1px dashed var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-md, 12px);
+  background:var(--dsw-alias-bg-layer-1)}
+.ta-flow-empty{margin:0;padding:24px;font-size:12px;line-height:1.5;
+  color:var(--dsw-alias-label-tertiary);text-align:center}
+/* 编辑器装载骨架：一条工具条占位 + 画布块（与就绪后的布局同高，避免跳动） */
+.ta-flow-skeleton{display:flex;flex-direction:column;gap:10px;flex:1 1 auto;min-height:0}
+.ta-flow-skeleton-bar{height:26px;width:220px;flex:none;border-radius:var(--dsw-radius-sm, 8px);
+  background:color-mix(in srgb, var(--dsw-alias-label-tertiary) 10%, transparent)}
+.ta-flow-skeleton-body{flex:1 1 auto;min-height:240px;border:1px dashed var(--dsw-alias-border-l2);
+  border-radius:var(--dsw-radius-md, 12px);
+  background:color-mix(in srgb, var(--dsw-alias-label-tertiary) 6%, transparent)}
+
+
 /* ---- M17：composer overlay 契约下的底部净空 ----
    根节点声明 data-conversation-composer-overlay 后，宿主把输入区改成绝对定位的浮层
    （ConversationRoot.module.css），消息流与成员栏都要自己让出 --dsh-composer-height
@@ -1330,6 +1434,26 @@ async function taJson(suffix, init) {
 //#endregion
 //#region
 /**
+* `POST /teams/duplicate` 的请求分派（M28-4）：把「复制 flow 组」这件事抽成可直测的纯接线——
+* 假 `post` 记录 URL/body，测试据此钉死「复制走 duplicate 而不是 create / 预填表单」。
+* @param post - 发请求的函数（config-page 传 `taJson` 的薄包装；测试传记录器）
+* @param sourceId - 源分组 id（请求体只有它；name 交给 Host 递增）
+*/
+async function duplicateTeamVia(post, sourceId) {
+	try {
+		const team = (await post("/teams/duplicate", { sourceId }))?.team;
+		return {
+			ok: true,
+			name: typeof team?.name === "string" ? team.name : ""
+		};
+	} catch (error) {
+		return {
+			ok: false,
+			error
+		};
+	}
+}
+/**
 * 保存角色表单：目标无既有实体（`role == null`，新建 / 复制）→ create；否则 → update 该 id。
 * @param target - 视图编辑态目标；复制态由 `roleCopyTarget` 产出，`role` 恒为 null（create）
 */
@@ -1352,9 +1476,19 @@ function validateRoleName(name) {
 	if (/\s/.test(name)) return "whitespace";
 	return null;
 }
-/** 分组名校验：trim 后非空即可（分组名允许内部空白与重名，不参与 @ 解析） */
+/**
+* 分组名校验（M28-4 / §7.3）：trim 后非空、且 ≤60 字符（分组名允许内部空白与重名，
+* 不参与 @ 解析）。Host 侧 `readTeamName` 目前只挡空串——60 是配置页的输入约束
+* （见 flow-dev-plan §7.3 表格），提交前先在这里挡住，服务端仍会兜底接受/拒绝。
+*/
 function validateTeamName(name) {
-	return name.trim() === "" ? "required" : null;
+	const text = name.trim();
+	if (text === "") return "required";
+	return text.length > 60 ? "too-long" : null;
+}
+/** 身份描述校验（M28-4 / §7.3）：可选字段，只挡超长（200 字符，trim 后计） */
+function validateTeamDescription(description) {
+	return description.trim().length > 200 ? "too-long" : null;
 }
 /**
 * 团队约定的字符上限（M16 / §26.3、D71）：与 Host `validation.ts` 的 `TEAM_PROMPT_MAX` 同口径。
@@ -1774,11 +1908,28 @@ function roleNameIssueText(issue, t) {
 		hint: t(`form.nameError.${issue}.hint`)
 	};
 }
-/** 分组名问题 → 三段式前两段文案 */
-function teamNameIssueText(issue, t) {
+/**
+* 分组名问题 → 三段式前两段文案（key 前缀 `team.nameError.<rule>`）。
+* `count` 只给超长分支用（summary 带实测字符数，用户不用自己数列）；空名分支无占位符，
+* 但两侧字典都带 `{max}` 的参数位，插值时未出现的占位符原样保留、不报错。
+*/
+function teamNameIssueText(issue, t, count) {
 	return {
-		summary: t("team.nameError.required.summary"),
-		hint: t("team.nameError.required.hint")
+		summary: t(`team.nameError.${issue}.summary`, {
+			count: count ?? 0,
+			max: 60
+		}),
+		hint: t(`team.nameError.${issue}.hint`, { max: 60 })
+	};
+}
+/** 身份描述超长 → 三段式前两段文案（summary 带实测字符数） */
+function teamDescriptionIssueText(count, t) {
+	return {
+		summary: t("team.descriptionError.tooLong.summary", {
+			count,
+			max: 200
+		}),
+		hint: t("team.descriptionError.tooLong.hint", { max: 200 })
 	};
 }
 /**
@@ -1801,6 +1952,260 @@ function sortIssueText(t) {
 		summary: t("form.sortError.summary"),
 		hint: t("form.sortError.hint")
 	};
+}
+//#endregion
+//#region
+/** 浮层内的可聚焦元素选择器（禁用项与 aria-hidden 由 overlayFocusables 再过滤） */
+var OVERLAY_FOCUSABLE_SELECTOR = "a[href],button:not([disabled]),input:not([disabled]),select:not([disabled]),textarea:not([disabled]),[tabindex]:not([tabindex=\"-1\"])";
+/** 浮层内当前可聚焦的元素（文档顺序） */
+function overlayFocusables(root) {
+	if (root === null) return [];
+	const nodes = root.querySelectorAll(OVERLAY_FOCUSABLE_SELECTOR);
+	const focusable = [];
+	for (const node of nodes) {
+		if (node.hasAttribute("disabled")) continue;
+		if (node.getAttribute("aria-hidden") === "true") continue;
+		focusable.push(node);
+	}
+	return focusable;
+}
+/**
+* Tab 循环决策（纯函数，固定矩阵见测试）：
+* @returns null = 让浏览器按默认行为移动（当前在中间位置）；数字 = 要聚焦的元素下标（回绕）
+* - 空浮层：null（无可聚焦元素，不拦截）；
+* - 焦点不在浮层内（currentIndex < 0）：Tab → 首个，Shift+Tab → 末个；
+* - 正向在末个 → 首个；反向在首个 → 末个。
+*/
+function tabWrapTarget(count, currentIndex, shiftKey) {
+	if (count === 0) return null;
+	if (currentIndex < 0 || currentIndex >= count) return shiftKey ? count - 1 : 0;
+	if (shiftKey) return currentIndex === 0 ? count - 1 : null;
+	return currentIndex === count - 1 ? 0 : null;
+}
+/**
+* 浮层焦点管理 hook（见文件头）。调用方负责把 rootRef 挂到浮层根节点上
+* （`<div className="ta-dialog" ref={rootRef} …>`）。
+*/
+function useOverlayFocus(options) {
+	const { active, rootRef, onClose } = options;
+	const closeRef = react.useRef(onClose);
+	closeRef.current = onClose;
+	react.useEffect(() => {
+		if (!active) return;
+		const root = rootRef.current;
+		if (root === null || typeof document === "undefined") return;
+		const previous = document.activeElement;
+		overlayFocusables(root)[0]?.focus();
+		const onKeyDown = (event) => {
+			if (event.key === "Escape") {
+				const close = closeRef.current;
+				if (close === void 0) return;
+				event.stopPropagation();
+				close();
+				return;
+			}
+			if (event.key !== "Tab") return;
+			const items = overlayFocusables(root);
+			const currentIndex = items.indexOf(document.activeElement);
+			const target = tabWrapTarget(items.length, currentIndex, event.shiftKey);
+			if (target === null) return;
+			event.preventDefault();
+			items[target]?.focus();
+		};
+		document.addEventListener("keydown", onKeyDown, true);
+		return () => {
+			document.removeEventListener("keydown", onKeyDown, true);
+			if (previous !== null && previous.isConnected && typeof previous.focus === "function") previous.focus();
+		};
+	}, [active, rootRef]);
+}
+//#endregion
+//#region
+/** 角色色点：色族走 CSS 变量映射（styles.tsx 的 [data-color] 表）；未知 token 退中性色 */
+function ColorDot({ color, title }) {
+	const known = isRoleColor(color) ? color : "";
+	if (title === void 0) return /* @__PURE__ */ react.createElement("span", {
+		className: "ta-dot",
+		"data-color": known,
+		"aria-hidden": "true"
+	});
+	return /* @__PURE__ */ react.createElement("span", {
+		className: "ta-dot",
+		"data-color": known,
+		title
+	});
+}
+/**
+* 三段式错误横幅：triple → 服务端「错在哪 + 正确姿势 + 当前状态」原文逐行展示；
+* network / unrecognized / unknown → locale 兜底文案（+ HTTP 状态行）。绝不弹原始 JSON。
+*/
+function ErrorBanner({ view, t }) {
+	let summary = "";
+	let detail = "";
+	if (view.kind === "triple") {
+		summary = view.summary;
+		detail = [view.hint, view.state].filter((line) => line !== "").join("\n");
+	} else if (view.kind === "network") summary = t("error.network");
+	else if (view.kind === "unrecognized") summary = t("error.unrecognized", { status: view.status });
+	else {
+		summary = t("error.unknown");
+		detail = view.summary;
+	}
+	return /* @__PURE__ */ react.createElement("div", {
+		className: "ta-error",
+		role: "alert"
+	}, /* @__PURE__ */ react.createElement("p", { className: "ta-error-summary" }, summary), detail !== "" && /* @__PURE__ */ react.createElement("p", { className: "ta-error-detail" }, detail));
+}
+/** 一次性操作结果行（删除成功等；成功色，几秒后由调用方清除或一直留到下次操作） */
+function NoticeLine({ text }) {
+	return /* @__PURE__ */ react.createElement("div", {
+		className: "ta-notice",
+		role: "status"
+	}, text);
+}
+/** 一次性结果提示的自动清除时长（P2：删除成功的 notice 不再永久占位） */
+var NOTICE_CLEAR_MS = 3e3;
+/**
+* 一次性结果提示（删除成功等）：文案设定后 3s 自动清。
+* 用 P2 「notice 永不过期」的收口——视图层不必自己写定时器。
+* @returns [当前文案, 设置函数]（设 null 立即清）
+*/
+function useTransientNotice(timeoutMs = NOTICE_CLEAR_MS) {
+	const [notice, setNotice] = react.useState(null);
+	react.useEffect(() => {
+		if (notice === null) return;
+		const timer = setTimeout(() => {
+			setNotice(null);
+		}, timeoutMs);
+		return () => {
+			clearTimeout(timer);
+		};
+	}, [notice, timeoutMs]);
+	return [notice, setNotice];
+}
+/**
+* 确认对话框：遮罩 + 卡片 + 取消/确认。确认按钮可置 busy（删除请求在飞时防双击）。
+* 点击遮罩或取消即退出；键盘/焦点（Esc 关闭、聚焦首个按钮、Tab 循环、关闭后焦点回归
+* 触发元素）由 P1-8 的 useOverlayFocus 统一接管——busy 期间 Esc 不动作（与遮罩点击同口径）。
+*/
+function ConfirmDialog(props) {
+	const dialogRef = react.useRef(null);
+	useOverlayFocus({
+		active: true,
+		rootRef: dialogRef,
+		onClose: props.busy === true ? void 0 : props.onCancel
+	});
+	return /* @__PURE__ */ react.createElement("div", {
+		className: "ta-dialog-mask",
+		onClick: props.busy === true ? void 0 : props.onCancel
+	}, /* @__PURE__ */ react.createElement("div", {
+		ref: dialogRef,
+		className: "ta-dialog",
+		role: "alertdialog",
+		"aria-modal": "true",
+		"aria-label": props.title,
+		onClick: (event) => {
+			event.stopPropagation();
+		}
+	}, /* @__PURE__ */ react.createElement("h3", { className: "ta-dialog-title" }, props.title), /* @__PURE__ */ react.createElement("p", { className: "ta-dialog-body" }, props.body), /* @__PURE__ */ react.createElement("div", { className: "ta-dialog-actions" }, /* @__PURE__ */ react.createElement("button", {
+		type: "button",
+		className: "ta-btn",
+		onClick: props.onCancel,
+		disabled: props.busy === true
+	}, props.cancelLabel), /* @__PURE__ */ react.createElement("button", {
+		type: "button",
+		className: "ta-btn ta-btn-danger",
+		onClick: props.onConfirm,
+		disabled: props.busy === true
+	}, props.confirmLabel))));
+}
+/** 空态：标题 + 引导文案 +（可选）主行动按钮 */
+function EmptyState(props) {
+	return /* @__PURE__ */ react.createElement("div", { className: "ta-empty" }, /* @__PURE__ */ react.createElement("p", { className: "ta-empty-title" }, props.title), /* @__PURE__ */ react.createElement("p", { className: "ta-empty-hint" }, props.hint), props.actionLabel !== void 0 && props.onAction !== void 0 && /* @__PURE__ */ react.createElement("button", {
+		type: "button",
+		className: "ta-btn ta-btn-primary",
+		onClick: props.onAction
+	}, props.actionLabel));
+}
+/** 加载态：转圈 + 一行文字（页面首载 / 刷新在飞时） */
+function LoadingState({ text }) {
+	return /* @__PURE__ */ react.createElement("div", {
+		className: "ta-loading",
+		role: "status"
+	}, /* @__PURE__ */ react.createElement("span", {
+		className: "ta-spinner",
+		"aria-hidden": "true"
+	}), /* @__PURE__ */ react.createElement("span", null, text));
+}
+//#endregion
+//#region
+/**
+* 流程编辑器外壳（M28-4）：
+* - 工具条：`← 返回` + 名称输入 + 状态字「就绪」+ 「保存」（恒禁用，M28-5 接）；
+* - body：一句占位文案（M28-5 换成画布 / 左栏 / 右面板）；
+* - 返回：名称有未保存改动 → `ConfirmDialog`（`form.discard.*`），否则直接 `onClose`。
+*
+* 名称输入是脏检查的**唯一来源**（M28-5 把图/描述/约定也纳入同一判定：`applyGraph` 后置脏）。
+*/
+function FlowEditor(props) {
+	const { t, team } = props;
+	/** 组名（新建 = 空串）；M28-5 的组信息面板与工具条共用同一份状态 */
+	const [name, setName] = react.useState(team?.name ?? "");
+	/** 等确认的关闭（有未保存改动时） */
+	const [pendingClose, setPendingClose] = react.useState(false);
+	const initialName = team?.name ?? "";
+	const dirty = name.trim() !== initialName.trim();
+	/** 返回：脏则先确认（复用既有 discard 文案），不脏直接回列表 */
+	const requestClose = () => {
+		if (dirty) {
+			setPendingClose(true);
+			return;
+		}
+		props.onClose();
+	};
+	return /* @__PURE__ */ react.createElement("div", {
+		className: "ta-flow-editor",
+		"data-mode": props.mode
+	}, /* @__PURE__ */ react.createElement("div", { className: "ta-flow-toolbar" }, /* @__PURE__ */ react.createElement("button", {
+		type: "button",
+		className: "ta-btn",
+		onClick: requestClose
+	}, t("flow.editor.back")), /* @__PURE__ */ react.createElement("input", {
+		className: "ta-input ta-flow-name",
+		value: name,
+		placeholder: t("flow.editor.namePlaceholder"),
+		"aria-label": t("flow.editor.name"),
+		onChange: (event) => setName(event.target.value)
+	}), /* @__PURE__ */ react.createElement("span", {
+		className: "ta-flow-status",
+		role: "status"
+	}, t("flow.editor.ready")), /* @__PURE__ */ react.createElement("button", {
+		type: "button",
+		className: "ta-btn ta-btn-primary",
+		disabled: true
+	}, t("flow.editor.save"))), /* @__PURE__ */ react.createElement("div", { className: "ta-flow-body" }, /* @__PURE__ */ react.createElement("p", { className: "ta-flow-empty" }, t("flow.editor.placeholder"))), pendingClose && /* @__PURE__ */ react.createElement(ConfirmDialog, {
+		title: t("form.discard.title"),
+		body: t("form.discard.body"),
+		confirmLabel: t("form.discard.confirm"),
+		cancelLabel: t("form.discard.cancel"),
+		onConfirm: () => {
+			setPendingClose(false);
+			props.onClose();
+		},
+		onCancel: () => setPendingClose(false)
+	}));
+}
+/**
+* 编辑器装载骨架（§7.1 / §7.4）：`GET /teams/:id` 在飞时整页占位（工具条条 + 画布块），
+* 避免先闪一个空画布再被真实图替换。
+*/
+function FlowEditorSkeleton({ t }) {
+	return /* @__PURE__ */ react.createElement("div", {
+		className: "ta-flow-skeleton",
+		role: "status",
+		"aria-busy": "true",
+		"aria-label": t("flow.editor.loading")
+	}, /* @__PURE__ */ react.createElement("div", { className: "ta-flow-skeleton-bar" }), /* @__PURE__ */ react.createElement("div", { className: "ta-flow-skeleton-body" }));
 }
 //#endregion
 //#region
@@ -1914,6 +2319,495 @@ function teamCopyTarget(team, takenNames) {
 			memberIds: [...draft.roleIds]
 		}
 	};
+}
+//#endregion
+//#region
+/** 区块归属：按**未降级**的原始模式判定（坏图 flow 组仍留在流程区块） */
+function teamSectionOf(team) {
+	return (team.storedKind ?? team.kind) === "flow" ? "flow" : "plain";
+}
+/** 坏图 flow 组：原始模式是 flow，但没有可用图（`graphError` 非空） */
+function isFlowGraphBroken(team) {
+	if (teamSectionOf(team) !== "flow") return false;
+	return typeof team.graphError === "string" && team.graphError !== "";
+}
+/**
+* 删除确认正文（§7.2）：flow 组且有房间在用它的快照时追加
+* 「（有 N 个房间正在使用它的快照）」——让用户知道删掉不影响已开启房间（快照语义）。
+*/
+function groupDeleteBody(team, t) {
+	const body = t("groups.delete.body");
+	const used = team.usedByRooms ?? 0;
+	if (teamSectionOf(team) !== "flow" || used <= 0) return body;
+	return `${body}${t("groups.delete.usedBy", { count: used })}`;
+}
+/** 区块空态（两区块各一条整句文案 + 各自的「新建」按钮，§7.2） */
+function GroupEmpty(props) {
+	return /* @__PURE__ */ react.createElement("div", { className: "ta-group-empty" }, /* @__PURE__ */ react.createElement("p", { className: "ta-group-empty-text" }, props.text), /* @__PURE__ */ react.createElement("button", {
+		type: "button",
+		className: "ta-btn",
+		onClick: props.onAction
+	}, props.actionLabel));
+}
+/**
+* 分组列表装载骨架（§7.4「列表加载：骨架 2 行」）：两行占位，`role="status"` + aria-label
+* 给读屏一句话。页面首载时由 config-page 在「分组」视图下渲染。
+*/
+function GroupsSkeleton({ t }) {
+	return /* @__PURE__ */ react.createElement("div", {
+		className: "ta-group-skeleton",
+		role: "status",
+		"aria-busy": "true",
+		"aria-label": t("groups.loading")
+	}, /* @__PURE__ */ react.createElement("div", { className: "ta-skeleton-row" }), /* @__PURE__ */ react.createElement("div", { className: "ta-skeleton-row" }));
+}
+/**
+* 普通任务组表单（§7.3 精简）：名称* / 身份描述 / 团队约定（6 行 + 实时计数）/ 成员角色。
+* - 名称：非空、≤60；身份描述：≤200；团队约定：≤4000（右下计数，trim 后计）；
+* - 成员角色：有序列表（上移/下移/移除）+ 添加下拉（只列启用角色），**不强制至少 1 个**；
+* - 已删除：会话策略列、lifecycle 文案、流程勾选区（v1.14 起由「流程任务组」承载图）。
+*/
+function TeamForm(props) {
+	const { t, initial } = props;
+	const copyOf = props.copyOf;
+	const initialValues = props.initialValues ?? teamFormValues(initial);
+	const [name, setName] = react.useState(initialValues.name);
+	const [description, setDescription] = react.useState(initialValues.description);
+	/** 分组级团队约定——空串 = 不注入；开房时固化进房间 */
+	const [prompt, setPrompt] = react.useState(initialValues.prompt);
+	const [memberIds, setMemberIds] = react.useState([...initialValues.memberIds]);
+	const [pendingAdd, setPendingAdd] = react.useState("");
+	/** 首次提交后才显示内联校验错误（团队约定/描述这类硬上限例外：即时给） */
+	const [attempted, setAttempted] = react.useState(false);
+	const [busy, setBusy] = react.useState(false);
+	const nameIssue = validateTeamName(name);
+	const nameError = attempted && nameIssue !== null ? teamNameIssueText(nameIssue, t, name.trim().length) : null;
+	const descriptionIssue = validateTeamDescription(description);
+	const descriptionError = descriptionIssue !== null ? teamDescriptionIssueText(description.trim().length, t) : null;
+	const promptLength = prompt.trim().length;
+	const promptIssue = validateTeamPrompt(prompt);
+	const promptError = promptIssue !== null ? teamPromptIssueText(promptLength, t) : null;
+	const candidates = selectableRoles(props.roles, memberIds);
+	const roleById = react.useMemo(() => new Map(props.roles.map((role) => [role.id, role])), [props.roles]);
+	const hasEnabledRoles = props.roles.some((role) => role.enabled);
+	const isCopy = copyOf !== void 0;
+	const title = isCopy ? t("groups.copy.title") : initial === null || initial === void 0 ? t("groups.plain.form.new") : t("groups.plain.form.edit");
+	const values = {
+		name,
+		description,
+		prompt,
+		memberIds
+	};
+	const dirty = props.initialValues !== void 0 ? isTeamFormValuesDirty(props.initialValues, values) : isTeamFormDirty(initial, values);
+	const reportDirty = props.onDirtyChange;
+	react.useEffect(() => {
+		reportDirty?.(dirty);
+	}, [dirty, reportDirty]);
+	const addPending = () => {
+		if (pendingAdd === "" || memberIds.includes(pendingAdd)) return;
+		const next = addTeamMember({ memberIds }, pendingAdd);
+		setMemberIds(next.memberIds);
+		setPendingAdd("");
+	};
+	const removeMember = (roleId) => {
+		const next = removeTeamMember({ memberIds }, roleId);
+		setMemberIds(next.memberIds);
+	};
+	const submit = async (event) => {
+		event.preventDefault();
+		setAttempted(true);
+		if (nameIssue !== null || descriptionIssue !== null || promptIssue !== null) return;
+		setBusy(true);
+		try {
+			if (!await props.onSubmit(teamDraftOf(values))) setBusy(false);
+		} catch {
+			setBusy(false);
+		}
+	};
+	return /* @__PURE__ */ react.createElement("form", {
+		className: "ta-form",
+		onSubmit: (event) => void submit(event),
+		"aria-label": title
+	}, /* @__PURE__ */ react.createElement("h3", { className: "ta-form-title" }, title), isCopy && /* @__PURE__ */ react.createElement("p", { className: "ta-form-note" }, t("groups.copy.source", { name: copyOf })), /* @__PURE__ */ react.createElement("label", { className: "ta-field" }, /* @__PURE__ */ react.createElement("span", { className: "ta-field-label" }, t("form.name"), " *"), /* @__PURE__ */ react.createElement("input", {
+		className: "ta-input",
+		value: name,
+		onChange: (event) => setName(event.target.value),
+		disabled: busy,
+		autoComplete: "off"
+	}), /* @__PURE__ */ react.createElement("span", { className: "ta-field-hint" }, t("team.name.hint")), nameError !== null && /* @__PURE__ */ react.createElement("span", {
+		className: "ta-field-error",
+		role: "alert"
+	}, /* @__PURE__ */ react.createElement("span", { className: "ta-field-error-summary" }, nameError.summary), /* @__PURE__ */ react.createElement("span", { className: "ta-field-error-hint" }, nameError.hint))), /* @__PURE__ */ react.createElement("label", { className: "ta-field" }, /* @__PURE__ */ react.createElement("span", { className: "ta-field-label" }, t("form.description")), /* @__PURE__ */ react.createElement("input", {
+		className: "ta-input",
+		value: description,
+		onChange: (event) => setDescription(event.target.value),
+		disabled: busy
+	}), /* @__PURE__ */ react.createElement("span", { className: "ta-field-hint" }, t("team.description.hint")), descriptionError !== null && /* @__PURE__ */ react.createElement("span", {
+		className: "ta-field-error",
+		role: "alert"
+	}, /* @__PURE__ */ react.createElement("span", { className: "ta-field-error-summary" }, descriptionError.summary), /* @__PURE__ */ react.createElement("span", { className: "ta-field-error-hint" }, descriptionError.hint))), /* @__PURE__ */ react.createElement("label", { className: "ta-field ta-field-wide" }, /* @__PURE__ */ react.createElement("span", { className: "ta-field-label" }, t("team.prompt")), /* @__PURE__ */ react.createElement("textarea", {
+		className: "ta-input ta-textarea",
+		value: prompt,
+		onChange: (event) => setPrompt(event.target.value),
+		disabled: busy,
+		rows: 6
+	}), /* @__PURE__ */ react.createElement("span", { className: "ta-field-hint" }, t("team.prompt.count", {
+		count: promptLength,
+		max: TEAM_PROMPT_MAX_LENGTH
+	})), /* @__PURE__ */ react.createElement("span", { className: "ta-field-hint" }, t("team.prompt.hint")), promptError !== null && /* @__PURE__ */ react.createElement("span", {
+		className: "ta-field-error",
+		role: "alert"
+	}, /* @__PURE__ */ react.createElement("span", { className: "ta-field-error-summary" }, promptError.summary), /* @__PURE__ */ react.createElement("span", { className: "ta-field-error-hint" }, promptError.hint))), /* @__PURE__ */ react.createElement("div", { className: "ta-field ta-field-wide" }, /* @__PURE__ */ react.createElement("span", { className: "ta-field-label" }, t("team.members.label")), /* @__PURE__ */ react.createElement("span", { className: "ta-field-hint" }, t("team.members.hint")), memberIds.length === 0 ? /* @__PURE__ */ react.createElement("p", { className: "ta-form-note" }, t("team.members.empty")) : /* @__PURE__ */ react.createElement("ul", { className: "ta-members" }, memberIds.map((roleId, index) => {
+		const role = roleById.get(roleId);
+		return /* @__PURE__ */ react.createElement("li", {
+			key: roleId,
+			className: "ta-member",
+			"data-disabled": role?.enabled === false ? "true" : "false"
+		}, /* @__PURE__ */ react.createElement(ColorDot, {
+			color: role?.color ?? "",
+			title: role?.name ?? roleId
+		}), /* @__PURE__ */ react.createElement("span", { className: "ta-member-name" }, role?.name ?? roleId), role?.enabled === false && /* @__PURE__ */ react.createElement("span", {
+			className: "ta-badge",
+			"data-kind": "disabled"
+		}, t("roles.badge.disabled")), /* @__PURE__ */ react.createElement("span", { className: "ta-member-actions" }, /* @__PURE__ */ react.createElement("button", {
+			type: "button",
+			className: "ta-btn ta-btn-mini",
+			disabled: busy || index === 0,
+			title: t("team.members.up"),
+			onClick: () => setMemberIds(moveMember(memberIds, index, -1))
+		}, t("team.members.up")), /* @__PURE__ */ react.createElement("button", {
+			type: "button",
+			className: "ta-btn ta-btn-mini",
+			disabled: busy || index === memberIds.length - 1,
+			title: t("team.members.down"),
+			onClick: () => setMemberIds(moveMember(memberIds, index, 1))
+		}, t("team.members.down")), /* @__PURE__ */ react.createElement("button", {
+			type: "button",
+			className: "ta-btn ta-btn-mini ta-btn-ghost-danger",
+			disabled: busy,
+			title: t("team.members.remove"),
+			onClick: () => removeMember(roleId)
+		}, t("team.members.remove"))));
+	})), props.roles.length === 0 ? /* @__PURE__ */ react.createElement("p", { className: "ta-form-note" }, t("team.members.noRoles")) : !hasEnabledRoles && candidates.length === 0 ? /* @__PURE__ */ react.createElement("p", { className: "ta-form-note" }, t("team.members.noneEnabled")) : candidates.length === 0 ? /* @__PURE__ */ react.createElement("p", { className: "ta-form-note" }, t("team.members.noneAvailable")) : /* @__PURE__ */ react.createElement("div", { className: "ta-member-add" }, /* @__PURE__ */ react.createElement("select", {
+		className: "ta-select",
+		value: pendingAdd,
+		onChange: (event) => setPendingAdd(event.target.value),
+		disabled: busy
+	}, /* @__PURE__ */ react.createElement("option", { value: "" }, t("team.members.selectPlaceholder")), candidates.map((role) => /* @__PURE__ */ react.createElement("option", {
+		key: role.id,
+		value: role.id
+	}, role.name))), /* @__PURE__ */ react.createElement("button", {
+		type: "button",
+		className: "ta-btn",
+		disabled: busy || pendingAdd === "",
+		onClick: addPending
+	}, t("team.members.add")))), /* @__PURE__ */ react.createElement("div", { className: "ta-form-actions" }, /* @__PURE__ */ react.createElement("button", {
+		type: "button",
+		className: "ta-btn",
+		onClick: props.onCancel,
+		disabled: busy
+	}, t("form.cancel")), /* @__PURE__ */ react.createElement("button", {
+		type: "submit",
+		className: "ta-btn ta-btn-primary",
+		disabled: busy
+	}, busy ? t("form.saving") : t("form.save"))));
+}
+/**
+* 普通任务组卡片区（空态判定 + 卡片 / 内联表单编排）：抽成无 hook 的渲染函数，视图与测试共用。
+*
+* 手风琴式（与角色视图同构）：表单与卡片在**同一条** `<ul class="ta-cards">` 里，表单放 `<li>`
+* 中按位置插槽（`logic.teamFormSlot`）：编辑第 N 项 → 表单替换该卡片；新建 → 置顶；复制 → 源后。
+*/
+function renderTeamCards(props) {
+	const { t } = props;
+	if (props.teams.length === 0 && props.editing === null) return /* @__PURE__ */ react.createElement(GroupEmpty, {
+		text: t("groups.plain.empty"),
+		actionLabel: t("groups.plain.new"),
+		onAction: props.onNew
+	});
+	const slot = props.form === void 0 || props.form === null ? null : teamFormSlot(props.teams, props.editing);
+	const enabledIds = new Set(props.roles.filter((role) => role.enabled).map((role) => role.id));
+	const items = [];
+	const formItem = /* @__PURE__ */ react.createElement("li", { key: "inline-form" }, props.form);
+	props.teams.forEach((team, index) => {
+		if (slot !== null && slot.index === index) {
+			items.push(formItem);
+			if (slot.replace) return;
+		}
+		const { enabled, disabledCount } = splitEnabledMembers(team.roles, enabledIds);
+		items.push(/* @__PURE__ */ react.createElement("li", {
+			key: team.id,
+			className: "ta-card"
+		}, /* @__PURE__ */ react.createElement("div", { className: "ta-card-head" }, /* @__PURE__ */ react.createElement("span", { className: "ta-card-name" }, team.name), teamPromptOf(team) !== "" && /* @__PURE__ */ react.createElement("span", {
+			className: "ta-badge",
+			title: t("teams.prompt.presentHint")
+		}, t("teams.prompt.present")), /* @__PURE__ */ react.createElement("span", { className: "ta-card-actions" }, /* @__PURE__ */ react.createElement("button", {
+			type: "button",
+			className: "ta-btn",
+			onClick: () => props.onEdit(team)
+		}, t("groups.plain.edit")), /* @__PURE__ */ react.createElement("button", {
+			type: "button",
+			className: "ta-btn",
+			onClick: () => props.onCopy(team)
+		}, t("groups.copy")), /* @__PURE__ */ react.createElement("button", {
+			type: "button",
+			className: "ta-btn ta-btn-ghost-danger",
+			onClick: () => props.onDelete(team)
+		}, t("groups.delete")))), team.description !== "" && /* @__PURE__ */ react.createElement("p", { className: "ta-card-desc" }, team.description), /* @__PURE__ */ react.createElement("div", { className: "ta-team-members" }, team.roles.length === 0 ? /* @__PURE__ */ react.createElement("span", { className: "ta-team-members-empty" }, t("teams.noMembers")) : /* @__PURE__ */ react.createElement(react.Fragment, null, /* @__PURE__ */ react.createElement("span", {
+			className: "ta-team-dots",
+			"aria-hidden": "true"
+		}, enabled.map((entry) => /* @__PURE__ */ react.createElement(ColorDot, {
+			key: entry.roleId,
+			color: entry.color,
+			title: entry.name
+		}))), /* @__PURE__ */ react.createElement("span", { className: "ta-team-count" }, t("teams.members", { count: enabled.length })), disabledCount > 0 && /* @__PURE__ */ react.createElement("span", { className: "ta-team-count" }, t("teams.members.disabled", { count: disabledCount })), enabled.length > 0 && /* @__PURE__ */ react.createElement("span", {
+			className: "ta-team-names",
+			title: enabled.map((entry) => entry.name).join(", ")
+		}, enabled.map((entry) => entry.name).join(", "))))));
+	});
+	if (slot !== null && !slot.replace && slot.index >= props.teams.length) items.push(formItem);
+	return /* @__PURE__ */ react.createElement("ul", { className: "ta-cards" }, items);
+}
+/**
+* 流程任务组卡片区（§7.2）：徽标「N 节点 · M 分支」+「成员由节点推导：…」+
+* 「被 N 个房间使用（快照运行）」（0 个房间不占位）。坏图组的徽标位显示「流程图损坏」，
+* 并**不再**显示节点/分支数（读不出来的图报 0 会误导）；坏图组的「复制」禁用
+* （没有可拷贝的图，复制只会造出半个组），title 说明原因。
+*/
+function renderFlowCards(props) {
+	const { t } = props;
+	if (props.teams.length === 0) return /* @__PURE__ */ react.createElement(GroupEmpty, {
+		text: t("groups.flow.empty"),
+		actionLabel: t("groups.flow.new"),
+		onAction: props.onNew
+	});
+	return /* @__PURE__ */ react.createElement("ul", { className: "ta-cards" }, props.teams.map((row) => {
+		const broken = isFlowGraphBroken(row);
+		const used = row.usedByRooms ?? 0;
+		const memberNames = row.roles.map((entry) => entry.name).join("、");
+		return /* @__PURE__ */ react.createElement("li", {
+			key: row.id,
+			className: "ta-card",
+			"data-kind": "flow"
+		}, /* @__PURE__ */ react.createElement("div", { className: "ta-card-head" }, /* @__PURE__ */ react.createElement("span", { className: "ta-card-name" }, row.name), /* @__PURE__ */ react.createElement("span", { className: "ta-card-actions" }, /* @__PURE__ */ react.createElement("button", {
+			type: "button",
+			className: "ta-btn",
+			onClick: () => props.onEditFlow(row)
+		}, t("flow.editGraph")), /* @__PURE__ */ react.createElement("button", {
+			type: "button",
+			className: "ta-btn",
+			disabled: broken || props.copying === true,
+			title: broken ? t("groups.copy.brokenHint") : void 0,
+			onClick: () => props.onCopy(row)
+		}, t("groups.copy")), /* @__PURE__ */ react.createElement("button", {
+			type: "button",
+			className: "ta-btn ta-btn-ghost-danger",
+			onClick: () => props.onDelete(row)
+		}, t("groups.delete")))), row.description !== "" && /* @__PURE__ */ react.createElement("p", { className: "ta-card-desc" }, row.description), /* @__PURE__ */ react.createElement("div", { className: "ta-flow-card-meta" }, broken ? /* @__PURE__ */ react.createElement("span", {
+			className: "ta-badge",
+			"data-kind": "flow-broken",
+			title: row.graphError ?? ""
+		}, t("groups.flow.broken")) : /* @__PURE__ */ react.createElement("span", null, t("groups.flow.meta", {
+			nodes: row.nodeCount ?? 0,
+			edges: row.edgeCount ?? 0
+		})), !broken && memberNames !== "" && /* @__PURE__ */ react.createElement("span", {
+			className: "ta-flow-card-members",
+			title: t("flow.members.derived")
+		}, t("groups.flow.members", { names: memberNames })), used > 0 && /* @__PURE__ */ react.createElement("span", null, t("groups.usedBy", { count: used }))));
+	}));
+}
+/**
+* 分组视图（v1.14 / M28-4）：两区块列表 + 普通组内联表单 + 删除确认。
+* - 普通组的新建/编辑/复制/删除都在本视图内完成（保存走 `POST/PUT /teams`，`kind` 缺省 plain）；
+* - 流程组的编辑/新建交给 config-page 的整页编辑器（`onOpenFlowEditor`），本视图只做列表与删除；
+* - 复制两种模式共用 `requestCopy`（D70：预填新建表单，保存才创建）。
+*/
+function GroupsView(props) {
+	const { t, api } = props;
+	const [editing, setEditing] = react.useState(null);
+	const [deleting, setDeleting] = react.useState(null);
+	const [deleteBusy, setDeleteBusy] = react.useState(false);
+	/** flow 组复制在飞（POST /teams/duplicate）：按钮置灰防双击 */
+	const [copying, setCopying] = react.useState(false);
+	const [error, setError] = react.useState(null);
+	const [notice, setNotice] = useTransientNotice();
+	const dirtyRef = react.useRef(false);
+	const [formDirty, setFormDirty] = react.useState(false);
+	const [pendingEdit, setPendingEdit] = react.useState(null);
+	const onDirtyChange = react.useCallback((dirty) => {
+		dirtyRef.current = dirty;
+		setFormDirty(dirty);
+	}, []);
+	/** 视图级脏 = 正在编辑且表单有改动；config-page 切视图前用它拦一手 */
+	const editingDirty = editing !== null && formDirty;
+	const reportViewDirty = props.onDirtyChange;
+	react.useEffect(() => {
+		reportViewDirty?.(editingDirty);
+	}, [editingDirty, reportViewDirty]);
+	const plainTeams = props.teams.filter((team) => teamSectionOf(team) === "plain");
+	const flowTeams = props.teams.filter((team) => teamSectionOf(team) === "flow");
+	const closeForm = () => {
+		setEditing(null);
+		setError(null);
+	};
+	/**
+	* 切换编辑对象（新建/编辑/复制都走这里）：脏则先确认。
+	* 口径沿用既有「新建 → 新建」：目标 id 都为 null 时不弹确认、未保存草稿静默丢弃。
+	*/
+	const requestEdit = (next) => {
+		if (editSwitchNeedsConfirm(editing === null ? void 0 : editing.team?.id ?? null, next.team?.id ?? null, dirtyRef.current)) {
+			setPendingEdit(next);
+			return;
+		}
+		setNotice(null);
+		setError(null);
+		setEditing(next);
+	};
+	/**
+	* flow 组复制（M28-4 修正，§7.2 / §2.4）：走 `POST /teams/duplicate` **立即创建**——
+	* Host 深拷贝图（节点/边 id 重生）并按图重建名册，所以副本仍是**流程组**、图不丢。
+	* 与 plain 组「预填新建表单、保存才创建」（D70）是两条刻意的路径：
+	* plain 组没有图，预填表单可让用户在保存前改成员；flow 组的图无法在普通表单里表达，
+	* 预填就会退化成「保存后落成 plain 组、图静默丢失」。
+	* 失败只出 ErrorBanner（不打开任何表单）。
+	*/
+	const duplicateFlowGroup = async (team) => {
+		if (isFlowGraphBroken(team)) return;
+		setNotice(null);
+		setError(null);
+		setCopying(true);
+		try {
+			const result = await api.duplicateTeam(team.id);
+			if (result.ok) {
+				setNotice(t("groups.copied", { name: result.name === "" ? team.name : result.name }));
+				return;
+			}
+			setError(result.error);
+		} finally {
+			setCopying(false);
+		}
+	};
+	/**
+	* 复制入口（两种模式共用同一个按钮语义、两条实现）：
+	* - plain：打开**新建**分组表单并按源分组预填（不落库，取消零副作用）；
+	* - flow：立即 `POST /teams/duplicate`（见 `duplicateFlowGroup`），不打开表单。
+	*/
+	const requestCopy = (team) => {
+		if (teamSectionOf(team) === "flow") {
+			duplicateFlowGroup(team);
+			return;
+		}
+		requestEdit(teamCopyTarget(team, props.teams.map((item) => item.name)));
+	};
+	const submitTeam = async (draft) => {
+		setNotice(null);
+		setError(null);
+		const result = await submitTeamDraft(api, editing ?? { team: null }, draft);
+		if (result.ok) {
+			setEditing(null);
+			return true;
+		}
+		setError(result.error);
+		return false;
+	};
+	const confirmDelete = async () => {
+		if (deleting === null) return;
+		setDeleteBusy(true);
+		setError(null);
+		const result = await api.deleteTeam(deleting.id);
+		setDeleteBusy(false);
+		if (result.ok) {
+			setNotice(t("groups.deleted", { name: deleting.name }));
+			setDeleting(null);
+			return;
+		}
+		setError(result.error);
+	};
+	const openFlowEditor = props.onOpenFlowEditor;
+	return /* @__PURE__ */ react.createElement("div", { className: "ta-view ta-groups" }, error !== null && /* @__PURE__ */ react.createElement(ErrorBanner, {
+		view: classifyTaError(error),
+		t
+	}), notice !== null && /* @__PURE__ */ react.createElement(NoticeLine, { text: notice }), /* @__PURE__ */ react.createElement("section", {
+		className: "ta-group-section",
+		"data-kind": "plain",
+		"aria-label": t("groups.plain.title")
+	}, /* @__PURE__ */ react.createElement("div", { className: "ta-view-head" }, /* @__PURE__ */ react.createElement("span", { className: "ta-view-title" }, t("groups.plain.title"), /* @__PURE__ */ react.createElement("span", { className: "ta-view-hint" }, t("groups.plain.hint"))), /* @__PURE__ */ react.createElement("button", {
+		type: "button",
+		className: "ta-btn ta-btn-primary",
+		onClick: () => requestEdit({ team: null })
+	}, t("groups.plain.new"))), renderTeamCards({
+		t,
+		teams: plainTeams,
+		roles: props.roles,
+		editing,
+		form: editing === null ? null : /* @__PURE__ */ react.createElement(TeamForm, {
+			key: editing.team?.id ?? (editing.copyOf !== void 0 ? `copy-${editing.copyOf.id}` : "new"),
+			t,
+			roles: props.roles,
+			initial: editing.team,
+			initialValues: editing.initialValues,
+			copyOf: editing.copyOf?.name,
+			onSubmit: submitTeam,
+			onCancel: closeForm,
+			onDirtyChange
+		}),
+		onNew: () => requestEdit({ team: null }),
+		onEdit: (team) => requestEdit({ team }),
+		onCopy: requestCopy,
+		onDelete: (team) => {
+			setNotice(null);
+			setError(null);
+			setDeleting(team);
+		}
+	})), /* @__PURE__ */ react.createElement("section", {
+		className: "ta-group-section",
+		"data-kind": "flow",
+		"aria-label": t("groups.flow.title")
+	}, /* @__PURE__ */ react.createElement("div", { className: "ta-view-head" }, /* @__PURE__ */ react.createElement("span", { className: "ta-view-title" }, t("groups.flow.title"), /* @__PURE__ */ react.createElement("span", { className: "ta-view-hint" }, t("groups.flow.hint"))), /* @__PURE__ */ react.createElement("button", {
+		type: "button",
+		className: "ta-btn ta-btn-primary",
+		onClick: () => openFlowEditor?.({ mode: "create" })
+	}, t("groups.flow.new"))), renderFlowCards({
+		t,
+		teams: flowTeams,
+		copying,
+		onNew: () => openFlowEditor?.({ mode: "create" }),
+		onEditFlow: (team) => openFlowEditor?.({
+			mode: "edit",
+			teamId: team.id
+		}),
+		onCopy: requestCopy,
+		onDelete: (team) => {
+			setNotice(null);
+			setError(null);
+			setDeleting(team);
+		}
+	})), pendingEdit !== null && /* @__PURE__ */ react.createElement(ConfirmDialog, {
+		title: t("form.discard.title"),
+		body: t("form.discard.body"),
+		confirmLabel: t("form.discard.confirm"),
+		cancelLabel: t("form.discard.cancel"),
+		onConfirm: () => {
+			const next = pendingEdit;
+			setPendingEdit(null);
+			dirtyRef.current = false;
+			setNotice(null);
+			setError(null);
+			setEditing(next);
+		},
+		onCancel: () => setPendingEdit(null)
+	}), deleting !== null && /* @__PURE__ */ react.createElement(ConfirmDialog, {
+		title: t("groups.delete.title", { name: deleting.name }),
+		body: groupDeleteBody(deleting, t),
+		confirmLabel: t("groups.delete.confirm"),
+		cancelLabel: t("groups.delete.cancel"),
+		busy: deleteBusy,
+		onConfirm: () => void confirmDelete(),
+		onCancel: () => {
+			if (deleteBusy) return;
+			setDeleting(null);
+		}
+	}));
 }
 //#endregion
 //#region
@@ -2177,190 +3071,6 @@ function RoleAvatarPicker(props) {
 		size: 40,
 		title: t("roles.avatar.preview")
 	}), /* @__PURE__ */ react.createElement("span", { className: "ta-avatar-preview-name" }, name.trim() === "" ? t("roles.avatar.previewEmpty") : name)), avatar === "" && /* @__PURE__ */ react.createElement("p", { className: "ta-avatar-auto-note" }, autoNote), /* @__PURE__ */ react.createElement("span", { className: "ta-field-hint" }, t("roles.avatar.hint")));
-}
-//#endregion
-//#region
-/** 浮层内的可聚焦元素选择器（禁用项与 aria-hidden 由 overlayFocusables 再过滤） */
-var OVERLAY_FOCUSABLE_SELECTOR = "a[href],button:not([disabled]),input:not([disabled]),select:not([disabled]),textarea:not([disabled]),[tabindex]:not([tabindex=\"-1\"])";
-/** 浮层内当前可聚焦的元素（文档顺序） */
-function overlayFocusables(root) {
-	if (root === null) return [];
-	const nodes = root.querySelectorAll(OVERLAY_FOCUSABLE_SELECTOR);
-	const focusable = [];
-	for (const node of nodes) {
-		if (node.hasAttribute("disabled")) continue;
-		if (node.getAttribute("aria-hidden") === "true") continue;
-		focusable.push(node);
-	}
-	return focusable;
-}
-/**
-* Tab 循环决策（纯函数，固定矩阵见测试）：
-* @returns null = 让浏览器按默认行为移动（当前在中间位置）；数字 = 要聚焦的元素下标（回绕）
-* - 空浮层：null（无可聚焦元素，不拦截）；
-* - 焦点不在浮层内（currentIndex < 0）：Tab → 首个，Shift+Tab → 末个；
-* - 正向在末个 → 首个；反向在首个 → 末个。
-*/
-function tabWrapTarget(count, currentIndex, shiftKey) {
-	if (count === 0) return null;
-	if (currentIndex < 0 || currentIndex >= count) return shiftKey ? count - 1 : 0;
-	if (shiftKey) return currentIndex === 0 ? count - 1 : null;
-	return currentIndex === count - 1 ? 0 : null;
-}
-/**
-* 浮层焦点管理 hook（见文件头）。调用方负责把 rootRef 挂到浮层根节点上
-* （`<div className="ta-dialog" ref={rootRef} …>`）。
-*/
-function useOverlayFocus(options) {
-	const { active, rootRef, onClose } = options;
-	const closeRef = react.useRef(onClose);
-	closeRef.current = onClose;
-	react.useEffect(() => {
-		if (!active) return;
-		const root = rootRef.current;
-		if (root === null || typeof document === "undefined") return;
-		const previous = document.activeElement;
-		overlayFocusables(root)[0]?.focus();
-		const onKeyDown = (event) => {
-			if (event.key === "Escape") {
-				const close = closeRef.current;
-				if (close === void 0) return;
-				event.stopPropagation();
-				close();
-				return;
-			}
-			if (event.key !== "Tab") return;
-			const items = overlayFocusables(root);
-			const currentIndex = items.indexOf(document.activeElement);
-			const target = tabWrapTarget(items.length, currentIndex, event.shiftKey);
-			if (target === null) return;
-			event.preventDefault();
-			items[target]?.focus();
-		};
-		document.addEventListener("keydown", onKeyDown, true);
-		return () => {
-			document.removeEventListener("keydown", onKeyDown, true);
-			if (previous !== null && previous.isConnected && typeof previous.focus === "function") previous.focus();
-		};
-	}, [active, rootRef]);
-}
-//#endregion
-//#region
-/** 角色色点：色族走 CSS 变量映射（styles.tsx 的 [data-color] 表）；未知 token 退中性色 */
-function ColorDot({ color, title }) {
-	const known = isRoleColor(color) ? color : "";
-	if (title === void 0) return /* @__PURE__ */ react.createElement("span", {
-		className: "ta-dot",
-		"data-color": known,
-		"aria-hidden": "true"
-	});
-	return /* @__PURE__ */ react.createElement("span", {
-		className: "ta-dot",
-		"data-color": known,
-		title
-	});
-}
-/**
-* 三段式错误横幅：triple → 服务端「错在哪 + 正确姿势 + 当前状态」原文逐行展示；
-* network / unrecognized / unknown → locale 兜底文案（+ HTTP 状态行）。绝不弹原始 JSON。
-*/
-function ErrorBanner({ view, t }) {
-	let summary = "";
-	let detail = "";
-	if (view.kind === "triple") {
-		summary = view.summary;
-		detail = [view.hint, view.state].filter((line) => line !== "").join("\n");
-	} else if (view.kind === "network") summary = t("error.network");
-	else if (view.kind === "unrecognized") summary = t("error.unrecognized", { status: view.status });
-	else {
-		summary = t("error.unknown");
-		detail = view.summary;
-	}
-	return /* @__PURE__ */ react.createElement("div", {
-		className: "ta-error",
-		role: "alert"
-	}, /* @__PURE__ */ react.createElement("p", { className: "ta-error-summary" }, summary), detail !== "" && /* @__PURE__ */ react.createElement("p", { className: "ta-error-detail" }, detail));
-}
-/** 一次性操作结果行（删除成功等；成功色，几秒后由调用方清除或一直留到下次操作） */
-function NoticeLine({ text }) {
-	return /* @__PURE__ */ react.createElement("div", {
-		className: "ta-notice",
-		role: "status"
-	}, text);
-}
-/** 一次性结果提示的自动清除时长（P2：删除成功的 notice 不再永久占位） */
-var NOTICE_CLEAR_MS = 3e3;
-/**
-* 一次性结果提示（删除成功等）：文案设定后 3s 自动清。
-* 用 P2 「notice 永不过期」的收口——视图层不必自己写定时器。
-* @returns [当前文案, 设置函数]（设 null 立即清）
-*/
-function useTransientNotice(timeoutMs = NOTICE_CLEAR_MS) {
-	const [notice, setNotice] = react.useState(null);
-	react.useEffect(() => {
-		if (notice === null) return;
-		const timer = setTimeout(() => {
-			setNotice(null);
-		}, timeoutMs);
-		return () => {
-			clearTimeout(timer);
-		};
-	}, [notice, timeoutMs]);
-	return [notice, setNotice];
-}
-/**
-* 确认对话框：遮罩 + 卡片 + 取消/确认。确认按钮可置 busy（删除请求在飞时防双击）。
-* 点击遮罩或取消即退出；键盘/焦点（Esc 关闭、聚焦首个按钮、Tab 循环、关闭后焦点回归
-* 触发元素）由 P1-8 的 useOverlayFocus 统一接管——busy 期间 Esc 不动作（与遮罩点击同口径）。
-*/
-function ConfirmDialog(props) {
-	const dialogRef = react.useRef(null);
-	useOverlayFocus({
-		active: true,
-		rootRef: dialogRef,
-		onClose: props.busy === true ? void 0 : props.onCancel
-	});
-	return /* @__PURE__ */ react.createElement("div", {
-		className: "ta-dialog-mask",
-		onClick: props.busy === true ? void 0 : props.onCancel
-	}, /* @__PURE__ */ react.createElement("div", {
-		ref: dialogRef,
-		className: "ta-dialog",
-		role: "alertdialog",
-		"aria-modal": "true",
-		"aria-label": props.title,
-		onClick: (event) => {
-			event.stopPropagation();
-		}
-	}, /* @__PURE__ */ react.createElement("h3", { className: "ta-dialog-title" }, props.title), /* @__PURE__ */ react.createElement("p", { className: "ta-dialog-body" }, props.body), /* @__PURE__ */ react.createElement("div", { className: "ta-dialog-actions" }, /* @__PURE__ */ react.createElement("button", {
-		type: "button",
-		className: "ta-btn",
-		onClick: props.onCancel,
-		disabled: props.busy === true
-	}, props.cancelLabel), /* @__PURE__ */ react.createElement("button", {
-		type: "button",
-		className: "ta-btn ta-btn-danger",
-		onClick: props.onConfirm,
-		disabled: props.busy === true
-	}, props.confirmLabel))));
-}
-/** 空态：标题 + 引导文案 +（可选）主行动按钮 */
-function EmptyState(props) {
-	return /* @__PURE__ */ react.createElement("div", { className: "ta-empty" }, /* @__PURE__ */ react.createElement("p", { className: "ta-empty-title" }, props.title), /* @__PURE__ */ react.createElement("p", { className: "ta-empty-hint" }, props.hint), props.actionLabel !== void 0 && props.onAction !== void 0 && /* @__PURE__ */ react.createElement("button", {
-		type: "button",
-		className: "ta-btn ta-btn-primary",
-		onClick: props.onAction
-	}, props.actionLabel));
-}
-/** 加载态：转圈 + 一行文字（页面首载 / 刷新在飞时） */
-function LoadingState({ text }) {
-	return /* @__PURE__ */ react.createElement("div", {
-		className: "ta-loading",
-		role: "status"
-	}, /* @__PURE__ */ react.createElement("span", {
-		className: "ta-spinner",
-		"aria-hidden": "true"
-	}), /* @__PURE__ */ react.createElement("span", null, text));
 }
 //#endregion
 //#region
@@ -2803,347 +3513,6 @@ function roleModelBadgeText(role, t) {
 }
 //#endregion
 //#region
-/** 预分组表单（新建/编辑复用）：名称必填、描述、成员角色有序多选 */
-function TeamForm(props) {
-	const { t, initial } = props;
-	/** M15：源预分组名（undefined = 普通新建/编辑；非 undefined = 复制打开的新建表单） */
-	const copyOf = props.copyOf;
-	const initialValues = props.initialValues ?? teamFormValues(initial);
-	const [name, setName] = react.useState(initialValues.name);
-	const [description, setDescription] = react.useState(initialValues.description);
-	/** M16（§26.4 / D71）：分组级团队约定——空串 = 不注入；开房时固化进房间 */
-	const [prompt, setPrompt] = react.useState(initialValues.prompt);
-	const [memberIds, setMemberIds] = react.useState([...initialValues.memberIds]);
-	const [pendingAdd, setPendingAdd] = react.useState("");
-	/** 首次提交后才显示内联校验错误 */
-	const [attempted, setAttempted] = react.useState(false);
-	const [busy, setBusy] = react.useState(false);
-	const nameIssue = validateTeamName(name);
-	const nameError = attempted && nameIssue !== null ? teamNameIssueText(nameIssue, t) : null;
-	const promptLength = prompt.trim().length;
-	const promptIssue = validateTeamPrompt(prompt);
-	const promptError = promptIssue !== null ? teamPromptIssueText(promptLength, t) : null;
-	const candidates = selectableRoles(props.roles, memberIds);
-	const roleById = react.useMemo(() => new Map(props.roles.map((role) => [role.id, role])), [props.roles]);
-	const hasEnabledRoles = props.roles.some((role) => role.enabled);
-	const isCopy = copyOf !== void 0;
-	const title = isCopy ? t("teams.copy.title") : initial === null || initial === void 0 ? t("teams.new") : t("teams.edit");
-	const values = {
-		name,
-		description,
-		prompt,
-		memberIds
-	};
-	const dirty = props.initialValues !== void 0 ? isTeamFormValuesDirty(props.initialValues, values) : isTeamFormDirty(initial, values);
-	const reportDirty = props.onDirtyChange;
-	react.useEffect(() => {
-		reportDirty?.(dirty);
-	}, [dirty, reportDirty]);
-	const addPending = () => {
-		if (pendingAdd === "" || memberIds.includes(pendingAdd)) return;
-		const next = addTeamMember({ memberIds }, pendingAdd);
-		setMemberIds(next.memberIds);
-		setPendingAdd("");
-	};
-	const removeMember = (roleId) => {
-		const next = removeTeamMember({ memberIds }, roleId);
-		setMemberIds(next.memberIds);
-	};
-	const submit = async (event) => {
-		event.preventDefault();
-		setAttempted(true);
-		if (nameIssue !== null || promptIssue !== null) return;
-		setBusy(true);
-		try {
-			if (!await props.onSubmit(teamDraftOf(values))) setBusy(false);
-		} catch {
-			setBusy(false);
-		}
-	};
-	return /* @__PURE__ */ react.createElement("form", {
-		className: "ta-form",
-		onSubmit: (event) => void submit(event),
-		"aria-label": title
-	}, /* @__PURE__ */ react.createElement("h3", { className: "ta-form-title" }, title), isCopy && /* @__PURE__ */ react.createElement("p", { className: "ta-form-note" }, t("teams.copy.source", { name: copyOf })), /* @__PURE__ */ react.createElement("label", { className: "ta-field" }, /* @__PURE__ */ react.createElement("span", { className: "ta-field-label" }, t("form.name"), " *"), /* @__PURE__ */ react.createElement("input", {
-		className: "ta-input",
-		value: name,
-		onChange: (event) => setName(event.target.value),
-		disabled: busy,
-		autoComplete: "off"
-	}), /* @__PURE__ */ react.createElement("span", { className: "ta-field-hint" }, t("team.name.hint")), nameError !== null && /* @__PURE__ */ react.createElement("span", {
-		className: "ta-field-error",
-		role: "alert"
-	}, /* @__PURE__ */ react.createElement("span", { className: "ta-field-error-summary" }, nameError.summary), /* @__PURE__ */ react.createElement("span", { className: "ta-field-error-hint" }, nameError.hint))), /* @__PURE__ */ react.createElement("label", { className: "ta-field" }, /* @__PURE__ */ react.createElement("span", { className: "ta-field-label" }, t("form.description")), /* @__PURE__ */ react.createElement("input", {
-		className: "ta-input",
-		value: description,
-		onChange: (event) => setDescription(event.target.value),
-		disabled: busy
-	}), /* @__PURE__ */ react.createElement("span", { className: "ta-field-hint" }, t("team.description.hint"))), /* @__PURE__ */ react.createElement("label", { className: "ta-field ta-field-wide" }, /* @__PURE__ */ react.createElement("span", { className: "ta-field-label" }, t("team.prompt")), /* @__PURE__ */ react.createElement("textarea", {
-		className: "ta-input ta-textarea",
-		value: prompt,
-		onChange: (event) => setPrompt(event.target.value),
-		disabled: busy,
-		rows: 4
-	}), /* @__PURE__ */ react.createElement("span", { className: "ta-field-hint" }, t("team.prompt.count", {
-		count: promptLength,
-		max: TEAM_PROMPT_MAX_LENGTH
-	})), /* @__PURE__ */ react.createElement("span", { className: "ta-field-hint" }, t("team.prompt.hint")), promptError !== null && /* @__PURE__ */ react.createElement("span", {
-		className: "ta-field-error",
-		role: "alert"
-	}, /* @__PURE__ */ react.createElement("span", { className: "ta-field-error-summary" }, promptError.summary), /* @__PURE__ */ react.createElement("span", { className: "ta-field-error-hint" }, promptError.hint))), /* @__PURE__ */ react.createElement("div", { className: "ta-field ta-field-wide" }, /* @__PURE__ */ react.createElement("span", { className: "ta-field-label" }, t("team.members.label")), /* @__PURE__ */ react.createElement("span", { className: "ta-field-hint" }, t("team.members.hint")), memberIds.length === 0 ? /* @__PURE__ */ react.createElement("p", { className: "ta-form-note" }, t("team.members.empty")) : /* @__PURE__ */ react.createElement("ul", { className: "ta-members" }, memberIds.map((roleId, index) => {
-		const role = roleById.get(roleId);
-		return /* @__PURE__ */ react.createElement("li", {
-			key: roleId,
-			className: "ta-member",
-			"data-disabled": role?.enabled === false ? "true" : "false"
-		}, /* @__PURE__ */ react.createElement(ColorDot, {
-			color: role?.color ?? "",
-			title: role?.name ?? roleId
-		}), /* @__PURE__ */ react.createElement("span", { className: "ta-member-name" }, role?.name ?? roleId), role?.enabled === false && /* @__PURE__ */ react.createElement("span", {
-			className: "ta-badge",
-			"data-kind": "disabled"
-		}, t("roles.badge.disabled")), /* @__PURE__ */ react.createElement("span", { className: "ta-member-actions" }, /* @__PURE__ */ react.createElement("button", {
-			type: "button",
-			className: "ta-btn ta-btn-mini",
-			disabled: busy || index === 0,
-			title: t("team.members.up"),
-			onClick: () => setMemberIds(moveMember(memberIds, index, -1))
-		}, t("team.members.up")), /* @__PURE__ */ react.createElement("button", {
-			type: "button",
-			className: "ta-btn ta-btn-mini",
-			disabled: busy || index === memberIds.length - 1,
-			title: t("team.members.down"),
-			onClick: () => setMemberIds(moveMember(memberIds, index, 1))
-		}, t("team.members.down")), /* @__PURE__ */ react.createElement("button", {
-			type: "button",
-			className: "ta-btn ta-btn-mini ta-btn-ghost-danger",
-			disabled: busy,
-			title: t("team.members.remove"),
-			onClick: () => removeMember(roleId)
-		}, t("team.members.remove"))));
-	})), props.roles.length === 0 ? /* @__PURE__ */ react.createElement("p", { className: "ta-form-note" }, t("team.members.noRoles")) : !hasEnabledRoles && candidates.length === 0 ? /* @__PURE__ */ react.createElement("p", { className: "ta-form-note" }, t("team.members.noneEnabled")) : candidates.length === 0 ? /* @__PURE__ */ react.createElement("p", { className: "ta-form-note" }, t("team.members.noneAvailable")) : /* @__PURE__ */ react.createElement("div", { className: "ta-member-add" }, /* @__PURE__ */ react.createElement("select", {
-		className: "ta-select",
-		value: pendingAdd,
-		onChange: (event) => setPendingAdd(event.target.value),
-		disabled: busy
-	}, /* @__PURE__ */ react.createElement("option", { value: "" }, t("team.members.selectPlaceholder")), candidates.map((role) => /* @__PURE__ */ react.createElement("option", {
-		key: role.id,
-		value: role.id
-	}, role.name))), /* @__PURE__ */ react.createElement("button", {
-		type: "button",
-		className: "ta-btn",
-		disabled: busy || pendingAdd === "",
-		onClick: addPending
-	}, t("team.members.add")))), /* @__PURE__ */ react.createElement("div", { className: "ta-form-actions" }, /* @__PURE__ */ react.createElement("button", {
-		type: "button",
-		className: "ta-btn",
-		onClick: props.onCancel,
-		disabled: busy
-	}, t("form.cancel")), /* @__PURE__ */ react.createElement("button", {
-		type: "submit",
-		className: "ta-btn ta-btn-primary",
-		disabled: busy
-	}, busy ? t("form.saving") : t("form.save"))));
-}
-/**
-* 卡片列表区（空态判定 + 卡片 / 内联表单编排）：抽成无 hook 的渲染函数，视图与测试共用同一段标记。
-*
-* v1.10.2（用户澄清的手风琴式，与角色视图**完全同构**）：表单与卡片在**同一条**
-* `<ul class="ta-cards">` 里，表单放 `<li>` 中并按分组位置插槽（`logic.teamFormSlot`）：
-* - 编辑第 N 项 → 表单**替换**第 N 项卡片（前 1..N-1 在上、后 N+1.. 在下）；
-* - 新建 → 表单置顶（所有卡片之前）；
-* - 复制 → 表单插在**源分组之后**（源卡片保留）；源不在列表 → 退回置顶；
-* - 列表态（editing 为 null）→ 不渲染表单。
-* 表单里成员编排区较大，但插在原有卡片之间不会额外改布局骨架：`.ta-cards` 仍是 flex 列 +
-* 既有 8px 间距，表单 `<li>` 不加额外 class / 间距，列表不会跳动。
-* 空态条件保持原样（`props.teams.length === 0 && editing === null`）；列表非空或正在新建/复制时
-* 不再出现空态文案。取消/保存后视图把 editing 置 null，表单随之消失、卡片回到原位。
-*/
-function renderTeamCards(props) {
-	const { t } = props;
-	if (props.teams.length === 0 && props.editing === null) return /* @__PURE__ */ react.createElement(EmptyState, {
-		title: t("teams.empty.title"),
-		hint: t("teams.empty.hint"),
-		actionLabel: t("teams.new"),
-		onAction: props.onNew
-	});
-	const slot = props.form === void 0 || props.form === null ? null : teamFormSlot(props.teams, props.editing);
-	const enabledIds = new Set(props.roles.filter((role) => role.enabled).map((role) => role.id));
-	const items = [];
-	const formItem = /* @__PURE__ */ react.createElement("li", { key: "inline-form" }, props.form);
-	props.teams.forEach((team, index) => {
-		if (slot !== null && slot.index === index) {
-			items.push(formItem);
-			if (slot.replace) return;
-		}
-		const { enabled, disabledCount } = splitEnabledMembers(team.roles, enabledIds);
-		items.push(/* @__PURE__ */ react.createElement("li", {
-			key: team.id,
-			className: "ta-card"
-		}, /* @__PURE__ */ react.createElement("div", { className: "ta-card-head" }, /* @__PURE__ */ react.createElement("span", { className: "ta-card-name" }, team.name), teamPromptOf(team) !== "" && /* @__PURE__ */ react.createElement("span", {
-			className: "ta-badge",
-			title: t("teams.prompt.presentHint")
-		}, t("teams.prompt.present")), /* @__PURE__ */ react.createElement("span", { className: "ta-card-actions" }, /* @__PURE__ */ react.createElement("button", {
-			type: "button",
-			className: "ta-btn",
-			onClick: () => props.onEdit(team)
-		}, t("teams.edit")), /* @__PURE__ */ react.createElement("button", {
-			type: "button",
-			className: "ta-btn",
-			onClick: () => props.onCopy(team)
-		}, t("teams.copy")), /* @__PURE__ */ react.createElement("button", {
-			type: "button",
-			className: "ta-btn ta-btn-ghost-danger",
-			onClick: () => props.onDelete(team)
-		}, t("teams.delete")))), team.description !== "" && /* @__PURE__ */ react.createElement("p", { className: "ta-card-desc" }, team.description), /* @__PURE__ */ react.createElement("div", { className: "ta-team-members" }, team.roles.length === 0 ? /* @__PURE__ */ react.createElement("span", { className: "ta-team-members-empty" }, t("teams.noMembers")) : /* @__PURE__ */ react.createElement(react.Fragment, null, /* @__PURE__ */ react.createElement("span", {
-			className: "ta-team-dots",
-			"aria-hidden": "true"
-		}, enabled.map((entry) => /* @__PURE__ */ react.createElement(ColorDot, {
-			key: entry.roleId,
-			color: entry.color,
-			title: entry.name
-		}))), /* @__PURE__ */ react.createElement("span", { className: "ta-team-count" }, t("teams.members", { count: enabled.length })), disabledCount > 0 && /* @__PURE__ */ react.createElement("span", { className: "ta-team-count" }, t("teams.members.disabled", { count: disabledCount })), enabled.length > 0 && /* @__PURE__ */ react.createElement("span", {
-			className: "ta-team-names",
-			title: enabled.map((entry) => entry.name).join(", ")
-		}, enabled.map((entry) => entry.name).join(", "))))));
-	});
-	if (slot !== null && !slot.replace && slot.index >= props.teams.length) items.push(formItem);
-	return /* @__PURE__ */ react.createElement("ul", { className: "ta-cards" }, items);
-}
-/** 预分组视图（列表 + 表单 + 删除确认） */
-function TeamsView(props) {
-	const { t, api } = props;
-	const [editing, setEditing] = react.useState(null);
-	const [deleting, setDeleting] = react.useState(null);
-	const [deleteBusy, setDeleteBusy] = react.useState(false);
-	const [error, setError] = react.useState(null);
-	const [notice, setNotice] = useTransientNotice();
-	const dirtyRef = react.useRef(false);
-	const [formDirty, setFormDirty] = react.useState(false);
-	const [pendingEdit, setPendingEdit] = react.useState(null);
-	const onDirtyChange = react.useCallback((dirty) => {
-		dirtyRef.current = dirty;
-		setFormDirty(dirty);
-	}, []);
-	/** 视图级脏 = 正在编辑且表单有改动；config-page 切视图前用它拦一手 */
-	const editingDirty = editing !== null && formDirty;
-	const reportViewDirty = props.onDirtyChange;
-	react.useEffect(() => {
-		reportViewDirty?.(editingDirty);
-	}, [editingDirty, reportViewDirty]);
-	const closeForm = () => {
-		setEditing(null);
-		setError(null);
-	};
-	/**
-	* 切换编辑对象（新建/编辑/复制都走这里）：脏则先确认。
-	* 口径沿用既有的「新建 → 新建」：目标 id 都为 null（例如从一个复制/新建切到另一个复制/新建）
-	* 时不弹确认、未保存草稿静默丢弃——`editSwitchNeedsConfirm` 只比较实体 id，不比较复制来源。
-	*/
-	const requestEdit = (next) => {
-		if (editSwitchNeedsConfirm(editing === null ? void 0 : editing.team?.id ?? null, next.team?.id ?? null, dirtyRef.current)) {
-			setPendingEdit(next);
-			return;
-		}
-		setNotice(null);
-		setError(null);
-		setEditing(next);
-	};
-	/**
-	* M15（§25.3 / D69、D70）：「复制」= 打开**新建**分组表单并按源分组预填（不落库）。
-	* 预填 description + 成员顺序（`initialValues`）；`team: null` →
-	* 保存走 create（`submitTeamDraft` 分派），打开/取消都不发请求、不预建行。
-	* 复制态之间互切沿用「新建 → 新建」口径：静默丢弃未保存草稿、不弹确认。
-	*/
-	const requestCopy = (team) => {
-		requestEdit(teamCopyTarget(team, props.teams.map((item) => item.name)));
-	};
-	const submitTeam = async (draft) => {
-		setNotice(null);
-		setError(null);
-		const result = await submitTeamDraft(api, editing ?? { team: null }, draft);
-		if (result.ok) {
-			setEditing(null);
-			return true;
-		}
-		setError(result.error);
-		return false;
-	};
-	const confirmDelete = async () => {
-		if (deleting === null) return;
-		setDeleteBusy(true);
-		setError(null);
-		const result = await api.deleteTeam(deleting.id);
-		setDeleteBusy(false);
-		if (result.ok) {
-			setNotice(t("teams.deleted", { name: deleting.name }));
-			setDeleting(null);
-			return;
-		}
-		setError(result.error);
-	};
-	return /* @__PURE__ */ react.createElement("div", { className: "ta-view" }, /* @__PURE__ */ react.createElement("div", { className: "ta-view-head" }, /* @__PURE__ */ react.createElement("span", { className: "ta-view-title" }, t("nav.teams")), /* @__PURE__ */ react.createElement("button", {
-		type: "button",
-		className: "ta-btn ta-btn-primary",
-		onClick: () => {
-			requestEdit({ team: null });
-		}
-	}, t("teams.new"))), error !== null && /* @__PURE__ */ react.createElement(ErrorBanner, {
-		view: classifyTaError(error),
-		t
-	}), notice !== null && /* @__PURE__ */ react.createElement(NoticeLine, { text: notice }), pendingEdit !== null && /* @__PURE__ */ react.createElement(ConfirmDialog, {
-		title: t("form.discard.title"),
-		body: t("form.discard.body"),
-		confirmLabel: t("form.discard.confirm"),
-		cancelLabel: t("form.discard.cancel"),
-		onConfirm: () => {
-			const next = pendingEdit;
-			setPendingEdit(null);
-			dirtyRef.current = false;
-			setNotice(null);
-			setError(null);
-			setEditing(next);
-		},
-		onCancel: () => setPendingEdit(null)
-	}), renderTeamCards({
-		t,
-		teams: props.teams,
-		roles: props.roles,
-		editing,
-		form: editing === null ? null : /* @__PURE__ */ react.createElement(TeamForm, {
-			key: editing.team?.id ?? (editing.copyOf !== void 0 ? `copy-${editing.copyOf.id}` : "new"),
-			t,
-			roles: props.roles,
-			initial: editing.team,
-			initialValues: editing.initialValues,
-			copyOf: editing.copyOf?.name,
-			onSubmit: submitTeam,
-			onCancel: closeForm,
-			onDirtyChange
-		}),
-		onNew: () => requestEdit({ team: null }),
-		onEdit: (team) => requestEdit({ team }),
-		onCopy: requestCopy,
-		onDelete: (team) => {
-			setNotice(null);
-			setError(null);
-			setDeleting(team);
-		}
-	}), deleting !== null && /* @__PURE__ */ react.createElement(ConfirmDialog, {
-		title: t("teams.delete.title", { name: deleting.name }),
-		body: t("teams.delete.body"),
-		confirmLabel: t("teams.delete.confirm"),
-		cancelLabel: t("teams.delete.cancel"),
-		busy: deleteBusy,
-		onConfirm: () => void confirmDelete(),
-		onCancel: () => {
-			if (deleteBusy) return;
-			setDeleting(null);
-		}
-	}));
-}
-//#endregion
-//#region
 /**
 * 诊断空态（available=false）：Host 给的 reason 原样展示 + 重试。
 * 独立导出便于渲染回归测试（不依赖 fetch 装载流程）。
@@ -3158,6 +3527,13 @@ function UnavailablePanel(props) {
 		className: "ta-btn ta-btn-primary",
 		onClick: props.onRetry
 	}, t("page.retry")));
+}
+/** 详情行 → Team（编辑器 props 要 Team 形状；坏图组没有 graph，按 null 传） */
+function teamOfDetail(row) {
+	return {
+		...row,
+		graph: row.graph ?? null
+	};
 }
 /**
 * TeamAgents 配置页根组件。
@@ -3177,23 +3553,32 @@ function TeamAgentsConfigPage(props) {
 	const refreshInFlight = react.useRef(false);
 	/** 装载轮次序号：只有最新一轮的响应允许落地（过期批次丢弃，防混批） */
 	const loadSeq = react.useRef(0);
-	/** 两个视图各自的「有未保存表单」状态（M5-2 M5：切视图会卸载视图 → 表单静默消失） */
+	/** 两个视图各自的「有未保存表单」状态（切视图会卸载视图 → 表单静默消失） */
 	const [viewDirty, setViewDirty] = react.useState({
 		roles: false,
-		teams: false
+		groups: false
 	});
 	/** 等确认的视图切换目标（null = 没有待确认） */
 	const [pendingView, setPendingView] = react.useState(null);
+	/** 整页流程编辑器（null = 列表态；非 null 时 `.ta-layout` 被编辑器整页替换，页头保留） */
+	const [editor, setEditor] = react.useState(null);
+	const [editorPhase, setEditorPhase] = react.useState("ready");
+	const [editorTeam, setEditorTeam] = react.useState(null);
+	const [editorError, setEditorError] = react.useState(null);
+	/** 等确认的「打开编辑器」（普通组表单有未保存修改时先确认，卸载会丢表单） */
+	const [pendingEditor, setPendingEditor] = react.useState(null);
+	/** 编辑器装载轮次：关闭/换目标后，在飞的 GET 响应作废 */
+	const editorSeq = react.useRef(0);
 	const onRolesDirty = react.useCallback((dirty) => {
 		setViewDirty((current) => current.roles === dirty ? current : {
 			...current,
 			roles: dirty
 		});
 	}, []);
-	const onTeamsDirty = react.useCallback((dirty) => {
-		setViewDirty((current) => current.teams === dirty ? current : {
+	const onGroupsDirty = react.useCallback((dirty) => {
+		setViewDirty((current) => current.groups === dirty ? current : {
 			...current,
-			teams: dirty
+			groups: dirty
 		});
 	}, []);
 	/**
@@ -3257,11 +3642,11 @@ function TeamAgentsConfigPage(props) {
 	const switchView = (next) => {
 		setViewDirty({
 			roles: false,
-			teams: false
+			groups: false
 		});
 		setView(next);
 	};
-	/** 导航点击：当前视图有未保存表单时先确认（M5-2 M5，与 P1-7 同主题） */
+	/** 导航点击：当前视图有未保存表单时先确认（与 P1-7 同主题） */
 	const requestView = (next) => {
 		if (next === view) return;
 		if (viewDirty[view]) {
@@ -3270,6 +3655,57 @@ function TeamAgentsConfigPage(props) {
 		}
 		switchView(next);
 	};
+	/**
+	* 真正打开编辑器：先切到整页（置 `editor`），编辑态再 `GET /teams/:id` 装图。
+	* - 创建态：**不发请求**，直接进空图编辑器（§7.1）；
+	* - 装载中：`FlowEditorSkeleton`（§7.4）；
+	* - 失败：顶部 ErrorBanner + 空画布（不把列表内容写进编辑器）。
+	*/
+	const openEditorNow = react.useCallback(async (target) => {
+		const seq = ++editorSeq.current;
+		setViewDirty({
+			roles: false,
+			groups: false
+		});
+		setEditor(target);
+		setEditorTeam(null);
+		setEditorError(null);
+		if (target.mode === "create") {
+			setEditorPhase("ready");
+			return;
+		}
+		setEditorPhase("loading");
+		try {
+			const response = await taJson(`/teams/${encodeURIComponent(target.teamId)}`);
+			if (seq !== editorSeq.current) return;
+			setEditorTeam(response.team ?? null);
+			setEditorPhase("ready");
+		} catch (error) {
+			if (seq !== editorSeq.current) return;
+			setEditorError(error);
+			setEditorPhase("failed");
+		}
+	}, []);
+	/** 打开编辑器的入口：普通组表单有未保存修改时先确认（整页替换会卸载它） */
+	const requestOpenEditor = (target) => {
+		if (viewDirty.groups) {
+			setPendingEditor(target);
+			return;
+		}
+		openEditorNow(target);
+	};
+	/** 关闭编辑器：回分组列表（编辑器内的未保存修改确认已由 FlowEditor 自己做） */
+	const closeEditor = react.useCallback(() => {
+		editorSeq.current += 1;
+		setEditor(null);
+		setEditorTeam(null);
+		setEditorError(null);
+		setEditorPhase("ready");
+		setViewDirty({
+			roles: false,
+			groups: false
+		});
+	}, []);
 	/** 变更入口：成功后静默刷新列表；失败原样带回错误（视图层分类成三段式/兜底文案） */
 	const api = react.useMemo(() => {
 		const mutate = async (suffix, method, body) => {
@@ -3308,30 +3744,80 @@ function TeamAgentsConfigPage(props) {
 			},
 			createTeam: (draft) => mutate("/teams", "POST", draft),
 			updateTeam: (id, draft) => mutate(`/teams/${encodeURIComponent(id)}`, "PUT", draft),
-			deleteTeam: (id) => mutate(`/teams/${encodeURIComponent(id)}`, "DELETE")
+			deleteTeam: (id) => mutate(`/teams/${encodeURIComponent(id)}`, "DELETE"),
+			duplicateTeam: async (sourceId) => {
+				const result = await duplicateTeamVia((suffix, body) => taJson(suffix, {
+					method: "POST",
+					body
+				}), sourceId);
+				if (result.ok) await load(false);
+				return result;
+			}
 		};
 	}, [load]);
-	return /* @__PURE__ */ react.createElement("div", { className: "ta-page" }, /* @__PURE__ */ react.createElement(Styles, null), /* @__PURE__ */ react.createElement("header", { className: "ta-header" }, /* @__PURE__ */ react.createElement("div", { className: "ta-header-main" }, /* @__PURE__ */ react.createElement("h2", { className: "ta-title" }, t("page.title")), /* @__PURE__ */ react.createElement("p", { className: "ta-subtitle" }, t("page.subtitle"))), /* @__PURE__ */ react.createElement("div", { className: "ta-header-side" }, phase === "ready" && stateInfo !== null && /* @__PURE__ */ react.createElement("span", { className: "ta-stat" }, t("page.statLine", {
+	/**
+	* 流程编辑器的写入口（§8.1 的 `api`）：`POST/PUT /teams` 带 `kind:'flow'` + graph。
+	* M28-4 只做接线（编辑器壳没有保存按钮），M28-5 的保存直接调这两个方法。
+	*/
+	const flowApi = react.useMemo(() => {
+		const mutate = async (suffix, method, body) => {
+			try {
+				await taJson(suffix, {
+					method,
+					body
+				});
+			} catch (error) {
+				return {
+					ok: false,
+					error
+				};
+			}
+			await load(false);
+			return { ok: true };
+		};
+		return {
+			createFlowTeam: (draft) => mutate("/teams", "POST", draft),
+			updateFlowTeam: (id, draft) => mutate(`/teams/${encodeURIComponent(id)}`, "PUT", draft)
+		};
+	}, [load]);
+	/** 编辑器的图坏了（detail 只有 graphError）：空画布 + 顶部红色 banner（§7.4） */
+	const editorGraphError = editorTeam !== null && isFlowGraphBroken(editorTeam) && typeof editorTeam.graphError === "string" ? editorTeam.graphError : null;
+	const inEditor = editor !== null;
+	return /* @__PURE__ */ react.createElement("div", { className: "ta-page" }, /* @__PURE__ */ react.createElement(Styles, null), /* @__PURE__ */ react.createElement("header", { className: "ta-header" }, /* @__PURE__ */ react.createElement("div", { className: "ta-header-main" }, /* @__PURE__ */ react.createElement("h2", { className: "ta-title" }, t("page.title")), /* @__PURE__ */ react.createElement("p", { className: "ta-subtitle" }, t("page.subtitle"))), /* @__PURE__ */ react.createElement("div", { className: "ta-header-side" }, phase === "ready" && stateInfo !== null && !inEditor && /* @__PURE__ */ react.createElement("span", { className: "ta-stat" }, t("page.statLine", {
 		roles: stateInfo.counts.roles,
 		teams: stateInfo.counts.teams
 	})), /* @__PURE__ */ react.createElement("button", {
 		type: "button",
 		className: "ta-btn",
 		onClick: () => void refresh(),
-		disabled: phase === "loading" || refreshing,
+		disabled: phase === "loading" || refreshing || inEditor,
 		"aria-busy": refreshing
-	}, refreshing ? t("page.refreshing") : t("page.refresh")))), phase === "failed" && /* @__PURE__ */ react.createElement("div", { className: "ta-phase-error" }, /* @__PURE__ */ react.createElement(ErrorBanner, {
+	}, refreshing ? t("page.refreshing") : t("page.refresh")))), inEditor ? /* @__PURE__ */ react.createElement("div", { className: "ta-editor-page" }, editorError !== null && /* @__PURE__ */ react.createElement(ErrorBanner, {
+		view: classifyTaError(editorError),
+		t
+	}), editorGraphError !== null && /* @__PURE__ */ react.createElement("div", {
+		className: "ta-error",
+		role: "alert"
+	}, /* @__PURE__ */ react.createElement("p", { className: "ta-error-summary" }, t("groups.flow.broken")), /* @__PURE__ */ react.createElement("p", { className: "ta-error-detail" }, `${editorGraphError}\n${t("flow.editor.graphBrokenHint")}`)), editorPhase === "loading" ? /* @__PURE__ */ react.createElement(FlowEditorSkeleton, { t }) : /* @__PURE__ */ react.createElement(FlowEditor, {
+		t,
+		roles,
+		team: editorTeam === null ? void 0 : teamOfDetail(editorTeam),
+		mode: editor.mode,
+		api: flowApi,
+		onClose: closeEditor,
+		onSaved: () => void load(false)
+	})) : /* @__PURE__ */ react.createElement(react.Fragment, null, phase === "failed" && /* @__PURE__ */ react.createElement("div", { className: "ta-phase-error" }, /* @__PURE__ */ react.createElement(ErrorBanner, {
 		view: classifyTaError(loadError),
 		t
 	}), /* @__PURE__ */ react.createElement("button", {
 		type: "button",
 		className: "ta-btn ta-btn-primary",
 		onClick: () => void load(true)
-	}, t("page.retry"))), phase === "loading" && /* @__PURE__ */ react.createElement(LoadingState, { text: t("page.loading") }), phase === "unavailable" && /* @__PURE__ */ react.createElement(UnavailablePanel, {
+	}, t("page.retry"))), phase === "unavailable" && /* @__PURE__ */ react.createElement(UnavailablePanel, {
 		t,
 		reason: stateInfo?.reason ?? null,
 		onRetry: () => void load(true)
-	}), phase === "ready" && /* @__PURE__ */ react.createElement("div", { className: "ta-layout" }, /* @__PURE__ */ react.createElement("nav", {
+	}), (phase === "loading" || phase === "ready") && /* @__PURE__ */ react.createElement("div", { className: "ta-layout" }, /* @__PURE__ */ react.createElement("nav", {
 		className: "ta-sidenav",
 		"aria-label": t("page.title")
 	}, /* @__PURE__ */ react.createElement("button", {
@@ -3342,21 +3828,22 @@ function TeamAgentsConfigPage(props) {
 	}, /* @__PURE__ */ react.createElement("span", { className: "ta-nav-label" }, t("nav.roles")), /* @__PURE__ */ react.createElement("span", { className: "ta-nav-count" }, roles.length)), /* @__PURE__ */ react.createElement("button", {
 		type: "button",
 		className: "ta-nav-item",
-		"data-active": view === "teams",
-		onClick: () => requestView("teams")
-	}, /* @__PURE__ */ react.createElement("span", { className: "ta-nav-label" }, t("nav.teams")), /* @__PURE__ */ react.createElement("span", { className: "ta-nav-count" }, teams.length))), /* @__PURE__ */ react.createElement("section", { className: "ta-content" }, view === "roles" ? /* @__PURE__ */ react.createElement(RolesView, {
+		"data-active": view === "groups",
+		onClick: () => requestView("groups")
+	}, /* @__PURE__ */ react.createElement("span", { className: "ta-nav-label" }, t("nav.groups")), /* @__PURE__ */ react.createElement("span", { className: "ta-nav-count" }, teams.length))), /* @__PURE__ */ react.createElement("section", { className: "ta-content" }, phase === "loading" ? view === "roles" ? /* @__PURE__ */ react.createElement(LoadingState, { text: t("page.loading") }) : /* @__PURE__ */ react.createElement(GroupsSkeleton, { t }) : view === "roles" ? /* @__PURE__ */ react.createElement(RolesView, {
 		t,
 		roles,
 		models,
 		api,
 		onDirtyChange: onRolesDirty
-	}) : /* @__PURE__ */ react.createElement(TeamsView, {
+	}) : /* @__PURE__ */ react.createElement(GroupsView, {
 		t,
 		roles,
 		teams,
 		api,
-		onDirtyChange: onTeamsDirty
-	}))), pendingView !== null && /* @__PURE__ */ react.createElement(ConfirmDialog, {
+		onDirtyChange: onGroupsDirty,
+		onOpenFlowEditor: requestOpenEditor
+	})))), pendingView !== null && /* @__PURE__ */ react.createElement(ConfirmDialog, {
 		title: t("form.discard.title"),
 		body: t("form.discard.body"),
 		confirmLabel: t("form.discard.confirm"),
@@ -3367,6 +3854,17 @@ function TeamAgentsConfigPage(props) {
 			switchView(next);
 		},
 		onCancel: () => setPendingView(null)
+	}), pendingEditor !== null && /* @__PURE__ */ react.createElement(ConfirmDialog, {
+		title: t("form.discard.title"),
+		body: t("form.discard.body"),
+		confirmLabel: t("form.discard.confirm"),
+		cancelLabel: t("form.discard.cancel"),
+		onConfirm: () => {
+			const next = pendingEditor;
+			setPendingEditor(null);
+			openEditorNow(next);
+		},
+		onCancel: () => setPendingEditor(null)
 	}));
 }
 //#endregion

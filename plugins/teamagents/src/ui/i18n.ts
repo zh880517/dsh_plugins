@@ -19,18 +19,19 @@ export interface Translate {
 const ZH: Record<string, string> = {
   // —— 导航与页面壳 ——
   'panel.label': 'TeamAgents',
-  'page.title': 'TeamAgents · 角色与预分组',
-  'page.subtitle': '角色是预定义的 Agent 人格，预分组是预先编好的阵容；新建会话时选一个预分组即组建群聊。这里只做配置，不影响已开启的房间。',
+  'page.title': 'TeamAgents · 角色与分组',
+  'page.subtitle':
+    '角色是预定义的 Agent 人格；任务组是预编好的阵容（普通组手选角色，流程组用流程图编排每一步）。新建会话时选一个任务组即组建群聊。这里只做配置，不影响已开启的房间。',
   'page.refresh': '刷新',
   'page.refreshing': '刷新中…',
   'page.loading': '读取中…',
   'page.retry': '重试',
-  'page.statLine': '角色 {roles} · 预分组 {teams}',
+  'page.statLine': '角色 {roles} · 分组 {teams}',
   'page.unavailable.title': 'TeamAgents 数据库暂不可用',
   'page.unavailable.hint': '稍后重试；若持续失败，检查数据目录权限或升级 TeamAgents 插件后重启 DSH。',
   'page.unavailable.reason': '诊断：{reason}',
   'nav.roles': '角色',
-  'nav.teams': '预分组',
+  'nav.groups': '分组',
 
   // —— 错误兜底（服务端三段式之外的失败形状）——
   'error.network': '连不上 TeamAgents 路由，请确认 DSH 正在运行。',
@@ -82,27 +83,58 @@ const ZH: Record<string, string> = {
   'roles.delete.confirm': '删除',
   'roles.deleted': '已删除「{name}」',
   'roles.deleted.removed': '已删除「{name}」，并被移出 {count} 个预分组',
-  // —— 预分组视图 ——
-  'teams.new': '新建预分组',
-  'teams.edit': '编辑预分组',
-  // M15（§25.3 / D69、D70）：复制 = 打开**新建**表单并按源分组预填（保存才创建，取消零副作用）
-  'teams.copy': '复制',
-  'teams.copy.title': '复制分组',
-  'teams.copy.source': '根据预分组「{name}」复制；保存后才创建新分组，取消无副作用。',
-  'teams.delete': '删除',
-  'teams.empty.title': '还没有预分组',
-  'teams.empty.hint': '预分组是预先编好的角色阵容：新建会话时选一个，该会话就成为 TeamAgents 群聊房间。',
+  // —— 分组视图：普通任务组 / 流程任务组两区块（M28-4）——
+  // 两区块没有类型切换控件，各自「新建」；卡片操作 plain → 编辑/复制/删除、flow → 编辑流程图/复制/删除。
+  'groups.plain.title': '普通任务组',
+  'groups.plain.hint': '表单配置角色与团队约定，由 Lead 自行编排',
+  'groups.plain.new': '＋ 新建普通任务组',
+  'groups.plain.empty': '还没有普通任务组。新建一个，配置角色与团队约定即可开房。',
+  'groups.plain.edit': '编辑',
+  'groups.plain.form.new': '新建普通任务组',
+  'groups.plain.form.edit': '编辑普通任务组',
+  'groups.flow.title': '流程任务组',
+  'groups.flow.hint': '用流程图编排每一步的角色与分支，运行时按图强制推进',
+  'groups.flow.new': '＋ 新建流程任务组',
+  'groups.flow.empty': '还没有流程任务组。新建一个，用流程图编排每一步的角色与分支。',
+  'groups.flow.meta': '{nodes} 节点 · {edges} 分支',
+  'groups.flow.members': '成员由节点推导：{names}',
+  // 坏图的 flow 组（storedKind=flow + graphError）：徽标位显示异常，不能静默当普通组
+  'groups.flow.broken': '流程图损坏',
+  'groups.usedBy': '被 {count} 个房间使用（快照运行）',
+  'groups.copy': '复制',
+  'groups.copy.title': '复制分组',
+  'groups.copy.source': '根据任务组「{name}」复制；保存后才创建新任务组，取消无副作用。',
+  // flow 组复制走 Host duplicate（立即创建、图深拷贝）——成功提示 + 坏图禁用原因
+  'groups.copied': '已复制「{name}」',
+  'groups.copy.brokenHint': '流程图损坏，复制不出可用的流程组；先在编辑器里修好流程图再复制。',
+  'groups.delete': '删除',
+  'groups.delete.title': '删除任务组「{name}」？',
+  'groups.delete.body': '删除仅影响此后开启的会话；已开启的房间继续使用启用时的快照。',
+  // flow 组被房间使用时的删除文案追加句（快照语义：删分组不影响已开启房间）
+  'groups.delete.usedBy': '（有 {count} 个房间正在使用它的快照）',
+  'groups.delete.cancel': '取消',
+  'groups.delete.confirm': '删除',
+  'groups.deleted': '已删除「{name}」',
+  'groups.loading': '读取分组…',
+  // 分组卡片与 hero 选择浮层共用的名册计数 / 徽标文案（v1.14 起仍由这两处消费，故保留 teams.* 前缀）
   'teams.members': '{count} 名成员',
   'teams.members.disabled': '{count} 名已停用（开启时跳过）',
+  'teams.noMembers': '未选成员',
   // M16（§26.4）：分组卡片上的「含团队约定」徽标（空约定不占位）
   'teams.prompt.present': '含团队约定',
   'teams.prompt.presentHint': '开房时固化进房间：Lead 与每位成员都会看到；之后改分组不影响已开启房间。',
-  'teams.noMembers': '未选成员',
-  'teams.delete.title': '删除预分组「{name}」？',
-  'teams.delete.body': '删除仅影响此后开启的会话；已开启的房间继续使用启用时的快照。',
-  'teams.delete.cancel': '取消',
-  'teams.delete.confirm': '删除',
-  'teams.deleted': '已删除「{name}」',
+
+  // —— 流程编辑器（M28-4 只交付外壳；画布/节点/边/校验在 M28-5）——
+  'flow.editGraph': '编辑流程图',
+  'flow.members.derived': '成员由节点角色自动生成，无需单独配置',
+  'flow.editor.back': '← 返回',
+  'flow.editor.name': '分组名称',
+  'flow.editor.namePlaceholder': '未命名流程任务组',
+  'flow.editor.ready': '就绪',
+  'flow.editor.save': '保存',
+  'flow.editor.loading': '读取流程图…',
+  'flow.editor.placeholder': '流程编辑器（M28-5）',
+  'flow.editor.graphBrokenHint': '用一份合法的流程图重新保存即可修复（模式创建后不可更改，不能改成普通任务组）。',
 
   // —— hero 分组选择（M2-3：conversation.hero.options）——
   'hero.option.label': '角色群组',
@@ -241,7 +273,7 @@ const ZH: Record<string, string> = {
 
   // —— 预分组表单 ——
   'team.members.label': '成员角色（顺序即名册顺序）',
-  'team.members.hint': '上移/下移调整顺序；提交顺序就是成员顺序。',
+  'team.members.hint': '上移/下移调整顺序；提交顺序就是成员顺序。可以留空，开房后再添加。',
   'team.members.empty': '尚未选择成员',
   'team.members.noneAvailable': '全部角色都已加入',
   'team.members.noneEnabled': '没有启用的角色可以加入：停用的角色不出现在候选里。',
@@ -263,25 +295,30 @@ const ZH: Record<string, string> = {
   'team.promptError.tooLong.hint': '删减到 {max} 字符以内；更长的材料放产物文件或角色职责提示词里。',
   'team.nameError.required.summary': '分组名不能为空',
   'team.nameError.required.hint': '名字至少填一个字（可以含空格、可以重名）。',
+  // M28-4（§7.3）：名称 ≤60 / 身份描述 ≤200（trim 后计；文案带实测字符数，与计数器同口径）
+  'team.nameError.too-long.summary': '分组名超长（{count} / {max} 字符）',
+  'team.nameError.too-long.hint': '删减到 {max} 字符以内；更长的说明写在身份描述或团队约定里。',
+  'team.descriptionError.tooLong.summary': '身份描述超长（{count} / {max} 字符）',
+  'team.descriptionError.tooLong.hint': '删减到 {max} 字符以内；更长的材料放团队约定或产物文件里。',
 };
 
 const EN: Record<string, string> = {
   // —— navigation & page shell ——
   'panel.label': 'TeamAgents',
-  'page.title': 'TeamAgents · Roles & teams',
+  'page.title': 'TeamAgents · Roles & groups',
   'page.subtitle':
-    'Roles are predefined agent personas and teams are prebuilt line-ups; pick a team when starting a conversation to turn it into a group chat. This page is configuration only and never touches open rooms.',
+    'Roles are predefined agent personas; groups are prebuilt line-ups (plain groups hand-pick roles, flow groups orchestrate each step with a flow chart). Pick a group when starting a conversation to turn it into a group chat. This page is configuration only and never touches open rooms.',
   'page.refresh': 'Refresh',
   'page.refreshing': 'Refreshing…',
   'page.loading': 'Loading…',
   'page.retry': 'Retry',
-  'page.statLine': 'Roles: {roles} · Teams: {teams}',
+  'page.statLine': 'Roles: {roles} · Groups: {teams}',
   'page.unavailable.title': 'TeamAgents database is unavailable',
   'page.unavailable.hint':
     'Try again later; if it keeps failing, check the data directory permissions or upgrade the TeamAgents plugin and restart DSH.',
   'page.unavailable.reason': 'Diagnostics: {reason}',
   'nav.roles': 'Roles',
-  'nav.teams': 'Teams',
+  'nav.groups': 'Groups',
 
   // —— error fallbacks (shapes outside the server error triple) ——
   'error.network': 'Cannot reach the TeamAgents route. Make sure DSH is running.',
@@ -341,30 +378,61 @@ const EN: Record<string, string> = {
   'roles.deleted': 'Deleted “{name}”',
   'roles.deleted.removed': 'Deleted “{name}”; team references removed: {count}',
 
-  // —— teams view ——
-  'teams.new': 'New team',
-  'teams.edit': 'Edit team',
-  // M15 (§25.3 / D69, D70): duplicate opens a prefilled NEW-team form (create only on save)
-  'teams.copy': 'Duplicate',
-  'teams.copy.title': 'Duplicate team',
-  'teams.copy.source': 'Copied from team “{name}”. The new team is created only after you save; cancelling changes nothing.',
-  'teams.delete': 'Delete',
-  'teams.empty.title': 'No teams yet',
-  'teams.empty.hint':
-    'A team is a prebuilt role line-up: pick one when starting a conversation and it becomes a TeamAgents group chat room.',
+  // —— groups view: plain / flow sections (M28-4) ——
+  // No type switch between sections: each has its own "new" button. Card actions:
+  // plain → edit / duplicate / delete; flow → edit flow chart / duplicate / delete.
+  'groups.plain.title': 'Plain groups',
+  'groups.plain.hint': 'Roles and the team convention are configured in a form; the Lead decides how to use them',
+  'groups.plain.new': '+ New plain group',
+  'groups.plain.empty': 'No plain groups yet. Create one, configure roles and the team convention, then start a room.',
+  'groups.plain.edit': 'Edit',
+  'groups.plain.form.new': 'New plain group',
+  'groups.plain.form.edit': 'Edit plain group',
+  'groups.flow.title': 'Flow groups',
+  'groups.flow.hint': 'Choreograph each step and its branches in a flow chart; runs advance strictly by the graph',
+  'groups.flow.new': '+ New flow group',
+  'groups.flow.empty': 'No flow groups yet. Create one and choreograph each step’s roles and branches in a flow chart.',
+  'groups.flow.meta': '{nodes} nodes · {edges} branches',
+  'groups.flow.members': 'Members derived from nodes: {names}',
+  // A flow group whose stored graph cannot be parsed (storedKind=flow + graphError) must be visible
+  'groups.flow.broken': 'Flow chart is broken',
+  'groups.usedBy': 'Used by {count} rooms (snapshot run)',
+  'groups.copy': 'Duplicate',
+  'groups.copy.title': 'Duplicate group',
+  'groups.copy.source': 'Copied from group “{name}”. The new group is created only after you save; cancelling changes nothing.',
+  // Flow-group duplication goes through Host duplicate (creates immediately, deep-copies the graph)
+  'groups.copied': 'Duplicated “{name}”',
+  'groups.copy.brokenHint':
+    'The flow chart is broken, so duplicating it would produce an unusable group; repair the chart in the editor first.',
+  'groups.delete': 'Delete',
+  'groups.delete.title': 'Delete group “{name}”?',
+  'groups.delete.body': 'Deletion only affects conversations started afterwards; open rooms keep their snapshot.',
+  'groups.delete.usedBy': ' ({count} rooms are using its snapshot)',
+  'groups.delete.cancel': 'Cancel',
+  'groups.delete.confirm': 'Delete',
+  'groups.deleted': 'Deleted “{name}”',
+  'groups.loading': 'Loading groups…',
+  // Roster count / badge copy shared by group cards and the hero picker (kept under teams.*)
   'teams.members': 'Members: {count}',
   'teams.members.disabled': '{count} disabled (skipped on enable)',
-  // M24 (D80): how many one-shot members a line-up has (session policy lives only in teams)
-  // M16 (§26.4): "has team convention" badge on team cards (empty convention = no badge)
+  'teams.noMembers': 'No members',
+  // M16 (§26.4): "has team convention" badge on group cards (empty convention = no badge)
   'teams.prompt.present': 'Has team convention',
   'teams.prompt.presentHint':
-    'Frozen into the room at enable time: shown to the Lead and every member. Later team edits do not affect open rooms.',
-  'teams.noMembers': 'No members',
-  'teams.delete.title': 'Delete team “{name}”?',
-  'teams.delete.body': 'Deletion only affects conversations started afterwards; open rooms keep their snapshot.',
-  'teams.delete.cancel': 'Cancel',
-  'teams.delete.confirm': 'Delete',
-  'teams.deleted': 'Deleted “{name}”',
+    'Frozen into the room at enable time: shown to the Lead and every member. Later group edits do not affect open rooms.',
+
+  // —— flow editor (M28-4 ships the shell only; canvas/nodes/edges/validation land in M28-5) ——
+  'flow.editGraph': 'Edit flow chart',
+  'flow.members.derived': 'Members are derived from node roles automatically; there is nothing to configure separately',
+  'flow.editor.back': '← Back',
+  'flow.editor.name': 'Group name',
+  'flow.editor.namePlaceholder': 'Untitled flow group',
+  'flow.editor.ready': 'Ready',
+  'flow.editor.save': 'Save',
+  'flow.editor.loading': 'Loading flow chart…',
+  'flow.editor.placeholder': 'Flow editor (M28-5)',
+  'flow.editor.graphBrokenHint':
+    'Saving a valid flow chart again repairs it (the mode cannot change after creation, so it cannot become a plain group).',
 
   // —— hero group picker (M2-3: conversation.hero.options) ——
   'hero.option.label': 'Role group',
@@ -511,7 +579,7 @@ const EN: Record<string, string> = {
 
   // —— team form ——
   'team.members.label': 'Member roles (order = roster order)',
-  'team.members.hint': 'Move up/down to reorder; the submitted order is the member order.',
+  'team.members.hint': 'Move up/down to reorder; the submitted order is the member order. It may stay empty; add roles after starting a room.',
   'team.members.empty': 'No members selected yet',
   'team.members.noneAvailable': 'All roles have joined',
   'team.members.noneEnabled': 'No enabled roles to add: disabled roles are hidden from the list.',
@@ -534,8 +602,15 @@ const EN: Record<string, string> = {
   'team.promptError.tooLong.summary': 'Team convention is too long ({count} / {max} characters)',
   'team.promptError.tooLong.hint':
     'Trim it to {max} characters or fewer; put longer material in artifact files or role duty prompts.',
-  'team.nameError.required.summary': 'Team name cannot be empty',
+  'team.nameError.required.summary': 'Group name cannot be empty',
   'team.nameError.required.hint': 'Enter at least one character (spaces and duplicates are allowed).',
+  // M28-4 (§7.3): name ≤60 / identity description ≤200 (counted after trim; the message shows the measured length)
+  'team.nameError.too-long.summary': 'Group name is too long ({count} / {max} characters)',
+  'team.nameError.too-long.hint':
+    'Trim it to {max} characters or fewer; put longer explanations in the identity description or the team convention.',
+  'team.descriptionError.tooLong.summary': 'Identity description is too long ({count} / {max} characters)',
+  'team.descriptionError.tooLong.hint':
+    'Trim it to {max} characters or fewer; put longer material in the team convention or in artifact files.',
 };
 
 /** 运行时字典（测试用来断言中英 key 对齐、无空文案）。 */
