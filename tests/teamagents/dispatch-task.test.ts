@@ -288,6 +288,8 @@ describe('deliverToMember 的通道回执（mode 打真实行为）', () => {
       promptText: '复用正文',
       parent: {},
       signal: new AbortController().signal,
+      // M28-2：channel 必填（这里是 Lead 派发语义的投递直测）
+      channel: 'internal' as const,
     };
   }
 
@@ -443,7 +445,7 @@ describe('prompt 通道失败（来自 @ / mention）', () => {
     const error = await expectDispatchError(
       deliverToMember(
         seeded.db,
-        { room, member, spawnTask: 't', promptText: 't', parent: {}, signal: new AbortController().signal },
+        { room, member, spawnTask: 't', promptText: 't', parent: {}, signal: new AbortController().signal, channel: 'internal' },
         { subagents, gen: makeIdGen(), requestId: () => 'req-fail' },
       ),
       'subagent-failed',

@@ -32,7 +32,8 @@ import {
   type SqlWriter,
 } from './db.js';
 import { duplicateRole, duplicateTeam } from './duplicate.js';
-import type { LlmPreflight, MemberDeliveryDeps, SubagentsService } from './dispatch.js';
+import { dispatchToMember, type LlmPreflight, type MemberDeliveryDeps, type SubagentsService } from './dispatch.js';
+import { onMemberSettled, type FlowDeps } from './flow.js';
 import { describeInterruptError, interruptMember, InterruptError } from './interrupt.js';
 import {
   LeadScopeRegistry,
@@ -51,6 +52,7 @@ import {
   listRoomIds,
   listRoomMessages,
   loadLeadRoom,
+  loadMemberRoomByChildSession,
   loadProjectionRoom,
   postSystemMessage,
   resetTeam,
@@ -414,6 +416,9 @@ export function apply(ctx: any): void {
       try {
         foldSubagentEvent(info, (db) => {
           applySubagentEnd(db, info as { id?: unknown; stopReason?: unknown }, idGen.now());
+          // M28-2 / §4.4：状态机收口之后再结算流程节点（顺序不能反——本节点是否完成
+          // 取决于成员行状态已落地；钩子自身 try/catch，绝不影响宿主生命周期）。
+          settleFlowMember(db, info);
         });
       } catch {
         // 同上：绝不向上传播
@@ -424,6 +429,64 @@ export function apply(ctx: any): void {
       disposeEnd();
     };
   });
+}
+
+/**
+ * 流程结算钩子的能力注入（M28-2 / §4.4）：库 + 时钟 + 派发 + 中断。
+ * 派发复用 `teamagents_dispatch` 同一条投递矩阵（dispatchToMember → deliverToMember，
+ * 拉起/续投判定与房内消息都走它），parent 取房间 Lead 的 live Agent（宿主 exact-live 校验）；
+ * 失败（含 dispatch 同步抛错 / Promise reject）由引擎记为 failed 结算，不卡节点。
+ */
+function flowDepsOf(db: SqlWriter): FlowDeps {
+  return {
+    db,
+    now: () => idGen.now(),
+    dispatch: (input) => {
+      const llm = pluginCtx?.get?.('llm') as LlmPreflight | undefined;
+      const parent = pluginCtx?.agents?.get?.(input.roomId) as LeadAgent | undefined;
+      return dispatchToMember(
+        db,
+        { sessionId: input.roomId, role: input.roleName, task: input.task, parent },
+        {
+          subagents: pluginCtx?.subagents as SubagentsService,
+          gen: idGen,
+          requestId: () => randomUUID(),
+          ...(llm === undefined ? {} : { llm }),
+          parentRoute: leadRouteOf,
+        },
+      ).then(() => undefined);
+    },
+    interrupt: (input) => {
+      interruptMember(
+        db,
+        { sessionId: input.roomId, roleId: input.roleId },
+        { gen: idGen, subagents: pluginCtx?.subagents as SubagentsService },
+      );
+    },
+  };
+}
+
+/**
+ * 流程结算钩子（M28-2 / §4.4）：`subagent/end` 折叠路径在 `applySubagentEnd` **之后**调用——
+ * 用 childId 反查 {roomId, roleId}，`stopReason === 'completed'` → ok=true，其余 → ok=false。
+ * 反查未命中（非本插件子代理 / 成员刚被重置）零开销返回；整段自捕获（诊断只记 warn），
+ * **绝不向上抛**——它是宿主生命周期 emit 路径里的旁路记账。
+ */
+function settleFlowMember(db: SqlWriter, info: unknown): void {
+  const childSessionId = (info as { id?: unknown } | null | undefined)?.id;
+  if (typeof childSessionId !== 'string' || childSessionId === '') return;
+  const linked = loadMemberRoomByChildSession(db, childSessionId);
+  if (linked === undefined) return;
+  const stopReason = (info as { stopReason?: unknown }).stopReason;
+  try {
+    onMemberSettled(flowDepsOf(db), {
+      roomId: linked.room.sessionId,
+      roleId: linked.member.roleId,
+      ok: stopReason === 'completed',
+    });
+  } catch (error) {
+    warnDiagnostic(`流程结算钩子异常（房间 ${linked.room.sessionId}）`, error);
+  }
 }
 
 /**

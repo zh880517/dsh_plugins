@@ -540,6 +540,30 @@ export function loadDispatchRoom(db: SqlDatabase, sessionId: string): DispatchRo
 }
 
 /**
+ * 流程运行态视角的房间行（M28-2 只读辅助）：运行引擎（flow.ts）与派发闸门只需要
+ * 「组名 + 开房图快照 + 运行态 JSON」三列，不复制 rooms 的私有行解析。
+ * `flowGraph === ''` = 普通任务组（或旧房间）；`flowRun === ''` = 流程未开始。
+ */
+export interface RoomFlowRow {
+  sessionId: string;
+  teamName: string | null;
+  flowGraph: string;
+  flowRun: string;
+}
+
+/** 读 rooms 的流程三列；房间不存在返回 undefined（与 loadDispatchRoom 同口径） */
+export function loadRoomFlowRow(db: SqlDatabase, sessionId: string): RoomFlowRow | undefined {
+  const row = getRoomRow(db, sessionId);
+  if (row === undefined) return undefined;
+  return {
+    sessionId: row.id,
+    teamName: row.team_name,
+    flowGraph: typeof row.flow_graph === 'string' ? row.flow_graph : '',
+    flowRun: typeof row.flow_run === 'string' ? row.flow_run : '',
+  };
+}
+
+/**
  * 拉起成功的成员行落库：child_session_id/child_name 覆盖（ended 重拉 = 新 childId
  * 覆盖，旧会话留投影历史，§5.4）、member_status=running、dispatch_count+1；
  * joined_at 仅首次入群（NULL → now）时落，重拉保留原入群时间。

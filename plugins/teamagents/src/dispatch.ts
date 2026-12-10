@@ -31,12 +31,14 @@
 import { renderChatHead, renderMemberCharter } from './charter.js';
 import { extractArtifacts } from './artifacts.js';
 import type { IdGen, SqlWriter } from './db.js';
+import { flowBypassNote, flowDispatchGate } from './flow.js';
 import { reconcileRoom } from './reconcile.js';
 import {
   insertRoomMessage,
   listRunningMemberWriteScopes,
   loadDispatchRoom,
   postLeadMessage,
+  postSystemMessage,
   recordDispatchReuse,
   recordDispatchSpawn,
   RoomError,
@@ -147,7 +149,17 @@ export interface MemberDelivery {
    * 假阳性提示与 roster 陈旧展示。只用于重叠提示——本字段不约束任何实际写入。
    */
   readonly writeScopes?: readonly string[];
+  /**
+   * 投递通道（M28-2 / §5 末条，**必填**）：`'user'` = 用户 @ 直达（pre-step 路由）、
+   * `'member'` = 成员 → 成员 @ 交接（mention）、`'internal'` = Lead 派发（dispatchToMember，
+   * 已过闸门）。调用点必须显式声明——流程锁定提示只按 `'user'` 落 note，不做「谁没传字段」
+   * 的兜底推断（那会让新调用点静默继承错误语义）。
+   */
+  readonly channel: MemberDeliveryChannel;
 }
+
+/** 投递通道（流程锁定提示的措辞选择用；不影响投递矩阵本身） */
+export type MemberDeliveryChannel = 'user' | 'member' | 'internal';
 
 /** 本次投递实际走的通道（appendBubble 的第二参数） */
 export interface MemberDeliveryContext {
@@ -170,6 +182,7 @@ export type DispatchErrorCode =
   | 'task-invalid'
   | 'member-not-found'
   | 'member-running'
+  | 'flow-locked'
   | 'model-config'
   | 'model-preflight'
   | 'agent-preset'
@@ -283,6 +296,20 @@ export async function dispatchToMember(db: SqlWriter, input: DispatchInput, deps
     );
   }
   let member: DispatchMember = found;
+  // v1.14 / M28-2：流程派发闸门（开发案 §5）——位置固定在成员解析之后、member-running 判定之前。
+  // 只作用于 Lead 的手动派发；用户 @（pre-step 路由）与成员 @（mention）走 deliverToMember，
+  // 不经过这里。普通组 / 未开始 / 已结束 / 坏图一律放行（坏图首次附一条播报）。
+  const gate = flowDispatchGate(db, room.sessionId, member.roleId);
+  if (!gate.allowed) {
+    throw new DispatchError('flow-locked', input.sessionId, gate.summary, gate.hint, gate.state);
+  }
+  if (gate.announce !== undefined) {
+    try {
+      postSystemMessage(db, room.sessionId, gate.announce, deps.gen);
+    } catch {
+      // 播报失败不影响派发（闸门本来放行，这是提示不是约束）
+    }
+  }
   if (member.memberStatus === 'running') {
     // M14 / D63 修复轮：卡 running 最常被触发的场景就是「Lead 重派同一成员」——先做一次
     // 活性对账（与 deliverToMember 共用同一助手，≤1 次 listDescendants）。行被强证据纠正
@@ -335,6 +362,8 @@ export async function dispatchToMember(db: SqlWriter, input: DispatchInput, deps
       signal,
       // 本次声明（含省略 = []）覆盖成员行写域；与成员行落库同事务（见 deliverToMember）
       writeScopes,
+      // Lead 派发已过流程闸门（flow-locked 在上面就抛了）：这里不需要「@ 绕过流程」提示
+      channel: 'internal',
       // 定向气泡与成员行落库同事务（M3-1 口径）；appendBubble 恒提供，seq 必非 null
       appendBubble: (writer) =>
         postLeadMessage(
@@ -393,6 +422,16 @@ export async function deliverToMember(
 ): Promise<MemberDeliveryReceipt> {
   const { room, signal } = delivery;
   const member = await refreshRunningMember(db, room.sessionId, delivery.member, deps, signal);
+  // v1.14 / M28-2（§5 末条 / 设计 §34.5-9）：@ 直达不受流程闸门限制，但闸门**本会拒绝**时
+  // 落一条 system note，便于回溯「这条消息绕过了流程节点」。只有用户 @ 通道落 note。
+  if (delivery.channel === 'user') {
+    try {
+      const note = flowBypassNote(db, room.sessionId, member.roleId);
+      if (note !== null) postSystemMessage(db, room.sessionId, note, deps.gen);
+    } catch {
+      // 提示落库失败不影响投递（@ 直达本来就是放行口径）
+    }
+  }
   const reusable = member.childSessionId !== null && member.memberStatus !== 'not_started' && member.memberStatus !== 'ended';
   if (reusable) {
     const childSessionId = member.childSessionId!;

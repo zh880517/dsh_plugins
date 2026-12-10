@@ -285,6 +285,8 @@ async function deliverToTarget(
         promptText: head,
         parent, // startActivation 的精确 live parent（宿主 UNAUTHORIZED 校验）
         signal: signal ?? new AbortController().signal,
+        // M28-2（§5 末条）：这是真实用户 @ 通道——流程锁定中仍放行，但落一条「用户直呼」note
+        channel: 'user',
       },
       deps.delivery,
     );

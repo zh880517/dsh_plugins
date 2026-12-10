@@ -184,6 +184,8 @@ export async function mentionInRoom(db: SqlWriter, input: MentionInput, deps: Me
         promptText: head,
         parent: leadAgent,
         signal: input.signal ?? new AbortController().signal,
+        // M28-2：成员 @ 通道（流程锁定中的提示只记给用户 @，成员 @ 不落 note）
+        channel: 'member',
         // member 定向气泡（author=调用者角色名；meta.to_role=目标名，与 dispatch lead 气泡同口径）
         appendBubble: (writer) =>
           insertRoomMessage(writer, {

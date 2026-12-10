@@ -253,7 +253,7 @@ describe('单任务（task）成员：新子会话都带同一 preset，本轮�
 
     await deliverToMember(
       seeded.db,
-      { room, member, spawnTask: 't', promptText: '[群聊] Dev · Lead @你：t', parent: {}, signal: new AbortController().signal },
+      { room, member, spawnTask: 't', promptText: '[群聊] Dev · Lead @你：t', parent: {}, signal: new AbortController().signal, channel: 'internal' },
       { subagents, gen: makeIdGen(), requestId: () => 'req-route' },
     );
 

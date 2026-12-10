@@ -379,6 +379,7 @@ function deliver(h: DeliveryHarness, task: string) {
       promptText: `[群聊] Lead @你：${task}`,
       parent: { id: h.roomId },
       signal: new AbortController().signal,
+      channel: 'internal' as const,
     },
     h.deps,
   );
@@ -427,6 +428,7 @@ describe('deliverToMember：复用判定前自动对账（§24.4 触发点①）
         promptText: '[群聊] Lead @你：继续评审',
         parent: { id: h.roomId },
         signal: new AbortController().signal,
+        channel: 'internal' as const,
       },
       h.deps,
     );
@@ -458,6 +460,7 @@ describe('deliverToMember：复用判定前自动对账（§24.4 触发点①）
         promptText: '[群聊] Lead @你：继续评审',
         parent: { id: h.roomId },
         signal: new AbortController().signal,
+        channel: 'internal' as const,
       },
       h.deps,
     );
@@ -479,7 +482,7 @@ describe('deliverToMember：复用判定前自动对账（§24.4 触发点①）
     const member = room.members.find((entry) => entry.name === 'Architect')!;
     const receipt = await deliverToMember(
       h.db,
-      { room, member, spawnTask: 't', promptText: '[群聊] t', parent: { id: h.roomId }, signal: new AbortController().signal },
+      { room, member, spawnTask: 't', promptText: '[群聊] t', parent: { id: h.roomId }, signal: new AbortController().signal, channel: 'internal' },
       h.deps,
     );
 
@@ -499,7 +502,7 @@ describe('deliverToMember：复用判定前自动对账（§24.4 触发点①）
     const member = room.members.find((entry) => entry.name === 'Architect')!;
     const receipt = await deliverToMember(
       h.db,
-      { room, member, spawnTask: 't', promptText: '[群聊] t', parent: { id: h.roomId }, signal: new AbortController().signal },
+      { room, member, spawnTask: 't', promptText: '[群聊] t', parent: { id: h.roomId }, signal: new AbortController().signal, channel: 'internal' },
       h.deps,
     );
 

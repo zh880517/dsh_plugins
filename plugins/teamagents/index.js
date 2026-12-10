@@ -439,7 +439,7 @@ var FLOW_ISSUE_STATE_LABEL = {
 	"branch-desc-missing": "缺少分支说明"
 };
 /** 节点展示名（标题空 = 用 id；标题不参与校验，只影响文案） */
-function nodeLabel(node) {
+function nodeLabel$1(node) {
 	const title = node.title.trim();
 	return title === "" ? node.id : title;
 }
@@ -498,11 +498,11 @@ function validateFlowGraph(graph, rolesById) {
 	}
 	for (const node of nodes) {
 		if (node.type === "end" || outOf(node.id).length > 0) continue;
-		push("no-outlet", `节点「${nodeLabel(node)}」缺少出口`, "给它加一条出边，并把其中一条设为默认出口", { nodeId: node.id });
+		push("no-outlet", `节点「${nodeLabel$1(node)}」缺少出口`, "给它加一条出边，并把其中一条设为默认出口", { nodeId: node.id });
 	}
 	for (const node of nodes) {
 		if (node.type === "start" || inOf(node.id).length > 0) continue;
-		push("no-inlet", `节点「${nodeLabel(node)}」没有入口`, "从上游节点连一条边进来", { nodeId: node.id });
+		push("no-inlet", `节点「${nodeLabel$1(node)}」没有入口`, "从上游节点连一条边进来", { nodeId: node.id });
 	}
 	for (const node of nodes) {
 		const groups = /* @__PURE__ */ new Map();
@@ -513,7 +513,7 @@ function validateFlowGraph(graph, rolesById) {
 		}
 		for (const [branchKey, bucket] of groups) {
 			if (bucket.length < 2) continue;
-			push("branch-duplicate", `节点「${nodeLabel(node)}」的分支键「${branchKey}」重复（${bucket.length} 条）`, "改成 fail / rework 等唯一键", {
+			push("branch-duplicate", `节点「${nodeLabel$1(node)}」的分支键「${branchKey}」重复（${bucket.length} 条）`, "改成 fail / rework 等唯一键", {
 				nodeId: node.id,
 				edgeId: bucket[1].id
 			});
@@ -522,8 +522,8 @@ function validateFlowGraph(graph, rolesById) {
 	for (const node of nodes) {
 		if (node.type === "end") continue;
 		const defaults = outOf(node.id).filter((edge) => edge.isDefault === true);
-		if (defaults.length !== 1) push("default-count", defaults.length === 0 ? `节点「${nodeLabel(node)}」缺少默认出口` : `节点「${nodeLabel(node)}」有 ${defaults.length} 条默认出口`, "把其中一条边的「默认出口」勾上（其余取消）", { nodeId: node.id });
-		else if (defaults[0].branchKey !== "default") push("default-count", `节点「${nodeLabel(node)}」的默认出口分支键必须是 default（当前「${defaults[0].branchKey}」）`, "默认出口的键固定为 default，其余分支用 pass / fail / branch-N 等唯一键", {
+		if (defaults.length !== 1) push("default-count", defaults.length === 0 ? `节点「${nodeLabel$1(node)}」缺少默认出口` : `节点「${nodeLabel$1(node)}」有 ${defaults.length} 条默认出口`, "把其中一条边的「默认出口」勾上（其余取消）", { nodeId: node.id });
+		else if (defaults[0].branchKey !== "default") push("default-count", `节点「${nodeLabel$1(node)}」的默认出口分支键必须是 default（当前「${defaults[0].branchKey}」）`, "默认出口的键固定为 default，其余分支用 pass / fail / branch-N 等唯一键", {
 			nodeId: node.id,
 			edgeId: defaults[0].id
 		});
@@ -531,7 +531,7 @@ function validateFlowGraph(graph, rolesById) {
 	for (const node of nodes) {
 		if (node.type !== "agent") continue;
 		if (node.roles.length === 0) {
-			push("role-empty", `节点「${nodeLabel(node)}」没有绑定角色`, "在右侧属性面板添加角色", { nodeId: node.id });
+			push("role-empty", `节点「${nodeLabel$1(node)}」没有绑定角色`, "在右侧属性面板添加角色", { nodeId: node.id });
 			continue;
 		}
 		for (const role of node.roles) {
@@ -554,7 +554,7 @@ function validateFlowGraph(graph, rolesById) {
 	}
 	for (const node of nodes) {
 		if (reachable.has(node.id)) continue;
-		push("unreachable", `节点「${nodeLabel(node)}」从开始节点不可达`, "补一条从上游进入的边", { nodeId: node.id });
+		push("unreachable", `节点「${nodeLabel$1(node)}」从开始节点不可达`, "补一条从上游进入的边", { nodeId: node.id });
 	}
 	const ends = nodes.filter((node) => node.type === "end");
 	const reachesEnd = /* @__PURE__ */ new Set();
@@ -567,20 +567,20 @@ function validateFlowGraph(graph, rolesById) {
 	}
 	for (const node of nodes) {
 		if (reachesEnd.has(node.id)) continue;
-		push("dead-end", `节点「${nodeLabel(node)}」无法到达结束节点`, "从它连一条边到某个结束节点", { nodeId: node.id });
+		push("dead-end", `节点「${nodeLabel$1(node)}」无法到达结束节点`, "从它连一条边到某个结束节点", { nodeId: node.id });
 	}
 	if (nodes.length > 40) push("too-large", `流程过大（${nodes.length} 节点 > 40）`, "拆成多个流程任务组");
 	if (edges.length > 80) push("too-large", `流程过大（${edges.length} 边 > 80）`, "拆成多个流程任务组");
 	for (const node of nodes) for (const edge of outOf(node.id)) {
 		if (edge.to !== node.id) continue;
-		push("self-loop", `节点「${nodeLabel(node)}」不能连到自己`, "选择其它目标", {
+		push("self-loop", `节点「${nodeLabel$1(node)}」不能连到自己`, "选择其它目标", {
 			nodeId: node.id,
 			edgeId: edge.id
 		});
 	}
 	for (const node of nodes) if (node.type === "agent" || node.type === "decision") {
-		if (node.prompt.trim() === "") push("prompt-empty", `节点「${nodeLabel(node)}」缺少提示词（进入时没有内容注入）`, "在右侧属性面板写清这一步要做什么、产出什么", { nodeId: node.id });
-		else if (node.prompt.length > 2e3) push("prompt-empty", `节点「${nodeLabel(node)}」的提示词超长（${node.prompt.length} 字符 > ${FLOW_PROMPT_MAX}）`, "把提示词压缩到上限内；更长的材料放文档或产物文件，在提示词里写路径", { nodeId: node.id });
+		if (node.prompt.trim() === "") push("prompt-empty", `节点「${nodeLabel$1(node)}」缺少提示词（进入时没有内容注入）`, "在右侧属性面板写清这一步要做什么、产出什么", { nodeId: node.id });
+		else if (node.prompt.length > 2e3) push("prompt-empty", `节点「${nodeLabel$1(node)}」的提示词超长（${node.prompt.length} 字符 > ${FLOW_PROMPT_MAX}）`, "把提示词压缩到上限内；更长的材料放文档或产物文件，在提示词里写路径", { nodeId: node.id });
 	} else if (node.prompt !== "") push("prompt-forbidden", node.type === "start" ? "开始节点不需要提示词" : "结束节点不需要提示词", "清空提示词", { nodeId: node.id });
 	for (const node of nodes) {
 		const out = outOf(node.id);
@@ -588,11 +588,11 @@ function validateFlowGraph(graph, rolesById) {
 		for (const edge of out) {
 			if (edge.isDefault === true) continue;
 			const description = edge.description ?? "";
-			if (description.trim() === "") push("branch-desc-missing", `节点「${nodeLabel(node)}」的分支「${edge.branchKey}」缺少说明`, "写一句「什么情况走这条」，Lead 才能判断", {
+			if (description.trim() === "") push("branch-desc-missing", `节点「${nodeLabel$1(node)}」的分支「${edge.branchKey}」缺少说明`, "写一句「什么情况走这条」，Lead 才能判断", {
 				nodeId: node.id,
 				edgeId: edge.id
 			});
-			else if (description.length > 200) push("branch-desc-missing", `节点「${nodeLabel(node)}」的分支「${edge.branchKey}」说明超长（${description.length} 字符 > 200）`, "把分支说明压缩成一句话（≤200 字符）", {
+			else if (description.length > 200) push("branch-desc-missing", `节点「${nodeLabel$1(node)}」的分支「${edge.branchKey}」说明超长（${description.length} 字符 > 200）`, "把分支说明压缩成一句话（≤200 字符）", {
 				nodeId: node.id,
 				edgeId: edge.id
 			});
@@ -1603,6 +1603,17 @@ function loadDispatchRoom(db, sessionId) {
 			memberStatus: member.member_status,
 			dispatchCount: member.dispatch_count
 		}))
+	};
+}
+/** 读 rooms 的流程三列；房间不存在返回 undefined（与 loadDispatchRoom 同口径） */
+function loadRoomFlowRow(db, sessionId) {
+	const row = getRoomRow(db, sessionId);
+	if (row === void 0) return void 0;
+	return {
+		sessionId: row.id,
+		teamName: row.team_name,
+		flowGraph: typeof row.flow_graph === "string" ? row.flow_graph : "",
+		flowRun: typeof row.flow_run === "string" ? row.flow_run : ""
 	};
 }
 /**
@@ -2721,87 +2732,6 @@ function teamTool(deps) {
 }
 //#endregion
 //#region
-/** 中断失败（summary/hint/state 三段式） */
-var InterruptError = class extends Error {
-	code;
-	summary;
-	hint;
-	state;
-	constructor(code, summary, hint, state) {
-		super(summary);
-		this.code = code;
-		this.summary = summary;
-		this.hint = hint;
-		this.state = state;
-	}
-};
-/** InterruptError → 三段式（路由错误出口共用） */
-function describeInterruptError(error) {
-	return {
-		summary: error.summary,
-		hint: error.hint,
-		state: error.state
-	};
-}
-/** 可停的成员状态（running=有执行可中断；error=回收出错实例） */
-var STOPPABLE_STATUSES = /* @__PURE__ */ new Set(["running", "error"]);
-/**
-* 中断一个成员（设计 §4.3 状态机 + §13.2）。只改成员状态与群消息，不碰会话日志。
-* @throws RoomError（房间未开启）/ InterruptError（成员不存在/不可停/中断调用失败）
-*/
-function interruptMember(db, input, deps) {
-	const room = loadDispatchRoom(db, input.sessionId);
-	if (room === void 0) throw new RoomError("room-not-enabled", input.sessionId, `会话 ${input.sessionId} 未开启 TeamAgents 群聊`, `只有在房间会话上才能停止成员；GET /teamagents/sessions/${input.sessionId} 确认状态。`);
-	const member = room.members.find((entry) => entry.roleId === input.roleId);
-	if (member === void 0) throw new InterruptError("member-not-found", `名册里没有成员 roleId「${input.roleId}」`, `GET /teamagents/sessions/${input.sessionId} 的 roster 里取成员的 roleId 再停止（成员栏停止按钮传的就是它）。`, roomState$1(room));
-	if (!STOPPABLE_STATUSES.has(member.memberStatus) || member.childSessionId === null) throw new InterruptError("member-not-stoppable", `成员 ${member.name} 当前状态是「${memberStatusText$2(member.memberStatus)}」，不可停止`, "只有「工作中」或「出错」的成员可停止；「未激活」成员尚未拉起，空闲成员无需停止。", roomState$1(room));
-	if (member.memberStatus === "running") {
-		if (typeof deps.subagents?.interrupt !== "function") throw new InterruptError("interrupt-failed", `停止成员 ${member.name} 失败：宿主 subagents 中断通道不可用`, "当前宿主组合缺少 subagents.interrupt；重启 DSH 或检查插件服务组合后重试。", "请求未被处理，成员状态未改动。");
-		try {
-			deps.subagents.interrupt(member.childSessionId, { kind: "user" });
-		} catch (error) {
-			throw new InterruptError("interrupt-failed", `停止成员 ${member.name} 失败：${error instanceof Error ? error.message : String(error)}`, "稍后重试；若持续失败，等它本轮自然结束后刷新成员状态（宿主中断通道异常）。", "请求未被处理，成员状态未改动。");
-		}
-	}
-	db.transaction(() => {
-		markMemberEnded(db, {
-			roomId: room.sessionId,
-			roleId: member.roleId,
-			childSessionId: member.childSessionId
-		});
-		postSystemMessage(db, room.sessionId, `${member.name} 已停止`, deps.gen);
-	})();
-	return {
-		ok: true,
-		member: {
-			name: member.name,
-			status: "ended"
-		}
-	};
-}
-/** 三段式 state 段：名册 + 各成员状态（照着改就能过） */
-function roomState$1(room) {
-	if (room.members.length === 0) return "当前名册为空。";
-	const entries = room.members.map((member) => `${member.name}（${memberStatusText$2(member.memberStatus)}）`).join("、");
-	return `当前名册共 ${room.members.length} 名成员：${entries}。`;
-}
-/**
-* member_status 的中文标签（state 段可读性；与 dispatch.ts/mention.ts 同口径）。
-* v1.14 / D80 收口：会话策略已移除，`ended` 统一叫「已结束」。
-*/
-function memberStatusText$2(status) {
-	switch (status) {
-		case "not_started": return "未激活";
-		case "reset": return "已重置（还未激活）";
-		case "running": return "工作中";
-		case "idle": return "空闲";
-		case "ended": return "已结束";
-		case "error": return "出错";
-		default: return status;
-	}
-}
-//#endregion
-//#region
 /** 章程头（房间与角色身份声明） */
 function roomTitle(teamName) {
 	return teamName === null ? "手选角色阵容" : teamName;
@@ -3060,6 +2990,570 @@ function extractArtifacts(text, scratchDir, roomSessionId) {
 		out.push(hit.value);
 	}
 	return out;
+}
+//#endregion
+//#region
+/** 八态词表（读路径归一用；未知值按 idle 处理，不炸读） */
+var NODE_STATUSES = /* @__PURE__ */ new Set([
+	"idle",
+	"waiting_dispatch",
+	"running",
+	"waiting_branch",
+	"done",
+	"retrying",
+	"paused",
+	"ended"
+]);
+/** 某节点的出边（保持 `graph.edges` 顺序：默认边的判定与循环展示都依赖它） */
+function outEdgesOf(graph, nodeId) {
+	return graph.edges.filter((edge) => edge.from === nodeId);
+}
+/** 节点的显示名（标题空 = 用 id；与校验层的 nodeLabel 同口径） */
+function nodeLabel(node) {
+	const title = node.title.trim();
+	return title === "" ? node.id : title;
+}
+/** 八态的中文标签（三段式 state 段 / 播报可读性；与 §9.2 文案同口径） */
+var NODE_STATUS_TEXT = {
+	idle: "未开始",
+	waiting_dispatch: "等待派发",
+	running: "执行中",
+	waiting_branch: "等待分支",
+	done: "已完成",
+	retrying: "重试中",
+	paused: "已暂停",
+	ended: "已结束"
+};
+/** 状态中文标签（未知值原样返回） */
+function statusText(status) {
+	return NODE_STATUS_TEXT[status] ?? status;
+}
+/** 字符串数组归一（坏 JSON 里的脏值一律丢弃，不炸读） */
+function stringArrayOf(value) {
+	return Array.isArray(value) ? value.filter((item) => typeof item === "string") : [];
+}
+/** `Record<string, number>` 归一 */
+function countRecordOrEmpty(value) {
+	const out = {};
+	if (value === null || typeof value !== "object" || Array.isArray(value)) return out;
+	for (const [key, count] of Object.entries(value)) if (typeof count === "number" && Number.isFinite(count)) out[key] = count;
+	return out;
+}
+/** `Record<string, string>` 归一 */
+function textRecordOrEmpty(value) {
+	const out = {};
+	if (value === null || typeof value !== "object" || Array.isArray(value)) return out;
+	for (const [key, text] of Object.entries(value)) if (typeof text === "string") out[key] = text;
+	return out;
+}
+/**
+* `rooms.flow_run` 原始值 → FlowRun（`''` / 坏 JSON / 形状不符 → null，读路径不崩）。
+* 缺字段按空值补齐（升级前写入的旧记录也能读）。
+*/
+function parseFlowRun(raw) {
+	if (raw === "") return null;
+	let parsed;
+	try {
+		parsed = JSON.parse(raw);
+	} catch {
+		return null;
+	}
+	if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) return null;
+	const row = parsed;
+	const status = typeof row.status === "string" && NODE_STATUSES.has(row.status) ? row.status : "idle";
+	const endReason = row.endReason === "end-node" || row.endReason === "stopped" || row.endReason === "broken-graph" ? row.endReason : null;
+	return {
+		version: 1,
+		task: typeof row.task === "string" ? row.task : "",
+		status,
+		nodeId: typeof row.nodeId === "string" ? row.nodeId : null,
+		nodeStartedAt: typeof row.nodeStartedAt === "string" ? row.nodeStartedAt : null,
+		startedAt: typeof row.startedAt === "string" ? row.startedAt : "",
+		endedAt: typeof row.endedAt === "string" ? row.endedAt : null,
+		endReason,
+		tasks: textRecordOrEmpty(row.tasks),
+		pending: stringArrayOf(row.pending),
+		settled: stringArrayOf(row.settled),
+		failed: stringArrayOf(row.failed),
+		visitCounts: countRecordOrEmpty(row.visitCounts),
+		visitOrder: stringArrayOf(row.visitOrder),
+		loopCount: typeof row.loopCount === "number" && Number.isFinite(row.loopCount) ? row.loopCount : 0,
+		branchKeys: Array.isArray(row.branchKeys) ? stringArrayOf(row.branchKeys) : null,
+		branch: typeof row.branch === "string" ? row.branch : null
+	};
+}
+/** 读房间运行态（`''` / 坏 JSON = null = 未开始）；房间不存在也返回 null */
+function readFlowState(db, roomId) {
+	const row = loadRoomFlowRow(db, roomId);
+	if (row === void 0) return null;
+	return parseFlowRun(row.flowRun);
+}
+/** 写回运行态（调用方负责事务；`''` 不会被写——ended 记录要保留给状态条） */
+function writeFlowRun(db, roomId, run) {
+	db.prepare("UPDATE rooms SET flow_run = ? WHERE id = ?").run(JSON.stringify(run), roomId);
+}
+/** 角色库 → 校验/文案用的最小信息表（每次读图都现取：角色停用/删除立刻反映到 graphOk） */
+function roleInfoMap(db) {
+	const map = /* @__PURE__ */ new Map();
+	for (const role of listRoles(db)) map.set(role.id, {
+		name: role.name,
+		enabled: role.enabled
+	});
+	return map;
+}
+/** 读 `rooms.flow_graph` 并跑一遍校验（≤40 节点，成本可忽略；§6.4 每次读取都重跑） */
+function checkGraph(db, raw) {
+	const graph = parseFlowGraph(raw);
+	if (graph === null) return {
+		graph: null,
+		issues: []
+	};
+	return {
+		graph,
+		issues: validateFlowGraph(graph, roleInfoMap(db))
+	};
+}
+/** 进入节点的推进次数上限（脏图 / 全失败自环的护栏：超过即 paused，绝不死循环） */
+var MAX_FLOW_ENTRIES = 64;
+/** 建一次操作的上下文（名册读一次，供角色名/成员状态/keepSession 用） */
+function createCtx(deps, roomId, graph) {
+	return {
+		deps,
+		roomId,
+		graph,
+		room: loadDispatchRoom(deps.db, roomId),
+		dispatches: [],
+		entered: 0,
+		interruptFailures: [],
+		flushed: false,
+		post(content) {
+			insertRoomMessage(deps.db, {
+				roomId,
+				kind: "system",
+				authorRoleId: null,
+				authorName: "TeamAgents",
+				content,
+				ts: deps.now(),
+				sourceSession: null,
+				sourceSeq: null,
+				meta: null
+			});
+		}
+	};
+}
+/**
+* 中断失败播报的落点（修复轮 F6-a）：事务未结束 → 入队；已 flush（异步 reject 晚到）→
+* 直接安全落库。两条路径共用 `postSystemMessageSafe`，文案与 `stopFlow` 一致。
+*/
+function reportInterruptFailure(ctx, text) {
+	if (ctx.flushed) {
+		postSystemMessageSafe(ctx.deps, ctx.roomId, text);
+		return;
+	}
+	ctx.interruptFailures.push(text);
+}
+/** 事务结束后统一落中断失败播报（提交/回滚都一样：中断副作用已经发生，播报不能丢） */
+function flushInterruptFailures(ctx) {
+	for (const text of ctx.interruptFailures.splice(0)) postSystemMessageSafe(ctx.deps, ctx.roomId, text);
+	ctx.flushed = true;
+}
+/** 名册成员行（角色不在名册 = undefined；引擎不因脏角色 id 抛错） */
+function memberOf(ctx, roleId) {
+	return ctx.room?.members.find((member) => member.roleId === roleId);
+}
+/** 已进入节点的总次数（「进入第 N 步」的 N：执行步数，不是图中序号） */
+function stepsOf(run) {
+	return Object.values(run.visitCounts).reduce((sum, count) => sum + count, 0);
+}
+/** 分支单行文案：`pass · 通过（「测试全绿」）（默认）`（播报与派发任务共用） */
+function branchLine(edges) {
+	if (edges.length === 0) return "（无出口）";
+	return edges.map((edge) => {
+		const label = typeof edge.label === "string" && edge.label.trim() !== "" ? ` · ${edge.label.trim()}` : "";
+		const description = typeof edge.description === "string" && edge.description.trim() !== "" ? `（${edge.description.trim()}）` : "";
+		const flag = edge.isDefault === true ? "（默认）" : "";
+		return `${edge.branchKey}${label}${description}${flag}`;
+	}).join(" / ");
+}
+/**
+* 进入节点时写给角色的任务文本（§4.3-2）：节点 `prompt` + 节点标题 + 出口说明
+* （`key` + label + description + 默认标记）。同时落 `flow_run.tasks[nodeId]`，
+* 并通过 `flowSnapshot().nodePrompt / branches` 回给 Lead。
+*/
+function buildNodeTask(node, edges) {
+	const prompt = node.prompt.trim();
+	return [
+		prompt === "" ? "（本节点未写提示词）" : prompt,
+		"",
+		`节点：${nodeLabel(node)}`,
+		node.type === "decision" ? `本步不派发角色（判断节点），有 ${edges.length} 条出口：${branchLine(edges)}` : `本步有 ${edges.length} 条出口：${branchLine(edges)}`,
+		"完成后如实汇报本步产出与结论；走哪条出口由 Lead 判断，不要自行推进流程。"
+	].join("\n");
+}
+/** 坏图/不可推进 → 暂停（§4.2：endReason 留空，播报一次「流程不可用」） */
+function pauseFlow(ctx, run, reason) {
+	const first = run.status !== "paused";
+	run.status = "paused";
+	run.branchKeys = null;
+	if (first) safePost(ctx, `流程不可用：${reason}；流程已暂停，不会再推进。`);
+}
+/** 错误文本（中断失败播报用；非 Error 也给出可读串） */
+function errorText$4(error) {
+	return error instanceof Error ? error.message : String(error);
+}
+/**
+* 中断失败的播报文案（M28-2 修复轮 / F6）：引擎层**无法确认**中断是否真正生效——只保证
+* 簿记按 reset/ended 收口。`interrupt-unavailable` 之类的预检留给工具层（M28-3）。
+*/
+function interruptFailureText(nameOrId, error) {
+	return `中断成员「${nameOrId}」失败：${errorText$4(error)}；已按重置处理，但该子会话可能仍在运行。`;
+}
+/** system 播报的**尽力而为**版本：播报失败绝不影响控制流（状态推进优先） */
+function safePost(ctx, content) {
+	try {
+		ctx.post(content);
+	} catch {}
+}
+/**
+* 把一个中断调用收敛成「同步抛错会汇报、异步 reject 也会汇报」：
+* 中断失败**不改控制流**——调用方照样清簿记/推进；异步分支用同样的安全播报兜底。
+*/
+function runInterrupt(interrupt, input, report) {
+	try {
+		const pending = interrupt({
+			roomId: input.roomId,
+			roleId: input.roleId
+		});
+		if (pending !== void 0 && typeof pending.catch === "function") pending.catch((error) => report(interruptFailureText(input.name, error)));
+	} catch (error) {
+		report(interruptFailureText(input.name, error));
+	}
+}
+/**
+* 离开节点（§4.6）：对该节点 `roles` 逐个处理——
+* `keepSession=true` 保留 `child_session_id`（下次派发走 resume）；
+* `false` 的在跑先 `deps.interrupt`（尽力而为；失败落一条播报但**不改控制流**），
+* 再 `clearMemberSession`（child=NULL + reset）。
+* 未绑定本节点的角色一概不动；从未激活过的角色没有会话可清，跳过（不把「未激活」写成「已重置」）。
+*/
+function leaveNode(ctx, node) {
+	for (const role of node.roles) {
+		if (role.keepSession === true) continue;
+		const member = memberOf(ctx, role.roleId);
+		if (member !== void 0 && member.childSessionId !== null && member.memberStatus === "running" && ctx.deps.interrupt !== void 0) runInterrupt(ctx.deps.interrupt, {
+			roomId: ctx.roomId,
+			roleId: role.roleId,
+			name: member.name
+		}, (text) => reportInterruptFailure(ctx, text));
+		if (member !== void 0 && member.childSessionId === null && member.memberStatus === "not_started") continue;
+		clearMemberSession(ctx.deps.db, ctx.roomId, role.roleId);
+	}
+}
+/**
+* 沿一条边前进：离开当前节点（keepSession）→ 记分支 → 回边计数（`loopCount`，只展示）→ 进入下一节点。
+* 目标节点不存在（悬空边）= 坏图 → paused。
+*/
+function advanceTo(ctx, run, from, edge) {
+	if (edge === void 0) {
+		pauseFlow(ctx, run, `节点「${nodeLabel(from)}」没有可用出口`);
+		return;
+	}
+	const target = ctx.graph.nodes.find((node) => node.id === edge.to);
+	if (target === void 0) {
+		pauseFlow(ctx, run, `连线指向的节点不存在（${edge.to}）`);
+		return;
+	}
+	leaveNode(ctx, from);
+	run.branch = edge.branchKey;
+	const fromIndex = run.visitOrder.indexOf(from.id);
+	const toIndex = run.visitOrder.indexOf(target.id);
+	if (toIndex >= 0 && toIndex <= fromIndex) run.loopCount += 1;
+	enterNode(ctx, run, target);
+}
+/**
+* 节点全部结算（§4.2/§4.5）：
+* - 出边 = 1 → 瞬时 `done` 后自动前进（不需要 Lead 操作）；
+* - 出边 > 1 → `waiting_branch` + 播报「等待 Lead 选择分支：…」；
+* - 出边 = 0 / 边不可解析 → paused。
+*/
+function completeNode(ctx, run, node) {
+	const edges = outEdgesOf(ctx.graph, node.id);
+	if (edges.length === 0) {
+		pauseFlow(ctx, run, `节点「${nodeLabel(node)}」没有出口`);
+		return;
+	}
+	if (edges.length === 1) {
+		run.status = "done";
+		advanceTo(ctx, run, node, edges[0]);
+		return;
+	}
+	run.status = "waiting_branch";
+	run.branchKeys = edges.map((edge) => edge.branchKey);
+	ctx.post(`等待 Lead 选择分支：${branchLine(edges)}`);
+}
+/**
+* 进入节点（§4.3）：写 nodeId/nodeStartedAt/状态/结算集合与任务文本，然后按类型分流——
+* - `end`：`ended` + `end-node` + 播报「流程结束 · 经过 N 个节点」；
+* - `decision`：不派发，直接 `waiting_branch` + 播报可选分支；
+* - `agent`：`pending=roles`，把派发请求压入队列（事务提交后并行触发），状态 `running`；
+* - `start`：正常不可能被进入（I2），防御式按单出边前进。
+*/
+function enterNode(ctx, run, node) {
+	ctx.entered += 1;
+	if (ctx.entered > MAX_FLOW_ENTRIES) {
+		pauseFlow(ctx, run, `单次推进超过 ${MAX_FLOW_ENTRIES} 个节点（疑似回边与派发失败叠加）`);
+		return;
+	}
+	const now = ctx.deps.now();
+	run.nodeId = node.id;
+	run.nodeStartedAt = now;
+	run.pending = [];
+	run.settled = [];
+	run.failed = [];
+	run.branchKeys = null;
+	run.visitCounts[node.id] = (run.visitCounts[node.id] ?? 0) + 1;
+	if (!run.visitOrder.includes(node.id)) run.visitOrder.push(node.id);
+	const edges = outEdgesOf(ctx.graph, node.id);
+	if (node.type === "agent" || node.type === "decision") run.tasks[node.id] = buildNodeTask(node, edges);
+	const step = stepsOf(run);
+	if (node.type === "end") {
+		run.status = "ended";
+		run.endReason = "end-node";
+		run.endedAt = now;
+		ctx.post(`流程结束 · 经过 ${run.visitOrder.length} 个节点`);
+		return;
+	}
+	if (node.type === "decision") {
+		run.status = "waiting_branch";
+		run.branchKeys = edges.map((edge) => edge.branchKey);
+		ctx.post(`进入第 ${step} 步 · ${nodeLabel(node)} · 判断节点（不派发角色）；等待 Lead 选择分支：${branchLine(edges)}`);
+		return;
+	}
+	if (node.type === "agent") {
+		ctx.post(`进入第 ${step} 步 · ${nodeLabel(node)}`);
+		run.status = "running";
+		run.pending = node.roles.map((role) => role.roleId).filter((roleId, index, all) => all.indexOf(roleId) === index);
+		for (const roleId of run.pending) ctx.dispatches.push({
+			roleId,
+			roleName: memberOf(ctx, roleId)?.name ?? roleId,
+			task: run.tasks[node.id] ?? ""
+		});
+		if (run.pending.length === 0) completeNode(ctx, run, node);
+		return;
+	}
+	advanceTo(ctx, run, node, edges[0]);
+}
+/**
+* 触发本次操作收集的派发（§4.3-3：**并行**、不等待）。
+* - 没有注入 `dispatch`（退化组合）→ 直接按派发失败结算，节点不会永久卡死；
+* - 同步抛错 → 同样按失败结算（只记 failed，不阻塞推进，§4.4）；
+* - 返回 Promise → 挂 `.catch` 记为失败结算（成功结算由宿主 subagent/end 事件驱动）。
+*/
+function fireDispatches(ctx) {
+	const requests = ctx.dispatches;
+	ctx.dispatches = [];
+	for (const request of requests) {
+		const dispatch = ctx.deps.dispatch;
+		if (dispatch === void 0) {
+			settleFailed(ctx.deps, ctx.roomId, request.roleId);
+			continue;
+		}
+		try {
+			const pending = dispatch({
+				roomId: ctx.roomId,
+				...request
+			});
+			if (pending !== void 0 && typeof pending.catch === "function") pending.catch(() => settleFailed(ctx.deps, ctx.roomId, request.roleId));
+		} catch {
+			settleFailed(ctx.deps, ctx.roomId, request.roleId);
+		}
+	}
+}
+/** 派发失败 = 一次失败结算（幂等：`pending` 不含该角色时 onMemberSettled 自行忽略） */
+function settleFailed(deps, roomId, roleId) {
+	onMemberSettled(deps, {
+		roomId,
+		roleId,
+		ok: false
+	});
+}
+/** 当前节点定位（读视图用；节点不存在 = null，由调用方按坏图处理） */
+function currentNodeOf(graph, run) {
+	if (run.nodeId === null) return null;
+	return graph.nodes.find((node) => node.id === run.nodeId) ?? null;
+}
+/** system 播报的独立安全版（事务外/异步分支用）：失败绝不外抛 */
+function postSystemMessageSafe(deps, roomId, content) {
+	try {
+		insertRoomMessage(deps.db, {
+			roomId,
+			kind: "system",
+			authorRoleId: null,
+			authorName: "TeamAgents",
+			content,
+			ts: deps.now(),
+			sourceSession: null,
+			sourceSeq: null,
+			meta: null
+		});
+	} catch {}
+}
+/** 同步结算链的最大嵌套深度（见 onMemberSettled 的护栏说明） */
+var MAX_SETTLE_DEPTH = 32;
+/** 当前同步结算链深度（引擎全同步，等价于这条链的调用栈深度） */
+var settleDepth = 0;
+/**
+* 成员结算钩子（§4.4；宿主 subagent/end 折叠路径在 `applySubagentEnd` **之后**调用）：
+* - `pending` 不含该 roleId → 忽略（旧节点迟到事件 / 重复事件；天然幂等）；
+* - 移除并记入 `settled`（`ok=false` 同时记 `failed`，**不阻塞推进**）；
+* - `pending` 空 → 节点完成 → 解析分支 → keepSession 处理 → 进入下一节点。
+* 引擎同步、绝不向上抛（派发/中断的失败只影响簿记）。
+*/
+function onMemberSettled(deps, input) {
+	if (settleDepth >= MAX_SETTLE_DEPTH) {
+		try {
+			forcePauseRun(deps, input.roomId, "同步推进次数异常（派发失败与回边叠加）");
+		} catch {}
+		return;
+	}
+	settleDepth += 1;
+	try {
+		settleOnce(deps, input);
+	} finally {
+		settleDepth -= 1;
+	}
+}
+/** 兜底暂停（护栏触发时用：不经引擎推进，只把 run 收口成 paused + 一条播报） */
+function forcePauseRun(deps, roomId, reason) {
+	const row = loadRoomFlowRow(deps.db, roomId);
+	if (row === void 0 || row.flowGraph === "") return;
+	deps.db.transaction(() => {
+		const run = readFlowState(deps.db, roomId);
+		if (run === null || run.status === "ended" || run.status === "paused") return;
+		const now = deps.now();
+		run.status = "paused";
+		run.branchKeys = null;
+		run.pending = [];
+		writeFlowRun(deps.db, roomId, run);
+		insertRoomMessage(deps.db, {
+			roomId,
+			kind: "system",
+			authorRoleId: null,
+			authorName: "TeamAgents",
+			content: `流程不可用：${reason}；流程已暂停，不会再推进。`,
+			ts: now,
+			sourceSession: null,
+			sourceSeq: null,
+			meta: null
+		});
+	})();
+}
+/** 单次结算处理（onMemberSettled 的主体；护栏与测试用外层壳保证深度可回收） */
+function settleOnce(deps, input) {
+	const roomId = input.roomId;
+	const row = loadRoomFlowRow(deps.db, roomId);
+	if (row === void 0 || row.flowGraph === "") return;
+	const state = readFlowState(deps.db, roomId);
+	if (state === null || state.status === "paused" || state.status === "ended" || !state.pending.includes(input.roleId)) return;
+	const graph = checkGraph(deps.db, row.flowGraph).graph;
+	const ctx = createCtx(deps, roomId, graph ?? {
+		nodes: [],
+		edges: []
+	});
+	try {
+		deps.db.transaction(() => {
+			const run = readFlowState(deps.db, roomId);
+			if (run === null || run.status === "paused" || run.status === "ended") return;
+			if (!run.pending.includes(input.roleId)) return;
+			run.pending = run.pending.filter((roleId) => roleId !== input.roleId);
+			if (!run.settled.includes(input.roleId)) run.settled.push(input.roleId);
+			if (!input.ok && !run.failed.includes(input.roleId)) run.failed.push(input.roleId);
+			if (run.pending.length > 0) {
+				writeFlowRun(deps.db, roomId, run);
+				return;
+			}
+			const node = graph === null ? null : currentNodeOf(graph, run);
+			if (graph === null || node === null) {
+				pauseFlow(ctx, run, graph === null ? "流程快照无法解析" : "当前节点不在流程图里");
+				writeFlowRun(deps.db, roomId, run);
+				return;
+			}
+			completeNode(ctx, run, node);
+			writeFlowRun(deps.db, roomId, run);
+		})();
+	} finally {
+		flushInterruptFailures(ctx);
+	}
+	fireDispatches(ctx);
+}
+/** 坏图放行时的播报文案（§5：进程内每个房间只播一次） */
+var BROKEN_GRAPH_ANNOUNCE = "流程不可用，按普通组继续：本房间的流程图快照解析/校验未通过，派发不受流程节点限制。";
+/**
+* 图合法但运行态指着一个图里没有的节点（防御态，正常不会出现）的播报文案（修复轮 F4）：
+* 与「快照解析/校验失败」区分开——这句说明的是**状态与图不一致**，不是图坏了。
+*/
+var RUN_GRAPH_MISMATCH_ANNOUNCE = "流程状态与流程图不一致（当前节点已不在图中），按普通组继续：派发不受流程节点限制。";
+/** 已播报过流程异常的房间（进程内去重；插件重载后重置，最多再播一条） */
+var announcedBrokenRooms = /* @__PURE__ */ new Set();
+/**
+* 流程派发闸门（§5 的五段判定，顺序不可换）：
+* 1. `flow_graph === ''` → 放行（普通组 / 旧房间）；
+* 2. 图解析/校验失败 → 放行 + 一次性播报「流程不可用，按普通组继续」（进程内 Set 去重）；
+* 3. 无 run 或 run 已 `ended` → 放行（未开始 / 已结束，Lead 可自由派发）；
+* 4. 当前节点的 `roles` 含该 roleId → 放行；
+* 5. 否则拒绝 `flow-locked`（三段式见 §5 示例）。
+*
+* 只读（播报由调用方用返回的 `announce` 落库）；**只作用于 `teamagents_dispatch`**——
+* 用户 @（pre-step 路由）与成员 @（mention）走 `deliverToMember`，不受闸门限制（§5 末两条）。
+*/
+function flowDispatchGate(db, roomId, roleId) {
+	const evaluation = evaluateGate(db, roomId, roleId);
+	if (!evaluation.allowed) return evaluation;
+	if (evaluation.announce === void 0) return { allowed: true };
+	if (announcedBrokenRooms.has(roomId)) return { allowed: true };
+	announcedBrokenRooms.add(roomId);
+	return evaluation;
+}
+/** 闸门判定本体（不碰去重集合；`flowBypassNote` 与 `flowDispatchGate` 共用） */
+function evaluateGate(db, roomId, roleId) {
+	const row = loadRoomFlowRow(db, roomId);
+	if (row === void 0 || row.flowGraph === "") return { allowed: true };
+	const check = checkGraph(db, row.flowGraph);
+	if (check.graph === null || check.issues.length > 0) return {
+		allowed: true,
+		announce: BROKEN_GRAPH_ANNOUNCE
+	};
+	const graph = check.graph;
+	const run = parseFlowRun(row.flowRun);
+	if (run === null || run.status === "ended") return { allowed: true };
+	const node = currentNodeOf(graph, run);
+	if (node === null) return {
+		allowed: true,
+		announce: RUN_GRAPH_MISMATCH_ANNOUNCE
+	};
+	if (node.roles.some((role) => role.roleId === roleId)) return { allowed: true };
+	const room = loadDispatchRoom(db, roomId);
+	const nameOf = (id) => room?.members.find((member) => member.roleId === id)?.name ?? id;
+	const allowedNames = node.roles.map((role) => nameOf(role.roleId)).join("/");
+	const index = graph.nodes.findIndex((entry) => entry.id === node.id);
+	const groupName = row.teamName === null || row.teamName.trim() === "" ? "未命名任务组" : row.teamName.trim();
+	return {
+		allowed: false,
+		reason: "flow-locked",
+		summary: `流程锁定：当前节点「${nodeLabel(node)}」只派发 ${allowedNames === "" ? "（无角色）" : allowedNames}`,
+		hint: "等本节点结算，或让 Lead 用 teamagents_flow_run decide/stop 推进流程；要自由派发先结束流程。",
+		state: `当前第 ${index + 1}/${graph.nodes.length} 步 · ${nodeLabel(node)} · ${statusText(run.status)}；房间：${groupName}（流程任务组）`
+	};
+}
+/**
+* 用户/成员 **@ 直达** 的流程锁定提示（§5 末条 / 设计 §34.5-9）：@ 不受闸门限制，但
+* 当闸门**本会拒绝**时落一条 system note，便于回溯「这条消息绕过了流程节点」。
+* 只读、无去重（每次 @ 都值得记一笔）；放行时返回 null。
+*/
+function flowBypassNote(db, roomId, roleId) {
+	const evaluation = evaluateGate(db, roomId, roleId);
+	if (evaluation.allowed) return null;
+	return `用户直呼（流程锁定中）：${evaluation.summary.replace(/^流程锁定：/, "")}；本次按用户消息直接投递，不推进流程。`;
 }
 /** 零写入的不可用结论 */
 function unavailable(reason) {
@@ -3337,6 +3831,11 @@ async function dispatchToMember(db, input, deps) {
 	const found = room.members.find((entry) => entry.name.toLowerCase() === input.role.toLowerCase());
 	if (found === void 0) throw new DispatchError("member-not-found", input.sessionId, `名册里没有角色「${input.role}」`, "role 传名册里的角色名（不区分大小写）；先用 teamagents_roster 查看当前名册。", rosterState(room));
 	let member = found;
+	const gate = flowDispatchGate(db, room.sessionId, member.roleId);
+	if (!gate.allowed) throw new DispatchError("flow-locked", input.sessionId, gate.summary, gate.hint, gate.state);
+	if (gate.announce !== void 0) try {
+		postSystemMessage(db, room.sessionId, gate.announce, deps.gen);
+	} catch {}
 	if (member.memberStatus === "running") {
 		const refreshed = await refreshRunningMember(db, input.sessionId, member, deliveryDepsOf(deps), input.signal);
 		if (refreshed.memberStatus === "running") throw new DispatchError("member-running", input.sessionId, `成员 ${member.name} 当前正在执行任务`, "等待它的完成通知（任务结束后状态回空闲并在群里提示）或稍后重试；期间可先派发其他成员或自己推进。", rosterState(room));
@@ -3362,6 +3861,7 @@ async function dispatchToMember(db, input, deps) {
 		parent: input.parent,
 		signal,
 		writeScopes,
+		channel: "internal",
 		appendBubble: (writer) => postLeadMessage(writer, room.sessionId, `@${member.name} ${input.task}`, deps.gen, JSON.stringify({
 			to_role: member.name,
 			...bubbleArtifacts.length > 0 ? { artifacts: bubbleArtifacts } : {}
@@ -3407,6 +3907,10 @@ function deliveryDepsOf(deps) {
 async function deliverToMember(db, delivery, deps) {
 	const { room, signal } = delivery;
 	const member = await refreshRunningMember(db, room.sessionId, delivery.member, deps, signal);
+	if (delivery.channel === "user") try {
+		const note = flowBypassNote(db, room.sessionId, member.roleId);
+		if (note !== null) postSystemMessage(db, room.sessionId, note, deps.gen);
+	} catch {}
 	if (member.childSessionId !== null && member.memberStatus !== "not_started" && member.memberStatus !== "ended") {
 		const childSessionId = member.childSessionId;
 		try {
@@ -3649,7 +4153,7 @@ function isDepthError(error) {
 /** 三段式的 state 段：名册 + 各成员状态（照着改就能过） */
 function rosterState(room) {
 	if (room.members.length === 0) return "当前名册为空。";
-	const entries = room.members.map((member) => `${member.name}（${memberStatusText$1(member.memberStatus)}）`).join("、");
+	const entries = room.members.map((member) => `${member.name}（${memberStatusText$2(member.memberStatus)}）`).join("、");
 	return `当前名册共 ${room.members.length} 名成员：${entries}。`;
 }
 /**
@@ -3665,7 +4169,7 @@ function presetState(room, member) {
 * member_status 的中文标签（state 段可读性；与 interrupt.ts/mention.ts 同口径）。
 * v1.14 / D80 收口：会话策略已移除，`ended` 统一叫「已结束」。
 */
-function memberStatusText$1(status) {
+function memberStatusText$2(status) {
 	switch (status) {
 		case "not_started": return "未激活";
 		case "reset": return "已重置（还未激活）";
@@ -3683,6 +4187,87 @@ function errorText$2(error) {
 		return typeof code === "string" && code !== "" ? `${error.message}（${code}）` : error.message;
 	}
 	return String(error);
+}
+//#endregion
+//#region
+/** 中断失败（summary/hint/state 三段式） */
+var InterruptError = class extends Error {
+	code;
+	summary;
+	hint;
+	state;
+	constructor(code, summary, hint, state) {
+		super(summary);
+		this.code = code;
+		this.summary = summary;
+		this.hint = hint;
+		this.state = state;
+	}
+};
+/** InterruptError → 三段式（路由错误出口共用） */
+function describeInterruptError(error) {
+	return {
+		summary: error.summary,
+		hint: error.hint,
+		state: error.state
+	};
+}
+/** 可停的成员状态（running=有执行可中断；error=回收出错实例） */
+var STOPPABLE_STATUSES = /* @__PURE__ */ new Set(["running", "error"]);
+/**
+* 中断一个成员（设计 §4.3 状态机 + §13.2）。只改成员状态与群消息，不碰会话日志。
+* @throws RoomError（房间未开启）/ InterruptError（成员不存在/不可停/中断调用失败）
+*/
+function interruptMember(db, input, deps) {
+	const room = loadDispatchRoom(db, input.sessionId);
+	if (room === void 0) throw new RoomError("room-not-enabled", input.sessionId, `会话 ${input.sessionId} 未开启 TeamAgents 群聊`, `只有在房间会话上才能停止成员；GET /teamagents/sessions/${input.sessionId} 确认状态。`);
+	const member = room.members.find((entry) => entry.roleId === input.roleId);
+	if (member === void 0) throw new InterruptError("member-not-found", `名册里没有成员 roleId「${input.roleId}」`, `GET /teamagents/sessions/${input.sessionId} 的 roster 里取成员的 roleId 再停止（成员栏停止按钮传的就是它）。`, roomState$1(room));
+	if (!STOPPABLE_STATUSES.has(member.memberStatus) || member.childSessionId === null) throw new InterruptError("member-not-stoppable", `成员 ${member.name} 当前状态是「${memberStatusText$1(member.memberStatus)}」，不可停止`, "只有「工作中」或「出错」的成员可停止；「未激活」成员尚未拉起，空闲成员无需停止。", roomState$1(room));
+	if (member.memberStatus === "running") {
+		if (typeof deps.subagents?.interrupt !== "function") throw new InterruptError("interrupt-failed", `停止成员 ${member.name} 失败：宿主 subagents 中断通道不可用`, "当前宿主组合缺少 subagents.interrupt；重启 DSH 或检查插件服务组合后重试。", "请求未被处理，成员状态未改动。");
+		try {
+			deps.subagents.interrupt(member.childSessionId, { kind: "user" });
+		} catch (error) {
+			throw new InterruptError("interrupt-failed", `停止成员 ${member.name} 失败：${error instanceof Error ? error.message : String(error)}`, "稍后重试；若持续失败，等它本轮自然结束后刷新成员状态（宿主中断通道异常）。", "请求未被处理，成员状态未改动。");
+		}
+	}
+	db.transaction(() => {
+		markMemberEnded(db, {
+			roomId: room.sessionId,
+			roleId: member.roleId,
+			childSessionId: member.childSessionId
+		});
+		postSystemMessage(db, room.sessionId, `${member.name} 已停止`, deps.gen);
+	})();
+	return {
+		ok: true,
+		member: {
+			name: member.name,
+			status: "ended"
+		}
+	};
+}
+/** 三段式 state 段：名册 + 各成员状态（照着改就能过） */
+function roomState$1(room) {
+	if (room.members.length === 0) return "当前名册为空。";
+	const entries = room.members.map((member) => `${member.name}（${memberStatusText$1(member.memberStatus)}）`).join("、");
+	return `当前名册共 ${room.members.length} 名成员：${entries}。`;
+}
+/**
+* member_status 的中文标签（state 段可读性；与 dispatch.ts/mention.ts 同口径）。
+* v1.14 / D80 收口：会话策略已移除，`ended` 统一叫「已结束」。
+*/
+function memberStatusText$1(status) {
+	switch (status) {
+		case "not_started": return "未激活";
+		case "reset": return "已重置（还未激活）";
+		case "running": return "工作中";
+		case "idle": return "空闲";
+		case "ended": return "已结束";
+		case "error": return "出错";
+		default: return status;
+	}
 }
 //#endregion
 //#region
@@ -3870,7 +4455,8 @@ async function deliverToTarget(deps, db, room, target, text, parent, signal) {
 			spawnTaskLabel: "群聊消息",
 			promptText: head,
 			parent,
-			signal: signal ?? new AbortController().signal
+			signal: signal ?? new AbortController().signal,
+			channel: "user"
 		}, deps.delivery);
 	} catch (error) {
 		const summary = error instanceof DispatchError ? error.summary : error instanceof Error ? error.message : String(error);
@@ -4617,6 +5203,7 @@ async function mentionInRoom(db, input, deps) {
 			promptText: head,
 			parent: leadAgent,
 			signal: input.signal ?? new AbortController().signal,
+			channel: "member",
 			appendBubble: (writer) => insertRoomMessage(writer, {
 				roomId: room.sessionId,
 				kind: "member",
@@ -5629,6 +6216,7 @@ function apply(ctx) {
 			try {
 				foldSubagentEvent(info, (db) => {
 					applySubagentEnd(db, info, idGen.now());
+					settleFlowMember(db, info);
 				});
 			} catch {}
 		});
@@ -5637,6 +6225,65 @@ function apply(ctx) {
 			disposeEnd();
 		};
 	});
+}
+/**
+* 流程结算钩子的能力注入（M28-2 / §4.4）：库 + 时钟 + 派发 + 中断。
+* 派发复用 `teamagents_dispatch` 同一条投递矩阵（dispatchToMember → deliverToMember，
+* 拉起/续投判定与房内消息都走它），parent 取房间 Lead 的 live Agent（宿主 exact-live 校验）；
+* 失败（含 dispatch 同步抛错 / Promise reject）由引擎记为 failed 结算，不卡节点。
+*/
+function flowDepsOf(db) {
+	return {
+		db,
+		now: () => idGen.now(),
+		dispatch: (input) => {
+			const llm = pluginCtx?.get?.("llm");
+			const parent = pluginCtx?.agents?.get?.(input.roomId);
+			return dispatchToMember(db, {
+				sessionId: input.roomId,
+				role: input.roleName,
+				task: input.task,
+				parent
+			}, {
+				subagents: pluginCtx?.subagents,
+				gen: idGen,
+				requestId: () => randomUUID(),
+				...llm === void 0 ? {} : { llm },
+				parentRoute: leadRouteOf
+			}).then(() => void 0);
+		},
+		interrupt: (input) => {
+			interruptMember(db, {
+				sessionId: input.roomId,
+				roleId: input.roleId
+			}, {
+				gen: idGen,
+				subagents: pluginCtx?.subagents
+			});
+		}
+	};
+}
+/**
+* 流程结算钩子（M28-2 / §4.4）：`subagent/end` 折叠路径在 `applySubagentEnd` **之后**调用——
+* 用 childId 反查 {roomId, roleId}，`stopReason === 'completed'` → ok=true，其余 → ok=false。
+* 反查未命中（非本插件子代理 / 成员刚被重置）零开销返回；整段自捕获（诊断只记 warn），
+* **绝不向上抛**——它是宿主生命周期 emit 路径里的旁路记账。
+*/
+function settleFlowMember(db, info) {
+	const childSessionId = info?.id;
+	if (typeof childSessionId !== "string" || childSessionId === "") return;
+	const linked = loadMemberRoomByChildSession(db, childSessionId);
+	if (linked === void 0) return;
+	const stopReason = info.stopReason;
+	try {
+		onMemberSettled(flowDepsOf(db), {
+			roomId: linked.room.sessionId,
+			roleId: linked.member.roleId,
+			ok: stopReason === "completed"
+		});
+	} catch (error) {
+		warnDiagnostic(`流程结算钩子异常（房间 ${linked.room.sessionId}）`, error);
+	}
 }
 /**
 * subagent/start|end 的单条状态机处理（live 路径）：开库 → 反查 room_members →
