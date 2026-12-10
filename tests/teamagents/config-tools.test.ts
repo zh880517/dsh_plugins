@@ -730,6 +730,15 @@ describe('teamagents_team：list / create / update / delete', () => {
       id: team.id,
       name: '评审组',
       description: '',
+      // v1.14 / M28-3：分组二分与图/房间占用（list 默认只给布尔与计数，不给全图）
+      kind: 'plain',
+      // M28-3 修复轮：原始模式 + 图错误 + 卡片徽标计数
+      storedKind: 'plain',
+      hasGraph: false,
+      graphError: null,
+      nodeCount: 0,
+      edgeCount: 0,
+      usedByRooms: 0,
       // M16 / D71：list 默认不返回团队约定全文，只给 hasPrompt 布尔
       hasPrompt: false,
       memberCount: 4,
@@ -740,7 +749,21 @@ describe('teamagents_team：list / create / update / delete', () => {
         { id: oneShot.id, name: 'OneShot', color: 'blue', enabled: true },
       ],
     });
-    expect(Object.keys(view).sort()).toEqual(['description', 'hasPrompt', 'id', 'memberCount', 'members', 'name']);
+    expect(Object.keys(view).sort()).toEqual([
+      'description',
+      'edgeCount',
+      'graphError',
+      'hasGraph',
+      'hasPrompt',
+      'id',
+      'kind',
+      'memberCount',
+      'members',
+      'name',
+      'nodeCount',
+      'storedKind',
+      'usedByRooms',
+    ]);
   });
 
   // M26 / D82：流程声明与团队约定同款——list 默认只给 hasFlow 布尔，includePrompt:true 才带全文；

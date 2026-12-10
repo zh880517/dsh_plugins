@@ -823,6 +823,7 @@ describe('Lead 工具与 agent/created 重挂（M2-1）', () => {
   it('apply 注册 Lead 工具 + 成员 mention + 两件配置工具 + 活性对账 + 团队重置，与路由共存；when 由房间表/成员表派生', async () => {
     expect(mounted.tools.map((tool) => tool.name).sort()).toEqual([
       'teamagents_dispatch',
+      'teamagents_flow_run',
       'teamagents_mention',
       'teamagents_post',
       'teamagents_reconcile',
@@ -894,6 +895,7 @@ describe('Lead 工具与 agent/created 重挂（M2-1）', () => {
       // 新 host 也注册了同款 Lead 工具 + 成员 mention + 两件配置工具 + 活性对账 + 团队重置（多 host 实例共存无冲突）
       expect(fresh.tools.map((tool) => tool.name).sort()).toEqual([
         'teamagents_dispatch',
+        'teamagents_flow_run',
         'teamagents_mention',
         'teamagents_post',
         'teamagents_reconcile',

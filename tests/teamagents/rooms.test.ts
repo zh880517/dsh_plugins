@@ -339,8 +339,9 @@ describe('getRoomState 两态', () => {
     const { teamId } = seedTeam(db);
     await enableRoom(db, { sessionId: 's-1', teamId }, ALWAYS);
     const state = getRoomState(db, 's-1');
-    expect(Object.keys(state).sort()).toEqual(['counts', 'enabled', 'locked', 'roster', 'scratchDir', 'teamName']);
-    // v1.14：rooms.flow 契约字段已删除（旧循环流程；房间 flow 视图由 M28-3 重建）
+    expect(Object.keys(state).sort()).toEqual(['counts', 'enabled', 'flow', 'locked', 'roster', 'scratchDir', 'teamName']);
+    // v1.14 / M28-3：`flow` 视图由调用方注入（未传 = 普通任务组）；路由层传 flowSnapshot
+    expect(state.enabled && state.flow).toEqual({ kind: 'plain' });
     expect(state.enabled && Object.keys(state.roster[0]!).sort()).toEqual([
       'agentPreset',
       'avatar',

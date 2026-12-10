@@ -143,9 +143,10 @@ async function expectToolError(promise: Promise<unknown>, ...phrases: string[]):
 }
 
 describe('工具注册形状', () => {
-  it('注册 Lead 工具（post/roster/room_context/dispatch/reset_team/reconcile）+ 成员工具 mention，描述短句化', () => {
+  it('注册 Lead 工具（post/roster/room_context/dispatch/flow_run/reset_team/reconcile）+ 成员工具 mention，描述短句化', () => {
     expect(tools.map((tool) => tool.name).sort()).toEqual([
       'teamagents_dispatch',
+      'teamagents_flow_run',
       'teamagents_mention',
       'teamagents_post',
       'teamagents_reconcile',

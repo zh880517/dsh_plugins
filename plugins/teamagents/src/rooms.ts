@@ -18,6 +18,10 @@ import {
   type Team,
   type TeamKind,
 } from './db.js';
+// M28-3 / §6.4：房间 `flow` 视图的类型只以 **type-only** 引入——flow.ts 运行期 import 本文件
+// （loadRoomFlowRow / insertRoomMessage），这里若值引入就会构成运行时循环；类型在构建时擦除。
+// 值由调用方（host.ts 路由 / 工具层）用 flowSnapshot(db, sid) 算好后传进来。
+import type { RoomFlowView } from './flow.js';
 
 /** 房间成员快照（enable 时从角色库复制；此后角色库编辑不影响房间，设计 §4.3） */
 export interface RoomMemberSnapshot {
@@ -866,6 +870,19 @@ export function listRoomIds(db: SqlDatabase): string[] {
   return (db.prepare('SELECT id FROM rooms ORDER BY id ASC').all() as Array<{ id: string }>).map((row) => row.id);
 }
 
+/**
+ * 分组被多少**在用**房间占用（M28-3 / §6.1 `usedByRooms`）：按 `rooms.team_id` 分组
+ * 统计 `status='active'` 的行、一次查询覆盖全部分组（配置页与工具 list 都不做 N+1）。
+ * 手选角色开启的房间 `team_id IS NULL`，不参与；`disableRoom` 会删行，所以通常等于「当前
+ * 开着且按该分组开启的房间数」——保留 status 过滤是为了不把将来的归档态算进去。
+ */
+export function countActiveRoomsByTeam(db: SqlDatabase): Map<string, number> {
+  const rows = db
+    .prepare("SELECT team_id, COUNT(*) AS n FROM rooms WHERE team_id IS NOT NULL AND status = 'active' GROUP BY team_id")
+    .all() as Array<{ team_id: string; n: number }>;
+  return new Map(rows.map((row) => [row.team_id, row.n]));
+}
+
 /** 消息轮询单页上限（设计 §8.4 轮询节奏的防爆闸：超出提示拉取节奏并给 dropped 计数） */
 export const MESSAGES_PAGE_LIMIT = 200;
 
@@ -966,6 +983,11 @@ export interface RoomStateEnabled {
   roster: RoomStateRosterEntry[];
   locked: boolean;
   counts: { messages: number };
+  /**
+   * 房间流程视图（M28-3 / §6.4，顶部状态条唯一数据源）：普通任务组恒 `{kind:'plain'}`。
+   * 值由调用方注入（host.ts 用 `flowSnapshot(db, sid)`）——见 {@link getRoomState}。
+   */
+  flow: RoomFlowView;
 }
 
 /** 快照模型字段的合成显示行：`provider/model` 或空串（跟随 Lead） */
@@ -973,8 +995,16 @@ function modelBadgeOf(snapshot: RoomMemberSnapshot): string {
   return snapshot.provider !== '' && snapshot.model !== '' ? `${snapshot.provider}/${snapshot.model}` : '';
 }
 
-/** 房间状态（页签 sync 与成员栏数据源，设计 §13.2） */
-export function getRoomState(db: SqlDatabase, sessionId: string): RoomState {
+/**
+ * 房间状态（页签 sync 与成员栏数据源，设计 §13.2）。
+ *
+ * M28-3 / §6.4：`flow` **由调用方传入**（host.ts 路由与 REST/工具共用同一口径：
+ * `flowSnapshot(db, sessionId)`）。这是刻意的无环设计——flow.ts 运行期 import 本文件，
+ * 本文件若反过来 import flow.ts 就是运行时循环；类型用 `import type` 擦除即可。
+ * 省略第三参（直调本函数的旧代码/测试）按普通任务组返回 `{kind:'plain'}`——路由层
+ * **必须**传，否则流程房间会被显示成普通房间。
+ */
+export function getRoomState(db: SqlDatabase, sessionId: string, flow?: RoomFlowView): RoomState {
   const row = getRoomRow(db, sessionId);
   if (row === undefined) return { enabled: false };
   const members = listRoomMemberRows(db, row.id);
@@ -998,6 +1028,7 @@ export function getRoomState(db: SqlDatabase, sessionId: string): RoomState {
     }),
     locked: isRoomLocked(db, row.id),
     counts: { messages: countRoomMessages(db, row.id) },
+    flow: flow ?? { kind: 'plain' },
   };
 }
 

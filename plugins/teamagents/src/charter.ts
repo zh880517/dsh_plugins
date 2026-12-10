@@ -6,6 +6,9 @@
 // 可选补充上下文，一次模型调用完成入群+开工（§7.1 惰性创建语义，D13）。
 // M8（§19.2 / §19.4）：房间有会话临时目录时注入**绝对路径**与产物交接指引（双方都写）。
 // v1.14（M28 / D85–D89）：删除流水线段、开发循环段与单任务成员标注（会话策略已移除）。
+// M28-3 / §6.5：成员章程新增「流程位置」段（仅 flow 房间且有 run 时注入）——数据由调用方
+// （dispatch.ts）用 flowSnapshot 算好后传入，本文件只做文本拼装、不重算图。
+import { flowStatusLabel, type FlowExitView, type FlowPosition } from './flow.js';
 import type { LeadRoom, RoomMemberSnapshot } from './rooms.js';
 
 /** 章程头（房间与角色身份声明） */
@@ -107,6 +110,39 @@ export function renderLeadCharter(
   return lines.join('\n');
 }
 
+/** 出口单行（§6.5）：`pass → 代码审查（默认，「测试通过且无 Critical」）` */
+function exitLineOf(exit: FlowExitView): string {
+  const notes: string[] = [];
+  if (exit.isDefault) notes.push('默认');
+  if (exit.description !== null) notes.push(`「${exit.description}」`);
+  return `${exit.key} → ${exit.toTitle}${notes.length === 0 ? '' : `（${notes.join('，')}）`}`;
+}
+
+/**
+ * 「流程位置」段（M28-3 / §6.5）：仅 flow 房间且有 run 时注入（`flowPosition` 为 null = 零注入）。
+ * 格式照开发案 §6.5 的示例；数据全部来自 `FlowPosition`（flow.ts 的只读投影），
+ * 本文件不重算图、不读库。
+ */
+function flowPositionSection(flow: FlowPosition): string[] {
+  const view = flow.view;
+  const title = view.nodeTitle ?? view.nodeId ?? '（未知节点）';
+  const roles =
+    view.roles.length === 0
+      ? '（无）'
+      : view.roles
+          .map((role) => `${role.name === '' ? role.roleId : role.name}（${role.keepSession ? '保留会话' : '离开即重置'}）`)
+          .join('、');
+  const exits = flow.exits.length === 0 ? '（本节点没有出口）' : flow.exits.map(exitLineOf).join(' · ');
+  return [
+    '## 流程位置',
+    `当前节点：第 ${view.nodeIndex}/${view.nodeCount} 步 · ${title}（${flowStatusLabel(view.nodeStatus)}）`,
+    `本步提示词：${view.nodePrompt === '' ? '（本节点未写提示词）' : view.nodePrompt}`,
+    `本节点角色：${roles}`,
+    `出口：${exits}`,
+    '说明：完成本步后如实汇报即可；走哪条由 Lead 读提示词与你们的产出决定。',
+  ];
+}
+
 /**
  * 成员章程全文（M3-1，设计 §7.1 模板逐段落地）：身份声明 / 职责原文 / 工作方式 /
  * 名册（@ 交接用，渲染全房间成员，取 room.members）/ 交接规则 / 任务段 / 补充上下文
@@ -115,6 +151,8 @@ export function renderLeadCharter(
  * 用户 @、成员 @ 交接），正文不变。
  * M8 追加（§19.2 / §19.4 / D29–D31）：房间临时目录就绪时注入绝对路径段 +「收尾列出
  * 产物路径」约定。v1.14：单任务成员语义行随会话策略一起删除。
+ * M28-3（§6.5）：`flow` 非空时在任务段之前注入「流程位置」段（flow 房间且有 run 才有值，
+ * 由 dispatch.ts 用 `flowPosition(db, roomId)` 算好传进来）。
  */
 export function renderMemberCharter(
   room: LeadRoom,
@@ -122,6 +160,7 @@ export function renderMemberCharter(
   task: string,
   context?: string,
   taskLabel = 'Lead 派发的任务',
+  flow?: FlowPosition,
 ): string {
   const duty = member.prompt === '' ? '（角色未配置职责提示词）' : member.prompt;
   const scratchDir = scratchDirOf(room);
@@ -158,6 +197,9 @@ export function renderMemberCharter(
       '收尾时在回复末尾列出产物路径（每行一个绝对路径）；Lead 会把它们交给下游。',
     );
   }
+  // M28-3 / §6.5：流程位置段紧挨任务段之前——成员先读到「我在流程的哪一步、这一步要什么、
+  // 有哪些出口」，再读本次被派发的任务正文。
+  if (flow !== undefined) lines.push('', ...flowPositionSection(flow));
   lines.push(`[${taskLabel}]`, task === '' ? '（任务正文为空）' : task);
   if (context !== undefined && context !== '') {
     lines.push('[补充上下文]', context);

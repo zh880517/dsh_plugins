@@ -31,7 +31,7 @@
 import { renderChatHead, renderMemberCharter } from './charter.js';
 import { extractArtifacts } from './artifacts.js';
 import type { IdGen, SqlWriter } from './db.js';
-import { flowBypassNote, flowDispatchGate } from './flow.js';
+import { flowBypassNote, flowDispatchGate, flowPosition } from './flow.js';
 import { reconcileRoom } from './reconcile.js';
 import {
   insertRoomMessage,
@@ -461,7 +461,18 @@ export async function deliverToMember(
   await preflightRoute(deps, room.sessionId, member, agentOptions, delivery.parent, signal);
 
   const prompt: ReadonlyArray<{ type: 'text'; text: string }> = [
-    { type: 'text', text: renderMemberCharter(room, member, delivery.spawnTask, delivery.spawnContext, delivery.spawnTaskLabel) },
+    {
+      type: 'text',
+      // M28-3 / §6.5：成员章程带「流程位置」段（仅 flow 房间且有 run 时非空；普通房间零注入）
+      text: renderMemberCharter(
+        room,
+        member,
+        delivery.spawnTask,
+        delivery.spawnContext,
+        delivery.spawnTaskLabel,
+        flowPosition(db, room.sessionId) ?? undefined,
+      ),
+    },
   ];
   const label = member.description === '' ? member.name : member.description;
   // M21（D77）：撞名域 = 房间名册的当前 child_name ∪ 宿主 subagent catalog 的**全部**子代理名。

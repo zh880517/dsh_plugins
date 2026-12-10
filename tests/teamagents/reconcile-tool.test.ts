@@ -167,6 +167,8 @@ interface ReconcileToolResult {
   ok: boolean;
   status: 'ok' | 'unavailable';
   correctedMembers: number;
+  /** M28-3 / §6.6：流程房间按流程结算掉的成员数 */
+  settledFlowMembers: number;
   unavailable: boolean;
   notice: string;
 }
@@ -186,11 +188,12 @@ describe('teamagents_reconcile：注册形状与 when 可见性（D63 / §24.9�
     expect(tool.when({ agent: { id: STRANGER } })).toBe(false);
     expect(tool.when({ agent: undefined })).toBe(false);
     const schema = tool.output?.schema as { properties?: Record<string, unknown>; required?: string[] };
-    expect(schema.required).toEqual(['ok', 'status', 'correctedMembers', 'unavailable', 'notice']);
+    expect(schema.required).toEqual(['ok', 'status', 'correctedMembers', 'settledFlowMembers', 'unavailable', 'notice']);
     expect(Object.keys(schema.properties ?? {}).sort()).toEqual([
       'correctedMembers',
       'notice',
       'ok',
+      'settledFlowMembers',
       'status',
       'unavailable',
     ]);
@@ -234,10 +237,11 @@ describe('teamagents_reconcile：三态计数结果（§24.4）', () => {
       'correctedMembers',
       'notice',
       'ok',
+      'settledFlowMembers',
       'status',
       'unavailable',
     ]);
-    expect(result).toMatchObject({ ok: true, status: 'ok', correctedMembers: 1, unavailable: false });
+    expect(result).toMatchObject({ ok: true, status: 'ok', correctedMembers: 1, unavailable: false, settledFlowMembers: 0 });
     expect(result.notice).toContain('Architect');
     expect(result.notice).toContain('按结束处理');
     // 返回的每个键都是可 JSON 化的原语（宿主 schema 严格校验）

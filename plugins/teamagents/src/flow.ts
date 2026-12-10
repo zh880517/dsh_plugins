@@ -300,6 +300,14 @@ function statusText(status: NodeStatus): string {
   return NODE_STATUS_TEXT[status] ?? status;
 }
 
+/**
+ * 状态中文标签的公开只读出口（M28-3 / §6.5）：成员章程的「流程位置」段要用同一个词表，
+ * 在这里导出而不是在 charter.ts 再抄一份——避免「未开始 / 空闲」这类双真源漂移。
+ */
+export function flowStatusLabel(status: NodeStatus): string {
+  return statusText(status);
+}
+
 // ---- 存储读（§4.1 readFlowState） ------------------------------------------------------
 
 /** 字符串数组归一（坏 JSON 里的脏值一律丢弃，不炸读） */
@@ -519,6 +527,42 @@ export function flowSnapshot(db: SqlDatabase, roomId: string): RoomFlowView {
     pending: nodeStatus === 'waiting_branch',
     task: run?.task ?? '',
   };
+}
+
+/** 章程「流程位置」段的出口行（M28-3 / §6.5）：在 §6.4 的 branch 行上补出目标节点标题 */
+export interface FlowExitView extends RoomFlowBranch {
+  /** 目标节点的显示名（标题空 = 节点 id；目标不在图里 = 原样给边上的 to） */
+  toTitle: string;
+}
+
+/** 章程「流程位置」段的数据（§6.5）：视图本身 + 每条出口的目标标题 */
+export interface FlowPosition {
+  view: Extract<RoomFlowView, { kind: 'flow' }>;
+  exits: FlowExitView[];
+}
+
+/**
+ * 成员章程「流程位置」段的数据源（M28-3 / §6.5，**只读**）：`flowSnapshot` + 当前节点出边的
+ * 目标标题。§6.4 的 `branches` 只有 key/label/description/isDefault（客户端不需要目标节点），
+ * 章程文案却要写「pass → 代码审查」，所以在同一份快照图上补一次（不新增存储、不改 §6.4 契约）。
+ * 普通组 / 还没进入节点 / 图解析不出来 → null（章程零注入，与「仅 flow 房间且有 run」同口径）。
+ */
+export function flowPosition(db: SqlDatabase, roomId: string): FlowPosition | null {
+  const view = flowSnapshot(db, roomId);
+  if (view.kind !== 'flow' || view.nodeId === null) return null;
+  const row = loadRoomFlowRow(db, roomId);
+  const graph = row === undefined ? null : parseFlowGraph(row.flowGraph);
+  if (graph === null) return null;
+  const node = graph.nodes.find((entry) => entry.id === view.nodeId) ?? null;
+  if (node === null) return null;
+  const titles = new Map(graph.nodes.map((entry) => [entry.id, nodeLabel(entry)]));
+  const edges = outEdgesOf(graph, node.id);
+  // branches 与 edges 同源同序（都由 outEdgesOf 产出）：按下标补 toTitle，不复制一遍归一逻辑
+  const exits = branchRowsOf(node, graph).map((branch, index) => {
+    const to = edges[index]?.to ?? '';
+    return { ...branch, toTitle: titles.get(to) ?? to };
+  });
+  return { view, exits };
 }
 
 // ---- 引擎内部 -------------------------------------------------------------------------

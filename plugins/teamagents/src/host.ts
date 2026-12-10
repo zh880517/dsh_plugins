@@ -11,7 +11,7 @@
 import { randomUUID } from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { dirname, resolve } from 'node:path';
-import { registerConfigTools } from './config-tools.js';
+import { readTeamStoredShape, readTeamStoredShapes, registerConfigTools, type StoredTeamShape } from './config-tools.js';
 import { ROLE_ID_PREFIX, ROUTE_PREFIX, TEAM_ID_PREFIX } from './constants.js';
 import {
   DuplicateRoleNameError,
@@ -24,16 +24,29 @@ import {
   createTeam,
   deleteRole,
   deleteTeam,
+  getTeam,
   listRoles,
   listTeams,
   updateRole,
   updateTeam,
   type IdGen,
   type SqlWriter,
+  type Team,
 } from './db.js';
 import { duplicateRole, duplicateTeam } from './duplicate.js';
 import { dispatchToMember, type LlmPreflight, type MemberDeliveryDeps, type SubagentsService } from './dispatch.js';
-import { onMemberSettled, type FlowDeps } from './flow.js';
+import {
+  decideFlow,
+  describeFlowError,
+  FlowError,
+  flowSnapshot,
+  onMemberSettled,
+  readFlowState,
+  startFlow,
+  stopFlow,
+  type FlowDeps,
+  type FlowSnapshot,
+} from './flow.js';
 import { describeInterruptError, interruptMember, InterruptError } from './interrupt.js';
 import {
   LeadScopeRegistry,
@@ -45,6 +58,7 @@ import { foldEvent, type FoldEvent } from './project.js';
 import type { PreStepRouteDeps } from './route.js';
 import {
   RoomError,
+  countActiveRoomsByTeam,
   describeRoomError,
   disableRoom,
   enableRoom,
@@ -63,7 +77,7 @@ import {
 } from './rooms.js';
 import { ensureScratchDir, scratchDirFor } from './scratch.js';
 import { openDatabase, closeDatabase, databasePath, describeOpenError, displayPath, lastMigration } from './sqlite.js';
-import { registerLeadTools } from './tools.js';
+import { FLOW_REASON_MAX_CHARS, FLOW_TASK_MAX_CHARS, registerLeadTools } from './tools.js';
 import { FieldValidationError, readDuplicateInput, readRoomEnableInput } from './validation.js';
 
 // M1 只需要 webServer；M2-1 追加 'tools'（teamagents_* 工具）与 'agents'（拿 live Agent
@@ -86,6 +100,8 @@ class BadRequestError extends Error {
   constructor(
     readonly summary: string,
     readonly hint: string,
+    /** 第三段（当前状态）；缺省用通用「请求未被处理，数据未改动。」——需要与工具面逐字一致时显式给 */
+    readonly state: string = '请求未被处理，数据未改动。',
   ) {
     super(summary);
   }
@@ -721,7 +737,16 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise
     if (head === 'teams') {
       if (parts.length === 1) {
         if (method === 'GET') {
-          send(res, 200, { teams: listTeams(openDb()) });
+          // M28-3 / §6.3：列表只给卡片信息（kind / memberCount / usedByRooms / 节点与分支数 / roles），
+          // **不含 graph**——全图可能几十个节点，列表灌图是纯浪费；编辑器走 GET /teams/:id。
+          const db = openDb();
+          const used = countActiveRoomsByTeam(db); // 单次查询覆盖全部分组（不做 N+1）
+          const stored = readTeamStoredShapes(db); // 同上：一次查询给全部原始形态
+          send(res, 200, {
+            teams: listTeams(db).map((team) =>
+              teamListRow(team, used.get(team.id) ?? 0, stored.get(team.id) ?? storedFallbackOf(team)),
+            ),
+          });
           return;
         }
         if (method === 'POST') {
@@ -735,7 +760,7 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise
       if (parts.length === 2) {
         const segment = decodeSegment(parts[1]!);
         // M15（设计 §25.3 / D70）：复制预分组——立即创建（1 行 + N 成员行同一事务），
-        // body {sourceId, name?}；成员顺序与逐成员会话策略覆盖原样复制，不碰既有房间。
+        // body {sourceId, name?}；成员顺序、团队约定与流程图（深拷贝 + 重生 id）原样复制。
         if (segment === 'duplicate') {
           if (method !== 'POST') return methodNotAllowed(res, 'POST');
           // C1：先 await 读体再开库（同 teams POST）
@@ -746,6 +771,21 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise
           return;
         }
         const id = segment;
+        // M28-3 / §6.3：单个分组（编辑器打开时的唯一图数据源）——flow 组带完整 graph；
+        // 坏图的 flow 组给 storedKind:'flow' + graphError（kind 仍按降级后的读口径给）供修复
+        if (method === 'GET') {
+          const db = openDb();
+          const team = getTeam(db, id);
+          if (team === undefined) throw new NotFoundError('team', id);
+          send(res, 200, {
+            team: teamDetailRow(
+              team,
+              countActiveRoomsByTeam(db).get(team.id) ?? 0,
+              readTeamStoredShape(db, id) ?? storedFallbackOf(team),
+            ),
+          });
+          return;
+        }
         if (method === 'PUT') {
           // C1：同 teams POST——await 之后才取库句柄
           const body = await readJsonBody(req);
@@ -759,17 +799,40 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise
           send(res, 200, { ok: true });
           return;
         }
-        return methodNotAllowed(res, 'PUT, DELETE');
+        return methodNotAllowed(res, 'GET, PUT, DELETE');
       }
       return sendNotFound(res, url.pathname);
     }
 
     if (head === 'sessions') {
-      // /teamagents/sessions/:sessionId[/(enable|disable|messages)]——按会话寻址的
+      // /teamagents/sessions/:sessionId[/(enable|disable|messages|flow-run)]——按会话寻址的
       // 房间路由（messages 增量轮询是 M2-2 群聊页签的数据源）。
       if (parts.length === 2) {
         if (method !== 'GET') return methodNotAllowed(res, 'GET');
-        send(res, 200, getRoomState(openDb(), decodeSegment(parts[1]!)));
+        const sessionId = decodeSegment(parts[1]!);
+        const db = openDb();
+        // M28-3 / §6.4：房间状态带 flow 视图（普通组 {kind:'plain'}）；flow 由 flowSnapshot 算好传入，
+        // rooms.ts 不 import flow.ts（无运行时循环，见 getRoomState 注释）。
+        send(res, 200, getRoomState(db, sessionId, flowSnapshot(db, sessionId)));
+        return;
+      }
+      if (parts.length === 3 && parts[2] === 'flow-run') {
+        // M28-3 / §6.3：流程运行（GET 看状态；POST start/decide/stop）。
+        // 未开启房间 / 未知会话 → 404 三段式；坏 JSON / 未知 action → 400 三段式。
+        const sessionId = decodeSegment(parts[1]!);
+        if (method === 'GET') {
+          const db = openDb();
+          if (!roomExists(db, sessionId)) throw new NotFoundError('room', sessionId);
+          send(res, 200, { flow: flowSnapshot(db, sessionId) });
+          return;
+        }
+        if (method !== 'POST') return methodNotAllowed(res, 'GET, POST');
+        // 先判房间再读体（404 优先于 400），且读体之前不持有库句柄（C1）
+        if (!roomExists(openDb(), sessionId)) throw new NotFoundError('room', sessionId);
+        const body = await readJsonBody(req);
+        const snapshot = runFlowCommand(openDb(), sessionId, body);
+        const { note, ...flow } = snapshot;
+        send(res, 200, note === undefined ? { flow } : { flow, note });
         return;
       }
       if (parts.length === 3 && parts[2] === 'messages') {
@@ -849,6 +912,88 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise
   } catch (error) {
     sendFailure(res, error);
   }
+}
+
+/**
+ * 分组列表行（M28-3 / §6.3）：卡片够用的字段 + `kind / memberCount / usedByRooms`，
+ * **不带 graph**（图走 GET /teams/:id）。`prompt` 保留（旧配置页的「含团队约定」徽标要用）。
+ * M28-3 修复轮：补 `storedKind / graphError / nodeCount / edgeCount`——卡片徽标「N 节点 · M 分支」
+ * 不再需要 detail，坏图的 flow 组在列表里也能被认出来（`kind` 是降级后的值）。
+ */
+function teamListRow(team: Team, usedByRooms: number, stored: StoredTeamShape): Record<string, unknown> {
+  return {
+    id: team.id,
+    name: team.name,
+    description: team.description,
+    prompt: team.prompt,
+    kind: team.kind,
+    storedKind: stored.storedKind,
+    memberCount: team.roles.length,
+    usedByRooms,
+    nodeCount: stored.graph?.nodes.length ?? 0,
+    edgeCount: stored.graph?.edges.length ?? 0,
+    graphError: stored.graphError,
+    roles: team.roles,
+  };
+}
+
+/** 单个分组（编辑器唯一图数据源，§6.3）：flow 组带完整 graph；plain 组不带该键 */
+function teamDetailRow(team: Team, usedByRooms: number, stored: StoredTeamShape): Record<string, unknown> {
+  const row = teamListRow(team, usedByRooms, stored);
+  // 用原始形态判定：坏图的 flow 组没有图可给（graphError 说明原因，编辑器走「重传合法 graph」修复）
+  if (stored.storedKind === 'flow' && stored.graph !== null) row.graph = stored.graph;
+  return row;
+}
+
+/** 原始形态的兜底（读不到时按降级后的 team 推定；正常路径不会命中） */
+function storedFallbackOf(team: Team): StoredTeamShape {
+  return { storedKind: team.kind, graph: team.graph, graphError: null };
+}
+
+/**
+ * POST /sessions/:id/flow-run 的请求体 → 引擎调用（M28-3 / §6.3）：
+ * `{action:'start',task}` / `{action:'decide',branch,reason?}` / `{action:'stop'}`。
+ * 参数上限与工具面同口径（共用 tools.ts 的常量）；引擎抛的 FlowError 由 sendFailure 统一
+ * 映射 400 三段式。
+ */
+function runFlowCommand(db: SqlWriter, sessionId: string, body: unknown): FlowSnapshot {
+  const input: Record<string, unknown> =
+    typeof body === 'object' && body !== null && !Array.isArray(body) ? (body as Record<string, unknown>) : {};
+  const action = input.action;
+  if (action === 'start') {
+    const task = typeof input.task === 'string' ? input.task.trim() : '';
+    if (task.length > FLOW_TASK_MAX_CHARS) {
+      throw new BadRequestError(
+        `task 过长（${task.length} 字，上限 ${FLOW_TASK_MAX_CHARS}）`,
+        `task 传一句话的任务描述（1..${FLOW_TASK_MAX_CHARS} 字，它也是状态条与结束播报里的任务名）；更长的材料落成文件后在 task 里给路径。`,
+      );
+    }
+    return startFlow(flowDepsOf(db), { roomId: sessionId, task });
+  }
+  if (action === 'decide') {
+    const branch = typeof input.branch === 'string' ? input.branch : '';
+    const reason = typeof input.reason === 'string' ? input.reason.trim().slice(0, FLOW_REASON_MAX_CHARS) : '';
+    return decideFlow(flowDepsOf(db), { roomId: sessionId, branch, reason });
+  }
+  if (action === 'stop') {
+    // M28-3 修复轮：只有「run 未结束且还有待结算成员」才需要中断通道——否则交给引擎自然出
+    // run-idle / 正常停止（预检过宽会把「本来就没事可停」也说成 interrupt-unavailable）。
+    const run = readFlowState(db, sessionId);
+    const pending = run === null || run.status === 'ended' ? 0 : run.pending.length;
+    if (pending > 0 && typeof pluginCtx?.subagents?.interrupt !== 'function') {
+      throw new BadRequestError(
+        '停止流程需要中断在跑成员，但当前宿主组合没有 subagents.interrupt',
+        '重启 DSH（正常组合由插件 inject 声明保证 subagents 服务在位）；或先等成员自然结束再 stop。',
+        // 与 `teamagents_flow_run` 同码同第三段（工具侧见 tools.ts 的 interrupt-unavailable 分支）
+        `流程还有 ${pending} 名成员待结算，需要中断通道；请求未被处理，流程状态未改动。`,
+      );
+    }
+    return stopFlow(flowDepsOf(db), { roomId: sessionId });
+  }
+  throw new BadRequestError(
+    `未知 action ${typeof action === 'string' ? `「${action}」` : JSON.stringify(action) ?? '（未传）'}（可用：start、decide、stop）`,
+    'start 带 task；decide 带 branch（reason 可选）；stop 无参数；看状态用 GET /teamagents/sessions/:sessionId/flow-run。',
+  );
 }
 
 /** '/teamagents/roles/x' → ['roles','x']；'/teamagents' 与尾斜杠 → []；空段忽略 */
@@ -1096,7 +1241,7 @@ function safeValidRolesState(): string {
 /** 错误统一出口：业务错误 → 400/404 三段式；库故障 → 丢弃连接回 503 三段式 */
 function sendFailure(res: ServerResponse, error: unknown): void {
   if (error instanceof BadRequestError) {
-    sendError(res, 400, error.summary, error.hint, '请求未被处理，数据未改动。');
+    sendError(res, 400, error.summary, error.hint, error.state);
     return;
   }
   if (error instanceof NotFoundError) {
@@ -1164,6 +1309,13 @@ function sendFailure(res: ServerResponse, error: unknown): void {
       '先 GET /teamagents/roles 查看有效角色 id，再按期望的成员顺序提交 roleIds。',
       safeValidRolesState(),
     );
+    return;
+  }
+  if (error instanceof FlowError) {
+    // M28-3 / §6.3：流程运行面的可预期失败（引擎三段式原样出 400；缺 action 的坏请求是
+    // BadRequestError 的 400 分支，两者互不遮蔽）
+    const parts = describeFlowError(error);
+    sendError(res, 400, parts.summary, parts.hint, parts.state);
     return;
   }
   if (error instanceof RoomError) {
@@ -1241,7 +1393,7 @@ function sendNotFound(res: ServerResponse, pathname: string): void {
     res,
     404,
     `未知路由 ${pathname}`,
-    '可用路由：/teamagents/state、/teamagents/models、/teamagents/presets、/teamagents/roles[/:id|/duplicate]、/teamagents/teams[/:id|/duplicate]、/teamagents/sessions/:sessionId[/enable|/disable|/messages|/interrupt|/reset-team]。',
+    '可用路由：/teamagents/state、/teamagents/models、/teamagents/presets、/teamagents/roles[/:id|/duplicate]、/teamagents/teams[/:id|/duplicate]、/teamagents/sessions/:sessionId[/enable|/disable|/messages|/interrupt|/reset-team|/flow-run]。',
     '请求未被处理，数据未改动。',
   );
 }

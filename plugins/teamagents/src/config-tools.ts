@@ -33,15 +33,19 @@ import {
   getTeam,
   listRoles,
   listTeams,
+  parseFlowGraph,
   updateRole,
   updateTeam,
+  type FlowGraph,
   type IdGen,
   type Role,
+  type SqlDatabase,
   type SqlWriter,
   type Team,
+  type TeamKind,
 } from './db.js';
 import { duplicateRole, duplicateTeam } from './duplicate.js';
-import { isRoomMemberSession } from './rooms.js';
+import { countActiveRoomsByTeam, isRoomMemberSession } from './rooms.js';
 import { FieldValidationError, readDuplicateInput } from './validation.js';
 
 /** 注册时需要的宿主能力（host.ts 装配传 openDb/idGen；与 REST 共用同一条连接与时钟） */
@@ -87,9 +91,12 @@ const ROLE_INPUT_FIELDS = [
   'agentPreset',
 ] as const;
 
-/** 预分组输入字段（roleIds 有序即成员顺序；prompt = 团队约定。v1.14：flow 组的 kind/graph
- * 由 M28-3 的工具面接入，本里程碑只在 REST/db 层生效） */
-const TEAM_INPUT_FIELDS = ['name', 'description', 'prompt', 'roleIds'] as const;
+/**
+ * 预分组输入字段（roleIds 有序即成员顺序；prompt = 团队约定）。
+ * v1.14 / M28-3：`kind`（plain/flow，缺省 plain；update 省略 = 不改）与 `graph`（仅 flow；
+ * plain 带图 → 服务层 400）也走工具面——与 REST POST/PUT /teams 完全同一条服务层实现。
+ */
+const TEAM_INPUT_FIELDS = ['name', 'description', 'prompt', 'roleIds', 'kind', 'graph'] as const;
 
 /** action 的统一说明（两个工具共用：必填项随动作变化） */
 const ACTION_DESCRIPTION =
@@ -152,6 +159,40 @@ const TEAM_VIEW_SCHEMA = {
     id: { type: 'string' },
     name: { type: 'string' },
     description: { type: 'string' },
+    kind: {
+      type: 'string',
+      enum: ['plain', 'flow'],
+      description:
+        '分组二分（v1.14）：plain = 普通任务组（手选名册）；flow = 流程任务组（名册由图推导、只读）。**注意**：flow 组的图坏掉时这里按读路径降级成 plain（读不炸），原始模式看 storedKind',
+    },
+    storedKind: {
+      type: 'string',
+      enum: ['plain', 'flow'],
+      description:
+        '库里的原始模式（不降级）：storedKind=flow 且 graphError 非空 = 这个流程组图坏了，可用 update 传 kind:"flow" + 合法 graph 修复（模式不可互转，别传 plain）',
+    },
+    hasGraph: {
+      type: 'boolean',
+      description: '是否带可用的流程图（true = flow 组且图可解析）；list 默认只看这个布尔值，要读全图加 includeGraph:true',
+    },
+    graphError: {
+      oneOf: [{ type: 'string' }, { type: 'null' }],
+      description: 'flow 组图不可用时的原因摘要（一行）；普通组 / 图正常 = null',
+    },
+    nodeCount: {
+      type: 'integer',
+      description: '流程节点数（卡片徽标「N 节点 · M 分支」；plain 组与坏图恒 0）',
+    },
+    edgeCount: { type: 'integer', description: '流程连线数（plain 组与坏图恒 0）' },
+    usedByRooms: {
+      type: 'integer',
+      description: '当前有多少个在用房间（status=active）是按这个分组开启的；开房时快照，改组不影响已开启房间',
+    },
+    graph: {
+      type: 'object',
+      description:
+        '流程图全量（{nodes:[…],edges:[…]}）：**仅 list + includeGraph:true 或 create/update/duplicate 回执时返回**；plain 组恒不带该键',
+    },
     hasPrompt: {
       type: 'boolean',
       description:
@@ -178,7 +219,21 @@ const TEAM_VIEW_SCHEMA = {
       },
     },
   },
-  required: ['id', 'name', 'description', 'hasPrompt', 'memberCount', 'members'],
+  required: [
+    'id',
+    'name',
+    'description',
+    'kind',
+    'storedKind',
+    'hasGraph',
+    'graphError',
+    'nodeCount',
+    'edgeCount',
+    'usedByRooms',
+    'hasPrompt',
+    'memberCount',
+    'members',
+  ],
   additionalProperties: false,
 } as const;
 
@@ -466,13 +521,74 @@ function roleIndex(db: SqlWriter): Map<string, Role> {
 }
 
 /**
+ * 分组在库里的**原始形态**（M28-3 修复轮：配置面必须能识别「kind=flow 但图坏了」的组）：
+ * `toTeam` 读路径对解析不出图的 flow 组会降级成 plain（读不炸），但编辑器要能认出并修复，
+ * 所以这里按 `teams.kind` 原始列 + 原始图 JSON 给一份**不降级**的投影。
+ */
+export interface StoredTeamShape {
+  /** `teams.kind` 原始列：flow 组即使图坏了也仍是 flow */
+  storedKind: TeamKind;
+  /** 解析后的图（要重新校验/计数就用它）；解析失败或列为空 = null */
+  graph: FlowGraph | null;
+  /** flow 组图不可用时的原因摘要（一行）；普通组 / 图正常 = null */
+  graphError: string | null;
+}
+
+/** 图列为空的原因（kind=flow 但 graph='' 是数据不一致，不是「空图」——空图在校验层已被拒） */
+const STORED_GRAPH_EMPTY = '库里 kind=flow 但流程图列为空（数据不一致）';
+
+/** 图解析失败的原因（形状口径与 db.parseFlowGraph 一致） */
+const STORED_GRAPH_BROKEN = '流程图数据无法解析（不是合法 JSON，或节点/边的形状不符）';
+
+/** 原始列 → 形态投影（普通组恒 graph=null / graphError=null） */
+function storedShapeOf(kind: string, raw: string): StoredTeamShape {
+  const storedKind: TeamKind = kind === 'flow' ? 'flow' : 'plain';
+  if (storedKind !== 'flow') return { storedKind, graph: null, graphError: null };
+  const graph = parseFlowGraph(raw);
+  if (graph !== null) return { storedKind, graph, graphError: null };
+  return { storedKind, graph: null, graphError: raw === '' ? STORED_GRAPH_EMPTY : STORED_GRAPH_BROKEN };
+}
+
+/**
+ * 单个分组的原始形态（不存在 → undefined）。REST `GET /teams/:id` 与工具视图共用同一份口径：
+ * 降级后的 `kind` 仍照旧给，`storedKind / graphError` 让编辑器知道「这是坏图的 flow 组」。
+ */
+export function readTeamStoredShape(db: SqlDatabase, teamId: string): StoredTeamShape | undefined {
+  const row = db.prepare('SELECT kind, graph FROM teams WHERE id = ?').get(teamId) as
+    | { kind: string; graph: string }
+    | undefined;
+  return row === undefined ? undefined : storedShapeOf(row.kind, row.graph);
+}
+
+/** 全部分组的原始形态（REST 列表 / 工具 list 一次查询，不做 N+1） */
+export function readTeamStoredShapes(db: SqlDatabase): Map<string, StoredTeamShape> {
+  const rows = db.prepare('SELECT id, kind, graph FROM teams').all() as Array<{ id: string; kind: string; graph: string }>;
+  return new Map(rows.map((row) => [row.id, storedShapeOf(row.kind, row.graph)]));
+}
+
+/** 视图选项（M28-3：list 默认只给 kind/hasGraph/usedByRooms，写回执与 includeGraph 才带全图） */
+interface TeamViewOptions {
+  /** 是否带团队约定全文（list 默认 false；写回执恒 true） */
+  withPrompt: boolean;
+  /** 是否带流程图全量（list 默认 false，`includeGraph:true` 才给；写回执恒 true） */
+  withGraph: boolean;
+  /** 该分组被多少在用房间占用（`countActiveRoomsByTeam` 的结果；单测/直调可取 0） */
+  usedByRooms: number;
+  /** 库里的原始形态（storedKind / graphError / 计数都从它来；缺省按降级后的 team 推定） */
+  stored: StoredTeamShape;
+}
+
+/**
  * 预分组视图（成员顺序即 team.roles 顺序，不排序）。
  * M16 / D71：团队约定全文只在 `withPrompt` 时返回——list 默认只给 `hasPrompt` 布尔
- * （工具结果进模型上下文，N 个分组 × 4000 字符是固定开销）；create/update/duplicate 回执
- * 与 `list + includePrompt:true` 才带全文。REST `GET /teams` 不受影响，恒返回全文。
- * v1.14：会话策略已移除（成员只剩 id/name/color/enabled）；`:kind/graph` 由 M28-3 接入。
+ * （工具结果进模型上下文，N 个分组 × 4000 字符是固定开销）。
+ * v1.14 / M28-3：`kind / hasGraph / usedByRooms` 恒给；`graph` 只在 `withGraph` 且确有图时给
+ * （plain 组不带该键）——图可能有几十个节点，列表里灌全图是纯浪费。
+ * M28-3 修复轮：`storedKind / graphError / nodeCount / edgeCount` 恒给——
+ * 坏图的 flow 组在 Agent 侧也能认出来（`kind` 是降级后的值，`storedKind` 是原始列），
+ * 卡片徽标「N 节点 · M 分支」与一次 includeGraph 用一个字段就能算出来。
  */
-function teamView(team: Team, roles: Map<string, Role>, withPrompt: boolean): Record<string, unknown> {
+function teamView(team: Team, roles: Map<string, Role>, options: TeamViewOptions): Record<string, unknown> {
   const members = team.roles.map((entry) => ({
     id: entry.roleId,
     name: entry.name,
@@ -483,11 +599,21 @@ function teamView(team: Team, roles: Map<string, Role>, withPrompt: boolean): Re
     id: team.id,
     name: team.name,
     description: team.description,
+    kind: team.kind,
+    // 原始列（不降级）：flow 组即使图坏了也仍是 flow，编辑器据此走「kind:'flow' + 合法 graph」修复
+    storedKind: options.stored.storedKind,
+    hasGraph: team.graph !== null,
+    graphError: options.stored.graphError,
+    // 卡片徽标：flow 组按图算；plain / 坏图恒 0
+    nodeCount: options.stored.graph?.nodes.length ?? 0,
+    edgeCount: options.stored.graph?.edges.length ?? 0,
+    usedByRooms: options.usedByRooms,
     hasPrompt: team.prompt !== '',
     memberCount: members.length,
     members,
   };
-  if (withPrompt) view.prompt = team.prompt;
+  if (options.withPrompt) view.prompt = team.prompt;
+  if (options.withGraph && team.graph !== null) view.graph = team.graph;
   return view;
 }
 
@@ -518,11 +644,36 @@ function teamNamesByRole(db: SqlWriter): Map<string, string[]> {
   return names;
 }
 
-/** 字段比较：数组按元素逐个比（order 也算改动），其余按值比 */
+/** 对象（非数组、非 null）判定：结构化比较的递归入口 */
+function isRecordValue(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+/**
+ * 结构化比较（M28-3 / §6.1 `changed` 的 `graph` 用）：递归比数组与普通对象的**内容**，
+ * 不比较键顺序、不比引用身份。`JSON.stringify` 的字符串比较在「同一份图、对象键顺序不同」
+ * 时会误报改动，所以这里逐键递归（图只有 nodes/edges 与少量原始值，成本可忽略）。
+ */
+function deepValueEqual(before: unknown, after: unknown): boolean {
+  if (before === after) return true;
+  if (Array.isArray(before) && Array.isArray(after)) {
+    return before.length === after.length && before.every((value, index) => deepValueEqual(value, after[index]));
+  }
+  if (isRecordValue(before) && isRecordValue(after)) {
+    const beforeKeys = Object.keys(before);
+    const afterKeys = Object.keys(after);
+    if (beforeKeys.length !== afterKeys.length) return false;
+    return beforeKeys.every((key) => Object.hasOwn(after, key) && deepValueEqual(before[key], after[key]));
+  }
+  return false;
+}
+
+/** 字段比较：数组按元素逐个递归比（order 也算改动），对象按结构比，其余按值比 */
 function sameFieldValue(before: unknown, after: unknown): boolean {
   if (Array.isArray(before) && Array.isArray(after)) {
-    return before.length === after.length && before.every((value, index) => value === after[index]);
+    return before.length === after.length && before.every((value, index) => deepValueEqual(value, after[index]));
   }
+  if (isRecordValue(before) || isRecordValue(after)) return deepValueEqual(before, after);
   return before === after;
 }
 
@@ -552,13 +703,20 @@ function roleFields(role: Role): Record<string, unknown> {
   };
 }
 
-/** 预分组 update 的前后比较投影（roleIds 顺序即成员顺序，顺序变化算改动） */
-function teamFields(team: Team): Record<string, unknown> {
+/**
+ * 预分组 update 的前后比较投影（roleIds 顺序即成员顺序，顺序变化算改动）。
+ * M28-3：`kind` 与 `graph` 也参与比较——`graph` 按结构比（同一份图重传不算改动）。
+ * M28-3 修复轮：`kind` 用**库里原始列**（`storedKind`）而不是降级后的 `team.kind`——坏图的
+ * flow 组重传 `kind:'flow'` + 新图时库里的 kind 根本没变，不该报 `changed:['kind']`。
+ */
+function teamFields(team: Team, storedKind: TeamKind): Record<string, unknown> {
   return {
     name: team.name,
     description: team.description,
     prompt: team.prompt,
     roleIds: team.roles.map((entry) => entry.roleId),
+    kind: storedKind,
+    graph: team.graph,
   };
 }
 
@@ -692,7 +850,7 @@ function teamTool(deps: ConfigToolsDeps): ConfigToolDefinition {
   return {
     name: 'teamagents_team',
     description:
-      '管理预分组（新建/修改/删除/查看/复制）。预分组=开房时选用的角色阵容，成员顺序即群内顺序。可带分组级团队约定（prompt：≤4000 字符，开房时快照进房间、注入 Lead 与每个成员的章程；空=不注入，改它不影响已开启房间）。list 默认只给 hasPrompt（省上下文），要读约定全文加 includePrompt:true；create/update/duplicate 回执恒带全文。用法：action 选 list/create/update/delete/duplicate；update/delete/duplicate 传 id，delete 还要 confirm: true。duplicate 复制说明、团队约定与成员顺序，不碰既有房间（快照语义不变）。',
+      '管理预分组（新建/修改/删除/查看/复制）。分组二分（v1.14）：plain 普通任务组 = 手选角色阵容；flow 流程任务组 = 用流程图编排每一步的角色与分支（名册由图推导、只读）。成员顺序即群内顺序。可带分组级团队约定（prompt：≤4000 字符，开房时快照进房间、注入 Lead 与每个成员的章程；空=不注入，改它不影响已开启房间）。list 默认只给 kind/hasGraph/usedByRooms/hasPrompt（省上下文），要读约定全文加 includePrompt:true、要读流程图加 includeGraph:true；create/update/duplicate 回执恒带约定全文与图。用法：action 选 list/create/update/delete/duplicate；update/delete/duplicate 传 id，delete 还要 confirm: true。duplicate 复制说明、团队约定、成员顺序与流程图（深拷贝 + 重生节点/边 id），不碰既有房间（快照语义不变）。',
     parameters: {
       type: 'object',
       properties: {
@@ -707,6 +865,17 @@ function teamTool(deps: ConfigToolsDeps): ConfigToolDefinition {
             '预分组名（create 必填；duplicate 可选；可含空格、可重名）：duplicate 省略时自动 `<原名>-副本`（被占用则 -副本2…）；显式给出时按该名创建（允许与既有分组重名，与 create 对齐）',
         },
         description: { type: 'string', description: '预分组说明（可选，展示用）' },
+        kind: {
+          type: 'string',
+          enum: ['plain', 'flow'],
+          description:
+            '分组二分（create 缺省 plain；update 省略 = 不改）：plain = 普通任务组（手选 roleIds）；flow = 流程任务组（必须带 graph，成员由图推导，不能传 roleIds）。**模式不可互转**（会不可逆丢图）——要换模式请 duplicate 复制后新建',
+        },
+        graph: {
+          type: 'object',
+          description:
+            '流程图（仅 flow 组）：{nodes:[{id,type,title,prompt,roles:[{roleId,keepSession}],position:{x,y}}],edges:[{id,from,to,branchKey,label?,description?,isDefault?}]}；flow 组必须非空且过校验（恰好 1 个 start、≥1 个 end、非 end 节点恰 1 条默认出口、agent 节点 ≥1 启用角色、agent/decision 节点要有提示词、多出口的非默认边要有分支说明）。plain 组带 graph → 400。update 省略 = 沿用当前图',
+        },
         prompt: {
           type: 'string',
           description:
@@ -716,12 +885,17 @@ function teamTool(deps: ConfigToolsDeps): ConfigToolDefinition {
           type: 'array',
           items: { type: 'string' },
           description:
-            '成员角色 id 的**有序**数组（顺序即群内成员顺序，不要排序）；update 传了就全量替换，省略 = 沿用当前名册。先 action:list 查有效 id',
+            '成员角色 id 的**有序**数组（顺序即群内成员顺序，不要排序）；update 传了就全量替换，省略 = 沿用当前名册。仅 plain 组可传（flow 组的成员由图推导，传了 → 400）。先 action:list 查有效 id',
         },
         includePrompt: {
           type: 'boolean',
           description:
             'list 时是否返回每个分组的团队约定全文（缺省 false：只给 hasPrompt 布尔值，省上下文；要读原文时传 true）。create/update/duplicate 回执不受此开关影响，恒带全文',
+        },
+        includeGraph: {
+          type: 'boolean',
+          description:
+            'list 时是否返回每个流程任务组的完整流程图（缺省 false：只给 hasGraph 布尔值；图可能有几十个节点，列表里灌全图是纯浪费）。create/update/duplicate 回执不受此开关影响，恒带图（plain 组不带）',
         },
         confirm: { type: 'boolean', description: '删除确认：delete 必须为 true，否则拒绝且不删除' },
       },
@@ -743,7 +917,7 @@ function teamTool(deps: ConfigToolsDeps): ConfigToolDefinition {
             type: 'array',
             items: { type: 'string' },
             description:
-              'update 时实际改动的字段名；roleIds（成员集合/顺序）/ prompt（团队约定）有实际差异时也会报出；空数组 = 无实际改动',
+              'update 时实际改动的字段名；roleIds（成员集合/顺序）/ prompt（团队约定）/ kind / graph（按结构比较，同一份图重传不算改动）有实际差异时也会报出；空数组 = 无实际改动',
           },
         },
         required: ['ok'],
@@ -762,30 +936,71 @@ function teamTool(deps: ConfigToolsDeps): ConfigToolDefinition {
           const roles = roleIndex(db);
           // M16 / D71：默认只给 hasPrompt（省上下文）；includePrompt:true 才逐条带全文
           const withPrompt = input.includePrompt === true;
-          return jsonSafe({ ok: true, teams: listTeams(db).map((team) => teamView(team, roles, withPrompt)) });
+          // M28-3 / §6.1：图同理——默认只给 hasGraph，includeGraph:true 才带全图
+          const withGraph = input.includeGraph === true;
+          const used = countActiveRoomsByTeam(db); // 单次查询覆盖全部分组（不做 N+1）
+          const stored = readTeamStoredShapes(db); // 同上：一次查询给全部原始形态
+          return jsonSafe({
+            ok: true,
+            teams: listTeams(db).map((team) =>
+              teamView(team, roles, {
+                withPrompt,
+                withGraph,
+                usedByRooms: used.get(team.id) ?? 0,
+                stored: stored.get(team.id) ?? { storedKind: team.kind, graph: team.graph, graphError: null },
+              }),
+            ),
+          });
         }
         if (action === 'create') {
           const team = createTeam(db, pickFields(input, TEAM_INPUT_FIELDS), deps.gen);
-          return jsonSafe({ ok: true, team: teamView(team, roleIndex(db), true) });
+          // 新分组不可能已被房间占用；写回执恒带约定全文与图（§6.1）
+          return jsonSafe({
+            ok: true,
+            team: teamView(team, roleIndex(db), {
+              withPrompt: true,
+              withGraph: true,
+              usedByRooms: 0,
+              stored: readTeamStoredShape(db, team.id) ?? { storedKind: team.kind, graph: team.graph, graphError: null },
+            }),
+          });
         }
         if (action === 'duplicate') {
           // M15 / §25.3：与 REST POST /teamagents/teams/duplicate 共用服务层同一实现（不绕 HTTP）
           const parsed = readDuplicateInput(duplicateBodyOf(input, id), 'team');
           const team = duplicateTeam(db, parsed, deps.gen);
           if (team === undefined) throwNotFound(deps, db, 'team', id);
-          return jsonSafe({ ok: true, team: teamView(team, roleIndex(db), true) });
+          // 复制体是全新的分组（没有房间用过它）；图是深拷贝 + 重生 id 的那一份
+          return jsonSafe({
+            ok: true,
+            team: teamView(team, roleIndex(db), {
+              withPrompt: true,
+              withGraph: true,
+              usedByRooms: 0,
+              stored: readTeamStoredShape(db, team.id) ?? { storedKind: team.kind, graph: team.graph, graphError: null },
+            }),
+          });
         }
         if (action === 'update') {
           const before = getTeam(db, id);
           if (before === undefined) throwNotFound(deps, db, 'team', id);
+          // changed 的 kind 比较用**原始列**：坏图的 flow 组重传 kind:'flow' 不算改动（库里 kind 没变）
+          const storedKind = readTeamStoredShape(db, id)?.storedKind ?? before.kind;
           const patch = pickFields(input, TEAM_INPUT_FIELDS);
           const team = updateTeam(db, id, patch, deps.gen);
           if (team === undefined) throwNotFound(deps, db, 'team', id);
-          // changed 按**实际差异**报：字段名取补丁里真实变化的键（roleIds 是有序比较，仅重排也算改动）
+          // changed 按**实际差异**报：字段名取补丁里真实变化的键（roleIds 是有序比较，仅重排也算改动；
+          // graph 是结构比较，键顺序不同但内容相同不算改动）
+          const used = countActiveRoomsByTeam(db).get(team.id) ?? 0;
           return jsonSafe({
             ok: true,
-            team: teamView(team, roleIndex(db), true),
-            changed: changedFields(teamFields(before), teamFields(team), patch),
+            team: teamView(team, roleIndex(db), {
+              withPrompt: true,
+              withGraph: true,
+              usedByRooms: used,
+              stored: readTeamStoredShape(db, team.id) ?? { storedKind: team.kind, graph: team.graph, graphError: null },
+            }),
+            changed: changedFields(teamFields(before, storedKind), teamFields(team, storedKind), patch),
           });
         }
         if (input.confirm !== true) rejectTeamDelete(deps, db, id);

@@ -150,7 +150,7 @@ describe('迁移 v13：v12 旧库升级', () => {
     db.close();
   });
 
-  it('旧房间读路径：flow_graph=\'\' 按普通任务组（enabled + 名册可用、无 flow 字段）', () => {
+  it('旧房间读路径：flow_graph=\'\' 按普通任务组（enabled + 名册可用、flow 为 plain 视图）', () => {
     const db = seedV12();
     migrateSchema(db);
     const room = loadLeadRoom(db, 'session-old')!;
@@ -163,7 +163,8 @@ describe('迁移 v13：v12 旧库升级', () => {
     expect(state.teamName).toBe('旧分组');
     expect(state.roster.map((entry) => entry.roleId)).toEqual(['role-a']);
     expect(state.roster[0]!.memberStatus).toBe('idle');
-    expect(Object.hasOwn(state, 'flow')).toBe(false);
+    // M28-3 / §6.4：旧房间（flow_graph=''）的房间 flow 视图恒 {kind:'plain'}
+    expect(state.flow).toEqual({ kind: 'plain' });
     db.close();
   });
 
