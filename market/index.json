@@ -38,11 +38,11 @@
       "versions": [
         {
           "version": "0.1.5",
-          "publishTimestamp": 1796725257,
+          "publishTimestamp": 1796917524,
           "source": {
             "type": "git",
             "url": "https://github.com/zh880517/dsh_plugins",
-            "commit": "2b57e95108f1ef3419d028d36bacfffc8e09bd12",
+            "commit": "179f8b6d2dbfd4bfef39a5d5d0a233a64ad0962e",
             "path": "plugins/aiworkflow"
           }
         },
@@ -87,11 +87,11 @@
       "versions": [
         {
           "version": "0.1.2",
-          "publishTimestamp": 1796725257,
+          "publishTimestamp": 1796917524,
           "source": {
             "type": "git",
             "url": "https://github.com/zh880517/dsh_plugins",
-            "commit": "2b57e95108f1ef3419d028d36bacfffc8e09bd12",
+            "commit": "179f8b6d2dbfd4bfef39a5d5d0a233a64ad0962e",
             "path": "plugins/handoff"
           }
         },
@@ -151,11 +151,11 @@
       "versions": [
         {
           "version": "0.10.5",
-          "publishTimestamp": 1796725257,
+          "publishTimestamp": 1796917524,
           "source": {
             "type": "git",
             "url": "https://github.com/zh880517/dsh_plugins",
-            "commit": "2b57e95108f1ef3419d028d36bacfffc8e09bd12",
+            "commit": "179f8b6d2dbfd4bfef39a5d5d0a233a64ad0962e",
             "path": "plugins/kinemesh"
           }
         },
@@ -251,11 +251,11 @@
       "versions": [
         {
           "version": "0.3.5",
-          "publishTimestamp": 1796725257,
+          "publishTimestamp": 1796917524,
           "source": {
             "type": "git",
             "url": "https://github.com/zh880517/dsh_plugins",
-            "commit": "2b57e95108f1ef3419d028d36bacfffc8e09bd12",
+            "commit": "179f8b6d2dbfd4bfef39a5d5d0a233a64ad0962e",
             "path": "plugins/stock-push"
           }
         },
@@ -338,8 +338,8 @@
         "zh": "TeamAgents"
       },
       "description": {
-        "en": "Role-based multi-agent group chat: define roles and pre-grouped teams, turn a new session into an IM room where the Lead dispatches tasks to real subagent members. Roles carry persona and duty only; each team member gets a session policy — resident (one session reused across rounds) or one-shot (one session reused within a single task round, retiring when the round ends) — pick one of eight built-in cartoon human-head avatars tinted by the role color (or auto-assign by name), bind a DSH Agent preset to give a role its own tools and skills (visible only to that role), and each room gets its own scratch directory under .teamagents/<session-id>/. @mentions route messages to specific members, the member bar shows live status with a stop button, and members can @-hand off to each other. The chat view highlights mentions, opens member cards, copies file paths and produced artifacts with one click, stamps each bubble with its local time (HH:mm for today, YYYY-MM-DD HH:mm otherwise, 24-hour), and declares a per-team development loop (v1.13.0): the loop roles cannot be dispatched outside a loop, the Lead routes freely inside it, an optional plan review signed by the planning role gates entry, and ending the loop resets every loop role. Agents can also create and edit roles and teams directly through tools, without opening the config page. Development pipeline (v1.6.0): hand the Lead a task list and the room runs it in order through dev/review/test/... stages with a PIPELINE_VERDICT gate protocol and automatic retries, one session per task round for one-shot members and one across rounds for resident members, rebuild for a fresh session and reset_team between batches, plus a progress bar with pause/skip/retry/rebuild controls. Group-level session policy (v1.7.0, the only place since v1.11.0): set each member's session policy per team (one-shot / resident) without changing the role itself — the same role can be one-shot in one team and resident in another, and the override directly decides each pipeline stage's fresh/sticky behavior. Copy roles and teams (v1.9.0): duplicate an existing role or team as a template to tweak — the config page's copy button prefills a new-item form (nothing is created until you save), and agents can create copies directly with the duplicate action; auto-generated names append the 副本 (copy) suffix and increment. Team playbook (v1.10.0): give a pre-grouped team a shared playbook of up to 4000 characters (per-round workflow, hand-off rules, gate conventions); it is snapshotted into the room at startup and injected into the Lead's and every member's charter — write once for the whole team, changing the team never affects rooms already open, and an empty playbook injects nothing. Host-parity hardening (v1.8.0, borrowed from DSH Agent Teams): liveness reconciliation keeps stuck members and pipeline stages from hanging forever after a missed subagent event, a per-room pipeline task cap rejects oversized batches instead of silently trimming, and optional write scopes produce advisory overlap warnings for concurrent members; settlement degradation (conclusion archive write failure) is now surfaced in pipeline status.",
-        "zh": "角色化多 Agent 群聊协作：预定义角色与预分组，把新建会话变成 IM 群聊房间，Lead 派发任务给真实子代理成员；角色只承载人格与职责，会话策略在预分组里逐成员设置——常驻（跨轮复用同一会话）或单任务（本轮任务内复用同一会话，本轮结束退场），可选用 8 个内置卡通人头像（线稿）并按角色颜色染色（或按名字自动分配），可绑定 DSH Agent preset 获得角色专属工具与技能（只有该角色可见），每个房间自动拥有 .teamagents/<会话 id>/ 会话临时目录。@成员 定向路由、成员栏实时状态与停止、成员间 @ 交接，群聊视图支持 @高亮、成员卡片、一键复制文件路径与产物，并在气泡尾部标注本地时间（当天 HH:mm，跨日 YYYY-MM-DD HH:mm，24 小时制）。房间流程（v1.13.0）：分组声明参与开发循环的角色，可选「进入循环前需要方案审阅」（只有任务规划能签发批准）；未进入循环不能派这些角色，循环内由 Lead 按问题自由派发，结束循环时全部重置。AI 可直接管理角色与分组（配置工具），不用打开配置页。开发流水线（v1.6.0）：把任务列表交给 Lead，房间按序自动推进 dev/review/test 等阶段（PIPELINE_VERDICT 判定协议 + 失败自动回退），单任务成员在本轮任务内复用会话、常驻成员跨轮复用，支持 rebuild 换新会话与 reset_team 结束本轮，群聊页签有进度条与暂停/跳过/重试/重建控制。分组级成员会话策略（v1.7.0，v1.11.0 起是唯一入口）：在预分组里为每个成员单独选 单任务/常驻（不改变角色本身），同一角色在不同分组可用不同策略，覆盖值直接决定流水线阶段 fresh/sticky。角色/分组复制（v1.9.0）：以既有角色或预分组为模板快速派生——配置页「复制」按钮预填新建表单（保存才创建），Agent 也可用工具的 duplicate 动作直接创建；自动生成 `-副本` 名并递增，改完即可用。分组团队约定（v1.10.0）：给预分组写一段 ≤4000 字符的共用规矩（每轮流程、交接、门禁口径等），开房时快照进房间并自动注入 Lead 与每个成员的章程——写一次全组生效，改分组不影响已开房间，留空则零注入。宿主能力对齐（v1.8.0，借鉴 DSH Agent Teams）：活性对账（漏 subagent 事件后自动纠正卡住的成员与流水线阶段）、任务板容量上限（超限拒绝而非静默裁剪）、可选的写域重叠建议（并发成员只提示不阻止），并把结算降级（结论档案落盘失败）显式化进流水线状态。"
+        "en": "Role-based multi-agent collaboration for DeepSeek Harness: define roles (persona, duty prompt, default model/effort) and turn any session into an IM room where the Lead decomposes work and dispatches it to real subagent members, with @mention routing, member-to-member @ handoff, a member bar with live status and stop, a per-room scratch directory, and bubble Markdown rendering (headings, GFM tables, lists, quotes, rules). v1.14 splits task groups into two kinds. Plain task groups are just a role roster plus a team agreement: the Lead dispatches freely, with no nodes, branches or gate. Flow task groups are driven by a hand-drawn flowchart you edit on a full-page canvas: agent nodes bind one or more roles and run them in parallel, every role declares whether it keeps its session when leaving the node, nodes have exits with an exactly-one default exit, and twelve validation rules keep the graph executable. While a flow runs, the Lead decides branches from the node prompt, member outputs and each exit description, single-exit nodes advance automatically, unknown or empty branches fall back to the default exit, back edges are unlimited, and a dispatch gate only lets the Lead dispatch the roles bound to the current node. The room shows a node execution status bar with eight states, a node track (back-edge retry, failure, waiting and paused markers), role chips, branch chips with hover descriptions, a 5-second end-of-flow collapse, and a red downgrade banner when the stored graph no longer validates. Roles can bind a DSH Agent preset for role-only tools and skills, pick one of eight built-in avatars tinted by role color, and both roles and task groups can be duplicated; agents can also manage configuration directly through tools.",
+        "zh": "角色化多 Agent 协作插件：预定义角色（身份描述、职责、默认模型）并把普通会话变成 IM 群聊房间——Lead 拆解任务派发给真实子代理成员，支持 @成员 定向路由、成员间 @ 交接、成员栏实时状态与停止、房间会话临时目录。v1.14 起任务组二分：普通任务组 = 角色 + 团队约定，Lead 自由派发无闸门；流程任务组 = 整页画布手绘流程图，节点绑定角色并行执行、每个角色声明退出时是否保留会话，出口有且仅一条默认出口、12 条校验保证可执行；运行时由 Lead 按提示词、成员产出与出口说明判断分支，单出口自动前进、未知分支走默认、回边不限次，派发闸门只放行当前节点绑定的角色。房间顶部节点执行状态条：八态、节点轨道、角色与分支 chips、结束折叠、坏图降级。另含气泡 Markdown 渲染（标题、表格、列表、引用、分隔线）、角色复制与 Agent preset 绑定、内置头像。"
       },
       "icon": "../plugins/teamagents/icon.svg",
       "author": "zh880517",
@@ -357,10 +357,22 @@
           "roles",
           "dispatch",
           "multi-agent",
+          "flow",
+          "workflow",
           "dsh"
         ]
       },
       "versions": [
+        {
+          "version": "1.14.0",
+          "publishTimestamp": 1796917524,
+          "source": {
+            "type": "git",
+            "url": "https://github.com/zh880517/dsh_plugins",
+            "commit": "179f8b6d2dbfd4bfef39a5d5d0a233a64ad0962e",
+            "path": "plugins/teamagents"
+          }
+        },
         {
           "version": "1.13.0",
           "publishTimestamp": 1796725257,
@@ -448,16 +460,6 @@
             "type": "git",
             "url": "https://github.com/zh880517/dsh_plugins",
             "commit": "e319b084208e5639a8782026ce07d242fe4fff66",
-            "path": "plugins/teamagents"
-          }
-        },
-        {
-          "version": "1.10.1",
-          "publishTimestamp": 1796291457,
-          "source": {
-            "type": "git",
-            "url": "https://github.com/zh880517/dsh_plugins",
-            "commit": "e9be6214975b41ecd60aa14c0c2a082faecb5d59",
             "path": "plugins/teamagents"
           }
         }
