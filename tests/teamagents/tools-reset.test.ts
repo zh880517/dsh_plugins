@@ -1,7 +1,6 @@
-// M12 / T3 团队重置（reset_team，D59；M24 / D80 语义 =「结束本轮」）守门：五态清理矩阵
-// （not_started/idle/error/ended/running + interrupt）、resident 不动、child/child_name 置 NULL、
-// dispatch_count 归零、pipeline running 三段式拒绝、收尾播报与计数。会话策略只能由预分组设置
-// （M24 / D80 删掉 roles.lifecycle）。内存 node:sqlite + 真实数据层；subagents 给假件（记录 interrupt）。
+// 团队重置守门（v1.14 / M28：reset_team = 成员全量重置，与会话策略无关）：
+// 已激活成员 → child 置空 + member_status=reset；在跑先 interrupt；not_started 不动；
+// 中断通道缺失/抛错 → 400 三段式且簿记未改动；重复调用幂等；名册/历史/派发计数保留。
 import { describe, expect, it } from 'vitest';
 import { createRole, createTeam, migrateSchema, type IdGen } from '../../plugins/teamagents/src/db.js';
 import type {
@@ -10,8 +9,7 @@ import type {
   SubagentStartSpec,
   SubagentsService,
 } from '../../plugins/teamagents/src/dispatch.js';
-import { loadPipeline } from '../../plugins/teamagents/src/pipeline-tasks.js';
-import { enableRoom, loadDispatchRoom } from '../../plugins/teamagents/src/rooms.js';
+import { enableRoom, loadDispatchRoom, RoomError } from '../../plugins/teamagents/src/rooms.js';
 import { NodeSqliteDb } from '../../plugins/teamagents/src/sqlite.js';
 import { registerLeadTools, type LeadToolsDeps } from '../../plugins/teamagents/src/tools.js';
 
@@ -28,23 +26,20 @@ interface FakeSubagents extends SubagentsService {
 }
 
 function fakeSubagents(options: { interruptError?: Error } = {}): FakeSubagents {
-  let n = 0;
   const fake: FakeSubagents = {
     starts: [],
     prompts: [],
     interrupts: [],
     async startActivation(spec: SubagentStartSpec): Promise<SubagentActivationLike> {
       fake.starts.push(spec);
-      n += 1;
-      return { childId: `child-${n}`, name: spec.name ?? `child-${n}`, messageId: `m-${n}` };
+      return { childId: `child-${fake.starts.length}`, name: spec.name ?? 'child' };
     },
     async prompt(request: SubagentPromptRequestLike): Promise<{ messageId?: unknown }> {
       fake.prompts.push(request);
       return { messageId: 'mp' };
     },
     interrupt(targetSessionId: string, authority: { kind: 'user' }): void {
-      // P0 回归闸门（修复轮 3）：只经 this 访问记录——宿主 subagents.interrupt 实现读
-      // this.manager，依赖方法调用绑定 this；实现若解构裸调用，这里 TypeError 使用例红。
+      // P0 回归闸门：只经 this 访问记录——宿主实现读 this.manager，依赖方法调用绑定 this。
       this.interrupts.push({ targetSessionId, authority });
       if (options.interruptError !== undefined) throw options.interruptError;
     },
@@ -65,8 +60,8 @@ function mountTools(deps: LeadToolsDeps): { tools: RegisteredTool[]; dispose: ()
   const tools: RegisteredTool[] = [];
   const ctx = {
     tools: {
-      register(definition: Omit<RegisteredTool, 'when'>, options: { when: RegisteredTool['when'] }) {
-        tools.push({ ...definition, when: options.when });
+      register(definition: Omit<RegisteredTool, 'when'>, registration: { when: RegisteredTool['when'] }) {
+        tools.push({ ...definition, when: registration.when });
         return () => {};
       },
     },
@@ -75,8 +70,6 @@ function mountTools(deps: LeadToolsDeps): { tools: RegisteredTool[]; dispose: ()
 }
 
 const ROOM = 'session-lead';
-/** 五态矩阵用到的 task 成员：not_started / idle / error / ended / running */
-const TASK_NAMES = ['Dev', 'Review', 'Test', 'Push', 'Ops'] as const;
 
 interface Harness {
   db: NodeSqliteDb;
@@ -91,16 +84,14 @@ async function setup(options: { interrupt?: boolean; interruptError?: Error } = 
   const db = new NodeSqliteDb(':memory:');
   migrateSchema(db);
   const gen = makeGen();
-  const publisher = createRole(db, { name: 'Publisher', description: '推送部署' }, gen);
-  const roleIds: Record<string, string> = { Publisher: publisher.id };
-  const teamMembers: Array<{ roleId: string; lifecycle: 'resident' | 'task' }> = [{ roleId: publisher.id, lifecycle: 'resident' }];
-  for (const name of TASK_NAMES) {
-    const role = createRole(db, { name, description: `${name} 单任务成员` }, gen);
+  const roleIds: Record<string, string> = {};
+  const ids: string[] = [];
+  for (const name of ['Publisher', 'Dev', 'Ops'] as const) {
+    const role = createRole(db, { name, description: `${name} 成员` }, gen);
     roleIds[name] = role.id;
-    teamMembers.push({ roleId: role.id, lifecycle: 'task' });
+    ids.push(role.id);
   }
-  // 会话策略只能由预分组设置（M24 / D80：角色库已无 lifecycle）；手选 roleIds 开启 = 全员常驻
-  const team = createTeam(db, { name: '重置矩阵组', members: teamMembers }, gen);
+  const team = createTeam(db, { name: '重置矩阵组', roleIds: ids }, gen);
   await enableRoom(
     db,
     { sessionId: ROOM, teamId: team.id },
@@ -114,7 +105,6 @@ async function setup(options: { interrupt?: boolean; interruptError?: Error } = 
     gen,
     subagents,
     requestId: () => `req-${++req}`,
-    leadAgentOf: (sessionId: string) => (sessionId === ROOM ? { id: sessionId } : undefined),
   };
   const mounted = mountTools(deps);
   return { db, gen, subagents, tools: mounted.tools, roleIds, dispose: mounted.dispose };
@@ -128,7 +118,7 @@ function toolOf(h: Harness, name: string): RegisteredTool {
 
 const EXEC = { agent: { id: ROOM } };
 
-async function expectToolError(promise: Promise<unknown>, ...phrases: string[]): Promise<Error> {
+async function expectResetError(promise: Promise<unknown>, _code: string, ...phrases: string[]): Promise<Error> {
   const error = await promise.then(
     () => new Error('应当抛错'),
     (e: unknown) => e as Error,
@@ -139,16 +129,18 @@ async function expectToolError(promise: Promise<unknown>, ...phrases: string[]):
   return error;
 }
 
-function setMember(h: Harness, name: string, status: string, child: string | null, dispatchCount: number): void {
+function setMember(h: Harness, name: string, status: string, child: string | null, dispatchCount: number, writeScopes = '[]'): void {
   h.db
-    .prepare('UPDATE room_members SET child_session_id = ?, child_name = ?, member_status = ?, dispatch_count = ? WHERE room_id = ? AND role_id = ?')
-    .run(child, child === null ? null : name.toLowerCase(), status, dispatchCount, ROOM, h.roleIds[name]!);
+    .prepare(
+      'UPDATE room_members SET child_session_id = ?, child_name = ?, member_status = ?, dispatch_count = ?, write_scopes = ? WHERE room_id = ? AND role_id = ?',
+    )
+    .run(child, child === null ? null : name.toLowerCase(), status, dispatchCount, writeScopes, ROOM, h.roleIds[name]!);
 }
 
-function memberRow(h: Harness, name: string): { child_session_id: string | null; child_name: string | null; member_status: string; dispatch_count: number } {
+function memberRow(h: Harness, name: string): { child_session_id: string | null; child_name: string | null; member_status: string; dispatch_count: number; write_scopes: string } {
   return h.db
-    .prepare('SELECT child_session_id, child_name, member_status, dispatch_count FROM room_members WHERE room_id = ? AND role_id = ?')
-    .get(ROOM, h.roleIds[name]!) as { child_session_id: string | null; child_name: string | null; member_status: string; dispatch_count: number };
+    .prepare('SELECT child_session_id, child_name, member_status, dispatch_count, write_scopes FROM room_members WHERE room_id = ? AND role_id = ?')
+    .get(ROOM, h.roleIds[name]!) as { child_session_id: string | null; child_name: string | null; member_status: string; dispatch_count: number; write_scopes: string };
 }
 
 function systemContents(h: Harness, roomId = ROOM): string[] {
@@ -159,151 +151,106 @@ function systemContents(h: Harness, roomId = ROOM): string[] {
   ).map((row) => row.content);
 }
 
-/** 五态铺场：Dev=not_started / Review=idle / Test=error / Push=ended / Ops=running；Publisher=resident idle */
-function seedFiveStates(h: Harness): void {
-  setMember(h, 'Review', 'idle', 'child-review', 3);
-  setMember(h, 'Test', 'error', 'child-test', 2);
-  setMember(h, 'Push', 'ended', 'child-push', 1);
-  setMember(h, 'Ops', 'running', 'child-ops', 5);
-  setMember(h, 'Publisher', 'idle', 'child-pub', 7);
+/** Dev=idle / Ops=running / Publisher=not_started；Dev/Ops 带旧写域声明与派发计数 */
+function seedStates(h: Harness): void {
+  setMember(h, 'Dev', 'idle', 'child-dev', 3, '["src"]');
+  setMember(h, 'Ops', 'running', 'child-ops', 5, '["plugins/a"]');
 }
 
-async function createPipeline(h: Harness): Promise<void> {
-  await toolOf(h, 'teamagents_pipeline_create').execute(
-    {
-      stages: [
-        { id: 'dev', role: 'Dev', kind: 'work' },
-        { id: 'push', role: 'Publisher', kind: 'work' },
-      ],
-      tasks: [{ title: '实现登录接口' }],
-    },
-    EXEC,
-  );
-}
-
-describe('teamagents_reset_team（D59）', () => {
-  it('五态清理矩阵：全部 task 成员 child/计数归零 + not_started；running 先 interrupt；resident 一律不动', async () => {
+describe('teamagents_reset_team（成员全量重置）', () => {
+  it('已激活成员：child/child_name 清空 + 状态 reset + 计数归零 + 写域清空；running 先 interrupt；not_started 不动', async () => {
     const h = await setup();
-    seedFiveStates(h);
+    seedStates(h);
     const result = (await toolOf(h, 'teamagents_reset_team').execute({}, EXEC)) as {
       ok: boolean;
       cleared: number;
       interrupted: number;
       systemSeq: number;
     };
-    expect(result.ok).toBe(true);
-    expect(result.cleared).toBe(5);
-    expect(result.interrupted).toBe(1);
+    expect(result).toMatchObject({ ok: true, cleared: 2, interrupted: 1 });
     expect(typeof result.systemSeq).toBe('number');
-
-    for (const name of TASK_NAMES) {
-      expect(memberRow(h, name), name).toEqual({ child_session_id: null, child_name: null, member_status: 'not_started', dispatch_count: 0 });
-    }
-    // resident 成员行一字不动（D57 粘滞语义：常驻从头到尾保留）
-    expect(memberRow(h, 'Publisher')).toEqual({ child_session_id: 'child-pub', child_name: 'publisher', member_status: 'idle', dispatch_count: 7 });
-    // 只有 running 的那个被中断（fire-and-return，authority=user）
+    expect(memberRow(h, 'Dev')).toEqual({
+      child_session_id: null,
+      child_name: null,
+      member_status: 'reset',
+      dispatch_count: 0,
+      write_scopes: '[]',
+    });
+    expect(memberRow(h, 'Ops')).toEqual({
+      child_session_id: null,
+      child_name: null,
+      member_status: 'reset',
+      dispatch_count: 0,
+      write_scopes: '[]',
+    });
+    // 从未激活：保持「未激活」不动
+    expect(memberRow(h, 'Publisher')).toEqual({
+      child_session_id: null,
+      child_name: null,
+      member_status: 'not_started',
+      dispatch_count: 0,
+      write_scopes: '[]',
+    });
     expect(h.subagents.interrupts).toEqual([{ targetSessionId: 'child-ops', authority: { kind: 'user' } }]);
-    // 收尾播报（system，带计数；M24 / D80 措辞 =「本轮结束」）
-    const contents = systemContents(h);
-    expect(contents.at(-1)).toBe('本轮结束：5 个单任务成员已收尾（1 个在跑已中断），下一轮 @/派发将拉起全新子代理');
+    expect(systemContents(h).at(-1)).toBe('本轮结束：2 名成员已重置（1 个在跑已中断），下一轮 @/派发将拉起全新子代理');
     h.dispose();
   });
 
-  it('not_started / idle / error / ended 无需 interrupt（幂等），重复 reset 仍安全', async () => {
+  it('重复 reset 仍安全（幂等：无在跑可中断、状态保持 reset）', async () => {
     const h = await setup();
-    seedFiveStates(h);
-    // 第一次把 running 之外清掉（对已 not_started 的 Dev 幂等）
+    seedStates(h);
     await toolOf(h, 'teamagents_reset_team').execute({}, EXEC);
     const second = (await toolOf(h, 'teamagents_reset_team').execute({}, EXEC)) as { cleared: number; interrupted: number };
-    expect(second).toMatchObject({ ok: true, cleared: 5, interrupted: 0 }); // 全部已是 not_started：无在跑可中断
-    expect(h.subagents.interrupts).toHaveLength(1); // 只有第一次的 Ops
+    expect(second).toMatchObject({ ok: true, cleared: 2, interrupted: 0 });
+    expect(h.subagents.interrupts).toHaveLength(1);
+    expect(memberRow(h, 'Ops')).toMatchObject({ member_status: 'reset' });
     h.dispose();
   });
 
-  it('pipeline_status=running → 三段式拒绝（A4：先 pause/teardown），团队簿记未改动', async () => {
-    const h = await setup();
-    seedFiveStates(h);
-    await createPipeline(h);
-    expect(loadPipeline(h.db, ROOM)!.status).toBe('running');
-    const error = await expectToolError(toolOf(h, 'teamagents_reset_team').execute({}, EXEC), '正在自动推进', 'teardown');
-    expect(error.message).toContain('pipeline_control');
-    // 未改动：Ops 仍在跑、Publisher 未动、无中断调用
-    expect(memberRow(h, 'Ops')).toMatchObject({ member_status: 'running', child_session_id: 'child-ops' });
-    expect(memberRow(h, 'Publisher')).toMatchObject({ member_status: 'idle', child_session_id: 'child-pub' });
-    expect(h.subagents.interrupts).toHaveLength(0);
-    h.dispose();
-  });
-
-  it('pipeline 已暂停（paused）→ 允许重置', async () => {
-    const h = await setup();
-    seedFiveStates(h);
-    await createPipeline(h);
-    await toolOf(h, 'teamagents_pipeline_control').execute({ action: 'pause' }, EXEC);
-    const result = (await toolOf(h, 'teamagents_reset_team').execute({}, EXEC)) as { ok: boolean; cleared: number; interrupted: number };
-    // create 已把 Dev 拉起（running）+ Ops 合成 running：两个在跑都要中断
-    expect(result).toMatchObject({ ok: true, cleared: 5, interrupted: 2 });
-    expect(h.subagents.interrupts.map((entry) => entry.targetSessionId).sort()).toEqual(['child-1', 'child-ops']);
-    h.dispose();
-  });
-
-  it('宿主中断通道缺失且存在 running task 成员 → 三段式拒绝，团队簿记未改动', async () => {
+  it('宿主中断通道缺失且存在在跑成员 → 400 三段式，簿记未改动', async () => {
     const h = await setup({ interrupt: false });
-    seedFiveStates(h);
-    await expectToolError(toolOf(h, 'teamagents_reset_team').execute({}, EXEC), '中断通道不可用');
+    seedStates(h);
+    await expectResetError(toolOf(h, 'teamagents_reset_team').execute({}, EXEC), 'interrupt-unavailable', '中断通道不可用');
     expect(memberRow(h, 'Ops')).toMatchObject({ member_status: 'running', child_session_id: 'child-ops' });
-    expect(memberRow(h, 'Review')).toMatchObject({ member_status: 'idle', dispatch_count: 3 });
+    expect(memberRow(h, 'Dev')).toMatchObject({ member_status: 'idle', dispatch_count: 3 });
     h.dispose();
   });
 
-  it('interrupt 调用抛错 → 三段式（interrupt-failed），团队簿记未改动', async () => {
+  it('interrupt 抛错 → 400 三段式（interrupt-failed），簿记未改动', async () => {
     const h = await setup({ interruptError: new Error('中断通道炸了') });
-    seedFiveStates(h);
-    await expectToolError(toolOf(h, 'teamagents_reset_team').execute({}, EXEC), '中断在跑成员', '中断通道炸了');
+    seedStates(h);
+    await expectResetError(toolOf(h, 'teamagents_reset_team').execute({}, EXEC), 'interrupt-failed', '中断在跑成员', '中断通道炸了');
     expect(memberRow(h, 'Ops')).toMatchObject({ member_status: 'running', child_session_id: 'child-ops' });
-    expect(memberRow(h, 'Review')).toMatchObject({ member_status: 'idle', dispatch_count: 3 });
+    expect(memberRow(h, 'Dev')).toMatchObject({ member_status: 'idle' });
     h.dispose();
   });
 
-  it('只有常驻成员的房间：cleared=0、不中断、resident 不动、播报仍落', async () => {
+  it('全是 not_started 的房间：cleared=0、不中断、播报仍落', async () => {
     const h = await setup();
-    await enableRoom(
-      h.db,
-      { sessionId: 'session-resident-only', roleIds: [h.roleIds.Publisher!] },
-      { sessionCheck: async () => ({ exists: true, blank: true }), gen: h.gen },
-    );
-    h.db
-      .prepare("UPDATE room_members SET child_session_id = 'child-solo', member_status = 'running', dispatch_count = 2 WHERE room_id = ?")
-      .run('session-resident-only');
-    const result = (await toolOf(h, 'teamagents_reset_team').execute({}, { agent: { id: 'session-resident-only' } })) as {
-      cleared: number;
-      interrupted: number;
-    };
+    const result = (await toolOf(h, 'teamagents_reset_team').execute({}, EXEC)) as { cleared: number; interrupted: number };
     expect(result).toMatchObject({ ok: true, cleared: 0, interrupted: 0 });
-    const row = h.db
-      .prepare('SELECT child_session_id, member_status, dispatch_count FROM room_members WHERE room_id = ?')
-      .get('session-resident-only') as { child_session_id: string | null; member_status: string; dispatch_count: number };
-    expect(row).toEqual({ child_session_id: 'child-solo', member_status: 'running', dispatch_count: 2 });
     expect(h.subagents.interrupts).toHaveLength(0);
-    expect(systemContents(h, 'session-resident-only').at(-1)).toContain('本轮结束：0 个单任务成员已收尾');
+    expect(systemContents(h).at(-1)).toContain('0 名成员已重置');
     h.dispose();
   });
 
-  it('清理后名册快照与 room_messages 历史保留；房间仍可用（@ 拉起新子代理的域名收敛）', async () => {
+  it('名册 / 群聊历史保留，房间仍可用（reset 后名册人数不变）', async () => {
     const h = await setup();
-    seedFiveStates(h);
+    seedStates(h);
     const before = systemContents(h).length;
     await toolOf(h, 'teamagents_reset_team').execute({}, EXEC);
     const room = loadDispatchRoom(h.db, ROOM)!;
-    expect(room.members.map((member) => member.name).sort()).toEqual(['Dev', 'Ops', 'Publisher', 'Push', 'Review', 'Test']);
-    // 历史消息不删（只多一条收尾播报）
+    expect(room.members.map((member) => member.name).sort()).toEqual(['Dev', 'Ops', 'Publisher']);
     expect(systemContents(h).length).toBe(before + 1);
+    setMember(h, 'Ops', 'running', 'child-new', 6);
+    expect(memberRow(h, 'Ops')).toMatchObject({ member_status: 'running', child_session_id: 'child-new' });
     h.dispose();
   });
 
   it('非房间会话 / 无身份 → 三段式拒绝', async () => {
     const h = await setup();
-    await expectToolError(toolOf(h, 'teamagents_reset_team').execute({}, { agent: { id: 'session-stranger' } }), '未开启');
-    await expectToolError(toolOf(h, 'teamagents_reset_team').execute({}, {}), '无法识别调用者会话');
+    await expectResetError(toolOf(h, 'teamagents_reset_team').execute({}, { agent: { id: 'session-stranger' } }), 'room-not-enabled', '未开启');
+    await expectResetError(toolOf(h, 'teamagents_reset_team').execute({}, {}), 'identity', '无法识别调用者会话');
     h.dispose();
   });
 
@@ -321,9 +268,23 @@ describe('teamagents_reset_team（D59）', () => {
       requestId: () => 'req',
     };
     const mounted = mountTools(failing);
-    const reset = mounted.tools.find((entry) => entry.name === 'teamagents_reset_team')!;
-    expect(reset.when({ agent: { id: ROOM } })).toBe(false);
+    expect(mounted.tools.find((entry) => entry.name === 'teamagents_reset_team')!.when({ agent: { id: ROOM } })).toBe(false);
     mounted.dispose();
+    h.dispose();
+  });
+
+  it('rooms.resetTeam 服务层错误码齐备（RoomError 三段式）', async () => {
+    const h = await setup({ interrupt: false });
+    seedStates(h);
+    try {
+      const { resetTeam } = await import('../../plugins/teamagents/src/rooms.js');
+      resetTeam(h.db, ROOM, { gen: h.gen, subagents: h.subagents });
+      throw new Error('应当抛错');
+    } catch (error) {
+      expect(error).toBeInstanceOf(RoomError);
+      expect((error as RoomError).code).toBe('interrupt-unavailable');
+      expect((error as RoomError).hint.length).toBeGreaterThan(0);
+    }
     h.dispose();
   });
 });

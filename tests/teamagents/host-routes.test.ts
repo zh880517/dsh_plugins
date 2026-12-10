@@ -11,7 +11,6 @@ import { DatabaseSync } from 'node:sqlite';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { apply, replayAlignRooms } from '../../plugins/teamagents/src/host.js';
 import { createRole as dbCreateRole, migrateSchema } from '../../plugins/teamagents/src/db.js';
-import { createPipeline, getRoomTask } from '../../plugins/teamagents/src/pipeline-tasks.js';
 import { NodeSqliteDb, closeDatabase, displayPath, openDatabase } from '../../plugins/teamagents/src/sqlite.js';
 
 interface Mounted {
@@ -298,7 +297,7 @@ describe('state 与 OPTIONS', () => {
     expect(json).toEqual({
       available: true,
       counts: { roles: 0, teams: 0 },
-      db: { version: 12, home: dataHome, path: path.join(home, 'teamagents.db'), migratedFrom: false },
+      db: { version: 13, home: dataHome, path: path.join(home, 'teamagents.db'), migratedFrom: false },
       reason: null,
     });
   });
@@ -551,8 +550,6 @@ describe('teams 路由与角色级联', () => {
       description: '',
       color: 'green',
       sort: 0,
-      lifecycle: 'resident',
-      lifecycleOverride: '',
     });
 
     const replaced = (await call(mounted, 'PUT', `/teamagents/teams/${team.id}`, { roleIds: [r1.id] })).json.team;
@@ -563,97 +560,47 @@ describe('teams 路由与角色级联', () => {
     expect((await call(mounted, 'GET', '/teamagents/teams')).json.teams).toEqual([]);
   });
 
-  it('GET /teams 名册为 roles 投影（不含 prompt/模型字段，含 lifecycle 生效值与 lifecycleOverride 覆盖值）', async () => {
+  it('GET /teams 名册为 roles 投影（不含 prompt/模型字段，也不再有会话策略字段）', async () => {
     const r = await createRole('R', { prompt: '秘密章程', model: 'deepseek-chat' });
     const team = (await call(mounted, 'POST', '/teamagents/teams', { name: 'T', roleIds: [r.id] })).json.team;
-    expect(Object.keys(team.roles[0]).sort()).toEqual(['color', 'description', 'lifecycle', 'lifecycleOverride', 'name', 'roleId', 'sort']);
-    expect(team.roles[0].lifecycle).toBe('resident');
-    expect(team.roles[0].lifecycleOverride).toBe('');
+    expect(Object.keys(team.roles[0]).sort()).toEqual(['color', 'description', 'name', 'roleId', 'sort']);
+    expect(team.kind).toBe('plain');
+    expect(team.graph).toBeNull();
   });
 
-  it('PUT /teams 走旧 roleIds 入口保留既有会话策略（F1：不静默清空覆盖）', async () => {
-    const a = await createRole('M13F1A');
-    const b = await createRole('M13F1B');
-    const c = await createRole('M13F1C');
-    const team = (
-      await call(mounted, 'POST', '/teamagents/teams', {
-        name: 'F1REST组',
-        members: [
-          { roleId: a.id, lifecycle: 'task' },
-          { roleId: b.id, lifecycle: 'resident' },
-          { roleId: c.id },
-        ],
-      })
-    ).json.team;
+  it('POST /teams kind=flow：图落库、名册由图推导；plain 带图 / flow 空图 → 400', async () => {
+    const dev = await createRole('FlowRestDev');
+    const qa = await createRole('FlowRestQA');
+    const graph = {
+      nodes: [
+        { id: 'n1', type: 'start', title: '开始', prompt: '', roles: [], position: { x: 40, y: 40 } },
+        { id: 'n2', type: 'agent', title: '开发', prompt: '写代码', roles: [{ roleId: dev.id, keepSession: false }], position: { x: 300, y: 40 } },
+        { id: 'n3', type: 'agent', title: '测试', prompt: '跑测试', roles: [{ roleId: qa.id, keepSession: true }], position: { x: 300, y: 150 } },
+        { id: 'n4', type: 'end', title: '结束', prompt: '', roles: [], position: { x: 560, y: 40 } },
+      ],
+      edges: [
+        { id: 'e1', from: 'n1', to: 'n2', branchKey: 'default', isDefault: true },
+        { id: 'e2', from: 'n1', to: 'n3', branchKey: 'pass', isDefault: false, description: '并行测试' },
+        { id: 'e3', from: 'n2', to: 'n4', branchKey: 'default', isDefault: true },
+        { id: 'e4', from: 'n3', to: 'n4', branchKey: 'default', isDefault: true },
+      ],
+    };
+    const flow = (await call(mounted, 'POST', '/teamagents/teams', { name: '流程 REST 组', kind: 'flow', graph })).json.team;
+    expect(flow.kind).toBe('flow');
+    expect(flow.graph).toEqual(graph);
+    expect(flow.roles.map((entry: any) => entry.roleId)).toEqual([dev.id, qa.id]);
 
-    // roleIds 重排：覆盖随角色保留
-    const reordered = (await call(mounted, 'PUT', `/teamagents/teams/${team.id}`, { roleIds: [c.id, b.id, a.id] })).json.team;
-    expect(reordered.roles.map((entry: any) => [entry.roleId, entry.lifecycle, entry.lifecycleOverride])).toEqual([
-      [c.id, 'resident', ''],
-      [b.id, 'resident', 'resident'],
-      [a.id, 'task', 'task'],
-    ]);
-
-    // roleIds 移除 c：保留项覆盖不变，c 连同覆盖丢弃
-    const removed = (await call(mounted, 'PUT', `/teamagents/teams/${team.id}`, { roleIds: [a.id, b.id] })).json.team;
-    expect(removed.roles.map((entry: any) => [entry.roleId, entry.lifecycleOverride])).toEqual([
-      [a.id, 'task'],
-      [b.id, 'resident'],
-    ]);
-  });
-
-  it('POST/PUT /teams 接受 members（逐成员会话策略）：生效值与覆盖值、快照按分组取值', async () => {
-    const resident = await createRole('M13Resident');
-    const oneShot = await createRole('M13OneShot');
-    // M24 / D80：角色没有自带策略，members[].lifecycle 是唯一设置位置（覆盖 task / 覆盖 resident）
-    const team = (
-      await call(mounted, 'POST', '/teamagents/teams', {
-        name: '覆盖组',
-        members: [
-          { roleId: resident.id, lifecycle: 'task' },
-          { roleId: oneShot.id, lifecycle: 'resident' },
-        ],
-      })
-    ).json.team;
-    expect(team.roles.map((entry: any) => [entry.lifecycle, entry.lifecycleOverride])).toEqual([
-      ['task', 'task'],
-      ['resident', 'resident'],
-    ]);
-
-    // 按分组 enable：快照固化生效值（D3 快照语义）
-    mounted.sessionQuery.value = blankSessions('sess-m13-team');
-    await call(mounted, 'POST', '/teamagents/sessions/sess-m13-team/enable', { teamId: team.id });
-    const state = (await call(mounted, 'GET', '/teamagents/sessions/sess-m13-team')).json;
-    expect(state.roster.map((entry: any) => entry.lifecycle).sort()).toEqual(['resident', 'task']);
-
-    // PUT 改回未覆盖：lifecycleOverride=''，生效值回落缺省常驻（不再有角色库默认可跟随）
-    const updated = (
-      await call(mounted, 'PUT', `/teamagents/teams/${team.id}`, {
-        members: [{ roleId: resident.id }, { roleId: oneShot.id, lifecycle: '' }],
-      })
-    ).json.team;
-    expect(updated.roles.map((entry: any) => [entry.lifecycle, entry.lifecycleOverride])).toEqual([
-      ['resident', ''],
-      ['resident', ''],
-    ]);
-
-    // members 与 roleIds 同时给 → 400 三段式
-    const conflict = expectSelfHealing(
-      await call(mounted, 'POST', '/teamagents/teams', { name: '冲突', roleIds: [resident.id], members: [{ roleId: resident.id }] }),
+    const plainWithGraph = expectSelfHealing(
+      await call(mounted, 'POST', '/teamagents/teams', { name: '坏 plain', kind: 'plain', graph }),
       400,
     );
-    expect(conflict.summary).toContain('members');
-    expect(conflict.summary).toContain('roleIds');
-
-    // 非法 lifecycle → 400 三段式，分组未落库
-    const bad = expectSelfHealing(
-      await call(mounted, 'POST', '/teamagents/teams', { name: '坏值', members: [{ roleId: resident.id, lifecycle: 'TASK' }] }),
+    expect(plainWithGraph.summary).toContain('不能带流程图');
+    const flowEmpty = expectSelfHealing(
+      await call(mounted, 'POST', '/teamagents/teams', { name: '坏 flow', kind: 'flow', graph: { nodes: [], edges: [] } }),
       400,
     );
-    expect(bad.summary).toContain('lifecycle');
-    expect((await call(mounted, 'GET', '/teamagents/teams')).json.teams.map((entry: any) => entry.name)).not.toContain('坏值');
+    expect(flowEmpty.summary).toContain('不能为空');
   });
-
   it('DELETE /roles/:id 级联移除引用并在 removedFromTeams 里列出', async () => {
     const before = (await call(mounted, 'GET', '/teamagents/state')).json.counts;
     const r1 = await createRole('X1');
@@ -745,7 +692,6 @@ describe('sessions 房间路由（M2-1）', () => {
     expect(state.counts).toEqual({ messages: 2 });
     expect(state.scratchDir).toBeNull(); // cwd 读不到 → 降级为 NULL（开启照常成功，D32）
     expect(state.roster.map((entry: any) => entry.name).sort()).toEqual(['EnArch', 'EnDev']);
-    expect(state.roster.every((entry: any) => entry.lifecycle === 'resident')).toBe(true);
 
     // enable 即挂章程：live Agent 的 systemPrompt 段注册成功
     expect(agent.sections).toHaveLength(1);
@@ -769,25 +715,6 @@ describe('sessions 房间路由（M2-1）', () => {
     await call(mounted, 'PUT', `/teamagents/roles/${role.id}`, { name: 'SoloDev2' });
     const state = (await call(mounted, 'GET', '/teamagents/sessions/sess-enable-2')).json;
     expect(state.roster[0].name).toBe('SoloDev');
-  });
-
-  it('enable 固化会话策略：task 成员进房间后 state roster 带 task；改分组不影响已开启房间', async () => {
-    const role = await createRole('TaskMember');
-    const team = (await call(mounted, 'POST', '/teamagents/teams', { name: '策略组', members: [{ roleId: role.id, lifecycle: 'task' }] })).json.team;
-    mounted.sessionQuery.value = blankSessions('sess-lifecycle-1');
-    mounted.agents.set('sess-lifecycle-1', fakeAgent('sess-lifecycle-1'));
-
-    const { status } = await call(mounted, 'POST', '/teamagents/sessions/sess-lifecycle-1/enable', { teamId: team.id });
-    expect(status).toBe(200);
-    const state = (await call(mounted, 'GET', '/teamagents/sessions/sess-lifecycle-1')).json;
-    expect(state.enabled).toBe(true);
-    expect(state.scratchDir).toBeNull();
-    expect(state.roster[0].lifecycle).toBe('task');
-
-    // 快照语义（D3）：分组改回常驻不改变已开启房间
-    await call(mounted, 'PUT', `/teamagents/teams/${team.id}`, { members: [{ roleId: role.id, lifecycle: 'resident' }] });
-    const after = (await call(mounted, 'GET', '/teamagents/sessions/sess-lifecycle-1')).json;
-    expect(after.roster[0].lifecycle).toBe('task');
   });
 
   it('POST disable：成功取消、卸章程、房间消息全删', async () => {
@@ -892,155 +819,11 @@ describe('sessions 房间路由（M2-1）', () => {
   });
 });
 
-// ---- M26 / D82–D84：房间级流程设置（GET 读 / PUT 改；循环中 PUT 被拒） -------------------
-describe('sessions/:id/flow（M26 / D82）', () => {
-  /** 建一个带流程声明的分组并按它开房（角色名即快照，开房时校验名册齐全） */
-  async function seedFlowRoom(sessionId: string, names: { dev: string; qa: string }): Promise<void> {
-    const dev = await createRole(names.dev, { description: '写代码' });
-    const qa = await createRole(names.qa, { description: '跑测试' });
-    const team = (
-      await call(mounted, 'POST', '/teamagents/teams', {
-        name: `流程组-${sessionId}`,
-        flowTemplate: { roles: [names.dev, names.qa], requireReview: true },
-        members: [{ roleId: dev.id }, { roleId: qa.id }],
-      })
-    ).json.team;
-    mounted.sessionQuery.value = blankSessions(sessionId);
-    const enabled = await call(mounted, 'POST', `/teamagents/sessions/${sessionId}/enable`, { teamId: team.id });
-    expect(enabled.status).toBe(200);
-  }
-
-  const ZERO_FLOW = { enabled: false, roles: [], requireReview: false, loopState: 'idle', loopTask: '', planReview: null };
-
-  it('GET /flow：未开启房间 → 200 + 零值 flow（轮询语义不报错）；PUT → 400 三段式', async () => {
-    const read = await call(mounted, 'GET', '/teamagents/sessions/sess-flow-none/flow');
-    expect(read.status).toBe(200);
-    expect(read.json).toEqual({ flow: ZERO_FLOW });
-
-    const write = expectSelfHealing(
-      await call(mounted, 'PUT', '/teamagents/sessions/sess-flow-none/flow', { enabled: true, roles: ['FlowX'] }),
-      400,
-    );
-    expect(write.summary).toContain('未开启');
-  });
-
-  it('开房快照流程：GET /flow 给出快照；/sessions/:id 的 flow 同源；enable 播报流程已启用', async () => {
-    await seedFlowRoom('sess-flow-1', { dev: 'FlowDev', qa: 'FlowQA' });
-
-    const read = await call(mounted, 'GET', '/teamagents/sessions/sess-flow-1/flow');
-    expect(read.status).toBe(200);
-    expect(read.json.flow).toEqual({
-      enabled: true,
-      roles: ['FlowDev', 'FlowQA'],
-      requireReview: true,
-      loopState: 'idle',
-      loopTask: '',
-      planReview: null,
-    });
-    // 房间状态与 /flow 同源（同一 loadRoomFlow）
-    const state = (await call(mounted, 'GET', '/teamagents/sessions/sess-flow-1')).json;
-    expect(state.flow).toEqual(read.json.flow);
-
-    // enable 的 system 播报带上流程声明（快照生效的可见证据）
-    const messages = (await call(mounted, 'GET', '/teamagents/sessions/sess-flow-1/messages')).json.messages as Array<{
-      kind: string;
-      content: string;
-    }>;
-    const notice = messages.find((message) => message.kind === 'system' && message.content.includes('流程已启用'));
-    expect(notice?.content).toContain('流程已启用：FlowDev → FlowQA');
-    expect(notice?.content).toContain('需方案审阅批准');
-  });
-
-  it('PUT /flow：关闭 → 零值；再启用并改角色顺序 / requireReview；落库是 JSON 快照', async () => {
-    const off = await call(mounted, 'PUT', '/teamagents/sessions/sess-flow-1/flow', { enabled: false });
-    expect(off.status).toBe(200);
-    expect(off.json).toEqual({ flow: ZERO_FLOW });
-    expect((openDatabase().prepare('SELECT flow_decl FROM rooms WHERE id = ?').get('sess-flow-1') as { flow_decl: string }).flow_decl).toBe('');
-
-    const on = await call(mounted, 'PUT', '/teamagents/sessions/sess-flow-1/flow', {
-      enabled: true,
-      roles: ['FlowQA', 'FlowDev'],
-      requireReview: false,
-    });
-    expect(on.status).toBe(200);
-    expect(on.json.flow).toMatchObject({ enabled: true, roles: ['FlowQA', 'FlowDev'], requireReview: false, loopState: 'idle' });
-    const row = openDatabase().prepare('SELECT flow_decl FROM rooms WHERE id = ?').get('sess-flow-1') as { flow_decl: string };
-    expect(JSON.parse(row.flow_decl)).toEqual({ roles: ['FlowQA', 'FlowDev'], requireReview: false });
-  });
-
-  it('PUT /flow：名册缺角色 → 400（不改库）；enabled 但 roles 空 → 400', async () => {
-    const missing = expectSelfHealing(
-      await call(mounted, 'PUT', '/teamagents/sessions/sess-flow-1/flow', { enabled: true, roles: ['FlowDev', '名册外角色'] }),
-      400,
-    );
-    expect(missing.summary).toContain('不在房间名册里');
-    expect(missing.summary).toContain('名册外角色');
-    // 失败不动库：上一条用例改的顺序仍在
-    expect((await call(mounted, 'GET', '/teamagents/sessions/sess-flow-1/flow')).json.flow.roles).toEqual(['FlowQA', 'FlowDev']);
-
-    const empty = expectSelfHealing(
-      await call(mounted, 'PUT', '/teamagents/sessions/sess-flow-1/flow', { enabled: true, roles: [] }),
-      400,
-    );
-    expect(empty.summary).toContain('至少要选一个流程角色');
-  });
-
-  it('PUT /flow：循环进行中 → 400 loop-active（先结束循环），循环状态不被改', async () => {
-    openDatabase().prepare("UPDATE rooms SET loop_state = 'active', loop_task = 'T9' WHERE id = ?").run('sess-flow-1');
-    try {
-      const blocked = expectSelfHealing(
-        await call(mounted, 'PUT', '/teamagents/sessions/sess-flow-1/flow', { enabled: false }),
-        400,
-      );
-      expect(blocked.summary).toContain('循环进行中');
-      expect((await call(mounted, 'GET', '/teamagents/sessions/sess-flow-1/flow')).json.flow).toMatchObject({
-        enabled: true,
-        loopState: 'active',
-        loopTask: 'T9',
-      });
-    } finally {
-      // 同一 DB 供后续用例共享：复原循环状态
-      openDatabase().prepare("UPDATE rooms SET loop_state = 'idle', loop_task = '' WHERE id = ?").run('sess-flow-1');
-    }
-  });
-
-  it('enable body 的 flow:false：按分组开房但不启用流程（分组模板仍保留）；flow 非布尔 → 400', async () => {
-    const offRole = await createRole('FlowOffDev');
-    const team = (
-      await call(mounted, 'POST', '/teamagents/teams', {
-        name: '关流程组',
-        flowTemplate: { roles: ['FlowOffDev'], requireReview: false },
-        roleIds: [offRole.id],
-      })
-    ).json.team;
-    mounted.sessionQuery.value = blankSessions('sess-flow-off');
-    const enabled = await call(mounted, 'POST', '/teamagents/sessions/sess-flow-off/enable', { teamId: team.id, flow: false });
-    expect(enabled.status).toBe(200);
-    // 房间侧未启用：flow 零值
-    expect((await call(mounted, 'GET', '/teamagents/sessions/sess-flow-off/flow')).json.flow).toEqual(ZERO_FLOW);
-    // 分组侧模板仍在（开房只是不启用，不删声明）
-    const teams = (await call(mounted, 'GET', '/teamagents/teams')).json.teams as Array<{ id: string; flowTemplate: unknown }>;
-    expect(teams.find((entry) => entry.id === team.id)?.flowTemplate).toEqual({ roles: ['FlowOffDev'], requireReview: false });
-
-    // flow 非布尔 → 校验层 400 三段式（在会话核验之前）
-    const bad = expectSelfHealing(
-      await call(mounted, 'POST', '/teamagents/sessions/sess-flow-bad/enable', { teamId: team.id, flow: 'yes' }),
-      400,
-    );
-    expect(bad.summary).toContain('flow 必须是布尔值');
-  });
-});
-
 describe('Lead 工具与 agent/created 重挂（M2-1）', () => {
-  it('apply 注册 Lead 工具 + 流水线四件 + 两件成员工具（mention / plan_approve）+ 两件配置工具 + 一件活性对账 + 循环工具，与路由共存；when 由房间表/成员表派生', async () => {
+  it('apply 注册 Lead 工具 + 成员 mention + 两件配置工具 + 活性对账 + 团队重置，与路由共存；when 由房间表/成员表派生', async () => {
     expect(mounted.tools.map((tool) => tool.name).sort()).toEqual([
       'teamagents_dispatch',
-      'teamagents_loop',
       'teamagents_mention',
-      'teamagents_pipeline_control',
-      'teamagents_pipeline_create',
-      'teamagents_pipeline_status',
-      'teamagents_plan_approve',
       'teamagents_post',
       'teamagents_reconcile',
       'teamagents_reset_team',
@@ -1053,8 +836,8 @@ describe('Lead 工具与 agent/created 重挂（M2-1）', () => {
     mounted.sessionQuery.value = blankSessions('sess-tool-1');
     await call(mounted, 'POST', '/teamagents/sessions/sess-tool-1/enable', { roleIds: [role.id] });
     for (const tool of mounted.tools) {
-      // M26 / D84：plan_approve 与 mention 同款——成员工具，Lead 会话不可见
-      if (tool.name === 'teamagents_mention' || tool.name === 'teamagents_plan_approve') {
+      // mention 是成员工具：Lead 会话不可见
+      if (tool.name === 'teamagents_mention') {
         // 成员工具：Lead 会话不可见（还不是任何房间的成员子会话）
         expect(tool.when({ agent: { id: 'sess-tool-1' } })).toBe(false);
         expect(tool.when({ agent: { id: 'sess-no-room' } })).toBe(false);
@@ -1108,15 +891,10 @@ describe('Lead 工具与 agent/created 重挂（M2-1）', () => {
       expect(agent.sections).toHaveLength(1);
       expect(agent.sections[0]!.input.name).toBe('teamagents:lead-charter');
       expect(agent.sections[0]!.input.text).toContain('SweepRole');
-      // 新 host 也注册了同款 Lead 工具 + 流水线四件 + 两件成员工具 + 两件配置工具 + 一件活性对账 + 循环工具（多 host 实例共存无冲突）
+      // 新 host 也注册了同款 Lead 工具 + 成员 mention + 两件配置工具 + 活性对账 + 团队重置（多 host 实例共存无冲突）
       expect(fresh.tools.map((tool) => tool.name).sort()).toEqual([
         'teamagents_dispatch',
-        'teamagents_loop',
         'teamagents_mention',
-        'teamagents_pipeline_control',
-        'teamagents_pipeline_create',
-        'teamagents_pipeline_status',
-        'teamagents_plan_approve',
         'teamagents_post',
         'teamagents_reconcile',
         'teamagents_reset_team',
@@ -1791,7 +1569,7 @@ describe('state 的数据目录与旧库迁移（M10）', () => {
       expect(state.json.counts.roles).toBe(1); // 读的就是复制后的新库
       const target = path.join(dsh, 'teamagents', 'teamagents.db');
       expect(state.json.db).toEqual({
-        version: 12,
+        version: 13,
         home: displayPath(path.join(dsh, 'teamagents')),
         path: target,
         migratedFrom: true,
@@ -1824,7 +1602,7 @@ describe('state 的数据目录与旧库迁移（M10）', () => {
       expect(state.status).toBe(200);
       expect(state.json.available).toBe(true); // 回退旧库继续可用，不丢数据
       expect(state.json.counts.roles).toBe(1);
-      expect(state.json.db.version).toBe(12);
+      expect(state.json.db.version).toBe(13);
       expect(state.json.db.path).toBe(path.resolve(legacyFile));
       expect(state.json.db.home).toBe(displayPath(legacyDir));
       expect(state.json.db.migratedFrom).toBe(false);
@@ -2174,79 +1952,5 @@ describe('会话临时目录（M8 / D32）', () => {
     } finally {
       fs.rmSync(cwd, { recursive: true, force: true });
     }
-  });
-});
-
-describe('流水线自动推进挂点（M12 / T2，设计 §22.6）', () => {
-  /**
-   * 轮询等待条件成立（审查修复 M8）：结算/派发链是 fire-and-forget，固定 sleep 在慢 CI
-   * 上有偶发 flaky 风险；改成「条件满足即返回，超时才失败」。
-   */
-  async function waitFor(predicate: () => boolean, timeoutMs = 3000): Promise<void> {
-    const deadline = Date.now() + timeoutMs;
-    while (!predicate()) {
-      if (Date.now() > deadline) throw new Error('等待流水线推进超时（fire-and-forget 链未在时限内完成）');
-      await new Promise((resolve) => setTimeout(resolve, 5));
-    }
-  }
-
-  it('agent/created → kick 派发首阶段；subagent/end → 结算后自动派发下一阶段', async () => {
-    const dev = await createRole('PipeDev');
-    const review = await createRole('PipeReview');
-    const sessionId = 'sess-pipeline-1';
-    mounted.sessionQuery.value = blankSessions(sessionId);
-    const agent = fakeAgent(sessionId);
-    mounted.agents.set(sessionId, agent);
-    const enabled = await call(mounted, 'POST', `/teamagents/sessions/${sessionId}/enable`, { roleIds: [dev.id, review.id] });
-    expect(enabled.status).toBe(200);
-
-    const db = openDatabase();
-    createPipeline(db, {
-      roomId: sessionId,
-      definition: {
-        stages: [
-          { id: 'dev', role: 'PipeDev', kind: 'work' },
-          { id: 'review', role: 'PipeReview', kind: 'gate', failTo: 'dev' },
-        ],
-        autoAdvance: true,
-        maxAttempts: 3,
-      },
-      tasks: [{ title: '管线任务', detail: '验收：两阶段' }],
-      gen: { taskId: () => 'task-pipe-1', now: () => '2026-12-03T00:00:00.000Z' },
-    });
-
-    // agent/created 兜底链：attach 成功后 kick → 首阶段派发（parent = live Agent）
-    const created = mounted.listeners.get('agent/created') ?? [];
-    expect(created.length).toBeGreaterThan(0);
-    const startsBefore = mounted.subagentStarts.length;
-    for (const listener of created) listener({ agent });
-    await waitFor(() => mounted.subagentStarts.length === startsBefore + 1);
-    expect(mounted.subagentStarts.length).toBe(startsBefore + 1);
-    let task = getRoomTask(db, sessionId, 'task-pipe-1')!;
-    expect(task).toMatchObject({ stage: 'dev', stageStatus: 'running', attempts: 1, status: 'active' });
-    const child = task.stageChild!;
-    expect(child).not.toBeNull();
-
-    // subagent/end(completed) → 成员行状态机 + settlement 收口 → 自动派发 review（gate）
-    const ends = mounted.listeners.get('subagent/end') ?? [];
-    expect(ends.length).toBeGreaterThan(0);
-    for (const listener of ends) listener({ id: child, stopReason: 'completed', lastAssistantMessage: 'dev 完成\nD:\\repo\\a.cs' });
-    // 条件等待：结算推进 + 下一阶段派发都完成（无固定 sleep）
-    await waitFor(() => {
-      const current = getRoomTask(db, sessionId, 'task-pipe-1');
-      return current?.stage === 'review' && current.stageStatus === 'running' && mounted.subagentStarts.length === startsBefore + 2;
-    });
-    task = getRoomTask(db, sessionId, 'task-pipe-1')!;
-    expect(task).toMatchObject({ stage: 'review', stageStatus: 'running', attempts: 1 });
-    expect(task.artifacts).toEqual(['D:\\repo\\a.cs']);
-    expect(mounted.subagentStarts.length).toBe(startsBefore + 2);
-    // 阶段播报进群（meta.pipeline 契约）
-    const messages = (await call(mounted, 'GET', `/teamagents/sessions/${sessionId}/messages`)).json.messages as Array<{
-      kind: string;
-      content: string;
-      meta: any;
-    }>;
-    const start = messages.find((message) => message.kind === 'system' && message.content.includes('dev 阶段开始'));
-    expect(start?.meta).toEqual({ pipeline: { taskId: 'task-pipe-1', seq: 1, stage: 'dev', round: 1 } });
   });
 });

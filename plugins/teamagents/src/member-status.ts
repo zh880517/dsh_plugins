@@ -13,12 +13,11 @@
 // - 详细错误摘要不在 end payload 里（无 diagnostic 字段）：由 M2-2 的 turn/end(error)
 //   投影消息承载；本模块的 system 文案给出结束原因的语义标签。
 //
-// 状态映射（Lead 已批准；M8/D30 引入分叉，M24/D80 收敛）：
-// - completed → idle + system「<名> 已完成当前任务」（resident）/「<名> 已完成本轮这一步（会话保留到本轮结束）」（task）
-//   ——两种策略都不在这里退场；退场只由「本轮结束」触发（流水线任务结算 / reset_team 置 ended）。
+// 状态映射（Lead 已批准；M8/D30 引入分叉，M24/D80 收敛，v1.14 / D85 彻底移除会话策略）：
+// - completed → idle + system「<名> 已完成当前任务」（会话保留，可继续复用）
 // - aborted   → ended（M4 interrupt 接线时复用；不发系统消息）
 // - error / max-tokens / refusal / 未知 → error + system「<名> 执行出错：<标签>」
-// 策略从成员快照读（parseMemberSnapshot：v4 前旧快照回填 resident）。
+// 成员行状态只由本模块与 dispatch/interrupt/reset_team 写；成员快照不再读会话策略。
 import { insertRoomMessage, parseMemberSnapshot } from './rooms.js';
 import type { SqlWriter } from './db.js';
 
@@ -49,13 +48,13 @@ function stopReasonLabel(stopReason: string): string {
 function findMemberByChild(
   db: SqlWriter,
   childSessionId: string,
-): { roomId: string; roleId: string; name: string; lifecycle: string; memberStatus: string } | undefined {
+): { roomId: string; roleId: string; name: string; memberStatus: string } | undefined {
   const row = db
     .prepare('SELECT room_id, role_id, member_status, snapshot FROM room_members WHERE child_session_id = ? LIMIT 1')
     .get(childSessionId) as { room_id: string; role_id: string; member_status: string; snapshot: string } | undefined;
   if (row === undefined) return undefined;
   const snapshot = parseMemberSnapshot(row);
-  return { roomId: row.room_id, roleId: row.role_id, name: snapshot.name, lifecycle: snapshot.lifecycle, memberStatus: row.member_status };
+  return { roomId: row.room_id, roleId: row.role_id, name: snapshot.name, memberStatus: row.member_status };
 }
 
 /**
@@ -78,14 +77,14 @@ export function applySubagentStart(db: SqlWriter, info: SubagentRunEventInfo): M
 }
 
 /**
- * subagent/end → 状态机收口（§4.3）：completed → **idle** + system（两种会话策略同口径；
- * 播报按策略区分措辞）；aborted → ended（M4 复用，无系统消息）；error/max-tokens/refusal/未知 →
+ * subagent/end → 状态机收口（§4.3）：completed → **idle** + system（会话保留，可继续复用）；
+ * aborted → ended（M4 复用，无系统消息）；error/max-tokens/refusal/未知 →
  * error + system（含结束原因标签；详细错误摘要由 M2-2 的 turn/end(error) 投影消息承载）。
  *
- * 幂等与终态守卫：`idle` 重复 end 只认第一次；**`ended` 是「本轮已退场」的终态**——同一 child
- * 迟到/重复的 completed 一律 ignored，绝不把已退场成员翻回 idle（否则下一轮会复用旧会话，
- * 与该 child 的 `fresh` 派生相矛盾）。
- * @returns updated / ignored（反查未命中=非本插件子代理、形态异常、状态未变或已退场）
+ * 幂等与终态守卫：`idle` 重复 end 只认第一次；**`ended` 是「已停止 / 已结束」的终态**——同一
+ * child 迟到/重复的 completed 一律 ignored，绝不把已结束成员翻回 idle（否则下一次派发会复用
+ * 本应作废的旧会话）。
+ * @returns updated / ignored（反查未命中=非本插件子代理、形态异常、状态未变或已结束）
  */
 export function applySubagentEnd(db: SqlWriter, info: SubagentRunEventInfo, ts: string): MemberStatusOutcome {
   const childSessionId = typeof info?.id === 'string' && info.id !== '' ? info.id : undefined;
@@ -95,21 +94,13 @@ export function applySubagentEnd(db: SqlWriter, info: SubagentRunEventInfo, ts: 
   if (member === undefined) return 'ignored';
 
   if (stopReason === 'completed') {
-    // M24 / D80：两种会话策略在这里都**回 idle**——单任务成员的会话在本轮任务内保持可续投
-    // （本轮可被反复派发，上下文不丢）；它的退场由「本轮结束」触发（流水线任务结算 / reset_team
-    // 置 ended），不是每跑完一次就退场。播报按策略区分措辞，成员栏状态一致。
+    // v1.14 / D80 收口：completed 一律回 idle——会话保持可续投（@ / 派发复用，上下文不丢）；
+    // 换新会话只由用户动作（重置团队 / 中断）或 ended/not_started 状态触发。
     if (member.memberStatus === 'idle' || member.memberStatus === 'ended') return 'ignored';
     db.prepare(
       "UPDATE room_members SET member_status = 'idle' WHERE room_id = ? AND role_id = ? AND child_session_id = ?",
     ).run(member.roomId, member.roleId, childSessionId);
-    insertSystemMessage(
-      db,
-      member.roomId,
-      member.lifecycle === 'task'
-        ? `${member.name} 已完成本轮这一步（会话保留到本轮结束）`
-        : `${member.name} 已完成当前任务`,
-      ts,
-    );
+    insertSystemMessage(db, member.roomId, `${member.name} 已完成当前任务`, ts);
     return 'updated';
   }
   if (stopReason === 'aborted') {

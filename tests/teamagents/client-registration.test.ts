@@ -227,11 +227,15 @@ describe('client 注册面（apply）', () => {
     dispose();
   });
 
-  // M12-C1 回归：生产 tracker 的 IO 是 createTaRoomApi()——`fetchPipeline` 是可选的，
-  // 生产实现必须自带它，否则流水线进度条在真实部署里永不出现（审查 C1 的真实根因）。
-  // 同一处顺带守 D58 的成员重建通道（createTaMemberApi().rebuild）。
-  it('生产 IO 接线具备流水线轮询与成员重建方法（C1 / D58 回归）', () => {
-    expect(typeof createTaRoomApi().fetchPipeline).toBe('function');
-    expect(typeof createTaMemberApi().rebuild).toBe('function');
+  // v1.14：流水线轮询与成员重建通道随 /pipeline、/rebuild 路由一起删除；
+  // 生产 IO 只剩 state/messages 轮询与成员中断（保留能力必须有真实接线）。
+  it('生产 IO 接线：房间轮询只有 state/messages，成员操作只有 interrupt', () => {
+    const roomApi = createTaRoomApi() as Record<string, unknown>;
+    expect(typeof roomApi.fetchState).toBe('function');
+    expect(typeof roomApi.fetchMessages).toBe('function');
+    expect(roomApi.fetchPipeline).toBeUndefined();
+    const memberApi = createTaMemberApi() as Record<string, unknown>;
+    expect(typeof memberApi.interrupt).toBe('function');
+    expect(memberApi.rebuild).toBeUndefined();
   });
 });

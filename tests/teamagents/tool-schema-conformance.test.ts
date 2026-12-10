@@ -22,7 +22,6 @@ import type {
   SubagentStartSpec,
   SubagentsService,
 } from '../../plugins/teamagents/src/dispatch.js';
-import { getActiveRoomTask, updateRoomTask } from '../../plugins/teamagents/src/pipeline-tasks.js';
 import { enableRoom } from '../../plugins/teamagents/src/rooms.js';
 import { NodeSqliteDb } from '../../plugins/teamagents/src/sqlite.js';
 import { registerLeadTools, type LeadToolsDeps } from '../../plugins/teamagents/src/tools.js';
@@ -223,9 +222,9 @@ async function setup(): Promise<Harness> {
   const db = new NodeSqliteDb(':memory:');
   migrateSchema(db);
   const gen = makeGen();
-  const dev = createRole(db, { name: 'Dev', description: '写代码', lifecycle: 'task' }, gen);
-  const reviewer = createRole(db, { name: 'Reviewer', description: '审查实现', lifecycle: 'task' }, gen);
-  const publisher = createRole(db, { name: 'Publisher', description: '推送部署', lifecycle: 'resident' }, gen);
+  const dev = createRole(db, { name: 'Dev', description: '写代码' }, gen);
+  const reviewer = createRole(db, { name: 'Reviewer', description: '审查实现' }, gen);
+  const publisher = createRole(db, { name: 'Publisher', description: '推送部署' }, gen);
   await enableRoom(
     db,
     { sessionId: ROOM, roleIds: [dev.id, reviewer.id, publisher.id] },
@@ -249,76 +248,9 @@ function toolOf(h: Harness, name: string): RegisteredTool {
   return tool;
 }
 
-/** 声明流水线（首阶段会派发给假 subagents，不真拉 Agent） */
-async function createPipeline(h: Harness): Promise<unknown> {
-  return toolOf(h, 'teamagents_pipeline_create').execute(
-    {
-      stages: [
-        { id: 'dev', role: 'Dev', kind: 'work' },
-        { id: 'review', role: 'Reviewer', kind: 'gate', failTo: 'dev' },
-        { id: 'push', role: 'Publisher', kind: 'work' },
-      ],
-      tasks: [{ title: '实现登录接口', detail: '验收：登录成功' }, { title: '实现登出' }],
-    },
-    EXEC,
-  );
-}
-
 // ———————————————— 用例 ————————————————
 
 describe('工具输出与 output.schema 一致（宿主严格校验的守门）', () => {
-  it('teamagents_pipeline_status 正常态：全部返回键在 schema properties 内、required 齐全、类型合法', async () => {
-    const h = await setup();
-    try {
-      const tool = toolOf(h, 'teamagents_pipeline_status');
-      await createPipeline(h);
-      const value = await tool.execute({}, EXEC);
-      expectConformsToOutputSchema(tool, value);
-      // 新增键必须真的出现（否则 required/additionalProperties 守门会「空转」）
-      const payload = value as Record<string, unknown>;
-      expect(payload.taskCount).toBe(2);
-      expect(payload.taskLimit).toBe(200);
-      expect('degradedHint' in payload).toBe(false);
-      const tasks = payload.tasks as Array<Record<string, unknown>>;
-      expect(typeof tasks[0]!.degraded).toBe('boolean');
-    } finally {
-      h.dispose();
-    }
-  });
-
-  it('teamagents_pipeline_status 有 degraded 任务：optional 键（degradedReason/degradedHint）出现时也不越界', async () => {
-    const h = await setup();
-    try {
-      const tool = toolOf(h, 'teamagents_pipeline_status');
-      await createPipeline(h);
-      const active = getActiveRoomTask(h.db, ROOM);
-      if (active === undefined) throw new Error('没有 active 任务');
-      // 模拟「有结论摘要但档案落盘失败」：handoff 有值 + handoff_path NULL
-      updateRoomTask(h.db, { roomId: ROOM, taskId: active.taskId, patch: { handoff: '结论摘要', handoffPath: null }, now: h.gen.tick() });
-
-      const value = (await tool.execute({}, EXEC)) as Record<string, unknown>;
-      expectConformsToOutputSchema(tool, value);
-      const tasks = value.tasks as Array<Record<string, unknown>>;
-      expect(tasks[0]!.degraded).toBe(true);
-      expect(tasks[0]!.degradedReason).toBe('handoff-archive-failed');
-      expect(typeof value.degradedHint).toBe('string');
-    } finally {
-      h.dispose();
-    }
-  });
-
-  it('未声明流水线：`{enabled:false}` 单键也符合 schema（additionalProperties:false 不误伤）', async () => {
-    const h = await setup();
-    try {
-      const tool = toolOf(h, 'teamagents_pipeline_status');
-      const value = await tool.execute({}, EXEC);
-      expect(value).toEqual({ enabled: false });
-      expectConformsToOutputSchema(tool, value);
-    } finally {
-      h.dispose();
-    }
-  });
-
   it('teamagents_reconcile（M14-1）：服务缺失时的 unavailable 结果也符合 schema', async () => {
     const h = await setup();
     try {
@@ -407,46 +339,29 @@ describe('工具输出与 output.schema 一致（宿主严格校验的守门）'
   it('负向对照：校验器真会拦——多一个未声明键、少一个 required 键都必须报违规', async () => {
     const h = await setup();
     try {
-      const tool = toolOf(h, 'teamagents_pipeline_status');
-      await createPipeline(h);
+      // v1.14：用保留工具 teamagents_reconcile（成员对账）的稳定输出做负向对照。
+      const tool = toolOf(h, 'teamagents_reconcile');
       const value = (await tool.execute({}, EXEC)) as Record<string, unknown>;
       const schema = tool.output!.schema;
       // 基线：合法结果通过（证明前面用例不是空转）
-      expect(schemaProblems(schema, value, 'pipeline_status')).toEqual([]);
+      expect(schemaProblems(schema, value, 'reconcile')).toEqual([]);
 
       // ① 多一个 schema 未声明的键（additionalProperties:false 面）：校验器必须点名该键
       const withExtra = { ...value, unexpectedKey: true };
-      const extraProblems = schemaProblems(schema, withExtra, 'pipeline_status');
+      const extraProblems = schemaProblems(schema, withExtra, 'reconcile');
       expect(extraProblems.some((problem) => problem.includes('unexpectedKey'))).toBe(true);
       expect(() => expectConformsToOutputSchema(tool, withExtra)).toThrow(/unexpectedKey/);
 
-      // ② 少一个 required 键（oneOf：未声明分支 required=['enabled']）：必须报「缺少 required 键 enabled」
+      // ② 少一个 required 键：必须报「缺少 required 键 status」
       const missingRequired: Record<string, unknown> = { ...value };
-      delete missingRequired.enabled;
-      const missingProblems = schemaProblems(schema, missingRequired, 'pipeline_status');
-      expect(missingProblems.some((problem) => problem.includes('缺少 required 键 enabled'))).toBe(true);
-      expect(() => expectConformsToOutputSchema(tool, missingRequired)).toThrow(/缺少 required 键 enabled/);
+      delete missingRequired.status;
+      const missingProblems = schemaProblems(schema, missingRequired, 'reconcile');
+      expect(missingProblems.some((problem) => problem.includes('缺少 required 键 status'))).toBe(true);
+      expect(() => expectConformsToOutputSchema(tool, missingRequired)).toThrow(/缺少 required 键 status/);
 
-      // ③ 类型不符同样拦（degraded 是 boolean）：脏值必须报类型违规
-      const payloadTasks = value.tasks as Array<Record<string, unknown>>;
-      const wrongTyped = { ...value, tasks: [{ ...payloadTasks[0]!, degraded: 'yes' }] };
-      expect(schemaProblems(schema, wrongTyped, 'pipeline_status').some((problem) => problem.includes('类型应为 boolean'))).toBe(true);
-
-      // ④ M14-3 修复轮 2：恒存在字段进 required 后，「已声明」分支缺 taskCount / taskLimit /
-      // tasks[].degraded 都必须被点名（递归校验器 + 显式断言两层都红）
-      for (const key of ['taskCount', 'taskLimit']) {
-        const missingCount: Record<string, unknown> = { ...value };
-        delete missingCount[key];
-        const problemsOf = schemaProblems(schema, missingCount, 'pipeline_status');
-        expect(problemsOf.some((problem) => problem.includes(`缺少 required 键 ${key}`)), key).toBe(true);
-        expect(() => expectConformsToOutputSchema(tool, missingCount), key).toThrow(new RegExp(key));
-      }
-      const taskWithoutDegraded = { ...payloadTasks[0] } as Record<string, unknown>;
-      delete taskWithoutDegraded.degraded;
-      const missingDegraded = { ...value, tasks: [taskWithoutDegraded] };
-      const degradedProblems = schemaProblems(schema, missingDegraded, 'pipeline_status');
-      expect(degradedProblems.some((problem) => problem.includes('缺少 required 键 degraded'))).toBe(true);
-      expect(() => expectConformsToOutputSchema(tool, missingDegraded)).toThrow(/degraded/);
+      // ③ 类型不符同样拦（ok 是 boolean）：脏值必须报类型违规
+      const wrongTyped = { ...value, ok: 'yes' };
+      expect(schemaProblems(schema, wrongTyped, 'reconcile').some((problem) => problem.includes('类型应为 boolean'))).toBe(true);
     } finally {
       h.dispose();
     }

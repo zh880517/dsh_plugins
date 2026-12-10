@@ -718,110 +718,78 @@ describe('成员栏行点击插入失败提示（M5 P1-2）', () => {
   });
 });
 
-// ———————————————— M8 / M24：单任务成员（会话策略小标 + 「已退场」文案） ————————————————
+// ———————————————— v1.14：会话策略已移除（ended 统一「已结束」，无单任务小标/重建按钮） ————————————————
 
-describe('成员栏会话策略（M24：单任务 = 本轮任务内常驻）', () => {
-  it('StatusBadge：ended + task → 「已退场」；ended + resident/缺省 → 仍是「已结束」', () => {
-    const retired = renderToStaticMarkup(React.createElement(StatusBadge, { status: 'ended', lifecycle: 'task', t: tr() }));
-    expect(retired).toContain('已退场');
-    expect(retired).not.toContain('已结束');
-    // ended 词表共用，data-status 仍是 ended（样式钩子不变，只有文案按生命周期分叉）
-    expect(retired).toContain('data-status="ended"');
-    expect(retired).toContain('data-lifecycle="task"');
-
-    const endedResident = renderToStaticMarkup(React.createElement(StatusBadge, { status: 'ended', lifecycle: 'resident', t: tr() }));
-    expect(endedResident).toContain('已结束');
-    expect(endedResident).not.toContain('已退场');
-    const endedLegacy = renderToStaticMarkup(React.createElement(StatusBadge, { status: 'ended', t: tr() }));
-    expect(endedLegacy).toContain('已结束'); // 旧房间/旧服务端缺 lifecycle：按常驻成员
-    expect(endedLegacy).not.toContain('data-lifecycle');
+describe('成员栏（会话策略移除后）', () => {
+  it('StatusBadge：ended 一律「已结束」，不再有 data-lifecycle 与「已退场」文案', () => {
+    const ended = renderToStaticMarkup(React.createElement(StatusBadge, { status: 'ended', t: tr() }));
+    expect(ended).toContain('已结束');
+    expect(ended).not.toContain('已退场');
+    expect(ended).toContain('data-status="ended"');
+    expect(ended).not.toContain('data-lifecycle');
   });
 
-  it('StatusBadge：非 ended 状态不受生命周期影响（running/idle/error 照旧）', () => {
-    for (const status of ['not_started', 'idle', 'running', 'error'] as const) {
-      const html = renderToStaticMarkup(React.createElement(StatusBadge, { status, lifecycle: 'task', t: tr() }));
-      expect(html, status).toBe(renderToStaticMarkup(React.createElement(StatusBadge, { status, t: tr() })));
-    }
-  });
-
-  it('名册行：task 成员在名字旁有「单任务」小标，resident 行没有；状态文案「已退场」', () => {
+  it('名册行：旧快照里残留的 lifecycle=task 不产生小标/「已退场」文案', () => {
     const html = renderBar({
       roster: [
-        entry({ roleId: 'role-task', name: 'OneShot', memberStatus: 'ended', lifecycle: 'task' }),
-        entry({ roleId: 'role-res', name: 'Reviewer', memberStatus: 'ended', lifecycle: 'resident' }),
+        entry({ roleId: 'role-task', name: 'OneShot', memberStatus: 'ended', lifecycle: 'task' } as never),
+        entry({ roleId: 'role-res', name: 'Reviewer', memberStatus: 'ended', lifecycle: 'resident' } as never),
       ],
     });
     const segments = html.split('data-role-id="');
     const taskRow = segments.find((segment) => segment.startsWith('role-task"'));
-    const residentRow = segments.find((segment) => segment.startsWith('role-res"'));
-    expect(taskRow).toContain('ta-memberbar-task-badge');
-    // M24：徽标文案「一次性」→「单任务」（语义从「用一次就退场」改为「本轮任务内常驻」）
-    expect(taskRow).toContain('单任务');
-    expect(taskRow).not.toContain('一次性');
-    expect(taskRow).toContain('已退场');
-    expect(residentRow).not.toContain('ta-memberbar-task-badge');
-    expect(residentRow).toContain('已结束');
-    expect(residentRow).not.toContain('已退场');
+    expect(taskRow).not.toContain('ta-memberbar-task-badge');
+    expect(taskRow).not.toContain('单任务');
+    expect(taskRow).not.toContain('已退场');
+    expect(taskRow).toContain('已结束');
+    expect(html).not.toContain('data-lifecycle');
   });
 
-  it('缺 lifecycle 的旧名册行：无小标、文案「已结束」（不因为缺字段崩或误标一次性）', () => {
-    const html = renderBar({ roster: [entry({ roleId: 'role-a', name: 'Legacy', memberStatus: 'ended' })] });
-    expect(html).not.toContain('ta-memberbar-task-badge');
-    expect(html).toContain('已结束');
-  });
-
-  it('乐观 stopped 的 task 成员同样显示「已退场」（乐观窗口内文案一致，不闪回「已结束」）', () => {
+  it('乐观 stopped：running 行显示「已结束」并收起停止按钮（不按生命周期分叉）', () => {
     const html = renderBar({
-      roster: [entry({ roleId: 'role-a', name: 'OneShot', memberStatus: 'running', lifecycle: 'task' })],
+      roster: [entry({ roleId: 'role-a', name: 'OneShot', memberStatus: 'running', lifecycle: 'task' } as never)],
       onStopMember: () => undefined,
       interactions: interactions({ ended: new Set(['role-a']) }),
     });
     expect(html).toContain('data-status="ended"');
-    expect(html).toContain('已退场');
+    expect(html).toContain('已结束');
+    expect(html).not.toContain('已退场');
     expect(html).not.toContain('ta-memberbar-stop');
   });
 
-  it('英文界面：Retired / One-shot（locale 走真字典）', () => {
-    const html = renderBar({
-      t: tr('en'),
-      roster: [entry({ roleId: 'role-a', name: 'OneShot', memberStatus: 'ended', lifecycle: 'task' })],
-    });
-    expect(html).toContain('Retired');
-    expect(html).toContain('One-shot');
-    expect(html).not.toContain('已退场');
-  });
-
-  it('task 成员行的 aria-label 带上会话策略语义（与名字旁的视觉小标同口径）', () => {
-    const task = renderBar({ roster: [entry({ roleId: 'role-a', name: 'OneShot', lifecycle: 'task' })], onInsertMention: () => undefined });
-    expect(task).toContain('aria-label="点击插入 @OneShot 到输入框（单任务成员）"');
+  it('aria-label 不再带会话策略语义', () => {
+    const task = renderBar({ roster: [entry({ roleId: 'role-a', name: 'OneShot', lifecycle: 'task' } as never)], onInsertMention: () => undefined });
+    expect(task).toContain('aria-label="点击插入 @OneShot 到输入框"');
+    expect(task).not.toContain('单任务成员）');
     expect(task).not.toContain('一次性任务成员）');
-    const resident = renderBar({ roster: [entry({ roleId: 'role-b', name: 'Dev' })], onInsertMention: () => undefined });
-    expect(resident).toContain('aria-label="点击插入 @Dev 到输入框"');
-    expect(resident).not.toContain('单任务成员）');
   });
 
-  // M24 / D80：单任务会话在本轮内同样复用 → 「重建」对角色的两种会话策略都可用（服务端已删 400 分支）
-  it('「重建」按钮对两种会话策略都可用（不再排除单任务成员）', () => {
+  it('不再有「重建」按钮（/rebuild 路由与会话策略一起删除）', () => {
     const html = renderBar({
       roster: [
-        entry({ roleId: 'role-res', name: 'Reviewer', lifecycle: 'resident' }),
-        entry({ roleId: 'role-task', name: 'OneShot', lifecycle: 'task' }),
-      ],
-      onRebuildMember: () => undefined,
-    });
-    expect(html.match(/class="ta-btn ta-btn-mini ta-memberbar-rebuild"/g)?.length).toBe(2);
-    const segments = html.split('data-role-id="');
-    const taskRow = segments.find((segment) => segment.startsWith('role-task"'));
-    expect(taskRow).toContain('ta-memberbar-rebuild');
-    expect(taskRow).toContain('title="重建 OneShot：中断（如在跑），下次派发使用全新子会话"');
-    // 容器没给重建通道时仍然两行都不渲染（通道缺失 ≠ 策略限制）
-    const noChannel = renderBar({
-      roster: [
-        entry({ roleId: 'role-res', name: 'Reviewer', lifecycle: 'resident' }),
-        entry({ roleId: 'role-task', name: 'OneShot', lifecycle: 'task' }),
+        entry({ roleId: 'role-res', name: 'Reviewer', lifecycle: 'resident' } as never),
+        entry({ roleId: 'role-task', name: 'OneShot', lifecycle: 'task' } as never),
       ],
     });
-    expect(noChannel).not.toContain('ta-memberbar-rebuild');
+    expect(html).not.toContain('ta-memberbar-rebuild');
+  });
+
+  it('memberStatus=reset（团队重置后）：徽标「已重置（还未激活）」且没有停止按钮', () => {
+    const html = renderBar({
+      roster: [entry({ roleId: 'role-reset', name: 'ResetDev', memberStatus: 'reset' })],
+      onStopMember: () => undefined,
+    });
+    expect(html).toContain('已重置（还未激活）');
+    expect(html).not.toContain('ta-memberbar-stop');
+    // 解析链也认 reset（Host 用 clearMemberSession 写的底层值）
+    const parsed = parseRoomState({
+      enabled: true,
+      teamName: null,
+      roster: [{ roleId: 'role-reset', name: 'ResetDev', description: '', color: 'blue', memberStatus: 'reset', model: '' }],
+      locked: false,
+      counts: { messages: 0 },
+    });
+    expect(parsed?.enabled === true ? parsed.roster[0]?.memberStatus : undefined).toBe('reset');
   });
 });
 
@@ -831,26 +799,6 @@ describe('名册 lifecycle / agentPreset 解析（M8/M9：REST roster 行 → Me
   }
 
   const base = { roleId: 'role-a', name: 'Dev', description: '', color: 'blue', memberStatus: 'idle', model: '' };
-
-  it('task / resident 原样带出；缺字段 → 不带 lifecycle（按 resident 展示）；未知值同样视为未提供', () => {
-    const parsed = parseRoomState(
-      stateWith([
-        { ...base, lifecycle: 'task' },
-        { ...base, roleId: 'role-b', lifecycle: 'resident' },
-        { ...base, roleId: 'role-c' },
-        { ...base, roleId: 'role-d', lifecycle: 'weird' },
-      ]),
-    );
-    if (parsed === null || !parsed.enabled) throw new Error('state 应可解析');
-    expect(parsed.roster.map((entry) => entry.lifecycle)).toEqual(['task', 'resident', undefined, undefined]);
-  });
-
-  it('lifecycle 形状不对（数字/对象）不丢整行——只当未提供（名册容错，D22）', () => {
-    const parsed = parseRoomState(stateWith([{ ...base, lifecycle: 1 }, { ...base, roleId: 'role-b', lifecycle: { kind: 'task' } }]));
-    if (parsed === null || !parsed.enabled) throw new Error('state 应可解析');
-    expect(parsed.roster).toHaveLength(2);
-    expect(parsed.roster.every((entry) => entry.lifecycle === undefined)).toBe(true);
-  });
 
   // M9（§20.3 / D36）：roster 行带 agentPreset 快照；空串/缺字段/旧服务端 = 继承 Lead（不展示）
   it('agentPreset 原样带出；空串/缺字段/形状不对都当「继承 Lead」（undefined，不丢整行）', () => {

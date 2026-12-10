@@ -143,7 +143,7 @@ describe('@按钮（composer.dock 条目）', () => {
     expect(html).not.toContain('ta-composer-picker-member');
   });
 
-  it('M8：与成员栏同口径——名册里的一次性任务成员（ended + task）显示「已退场」', () => {
+  it('v1.14：名册行 ended 一律「已结束」（旧快照的 lifecycle 字段被忽略）', () => {
     const html = markup(
       viewProps({
         open: true,
@@ -153,14 +153,14 @@ describe('@按钮（composer.dock 条目）', () => {
         ],
       }),
     );
-    expect(html).toContain('已退场');
+    expect(html).not.toContain('已退场');
     expect(html).toContain('已结束');
-    // 逐段核对：只有 task 行是「已退场」
+    // 逐段核对：两行都是「已结束」
     const segments = html.split('ta-composer-picker-member');
     const taskSegment = segments.find((segment) => segment.includes('>OneShot<'));
     const residentSegment = segments.find((segment) => segment.includes('>Reviewer<'));
-    expect(taskSegment).toContain('已退场');
-    expect(taskSegment).not.toContain('已结束');
+    expect(taskSegment).toContain('已结束');
+    expect(taskSegment).not.toContain('已退场');
     expect(residentSegment).toContain('已结束');
     expect(residentSegment).not.toContain('已退场');
   });

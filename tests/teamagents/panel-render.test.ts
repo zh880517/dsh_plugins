@@ -326,9 +326,8 @@ describe('预分组表单（成员有序多选 + 上移/下移）', () => {
     );
     expect(html).toContain('Reviewer');
     expect(html).toContain('Dev');
-    // 首行上移 + 末行下移 + 未选候选时的「添加」按钮（pendingAdd 为空）共 3 处禁用属性；
-    // M26 起流程勾选区还有 1 处——未勾任何流程角色时「进入循环前需要方案审阅」开关禁用
-    expect(html.match(/disabled=""/g)?.length).toBe(4);
+    // 首行上移 + 末行下移 + 未选候选时的「添加」按钮（pendingAdd 为空）共 3 处禁用属性
+    expect(html.match(/disabled=""/g)?.length).toBe(3);
     // 添加下拉不含已加入的 Reviewer/Dev，只含 QA
     expect(html).toContain('value="role-c"');
     expect(html).not.toContain('value="role-a"');
@@ -413,8 +412,8 @@ describe('预分组表单（成员有序多选 + 上移/下移）', () => {
     expect(html).not.toContain('还没有可选角色');
   });
 
-  // ———————————— M24（D80）：成员行只有两态会话策略，不再有「角色默认」派生展示 ————————————
-  it('成员行：会话策略只有常驻 / 单任务两态；覆盖值为空时按常驻回显，不出现「角色默认」徽标', () => {
+  // ———————————— v1.14：成员行不再有会话策略 select ————————————
+  it('成员行：不再渲染会话策略 select / 语义说明（旧快照残留字段被忽略）', () => {
     const roles = [
       role({ id: 'role-a', name: 'Reviewer', color: 'blue', sort: 0 }),
       role({ id: 'role-b', name: 'OneShot', color: 'amber', sort: 1 }),
@@ -425,50 +424,40 @@ describe('预分组表单（成员有序多选 + 上移/下移）', () => {
         roles,
         initial: team({
           roles: [
-            { roleId: 'role-a', name: 'Reviewer', description: '', color: 'blue', sort: 0, lifecycle: 'resident', lifecycleOverride: '' },
-            // 服务端生效值仍是 task（旧数据）：M24 起客户端只认覆盖值 → 按常驻回显
-            { roleId: 'role-b', name: 'OneShot', description: '', color: 'amber', sort: 1, lifecycle: 'task', lifecycleOverride: '' },
+            { roleId: 'role-a', name: 'Reviewer', description: '', color: 'blue', sort: 0 },
+            { roleId: 'role-b', name: 'OneShot', description: '', color: 'amber', sort: 1 },
           ],
         }),
         onSubmit: async () => true,
         onCancel: () => undefined,
       }),
     );
-    // 按成员行（<li class="ta-member" …>）切段核对，避免被表单其它文案命中；
-    // 第 0 段是表单头部（M26 起含流程角色勾选区，也会出现角色名），跳过
     const segments = html.split('class="ta-member"').slice(1);
     const reviewer = segments.find((segment) => segment.includes('>Reviewer<'));
     const oneShot = segments.find((segment) => segment.includes('>OneShot<'));
     for (const segment of [reviewer, oneShot]) {
-      expect(segment).toContain('<option value="resident" selected="">常驻</option><option value="task">单任务</option>');
-      // 三态派生的「角色默认：…」徽标已删（旧数据也不再显示）
-      expect(segment).not.toContain('data-source="role-default"');
+      expect(segment).not.toContain('<option value="resident"');
+      expect(segment).not.toContain('会话策略');
+      expect(segment).not.toContain('data-lifecycle');
       expect(segment).not.toContain('角色默认');
-      expect(segment).not.toContain('一次性');
     }
-    expect(reviewer).toContain('跨轮复用同一会话，保留长期上下文');
-    expect(oneShot).toContain('data-lifecycle="resident"');
-
-    // 英文界面：同一口径（en 字典），旧的三态文案不出现
+    // 英文界面同样没有会话策略
     const en = render(
       React.createElement(TeamForm, {
         t: tr('en'),
         roles,
         initial: team({
           roles: [
-            { roleId: 'role-a', name: 'Reviewer', description: '', color: 'blue', sort: 0, lifecycle: 'resident', lifecycleOverride: '' },
-            { roleId: 'role-b', name: 'OneShot', description: '', color: 'amber', sort: 1, lifecycle: 'task', lifecycleOverride: '' },
+            { roleId: 'role-a', name: 'Reviewer', description: '', color: 'blue', sort: 0 },
+            { roleId: 'role-b', name: 'OneShot', description: '', color: 'amber', sort: 1 },
           ],
         }),
         onSubmit: async () => true,
         onCancel: () => undefined,
       }),
     );
-    expect(en).toContain('Session policy');
-    expect(en).toContain('<option value="resident" selected="">Resident</option>');
+    expect(en).not.toContain('Session policy');
     expect(en).not.toContain('Role default');
-    expect(en).not.toContain('Overridden');
-    expect(en).not.toContain('一次性');
   });
 });
 

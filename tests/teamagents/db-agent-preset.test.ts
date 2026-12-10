@@ -107,11 +107,11 @@ afterAll(() => {
 });
 
 describe('迁移 v5（M9：角色绑定 Agent preset）', () => {
-  it('MIGRATIONS 只追加到 12 段；新库 user_version=12、迁移记录 [1..12]；roles.agent_preset NOT NULL DEFAULT 空串', () => {
-    expect(MIGRATIONS).toHaveLength(12);
+  it('MIGRATIONS 只追加到 13 段；新库 user_version=13、迁移记录 [1..13]；roles.agent_preset NOT NULL DEFAULT 空串', () => {
+    expect(MIGRATIONS).toHaveLength(13);
     const db = openMemoryDb();
-    expect(db.userVersion()).toBe(12);
-    expect(migrationVersions(db)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
+    expect(db.userVersion()).toBe(13);
+    expect(migrationVersions(db)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]);
     const roleColumns = db.prepare('PRAGMA table_info(roles)').all() as Array<{
       name: string;
       notnull: number;
@@ -123,14 +123,14 @@ describe('迁移 v5（M9：角色绑定 Agent preset）', () => {
     db.close();
   });
 
-  it('v4 库升级到 v12：既有角色 agent_preset 与 avatar 回填空串（继承 Lead / 自动头像），其余字段不丢、lifecycle 列被删除；重开幂等', () => {
+  it('v4 库升级到 v13：既有角色 agent_preset 与 avatar 回填空串（继承 Lead / 自动头像），其余字段不丢、lifecycle 列被删除；重开幂等', () => {
     const file = path.join(tmp, 'v4-upgrade.db');
     seedV4Database(file);
 
     const db = new NodeSqliteDb(file);
     migrateSchema(db);
-    expect(db.userVersion()).toBe(12);
-    expect(migrationVersions(db)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]); // v5–v12 各只追加一条记录
+    expect(db.userVersion()).toBe(13);
+    expect(migrationVersions(db)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]); // v5–v12 各只追加一条记录
 
     // M8 角色数据原样保留；新列由 DEFAULT 回填空串（旧房间语义 = 继承 Lead 组合，D36；avatar 空 = 自动头像）
     // v11 删掉 lifecycle：升级后的角色不再带生命周期字段（会话策略只在分组里）
@@ -159,19 +159,19 @@ describe('迁移 v5（M9：角色绑定 Agent preset）', () => {
     // 重开幂等：再次 migrate 不重复追加迁移记录
     const reopened = new NodeSqliteDb(file);
     migrateSchema(reopened);
-    expect(reopened.userVersion()).toBe(12);
-    expect(migrationVersions(reopened)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
+    expect(reopened.userVersion()).toBe(13);
+    expect(migrationVersions(reopened)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]);
     reopened.close();
   });
 
-  it('v3 库跨三代升级到 v12：agent_preset 与 avatar 回填空串、lifecycle 列被删除，顺序迁移记录 [1..12]', () => {
+  it('v3 库跨三代升级到 v13：agent_preset 与 avatar 回填空串、lifecycle 列被删除，顺序迁移记录 [1..13]', () => {
     const file = path.join(tmp, 'v3-upgrade.db');
     seedV3Database(file);
 
     const db = new NodeSqliteDb(file);
     migrateSchema(db);
-    expect(db.userVersion()).toBe(12);
-    expect(migrationVersions(db)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
+    expect(db.userVersion()).toBe(13);
+    expect(migrationVersions(db)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]);
     expect(getRole(db, 'role-v3')).toMatchObject({ name: 'V3Dev', agentPreset: '', avatar: '' });
     expect(getRole(db, 'role-v3')).not.toHaveProperty('lifecycle');
     db.close();

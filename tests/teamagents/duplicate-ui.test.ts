@@ -85,8 +85,8 @@ const ROLES: Role[] = [
   role({ id: 'role-c', name: 'Dev', color: 'green', sort: 2 }),
 ];
 
-function member(roleId: string, name: string, sort: number, lifecycle: 'resident' | 'task', lifecycleOverride: '' | 'resident' | 'task'): Team['roles'][number] {
-  return { roleId, name, description: '', color: 'blue', sort, lifecycle, lifecycleOverride };
+function member(roleId: string, name: string, sort: number): Team['roles'][number] {
+  return { roleId, name, description: '', color: 'blue', sort };
 }
 
 function team(overrides: Partial<Team> = {}): Team {
@@ -95,9 +95,9 @@ function team(overrides: Partial<Team> = {}): Team {
     name: '评审组',
     description: '代码评审阵容',
     prompt: '',
-    // M26 / D82：分组流程声明（缺省 = 无流程）
-    flowTemplate: null,
-    roles: [member('role-b', 'OneShot', 1, 'task', ''), member('role-a', 'Reviewer', 0, 'resident', ''), member('role-c', 'Dev', 2, 'resident', 'task')],
+    kind: 'plain',
+    graph: null,
+    roles: [member('role-b', 'OneShot', 1), member('role-a', 'Reviewer', 0), member('role-c', 'Dev', 2)],
     ...overrides,
   };
 }
@@ -315,9 +315,9 @@ describe('roleDraftFromRole：源角色 → 副本草稿（逐字段原样）', 
   });
 });
 
-// ———————————————— ① teamDraftFromTeam：顺序 + 三态覆盖 ————————————————
+// ———————————————— ① teamDraftFromTeam：成员顺序 ————————————————
 
-describe('teamDraftFromTeam：源分组 → 副本草稿（顺序 + 逐成员会话策略）', () => {
+describe('teamDraftFromTeam：源分组 → 副本草稿（成员顺序）', () => {
   it('成员按 team_members.sort 归一（输入乱序也按 sort 出），description 照抄，name 换副本名', () => {
     const source = team();
     expect(teamDraftFromTeam(source, '评审组-副本')).toEqual({
@@ -325,67 +325,34 @@ describe('teamDraftFromTeam：源分组 → 副本草稿（顺序 + 逐成员会
       description: '代码评审阵容',
       // M16：团队约定随复制带出（此处源分组无约定 → 空串）
       prompt: '',
-      // M26 / D82：流程声明随复制带出（此处源分组无流程 → null）
-      flowTemplate: null,
-      members: [
-        { roleId: 'role-a', lifecycle: '' }, // sort 0，未覆盖（常驻）
-        { roleId: 'role-b', lifecycle: '' }, // sort 1，未覆盖（常驻）
-        { roleId: 'role-c', lifecycle: 'task' }, // sort 2，覆盖为单任务
-      ],
+      roleIds: ['role-a', 'role-b', 'role-c'],
     });
   });
 
-  it('三态覆盖值原样带出：\'\' / task / resident；name 省略时保留原名', () => {
-    const source = team({
-      roles: [
-        member('role-a', 'A', 0, 'resident', 'resident'),
-        member('role-b', 'B', 1, 'task', 'task'),
-        member('role-c', 'C', 2, 'resident', ''),
-      ],
-    });
-    const draft = teamDraftFromTeam(source);
-    expect(draft.name).toBe('评审组');
-    expect(draft.members.map((entry) => entry.lifecycle)).toEqual(['resident', 'task', '']);
-  });
-
-  it('旧 Host 成员条目缺 lifecycleOverride / 脏值 → 全部「未覆盖（常驻）」（空串）', () => {
-    const legacy = {
-      id: 'team-old',
-      name: 'Legacy',
-      description: '',
-      roles: [
-        { roleId: 'role-a', name: 'A', description: '', color: 'blue', sort: 0 },
-        { roleId: 'role-b', name: 'B', description: '', color: 'red', sort: 1, lifecycleOverride: 'bogus' },
-      ],
-    } as unknown as Team;
-    expect(teamDraftFromTeam(legacy, 'Legacy-副本').members).toEqual([
-      { roleId: 'role-a', lifecycle: '' },
-      { roleId: 'role-b', lifecycle: '' },
-    ]);
-  });
-
-  it('空分组 → members []；形状不认识的条目跳过；不改入参顺序', () => {
-    expect(teamDraftFromTeam(team({ roles: [] }), '空组-副本')).toEqual({
-      name: '空组-副本',
-      description: '代码评审阵容',
-      prompt: '',
-      flowTemplate: null,
-      members: [],
-    });
+  it('格式不认识的成员条目跳过；name 省略时保留原名；不改入参顺序', () => {
     const messy = {
       id: 'team-messy',
       name: 'Messy',
       description: '',
-      roles: [null, 'bad', { name: 'no-role-id' }, { roleId: 'role-a', sort: 0 }],
+      roles: [null, 'bad', { name: 'no-role-id' }, { roleId: 'role-a', sort: 0 }, { roleId: 'role-b', sort: 1 }],
     } as unknown as Team;
-    expect(teamDraftFromTeam(messy, 'Messy-副本').members).toEqual([{ roleId: 'role-a', lifecycle: '' }]);
+    expect(teamDraftFromTeam(messy, 'Messy-副本').roleIds).toEqual(['role-a', 'role-b']);
+    expect(teamDraftFromTeam(messy).name).toBe('Messy');
     const source = team();
     const before = source.roles.map((entry) => entry.roleId);
     teamDraftFromTeam(source, 'X-副本');
     expect(source.roles.map((entry) => entry.roleId)).toEqual(before);
   });
-});
 
+  it('空分组 → roleIds []', () => {
+    expect(teamDraftFromTeam(team({ roles: [] }), '空组-副本')).toEqual({
+      name: '空组-副本',
+      description: '代码评审阵容',
+      prompt: '',
+      roleIds: [],
+    });
+  });
+});
 // ———————————————— ① 复制目标：新建语义 + 预填初值 ————————————————
 
 describe('roleCopyTarget：新建语义 + 预填初值', () => {
@@ -407,8 +374,8 @@ describe('roleCopyTarget：新建语义 + 预填初值', () => {
   });
 });
 
-describe('teamCopyTarget：新建语义 + 成员顺序/覆盖值预填', () => {
-  it('team 恒为 null；initialValues 成员按 sort 排好、会话策略归一成两态；名字按字面递增', () => {
+describe('teamCopyTarget：新建语义 + 成员顺序预填', () => {
+  it('team 恒为 null；initialValues 成员按 sort 排好；名字按字面递增', () => {
     const source = team();
     const target = teamCopyTarget(source, [source.name, '评审组-副本']);
     expect(target.team).toBeNull();
@@ -416,53 +383,27 @@ describe('teamCopyTarget：新建语义 + 成员顺序/覆盖值预填', () => {
     expect(target.initialValues.name).toBe('评审组-副本2');
     expect(target.initialValues.description).toBe('代码评审阵容');
     expect(target.initialValues.memberIds).toEqual(['role-a', 'role-b', 'role-c']);
-    // M24 / D80：旧数据 '' 在复制表单里也归一成显式常驻（表单状态的不变式：只持有两态）
-    expect(target.initialValues.memberLifecycles).toEqual({ 'role-a': 'resident', 'role-b': 'resident', 'role-c': 'task' });
+    expect(target.initialValues).not.toHaveProperty('memberLifecycles');
   });
 
   it('空分组复制：initialValues 成员为空；复制表单初值不脏', () => {
     const source = team({ roles: [] });
     const target = teamCopyTarget(source, [source.name]);
     expect(target.initialValues.memberIds).toEqual([]);
-    expect(target.initialValues.memberLifecycles).toEqual({});
     expect(isTeamFormValuesDirty(target.initialValues, target.initialValues)).toBe(false);
-    // 预填值直接当表单初值时也不脏（TeamForm 的脏检查基准就是它）
     expect(isTeamFormValuesDirty(target.initialValues, { ...target.initialValues })).toBe(false);
   });
 
-  it('§25.4：源分组含 **disabled 角色成员**（带覆盖）→ 复制草稿里该成员仍在，顺序与覆盖保持', () => {
+  it('§25.4：源分组含 disabled 角色成员 → 复制草稿里该成员仍在、顺序保持', () => {
     const source = team({
-      roles: [
-        member('role-off', 'PausedDev', 0, 'task', 'resident'), // disabled 角色、分组级覆盖为常驻
-        member('role-a', 'Reviewer', 1, 'resident', ''),
-      ],
+      roles: [member('role-off', 'PausedDev', 0), member('role-a', 'Reviewer', 1)],
     });
-    // teamDraftFromTeam 保留「未覆盖」原值（Host 写路径的 ''），但复制表单初值归一成两态
     const draft = teamDraftFromTeam(source, '评审组-副本');
-    expect(draft.members).toEqual([
-      { roleId: 'role-off', lifecycle: 'resident' },
-      { roleId: 'role-a', lifecycle: '' },
-    ]);
+    expect(draft.roleIds).toEqual(['role-off', 'role-a']);
     const target = teamCopyTarget(source, ['评审组']);
     expect(target.initialValues.memberIds).toEqual(['role-off', 'role-a']);
-    expect(target.initialValues.memberLifecycles).toEqual({ 'role-off': 'resident', 'role-a': 'resident' });
-  });
-
-  // M26 / D82：流程声明是分组内容——复制草稿带上，复制表单初值预填（否则副本会丢流程）
-  it('流程声明随复制（M26 / D82）：draft 带 flowTemplate，copyTarget 预填 flowRoles/flowRequireReview', () => {
-    const source = team({ flowTemplate: { roles: ['Reviewer', 'Dev'], requireReview: true } });
-    expect(teamDraftFromTeam(source, '评审组-副本').flowTemplate).toEqual({ roles: ['Reviewer', 'Dev'], requireReview: true });
-    const target = teamCopyTarget(source, [source.name]);
-    expect(target.initialValues.flowRoles).toEqual(['Reviewer', 'Dev']);
-    expect(target.initialValues.flowRequireReview).toBe(true);
-
-    // 无流程分组：预填为空数组 + 不要求审阅
-    const plain = teamCopyTarget(team(), [team().name]);
-    expect(plain.initialValues.flowRoles).toEqual([]);
-    expect(plain.initialValues.flowRequireReview).toBe(false);
   });
 });
-
 // ———————————————— ② 渲染：卡片「复制」按钮 ————————————————
 
 describe('卡片「复制」按钮（角色 / 分组）', () => {
@@ -583,22 +524,18 @@ describe('复制分组表单：标题 / 来源 / 成员顺序与覆盖值预填'
     expect(editHtml).not.toContain('复制分组');
   });
 
-  it('成员顺序与逐成员会话策略预填（覆盖为单任务的那行 select 选中 task，未覆盖的行选中常驻）', () => {
+  it('成员顺序预填（v1.14：不再有会话策略 select）', () => {
     const html = copyFormHtml();
     const namesAt = [...html.matchAll(/class="ta-member-name">([^<]+)</g)].map((match) => match[1]);
     expect(namesAt).toEqual(['Reviewer', 'OneShot', 'Dev']);
-    expect(html).toContain('value="task" selected=""'); // Dev 的覆盖值
-    // M24 / D80：未覆盖（''）在表单里按常驻回显——两行都选中 resident，不再有「跟随角色」空选项
-    expect(html.match(/value="resident" selected=""/g)?.length).toBe(2);
-    expect(html).not.toContain('value="" selected=""');
-    expect(html).toContain('aria-label="Dev 的会话策略，当前单任务"');
-    expect(html).toContain('aria-label="Reviewer 的会话策略，当前常驻"');
+    expect(html).not.toContain('ta-select ta-select-mini');
+    expect(html).not.toContain('会话策略');
   });
 
-  it('§25.4：含 disabled 角色成员的源分组 → 复制表单里该成员仍在（带「已停用」徽标与覆盖值）', () => {
+  it('§25.4：含 disabled 角色成员的源分组 → 复制表单里该成员仍在（带「已停用」徽标）', () => {
     const rolesWithDisabled: Role[] = [...ROLES, role({ id: 'role-off', name: 'PausedDev', enabled: false })];
     const sourceWithDisabled = team({
-      roles: [member('role-off', 'PausedDev', 0, 'task', 'resident'), member('role-a', 'Reviewer', 1, 'resident', '')],
+      roles: [member('role-off', 'PausedDev', 0), member('role-a', 'Reviewer', 1)],
     });
     const copyTarget = teamCopyTarget(sourceWithDisabled, [sourceWithDisabled.name]);
     const html = render(
@@ -615,9 +552,6 @@ describe('复制分组表单：标题 / 来源 / 成员顺序与覆盖值预填'
     expect(namesAt).toEqual(['PausedDev', 'Reviewer']); // 停用成员未被过滤
     expect(html).toContain('data-disabled="true"');
     expect(html).toContain('已停用');
-    // 分组级覆盖值（常驻）仍选中，成员行保留
-    expect(html).toContain('aria-label="PausedDev 的会话策略，当前常驻"');
-    expect(html).toContain('value="resident" selected=""');
   });
 });
 
@@ -752,18 +686,12 @@ describe('复制零副作用（不预建行、取消不调 create）', () => {
     const form = collectElements(tree).find((element) => element.type === 'form');
     expect(form).toBeDefined();
     await (form?.props['onSubmit'] as (event: { preventDefault: () => void }) => Promise<void>)({ preventDefault: () => undefined });
-    // 提交的是表单值（成员顺序 + 逐成员会话策略）：'' （未覆盖）在保存时归一成显式的 resident，
-    // 与下拉显示同一口径；真实覆盖值照原样带过。
+    // 提交的是表单值（成员顺序；v1.14：不再有会话策略字段）
     expect(submitted).toEqual({
       name: '评审组-副本',
       description: '代码评审阵容',
       prompt: '',
-      flowTemplate: null,
-      members: [
-        { roleId: 'role-a', lifecycle: 'resident' },
-        { roleId: 'role-b', lifecycle: 'resident' },
-        { roleId: 'role-c', lifecycle: 'task' },
-      ],
+      roleIds: ['role-a', 'role-b', 'role-c'],
     });
   });
 });
@@ -807,7 +735,7 @@ function fakeRoleIo(seed: readonly Role[]): {
   };
 }
 
-/** 预分组假 IO 同上（成员行按提交的 members 顺序写入） */
+/** 预分组假 IO 同上（成员行按提交的 roleIds 顺序写入） */
 function fakeTeamIo(seed: readonly Team[]): {
   teams: Team[];
   requests: string[];
@@ -816,6 +744,8 @@ function fakeTeamIo(seed: readonly Team[]): {
   const teams = seed.map((item) => ({ ...item, roles: [...item.roles] }));
   const requests: string[] = [];
   let created = 0;
+  const roleRows = (draft: TeamDraft): Team['roles'] =>
+    draft.roleIds.map((roleId, sort) => ({ roleId, name: roleId, description: '', color: '', sort }));
   return {
     teams,
     requests,
@@ -827,15 +757,10 @@ function fakeTeamIo(seed: readonly Team[]): {
           id: `server-team-${created}`,
           name: draft.name,
           description: draft.description,
-          roles: draft.members.map((entry, index) => ({
-            roleId: entry.roleId,
-            name: entry.roleId,
-            description: '',
-            color: '',
-            sort: index,
-            lifecycle: entry.lifecycle === 'task' ? 'task' : 'resident',
-            lifecycleOverride: entry.lifecycle,
-          })),
+          prompt: draft.prompt,
+          kind: 'plain',
+          graph: null,
+          roles: roleRows(draft),
         });
         return { ok: true as const };
       },
@@ -847,15 +772,8 @@ function fakeTeamIo(seed: readonly Team[]): {
             ...(teams[index] as Team),
             name: draft.name,
             description: draft.description,
-            roles: draft.members.map((entry, sort) => ({
-              roleId: entry.roleId,
-              name: entry.roleId,
-              description: '',
-              color: '',
-              sort,
-              lifecycle: entry.lifecycle === 'task' ? 'task' : 'resident',
-              lifecycleOverride: entry.lifecycle,
-            })),
+            prompt: draft.prompt,
+            roles: roleRows(draft),
           };
         }
         return { ok: true as const };
@@ -910,7 +828,6 @@ describe('复制 → 保存整链分派（复制走 POST create，绝不对源 i
     expect(createdTeam.name).toBe('评审组-副本');
     expect(createdTeam.description).toBe('代码评审阵容');
     expect(createdTeam.roles.map((entry) => entry.roleId)).toEqual(['role-a', 'role-b', 'role-c']);
-    expect(createdTeam.roles.map((entry) => entry.lifecycleOverride)).toEqual(['', '', 'task']);
     expect(io.teams.find((item) => item.id === source.id)).toEqual(source);
   });
 

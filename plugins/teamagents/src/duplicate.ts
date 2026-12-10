@@ -21,6 +21,7 @@ import {
   createTeam,
   getRole,
   getTeam,
+  type FlowGraph,
   type IdGen,
   type Role,
   type SqlWriter,
@@ -61,6 +62,37 @@ function copyNameExhausted(sourceName: string, candidate: string): FieldValidati
     summary: `自动生成的副本名重试 ${AUTO_NAME_RETRIES} 次仍与并发创建的角色重名（源角色「${sourceName}」，最后尝试「${candidate}」）`,
     hint: '这是并发复制的极端竞态，本次没有创建任何角色。请手动指定 name 再试一次（例如 {"action":"duplicate","id":"<源角色 id>","name":"<你想要的副本名>"}），或稍后重试。',
   });
+}
+
+/**
+ * 流程图深拷贝 + 节点/边 id 重生（v1.14 / §2.4「复制组：graph 深拷贝 + 新 id」）。
+ * id 只要求图内唯一：按数组序号重发 `n_<i>` / `e_<i>`（确定性，便于测试断言），
+ * 边的 from/to 同步映射到新节点 id；roles/position 逐项拷贝，不共享可变引用。
+ */
+export function duplicateFlowGraph(graph: FlowGraph): FlowGraph {
+  const nodeIds = new Map<string, string>();
+  const nodes = graph.nodes.map((node, index) => {
+    const id = `n_${index + 1}`;
+    nodeIds.set(node.id, id);
+    return {
+      id,
+      type: node.type,
+      title: node.title,
+      prompt: node.prompt,
+      roles: node.roles.map((role) => ({ roleId: role.roleId, keepSession: role.keepSession })),
+      position: { x: node.position.x, y: node.position.y },
+    };
+  });
+  const edges = graph.edges.map((edge, index) => ({
+    id: `e_${index + 1}`,
+    from: nodeIds.get(edge.from) ?? edge.from,
+    to: nodeIds.get(edge.to) ?? edge.to,
+    branchKey: edge.branchKey,
+    ...(edge.label === undefined ? {} : { label: edge.label }),
+    ...(edge.description === undefined ? {} : { description: edge.description }),
+    ...(edge.isDefault === undefined ? {} : { isDefault: edge.isDefault }),
+  }));
+  return { nodes, edges };
 }
 
 /** 角色名占用判定：roles.name 是 `COLLATE NOCASE UNIQUE`，`=` 比较自带大小写折叠 */
@@ -133,8 +165,9 @@ export function duplicateRole(db: SqlWriter, input: DuplicateInput, gen: IdGen):
 
 /**
  * 复制预分组（§25.1 / §25.3）：复制 description + **团队约定 `prompt`（M16 / D71）** +
- * **成员顺序 + 逐成员会话策略覆盖**（`team_members.lifecycle`，`''` = 未覆盖原样保留）；
- * 新 id / 新名字，建组 + N 成员行同一事务。
+ * **成员顺序**（plain 的 roleIds / flow 的图）；新 id / 新名字，建组 + N 成员行同一事务。
+ * v1.14（M28 / §2.4）：flow 组的 `graph` 深拷贝 + 节点/边 id 重新生成（`duplicateFlowGraph`），
+ * 名册由 createTeam 按新图重新推导。
  * 自动名不重试：分组名没有唯一约束（`teams.name` 允许重名），并发自动名最坏只是两张同名卡片，
  * 不会撞唯一约束（与角色不同）。
  * @param input - 已由 validation.readDuplicateInput 归一：`{ sourceId, name? }`。
@@ -146,6 +179,7 @@ export function duplicateTeam(db: SqlWriter, input: DuplicateInput, gen: IdGen):
   // 显式 name 只走既有校验（readDuplicateInput 已做：非空、允许空白）后照办；分组名不唯一，
   // 复制态与常规 create/update 对齐（裁决 R1）——自动名仍靠 -副本 递增避免无意识重名。
   const name = input.name ?? nextCopyName(source.name, (candidate) => teamNameTaken(db, candidate));
+  const graph = source.kind === 'flow' && source.graph !== null ? duplicateFlowGraph(source.graph) : null;
   return createTeam(
     db,
     {
@@ -153,10 +187,11 @@ export function duplicateTeam(db: SqlWriter, input: DuplicateInput, gen: IdGen):
       description: source.description,
       // M16 / D71：团队约定一并复制（faithful copy，空串也原样带过）
       prompt: source.prompt,
-      // M26 / D82：流程声明一并复制（null 原样带过）
-      flowTemplate: source.flowTemplate,
-      // 名册顺序 = team.roles 顺序；lifecycleOverride 三态（'' / task / resident）原样带过
-      members: source.roles.map((entry) => ({ roleId: entry.roleId, lifecycle: entry.lifecycleOverride })),
+      // v1.14：分组二分与图一并复制（plain 组不带 graph）
+      kind: source.kind,
+      ...(graph === null ? {} : { graph }),
+      // plain 组的名册顺序 = team.roles 顺序；flow 组由新图推导（这里不传 roleIds）
+      ...(source.kind === 'flow' ? {} : { roleIds: source.roles.map((entry) => entry.roleId) }),
     },
     gen,
   );

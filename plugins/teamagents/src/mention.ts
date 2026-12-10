@@ -305,27 +305,26 @@ function toRoleOf(meta: string | null): string | undefined {
 /** 三段式 state 段：名册 + 各成员状态（照着改就能过） */
 function roomState(room: DispatchRoom): string {
   if (room.members.length === 0) return '当前名册为空。';
-  const entries = room.members
-    .map((member) => `${member.name}（${memberStatusText(member.memberStatus, member.lifecycle)}）`)
-    .join('、');
+  const entries = room.members.map((member) => `${member.name}（${memberStatusText(member.memberStatus)}）`).join('、');
   return `当前名册共 ${room.members.length} 名成员：${entries}。`;
 }
 
 /**
  * member_status 的中文标签（state 段可读性；与 dispatch.ts/interrupt.ts 同口径）。
- * M8/D30；M24/D80：单任务成员的 `ended` 是「退场」（本轮结束，可再投递），常驻成员是「已结束」。
- * 拿不到 lifecycle 时按常驻语义显示「已结束」，不猜测。
+ * v1.14 / D80 收口：会话策略已移除，`ended` 统一叫「已结束」。
  */
-function memberStatusText(status: string, lifecycle?: string): string {
+function memberStatusText(status: string): string {
   switch (status) {
     case 'not_started':
       return '未激活';
+    case 'reset':
+      return '已重置（还未激活）';
     case 'running':
       return '工作中';
     case 'idle':
       return '空闲';
     case 'ended':
-      return lifecycle === 'task' ? '已退场' : '已结束';
+      return '已结束';
     case 'error':
       return '出错';
     default:

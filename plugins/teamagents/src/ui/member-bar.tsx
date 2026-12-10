@@ -27,12 +27,9 @@
 // hero 的容器/视图拆分（TeamMemberBar 持状态 + MemberBarView 纯视图），静态渲染测试直测两形态。
 import * as React from 'react';
 
-import type { RoleLifecycle } from '../db.js';
 import { RoleAvatar } from './avatar.js';
 import type { Translate } from './i18n.js';
 import { insertMentionTokens, readDraft, type MentionInsertOutcome } from './mention-insert.js';
-import { ResetTeamButton } from './pipeline-bar.js';
-import type { PipelineControlApi } from './pipeline-logic.js';
 import {
   applyInterruptOutcome,
   beginInterrupt,
@@ -44,7 +41,6 @@ import {
   optimisticMemberStatus,
   pruneSettledEnded,
   requestMemberInterrupt,
-  requestMemberRebuild,
   stoppableStatus,
   type MemberBarEntry,
   type MemberDisplayStatus,
@@ -86,15 +82,12 @@ const selectSessionRunning = (state: unknown): unknown => {
 
 /**
  * 状态徽标：五态文案（locale）+ data-status 样式钩子（灰/绿/品牌色动态/暗/红）；成员卡片复用。
- * M8（§19.1 / D29）；M24 / D80：`ended` 的含义按会话策略分叉——单任务成员是「已退场」
- * （本轮任务结束、下一轮重新拉起），常驻成员仍是「已结束」（中断/结束后可继续复用语境）。
- * 策略缺省（旧房间/旧服务端）按 resident 文案。
+ * v1.14 / D80 收口：会话策略已移除，`ended` 统一显示「已结束」。
  */
-export function StatusBadge({ status, t, lifecycle }: { status: MemberDisplayStatus; t: Translate; lifecycle?: RoleLifecycle }): React.ReactElement {
-  const retired = status === 'ended' && lifecycle === 'task';
+export function StatusBadge({ status, t }: { status: MemberDisplayStatus; t: Translate }): React.ReactElement {
   return (
-    <span className="ta-memberbar-status" data-status={status} data-lifecycle={retired ? 'task' : undefined}>
-      {retired ? t('members.status.retired') : t(`members.status.${status}`)}
+    <span className="ta-memberbar-status" data-status={status}>
+      {t(`members.status.${status}`)}
     </span>
   );
 }
@@ -127,8 +120,6 @@ export const MemberRow = React.memo(function MemberRow(props: {
   status: MemberDisplayStatus;
   /** 该行停止请求在飞 */
   busy: boolean;
-  /** M12 / D58；M24 / D80：该行显示「重建」按钮（两种会话策略都可用 + 容器提供了重建通道） */
-  canRebuild?: boolean;
   /** 行内错误（一句话；无错为 null） */
   error: string | null;
   /** 是否显示停止按钮（可停状态 + 容器提供了停止通道） */
@@ -137,10 +128,8 @@ export const MemberRow = React.memo(function MemberRow(props: {
   onInsert?: (name: string, roleId?: string) => void;
   /** 停止该成员（roleId） */
   onStop?: (roleId: string) => void;
-  /** 重建该成员（roleId；D58 常驻成员换新会话） */
-  onRebuild?: (roleId: string) => void;
 }): React.ReactElement {
-  const { entry, t, status, onInsert, onStop, onRebuild } = props;
+  const { entry, t, status, onInsert, onStop } = props;
   const insert = onInsert === undefined ? undefined : (): void => {
     onInsert(entry.name, entry.roleId);
   };
@@ -161,14 +150,7 @@ export const MemberRow = React.memo(function MemberRow(props: {
         role={onInsert === undefined ? undefined : 'button'}
         tabIndex={onInsert === undefined ? undefined : 0}
         title={entry.name}
-        // M24：单任务成员在读屏文案里带上会话策略（视觉上靠名字旁的「单任务」小标，两者同口径）
-        aria-label={
-          onInsert === undefined
-            ? undefined
-            : entry.lifecycle === 'task'
-              ? t('members.row.insertHintTask', { name: entry.name })
-              : t('members.row.insertHint', { name: entry.name })
-        }
+        aria-label={onInsert === undefined ? undefined : t('members.row.insertHint', { name: entry.name })}
         onClick={insert}
         onKeyDown={insertKeyDown}
       >
@@ -176,15 +158,9 @@ export const MemberRow = React.memo(function MemberRow(props: {
           {/* M11（D42 展示面③）：行首色点换成角色头像（头像按角色色 token 染色；空快照 = 按名字自动） */}
           <RoleAvatar avatar={entry.avatar ?? ''} name={entry.name} color={entry.color} size={20} title="" />
           <span className="ta-memberbar-name" title={entry.name}>{entry.name}</span>
-          {/* M8 / M24：单任务成员小标（常驻成员不标注——缺省语义不额外占位；名字仍是第一行主项） */}
-          {entry.lifecycle === 'task' && (
-            <span className="ta-memberbar-task-badge" title={t('members.task.badgeHint')}>
-              {t('members.task.badge')}
-            </span>
-          )}
         </span>
         <span className="ta-memberbar-row-meta">
-          <StatusBadge status={status} lifecycle={entry.lifecycle} t={t} />
+          <StatusBadge status={status} t={t} />
           <ModelBadge model={entry.model} t={t} />
           {props.canStop && onStop !== undefined && (
             <button
@@ -204,27 +180,6 @@ export const MemberRow = React.memo(function MemberRow(props: {
               }}
             >
               {props.busy ? t('members.stopping') : t('members.stop')}
-            </button>
-          )}
-          {/* M12 / D58 通用面：常驻成员「重建」——interrupt（如在跑）+ 行置 ended，下次派发新会话。
-              与停止按钮同交互口径（busy 防双击 / 失败行内三段式 / 键盘激活截断冒泡）。
-              按钮文案在 busy 期保持「重建」（同一行的 busy 也可能来自停止请求，不按动作改文案）。 */}
-          {props.canRebuild === true && onRebuild !== undefined && (
-            <button
-              type="button"
-              className="ta-btn ta-btn-mini ta-memberbar-rebuild"
-              disabled={props.busy}
-              title={t('members.rebuild.title', { name: entry.name })}
-              aria-label={t('members.rebuild.title', { name: entry.name })}
-              onClick={(event) => {
-                event.stopPropagation();
-                onRebuild(entry.roleId);
-              }}
-              onKeyDown={(event) => {
-                event.stopPropagation();
-              }}
-            >
-              {t('members.rebuild')}
             </button>
           )}
         </span>
@@ -324,8 +279,6 @@ export function TeamMemberBar(props: {
   useInput?: unknown;
   /** 成员操作 IO（生产 = client.tsx 的 createTaMemberApi；缺席时停止按钮不显示） */
   api?: MemberInterruptApi;
-  /** M12 流水线控制 IO（成员栏头部的「重置团队」按钮；缺席时按钮不渲染） */
-  pipelineApi?: PipelineControlApi;
   /** 停止成功后的通知（chat-view 接 RoomTracker.refresh：状态与「已停止」system 随轮询对齐） */
   onChanged?: () => void;
 }): React.ReactElement {
@@ -402,33 +355,6 @@ export function TeamMemberBar(props: {
     })();
   }, [interactions, props.api, props.sessionId, props.t, props.onChanged]);
 
-  /**
-   * M12 / D58 常驻成员「重建」：与停止共用同一套交互态（busy 防双击 / 乐观 ended / 行内错误）。
-   * 服务端语义 = interrupt（如在跑）+ markMemberEnded → 行置 ended，下次派发自然新开会话；
-   * 成功按「已停止」落交互态并 refresh（下次轮询如实显示 ended），失败走行内三段式。
-   */
-  const rebuildMember = React.useCallback((roleId: string) => {
-    const api = props.api;
-    const sessionId = props.sessionId;
-    if (api === undefined || api.rebuild === undefined || sessionId === undefined) return;
-    if (inFlight.current.has(roleId) || interruptBlocked(interactions, roleId)) return;
-    inFlight.current.add(roleId);
-    setInteractions((current) => beginInterrupt(current, roleId));
-    void (async () => {
-      const outcome = await requestMemberRebuild(api, sessionId, roleId, props.t);
-      inFlight.current.delete(roleId);
-      if (!interruptOutcomeApplies(sessionRef.current, sessionId)) return;
-      setInteractions((current) =>
-        applyInterruptOutcome(
-          current,
-          roleId,
-          outcome.kind === 'rebuilt' ? { kind: 'stopped', name: outcome.roleId } : { kind: 'failed', message: outcome.message },
-        ),
-      );
-      if (outcome.kind === 'rebuilt') props.onChanged?.();
-    })();
-  }, [interactions, props.api, props.sessionId, props.t, props.onChanged]);
-
   return (
     <MemberBarView
       t={props.t}
@@ -441,11 +367,8 @@ export function TeamMemberBar(props: {
       }}
       onInsertMention={canInsert ? insertMention : undefined}
       onStopMember={props.api === undefined || props.sessionId === undefined ? undefined : stopMember}
-      onRebuildMember={props.api?.rebuild === undefined || props.sessionId === undefined ? undefined : rebuildMember}
       interactions={interactions}
       insertError={insertError}
-      sessionId={props.sessionId}
-      pipelineApi={props.pipelineApi}
       onChanged={props.onChanged}
     />
   );
@@ -463,16 +386,10 @@ export function MemberBarView(props: {
   onInsertMention?: (name: string, roleId?: string) => void;
   /** 停止成员；undefined = 无停止通道（隐藏按钮） */
   onStopMember?: (roleId: string) => void;
-  /** M12 / D58：重建常驻成员（换新会话）；undefined = 无重建通道（隐藏按钮） */
-  onRebuildMember?: (roleId: string) => void;
   /** 交互态（busy/乐观 ended/行内错误）；缺省空态 */
   interactions?: MemberInteractions;
   /** 行点击插入失败的行内提示（P1-2；key=roleId / 'Lead'）；缺省无 */
   insertError?: MemberInsertError | null;
-  /** 当前会话（M12「重置团队」按钮的请求路由参数；缺席时按钮不渲染） */
-  sessionId?: string;
-  /** M12 流水线控制 IO（成员栏头部「重置团队」按钮；缺席时按钮不渲染） */
-  pipelineApi?: PipelineControlApi;
   /** 房间级动作成功后的通知（chat-view 接 RoomTracker.refresh） */
   onChanged?: () => void;
 }): React.ReactElement {
@@ -516,13 +433,6 @@ export function MemberBarView(props: {
         <span className="ta-memberbar-count" title={props.t('members.count.title', { count: props.roster.length })}>
           {props.roster.length}
         </span>
-        {/* M12（D59 / §22.9）：房间级「重置团队」按钮——对未声明流水线的普通房间也可达 */}
-        <ResetTeamButton
-          t={props.t}
-          sessionId={props.sessionId}
-          api={props.pipelineApi}
-          onChanged={props.onChanged}
-        />
         <button
           type="button"
           className="ta-btn ta-btn-mini ta-memberbar-toggle"
@@ -557,13 +467,10 @@ export function MemberBarView(props: {
               t={props.t}
               status={status}
               busy={interactions.busy.has(entry.roleId)}
-              // M24 / D80：两种会话策略都可重建——单任务成员的会话在本轮内同样复用
-              canRebuild={props.onRebuildMember !== undefined}
               error={rowError}
               canStop={stoppableStatus(actual) && props.onStopMember !== undefined}
               onInsert={props.onInsertMention}
               onStop={props.onStopMember}
-              onRebuild={props.onRebuildMember}
             />
           );
         })}

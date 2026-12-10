@@ -15,7 +15,7 @@ import * as React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 
-import type { Role, RoleLifecycle, Team, TeamRoleEntry } from '../../plugins/teamagents/src/db.js';
+import type { Role, Team, TeamRoleEntry } from '../../plugins/teamagents/src/db.js';
 import { TEXTS, interpolate, type Translate } from '../../plugins/teamagents/src/ui/i18n.js';
 import {
   TEAM_PROMPT_MAX_LENGTH,
@@ -56,8 +56,8 @@ function role(overrides: Partial<Role> = {}): Role {
   };
 }
 
-function member(roleId: string, name: string, sort: number, lifecycle: RoleLifecycle = 'resident'): TeamRoleEntry {
-  return { roleId, name, description: '', color: 'blue', sort, lifecycle, lifecycleOverride: '' };
+function member(roleId: string, name: string, sort: number): TeamRoleEntry {
+  return { roleId, name, description: '', color: 'blue', sort };
 }
 
 function team(overrides: Partial<Team> = {}): Team {
@@ -201,28 +201,10 @@ describe('teamDraftOf / teamDraftFromTeam：团队约定进 payload', () => {
     const values = { ...teamFormValues(team({ prompt: CONVENTION })) };
     const draft = teamDraftOf(values);
     expect(draft.prompt).toBe(CONVENTION);
-    expect(Object.keys(draft).sort()).toEqual(['description', 'flowTemplate', 'members', 'name', 'prompt']);
-    // M26：无流程的分组 → draft.flowTemplate = null（与 Host serializeFlowTemplate 同口径）
-    expect(draft.flowTemplate).toBeNull();
+    expect(Object.keys(draft).sort()).toEqual(['description', 'name', 'prompt', 'roleIds']);
   });
 
   // M26 / D82：流程声明进 payload——有声明原样带（roles 顺序无意义），空角色归一成 null
-  it('flowTemplate（M26）：随表单值进出 payload；空角色 → null；勾选角色但没勾审阅 → requireReview:false', () => {
-    const withFlow = { ...teamFormValues(team()), flowRoles: ['代码开发', '测试'], flowRequireReview: true };
-    expect(teamDraftOf(withFlow).flowTemplate).toEqual({ roles: ['代码开发', '测试'], requireReview: true });
-    expect(teamDraftOf({ ...withFlow, flowRequireReview: false }).flowTemplate).toEqual({
-      roles: ['代码开发', '测试'],
-      requireReview: false,
-    });
-    // 不勾任何流程角色 = 无流程（不是空数组：Host 侧 '' 表示无流程）
-    expect(teamDraftOf({ ...teamFormValues(team()), flowRoles: [], flowRequireReview: true }).flowTemplate).toBeNull();
-
-    // teamDraftFromTeam（复制）：源分组的流程声明一起带过去；旧 Host 缺字段 → null
-    const source = team({ flowTemplate: { roles: ['代码开发'], requireReview: true } });
-    expect(teamDraftFromTeam(source, '评审组-副本').flowTemplate).toEqual({ roles: ['代码开发'], requireReview: true });
-    expect(teamDraftFromTeam(team(), '旧组-副本').flowTemplate).toBeNull();
-  });
-
   it('清空约定 → 提交空串（不是漏字段/undefined）；新建 → 空串', () => {
     expect(teamDraftOf({ ...teamFormValues(team()), prompt: '' }).prompt).toBe('');
     expect(teamDraftOf(teamFormValues(null)).prompt).toBe('');
@@ -485,7 +467,7 @@ describe('TeamForm 提交端到端：团队约定不丢（M16 字段接线）', 
     const draft = await submitPayload(team({ prompt: CONVENTION }));
     expect(draft).not.toBeNull();
     expect(draft!.prompt).toBe(CONVENTION);
-    expect(draft!.members.map((entry) => entry.roleId)).toEqual(['role-a', 'role-b']);
+    expect(draft!.roleIds).toEqual(['role-a', 'role-b']);
   });
 
   it('恰好 4000 字符 → 允许提交并原样带上', async () => {

@@ -94,7 +94,7 @@ async function seedTaskRoom(): Promise<Seeded> {
   const dev = createRole(db, { name: 'Dev', description: '常驻开发' }, gen);
   const team = createTeam(
     db,
-    { name: '混合阵容', members: [{ roleId: tasker.id, lifecycle: 'task' }, { roleId: dev.id, lifecycle: 'resident' }] },
+    { name: '混合阵容', roleIds: [tasker.id, dev.id] },
     gen,
   );
   const roomId = 'room-task';
@@ -181,14 +181,13 @@ describe('单任务成员：dispatch 通道（Lead 派发）', () => {
     seeded.db.close();
   });
 
-  it('task + running → 三段式 member-running（文案专表「本轮任务」，不重复拉起/投递）', async () => {
+  it('task + running → 三段式 member-running（不重复拉起/投递）', async () => {
     const seeded = await seedTaskRoom();
     setMember(seeded, seeded.taskRoleId, 'child-1', 'running');
     const subagents = fakeSubagents();
 
-    const error = await expectDispatchError(dispatch(seeded, subagents), 'member-running', '正在执行本轮任务');
-    expect(error.hint).toContain('这一轮结束'); // 「等这一轮结束」而非「等它退场」
-    expect(error.hint).toContain('不等它退场');
+    const error = await expectDispatchError(dispatch(seeded, subagents), 'member-running', '当前正在执行任务');
+    expect(error.hint).toContain('等待它的完成通知');
     expect(error.state).toContain('Tasker（工作中）'); // M24 / D80 中文状态标签
 
     expect(subagents.starts).toHaveLength(0);
@@ -197,17 +196,17 @@ describe('单任务成员：dispatch 通道（Lead 派发）', () => {
     seeded.db.close();
   });
 
-  it('task + completed（回 idle）→ 再次 dispatch 走 prompt 复用同一 child（本轮内上下文保留）', async () => {
+  it('task + completed（回 idle）→ 再次 dispatch 走 prompt 复用同一 child（上下文保留）', async () => {
     const seeded = await seedTaskRoom();
     const subagents = fakeSubagents();
 
     const first = await dispatch(seeded, subagents, { task: '第一个任务' });
     expect(first.member.childSessionId).toBe('child-1');
 
-    // 宿主 subagent/end(completed) → 单任务成员回 idle（会话保留到本轮结束），不退场
+    // 宿主 subagent/end(completed) → 回 idle（会话保留，可继续复用）
     expect(applySubagentEnd(seeded.db, { id: 'child-1', stopReason: 'completed' }, 't-end')).toBe('updated');
     expect(memberRow(seeded, seeded.taskRoleId).member_status).toBe('idle');
-    expect(systemMessages(seeded)).toContain('Tasker 已完成本轮这一步（会话保留到本轮结束）');
+    expect(systemMessages(seeded)).toContain('Tasker 已完成当前任务');
 
     const second = await dispatch(seeded, subagents, { task: '第二个任务' });
     expect(second.member.childSessionId).toBe('child-1'); // 同一子会话（本轮内复用）
@@ -252,27 +251,27 @@ describe('单任务成员：dispatch 通道（Lead 派发）', () => {
     seeded.db.close();
   });
 
-  it('task + ended（本轮结束退场）→ 下一轮派发拉起新子会话（ended 重拉 = 新 childId）', async () => {
+  it('task + ended（已结束）→ 下一次派发拉起新子会话（ended 重拉 = 新 childId）', async () => {
     const seeded = await seedTaskRoom();
     setMember(seeded, seeded.taskRoleId, 'child-old', 'ended');
     const subagents = fakeSubagents();
 
     const result = await dispatch(seeded, subagents);
     expect(subagents.starts).toHaveLength(1);
-    expect(subagents.prompts).toHaveLength(0); // 已退场的 child 不复用
+    expect(subagents.prompts).toHaveLength(0); // 已结束的 child 不复用
     expect(result.member.childSessionId).toBe('child-1');
     expect(memberRow(seeded, seeded.taskRoleId)).toMatchObject({ child_session_id: 'child-1', member_status: 'running', dispatch_count: 1 });
     seeded.db.close();
   });
 
-  it('dispatch 错误的 state 段按生命周期标注：task + ended →「已退场」，resident + ended →「已结束」', async () => {
+  it('dispatch 错误的 state 段：ended 一律写「已结束」', async () => {
     const seeded = await seedTaskRoom();
     setMember(seeded, seeded.taskRoleId, 'child-t', 'ended');
     setMember(seeded, seeded.devRoleId, 'child-d', 'ended');
     const subagents = fakeSubagents();
 
     const error = await expectDispatchError(dispatch(seeded, subagents, { role: 'Nobody' }), 'member-not-found', '名册里没有角色');
-    expect(error.state).toContain('Tasker（已退场）');
+    expect(error.state).toContain('Tasker（已结束）');
     expect(error.state).toContain('Dev（已结束）');
     seeded.db.close();
   });
@@ -355,7 +354,7 @@ describe('单任务成员：用户 @ 路由（pre-step，同一张投递矩阵�
     seeded.db.close();
   });
 
-  it('task + ended（已退场）→ @ 拉起新子会话（不复用已退场的 child）', async () => {
+  it('task + ended（已结束）→ @ 拉起新子会话（不复用已结束的 child）', async () => {
     const seeded = await seedTaskRoom();
     setMember(seeded, seeded.taskRoleId, 'child-old', 'ended');
     const subagents = fakeSubagents();
@@ -398,7 +397,7 @@ describe('lead 定向气泡 meta.artifacts（§19.3 / D34）', () => {
     const db = openMemoryDb();
     const gen = makeIdGen();
     const tasker = createRole(db, { name: 'Tasker', description: '单任务干活' }, gen);
-    const team = createTeam(db, { name: '单任务组', members: [{ roleId: tasker.id, lifecycle: 'task' }] }, gen);
+    const team = createTeam(db, { name: '单任务组', roleIds: [tasker.id] }, gen);
     await enableRoom(db, { sessionId: 'room-art', teamId: team.id, scratchDir: SCRATCH }, ALWAYS);
     const subagents = fakeSubagents();
 
@@ -432,8 +431,8 @@ describe('lead 定向气泡 meta.artifacts（§19.3 / D34）', () => {
   });
 });
 
-describe('prompt 通道失败（task 成员，来自 @ / mention）', () => {
-  it('三段式 hint 用「本轮内可复用 / 等回空闲再派 / 本轮结束换会话」，不再说「等它退场后新开子会话」', async () => {
+describe('prompt 通道失败（来自 @ / mention）', () => {
+  it('三段式 hint 用「等回空闲再派 / 重新拉起 / 换新会话」的既有逃生口（不再有会话策略分支）', async () => {
     const seeded = await seedTaskRoom();
     setMember(seeded, seeded.taskRoleId, 'child-1', 'running');
     const subagents = fakeSubagents();
@@ -448,10 +447,9 @@ describe('prompt 通道失败（task 成员，来自 @ / mention）', () => {
         { subagents, gen: makeIdGen(), requestId: () => 'req-fail' },
       ),
       'subagent-failed',
-      '单任务成员的会话在本轮内可复用',
-      '等它回空闲后重新派发',
-      '本轮结束（reset_team）',
-      'rebuild',
+      '在群里 @ 该成员触发重新拉起',
+      '等其置「已结束」后重新派发',
+      'disable 后重新 enable 重建名册',
     );
     expect(error.hint).not.toContain('每次派发都是新的子会话');
     expect(memberRow(seeded, seeded.taskRoleId)).toMatchObject({ child_session_id: 'child-1', member_status: 'running', dispatch_count: 0 });

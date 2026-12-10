@@ -6,7 +6,6 @@ import { describe, expect, it } from 'vitest';
 import { NodeSqliteDb } from '../../plugins/teamagents/src/sqlite.js';
 import { createRole, migrateSchema, type IdGen } from '../../plugins/teamagents/src/db.js';
 import { enableRoom } from '../../plugins/teamagents/src/rooms.js';
-import { createPipeline, updateRoomTask } from '../../plugins/teamagents/src/pipeline-tasks.js';
 import {
   type SubagentActivationLike,
   type SubagentPromptRequestLike,
@@ -103,8 +102,8 @@ interface Harness {
 async function setup(options: FakeOptions = {}): Promise<Harness> {
   const db = openMemoryDb();
   const gen = makeGen();
-  const dev = createRole(db, { name: 'Dev', description: '写代码', lifecycle: 'task' }, gen);
-  const architect = createRole(db, { name: 'Architect', description: '把关方案', lifecycle: 'resident' }, gen);
+  const dev = createRole(db, { name: 'Dev', description: '写代码' }, gen);
+  const architect = createRole(db, { name: 'Architect', description: '把关方案' }, gen);
   await enableRoom(
     db,
     { sessionId: ROOM_ID, roleIds: [dev.id, architect.id] },
@@ -153,28 +152,6 @@ function systemContents(db: NodeSqliteDb): string[] {
   ).map((row) => row.content);
 }
 
-function seedRunningStage(db: NodeSqliteDb, gen: IdGen, stageChild: string): void {
-  createPipeline(db, {
-    roomId: ROOM_ID,
-    definition: {
-      stages: [
-        { id: 'dev', role: 'Dev', kind: 'work' },
-        { id: 'review', role: 'Architect', kind: 'gate', failTo: 'dev' },
-      ],
-      autoAdvance: true,
-      maxAttempts: 3,
-    },
-    tasks: [{ title: '实现登录接口', detail: '' }],
-    gen: { taskId: () => 'task-1', now: () => gen.now() },
-  });
-  updateRoomTask(db, {
-    roomId: ROOM_ID,
-    taskId: 'task-1',
-    patch: { stageStatus: 'running', stageChild, attempts: 1 },
-    now: gen.now(),
-  });
-}
-
 /** 工具执行错误断言：抛错且 message 是三段式关键词 */
 async function expectToolError(promise: Promise<unknown>, ...phrases: string[]): Promise<Error> {
   const error = await promise.then(
@@ -190,7 +167,6 @@ interface ReconcileToolResult {
   ok: boolean;
   status: 'ok' | 'unavailable';
   correctedMembers: number;
-  correctedStages: number;
   unavailable: boolean;
   notice: string;
 }
@@ -210,10 +186,9 @@ describe('teamagents_reconcile：注册形状与 when 可见性（D63 / §24.9�
     expect(tool.when({ agent: { id: STRANGER } })).toBe(false);
     expect(tool.when({ agent: undefined })).toBe(false);
     const schema = tool.output?.schema as { properties?: Record<string, unknown>; required?: string[] };
-    expect(schema.required).toEqual(['ok', 'status', 'correctedMembers', 'correctedStages', 'unavailable', 'notice']);
+    expect(schema.required).toEqual(['ok', 'status', 'correctedMembers', 'unavailable', 'notice']);
     expect(Object.keys(schema.properties ?? {}).sort()).toEqual([
       'correctedMembers',
-      'correctedStages',
       'notice',
       'ok',
       'status',
@@ -247,30 +222,24 @@ describe('teamagents_reconcile：注册形状与 when 可见性（D63 / §24.9�
 });
 
 describe('teamagents_reconcile：三态计数结果（§24.4）', () => {
-  it('ok + 有纠正：成员按结束处理 + 阶段暂停的计数回显与结论文案', async () => {
+  it('ok + 有纠正：成员按结束处理的计数回显与结论文案', async () => {
     const h = await setup({
-      descendants: [
-        { kind: 'child', id: 'child-arch', activity: 'inactive' },
-        { kind: 'child', id: 'child-pipe', activity: 'inactive' },
-      ],
+      descendants: [{ kind: 'child', id: 'child-arch', activity: 'inactive' }],
     });
     setMember(h.db, h.roles.architect, 'child-arch', 'running');
-    seedRunningStage(h.db, h.gen, 'child-pipe');
 
     const result = await reconcile(h);
 
     expect(Object.keys(result).sort()).toEqual([
       'correctedMembers',
-      'correctedStages',
       'notice',
       'ok',
       'status',
       'unavailable',
     ]);
-    expect(result).toMatchObject({ ok: true, status: 'ok', correctedMembers: 1, correctedStages: 1, unavailable: false });
+    expect(result).toMatchObject({ ok: true, status: 'ok', correctedMembers: 1, unavailable: false });
     expect(result.notice).toContain('Architect');
     expect(result.notice).toContain('按结束处理');
-    expect(result.notice).toContain('流水线阶段');
     // 返回的每个键都是可 JSON 化的原语（宿主 schema 严格校验）
     for (const value of Object.values(result)) {
       expect(['string', 'number', 'boolean']).toContain(typeof value);
@@ -279,13 +248,13 @@ describe('teamagents_reconcile：三态计数结果（§24.4）', () => {
     h.db.close();
   });
 
-  it('ok + 零改动：没有卡住的成员/阶段时如实回报且不写入', async () => {
+  it('ok + 零改动：没有卡住的成员时如实回报且不写入', async () => {
     const h = await setup({ descendants: [] });
     const before = systemContents(h.db);
 
     const result = await reconcile(h);
 
-    expect(result).toMatchObject({ ok: true, status: 'ok', correctedMembers: 0, correctedStages: 0, unavailable: false });
+    expect(result).toMatchObject({ ok: true, status: 'ok', correctedMembers: 0, unavailable: false });
     expect(result.notice).toContain('没有发现');
     expect(systemContents(h.db)).toEqual(before);
     h.dispose();
@@ -300,7 +269,7 @@ describe('teamagents_reconcile：三态计数结果（§24.4）', () => {
     const result = await reconcile(h);
 
     // M6 裁决：ok = (status === 'ok')——对账未跑通时 ok:false，unavailable 作为显式标志保留
-    expect(result).toMatchObject({ ok: false, status: 'unavailable', correctedMembers: 0, correctedStages: 0, unavailable: true });
+    expect(result).toMatchObject({ ok: false, status: 'unavailable', correctedMembers: 0, unavailable: true });
     expect(result.notice).toContain('对账暂不可用');
     expect(result.notice).toContain('listDescendants');
     expect(result.notice).toContain('保持原样');

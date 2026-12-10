@@ -10,14 +10,11 @@
 import type { Role, Team, TeamRoleEntry } from '../db.js';
 import { DEFAULT_ROLE_COLOR } from '../constants.js';
 import {
-  lifecycleSelectValue,
-  normalizeLifecycleOverride,
   normalizeRoleAvatar,
   teamPromptOf,
   type RoleDraft,
   type TeamDraft,
   type TeamFormValues,
-  type TeamLifecycleOverride,
 } from './logic.js';
 
 /** 复制名后缀（角色名禁空白 → 分隔用连字符；分组同后缀避免两张同名卡片分不清，§25.2） */
@@ -95,32 +92,25 @@ function memberSort(entry: TeamRoleEntry): number {
 }
 
 /**
- * 源预分组 → 新建表单的提交草稿：`description` + **团队约定** + **成员顺序**（team_members.sort）
- * + 逐成员会话策略（三态 `''` / `task` / `resident`，脏值/缺字段 → `''` 未覆盖）。
+ * 源预分组 → 新建表单的提交草稿：`description` + **团队约定** + **成员顺序**（team_members.sort）。
  *
- * 兼容：旧 Host 的成员条目可能没有 `lifecycleOverride`（M13 之前），一律按「未覆盖（常驻）」降级；
- * 分组没有 `prompt` 字段（M16 之前）→ 归一成 `''`（`teamPromptOf`，§26.5）；形状不认识的成员条目
- * （无 roleId）跳过而不是整包崩。
+ * 兼容：分组没有 `prompt` 字段（M16 之前）→ 归一成 `''`（`teamPromptOf`，§26.5）；形状不认识的
+ * 成员条目（无 roleId）跳过而不是整包崩。v1.14：会话策略已移除，复制只带 roleIds。
  * 不改入参（内部先复制数组再排序）；`name` 省略时保留原名。
  */
 export function teamDraftFromTeam(team: Team, name?: string): TeamDraft {
   const source: Partial<Team> = team;
   const entries = Array.isArray(source.roles) ? [...source.roles] : [];
-  const members = entries
+  const roleIds = entries
     .filter((entry) => entry !== null && typeof entry === 'object' && typeof entry.roleId === 'string' && entry.roleId !== '')
     .sort((left, right) => memberSort(left) - memberSort(right))
-    .map((entry) => ({
-      roleId: entry.roleId,
-      lifecycle: normalizeLifecycleOverride((entry as Partial<TeamRoleEntry>).lifecycleOverride),
-    }));
+    .map((entry) => entry.roleId);
   return {
     name: name ?? source.name ?? '',
     description: source.description ?? '',
     // M16（§26.2 / D71）：duplicateTeam 与 Client 复制都必须带上团队约定
     prompt: teamPromptOf(team),
-    // M26 / D82：流程声明一并复制（null 原样带过）
-    flowTemplate: team.flowTemplate ?? null,
-    members,
+    roleIds,
   };
 }
 
@@ -144,7 +134,7 @@ export function roleCopyTarget(role: Role, takenNames: readonly string[]): RoleD
 
 /**
  * 预分组「复制」目标：`team: null` = 新建语义（保存走 `POST /teams`）；取消零副作用。
- * `initialValues` 是 `TeamFormValues`（名称 / 描述 / **团队约定** / 成员顺序 / 逐成员覆盖三态）——
+ * `initialValues` 是 `TeamFormValues`（名称 / 描述 / **团队约定** / 成员顺序）——
  * **全部字段都被 `TeamForm` 消费**（初值 + 脏检查基准），不构造 Team 名册里那些表单根本不读的
  * 条目字段。
  */
@@ -154,13 +144,9 @@ export interface TeamDuplicateTarget {
   initialValues: TeamFormValues;
 }
 
-/** 预分组复制目标（成员顺序即 team_members.sort；逐成员会话策略已归一成两态 + 团队约定已归一） */
+/** 预分组复制目标（成员顺序即 team_members.sort；团队约定已归一） */
 export function teamCopyTarget(team: Team, takenNames: readonly string[]): TeamDuplicateTarget {
   const draft = teamDraftFromTeam(team, nextTeamCopyName(team.name ?? '', takenNames));
-  const memberLifecycles: Record<string, TeamLifecycleOverride> = {};
-  // M24 / D80：表单状态的不变式是「只持有两态」——复制路径也把旧数据 `''` 归一成 resident，
-  // 否则复制表单的初值会出现第三人称的「未覆盖」值（显示与提交虽会归一，但脏检查基准不一致）。
-  for (const member of draft.members) memberLifecycles[member.roleId] = lifecycleSelectValue(member.lifecycle);
   return {
     team: null,
     copyOf: team,
@@ -169,11 +155,7 @@ export function teamCopyTarget(team: Team, takenNames: readonly string[]): TeamD
       description: draft.description,
       // M16：复制预填带上团队约定（否则保存副本会把源约定的内容丢掉）
       prompt: draft.prompt,
-      memberIds: draft.members.map((member) => member.roleId),
-      memberLifecycles,
-      // M26 / D82：流程声明随复制预填（否则副本会丢流程）
-      flowRoles: draft.flowTemplate?.roles ?? [],
-      flowRequireReview: draft.flowTemplate?.requireReview ?? false,
+      memberIds: [...draft.roleIds],
     },
   };
 }

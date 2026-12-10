@@ -22,6 +22,8 @@
 import { ROLE_AVATARS, ROLE_COLORS } from './constants.js';
 import {
   DuplicateRoleNameError,
+  FlowGraphInvalidError,
+  TeamKindImmutableError,
   UnknownRoleIdsError,
   createRole,
   createTeam,
@@ -85,8 +87,9 @@ const ROLE_INPUT_FIELDS = [
   'agentPreset',
 ] as const;
 
-/** 预分组输入字段（members 有序即成员顺序；roleIds 为旧纯选择入口，二者互斥；prompt = 团队约定） */
-const TEAM_INPUT_FIELDS = ['name', 'description', 'prompt', 'flowTemplate', 'roleIds', 'members'] as const;
+/** 预分组输入字段（roleIds 有序即成员顺序；prompt = 团队约定。v1.14：flow 组的 kind/graph
+ * 由 M28-3 的工具面接入，本里程碑只在 REST/db 层生效） */
+const TEAM_INPUT_FIELDS = ['name', 'description', 'prompt', 'roleIds'] as const;
 
 /** action 的统一说明（两个工具共用：必填项随动作变化） */
 const ACTION_DESCRIPTION =
@@ -160,26 +163,6 @@ const TEAM_VIEW_SCHEMA = {
         '团队约定全文（M16 / D71；≤4000 字符，换行原样）：**仅 list + includePrompt:true 或 create/update/duplicate 回执时返回**；list 默认省略该键（用 hasPrompt 判断有无）',
     },
     memberCount: { type: 'integer' },
-    hasFlow: {
-      type: 'boolean',
-      description:
-        '是否声明了开发循环流程（M26 / D82）：true = 开房时快照进房间，循环内只能派 roles 里的角色。list 默认只给这个布尔值，要读全文加 includePrompt:true',
-    },
-    flowTemplate: {
-      oneOf: [
-        {
-          type: 'object',
-          properties: {
-            roles: { type: 'array', items: { type: 'string' }, description: '循环内可被派发的角色名（顺序无意义）' },
-            requireReview: { type: 'boolean', description: '进入循环前是否必须有任务规划签发的方案审阅批准' },
-          },
-          required: ['roles', 'requireReview'],
-          additionalProperties: false,
-        },
-        { type: 'null' },
-      ],
-      description: '流程声明全文（M26 / D82）：**仅 list + includePrompt:true 或 create/update/duplicate 回执时返回**；null = 无流程',
-    },
     members: {
       type: 'array',
       items: {
@@ -189,23 +172,13 @@ const TEAM_VIEW_SCHEMA = {
           name: { type: 'string' },
           color: { type: 'string' },
           enabled: { type: 'boolean' },
-          lifecycle: {
-            type: 'string',
-            enum: ['resident', 'task'],
-            description: '成员的**生效**会话策略（展示用）：resident 常驻 / task 单任务（本轮任务内复用会话，本轮结束退场）',
-          },
-          lifecycleOverride: {
-            type: 'string',
-            enum: ['', 'resident', 'task'],
-            description: '分组级覆盖值："" = 未覆盖（按常驻生效），task / resident = 本分组对该成员的覆盖（M13 / D60；M24 起是唯一设置位置）',
-          },
         },
-        required: ['id', 'name', 'color', 'enabled', 'lifecycle', 'lifecycleOverride'],
+        required: ['id', 'name', 'color', 'enabled'],
         additionalProperties: false,
       },
     },
   },
-  required: ['id', 'name', 'description', 'hasPrompt', 'hasFlow', 'memberCount', 'members'],
+  required: ['id', 'name', 'description', 'hasPrompt', 'memberCount', 'members'],
   additionalProperties: false,
 } as const;
 
@@ -388,6 +361,17 @@ function validRolesState(deps: ConfigToolsDeps, db?: SqlWriter): string {
 
 /** 类型化错误 → 三段式（透传校验层的 summary/hint，state 段补当前库状态）；未知错误原样抛 */
 function adaptConfigError(deps: ConfigToolsDeps, error: unknown, db?: SqlWriter): never {
+  if (error instanceof FlowGraphInvalidError) {
+    // flow 组图校验：第三段用图自身状态（不是库状态）
+    toolError(error.issue.summary, error.issue.hint, error.graphState);
+  }
+  if (error instanceof TeamKindImmutableError) {
+    toolError(
+      error.message,
+      '要换模式请新建或复制一个任务组（duplicate 可先复制再重建）；现有分组保持原模式。',
+      error.state(),
+    );
+  }
   if (error instanceof FieldValidationError) {
     toolError(error.issue.summary, error.issue.hint, libraryState(deps, db));
   }
@@ -401,7 +385,7 @@ function adaptConfigError(deps: ConfigToolsDeps, error: unknown, db?: SqlWriter)
   if (error instanceof UnknownRoleIdsError) {
     toolError(
       error.message,
-      'roleIds / members[].roleId 里只能放已存在的角色 id（先 action:list 查），数组顺序即成员顺序；不确定成员时就省略。',
+      'roleIds 里只能放已存在的角色 id（先 action:list 查），数组顺序即成员顺序；不确定成员时就省略。',
       validRolesState(deps, db),
     );
   }
@@ -482,10 +466,11 @@ function roleIndex(db: SqlWriter): Map<string, Role> {
 }
 
 /**
- * 预分组视图（成员顺序即 team.roles 顺序，不排序；lifecycle 为生效值，lifecycleOverride 为覆盖值）。
+ * 预分组视图（成员顺序即 team.roles 顺序，不排序）。
  * M16 / D71：团队约定全文只在 `withPrompt` 时返回——list 默认只给 `hasPrompt` 布尔
  * （工具结果进模型上下文，N 个分组 × 4000 字符是固定开销）；create/update/duplicate 回执
  * 与 `list + includePrompt:true` 才带全文。REST `GET /teams` 不受影响，恒返回全文。
+ * v1.14：会话策略已移除（成员只剩 id/name/color/enabled）；`:kind/graph` 由 M28-3 接入。
  */
 function teamView(team: Team, roles: Map<string, Role>, withPrompt: boolean): Record<string, unknown> {
   const members = team.roles.map((entry) => ({
@@ -493,23 +478,16 @@ function teamView(team: Team, roles: Map<string, Role>, withPrompt: boolean): Re
     name: entry.name,
     color: entry.color,
     enabled: roles.get(entry.roleId)?.enabled ?? false,
-    lifecycle: entry.lifecycle,
-    lifecycleOverride: entry.lifecycleOverride,
   }));
   const view: Record<string, unknown> = {
     id: team.id,
     name: team.name,
     description: team.description,
     hasPrompt: team.prompt !== '',
-    // M26 / D82：流程声明——list 默认只给布尔值（省上下文），withPrompt 时给全文
-    hasFlow: team.flowTemplate !== null,
     memberCount: members.length,
     members,
   };
-  if (withPrompt) {
-    view.prompt = team.prompt;
-    view.flowTemplate = team.flowTemplate;
-  }
+  if (withPrompt) view.prompt = team.prompt;
   return view;
 }
 
@@ -540,14 +518,11 @@ function teamNamesByRole(db: SqlWriter): Map<string, string[]> {
   return names;
 }
 
-/** 字段比较：数组按元素逐个比（order 也算改动），对象按结构比（M26 的 flowTemplate），其余按值比 */
+/** 字段比较：数组按元素逐个比（order 也算改动），其余按值比 */
 function sameFieldValue(before: unknown, after: unknown): boolean {
   if (Array.isArray(before) && Array.isArray(after)) {
     return before.length === after.length && before.every((value, index) => value === after[index]);
   }
-  const beforeObject = before !== null && typeof before === 'object';
-  const afterObject = after !== null && typeof after === 'object';
-  if (beforeObject || afterObject) return JSON.stringify(before) === JSON.stringify(after);
   return before === after;
 }
 
@@ -583,37 +558,8 @@ function teamFields(team: Team): Record<string, unknown> {
     name: team.name,
     description: team.description,
     prompt: team.prompt,
-    // M26 / D82：流程声明也参与 `changed` 判定（对象由 sameFieldValue 做结构比较）
-    flowTemplate: team.flowTemplate,
     roleIds: team.roles.map((entry) => entry.roleId),
   };
-}
-
-/**
- * 成员行差异（M13，F1 收尾）：
- * - `sequence`：roleId+override **序列逐位比较**（含仅重排顺序——sort 确实变了）；
- * - `set`：集合比较（忽略顺序），只看成员集合或任一覆盖值是否变化。
- * `members` 路径用 sequence（重排也是实际改动）；`roleIds` 路径重排已由 `roleIds` 自身表达，
- * 用 set 只补报「成员集合/覆盖」变化，避免重复。
- */
-function memberRowDiff(before: Team, after: Team): { sequence: boolean; set: boolean } {
-  const sequence =
-    before.roles.length !== after.roles.length ||
-    before.roles.some((entry, index) => {
-      const other = after.roles[index]!;
-      return entry.roleId !== other.roleId || entry.lifecycleOverride !== other.lifecycleOverride;
-    });
-  if (sequence) {
-    // 序列变了再判集合是否也变了（集合差 = 成员增删或逐 roleId 覆盖值不同）
-    const beforeOverrides = new Map(before.roles.map((entry) => [entry.roleId, entry.lifecycleOverride]));
-    const afterOverrides = new Map(after.roles.map((entry) => [entry.roleId, entry.lifecycleOverride]));
-    if (beforeOverrides.size !== afterOverrides.size) return { sequence, set: true };
-    for (const [roleId, override] of beforeOverrides) {
-      if (afterOverrides.get(roleId) !== override) return { sequence, set: true };
-    }
-    return { sequence, set: false }; // 仅顺序变化
-  }
-  return { sequence, set: false };
 }
 
 function roleTool(deps: ConfigToolsDeps): ConfigToolDefinition {
@@ -746,7 +692,7 @@ function teamTool(deps: ConfigToolsDeps): ConfigToolDefinition {
   return {
     name: 'teamagents_team',
     description:
-      '管理预分组（新建/修改/删除/查看/复制）。预分组=开房时选用的角色阵容，成员顺序即群内顺序。可带分组级团队约定（prompt：≤4000 字符，开房时快照进房间、注入 Lead 与每个成员的章程；空=不注入，改它不影响已开启房间）。list 默认只给 hasPrompt（省上下文），要读约定全文加 includePrompt:true；create/update/duplicate 回执恒带全文。成员可逐人设置会话策略（members[].lifecycle：省略或 "" = 常驻（缺省），task = 单任务（本轮任务内复用同一子会话，本轮结束退场），resident = 常驻（跨轮复用））。用法：action 选 list/create/update/delete/duplicate；update/delete/duplicate 传 id，delete 还要 confirm: true。duplicate 复制说明、团队约定、成员顺序与逐成员会话策略覆盖，不碰既有房间（快照语义不变）。',
+      '管理预分组（新建/修改/删除/查看/复制）。预分组=开房时选用的角色阵容，成员顺序即群内顺序。可带分组级团队约定（prompt：≤4000 字符，开房时快照进房间、注入 Lead 与每个成员的章程；空=不注入，改它不影响已开启房间）。list 默认只给 hasPrompt（省上下文），要读约定全文加 includePrompt:true；create/update/duplicate 回执恒带全文。用法：action 选 list/create/update/delete/duplicate；update/delete/duplicate 传 id，delete 还要 confirm: true。duplicate 复制说明、团队约定与成员顺序，不碰既有房间（快照语义不变）。',
     parameters: {
       type: 'object',
       properties: {
@@ -766,54 +712,16 @@ function teamTool(deps: ConfigToolsDeps): ConfigToolDefinition {
           description:
             '团队约定（分组级，可选，≤4000 字符）：整条流程的公共约定（每轮流程/交接规矩/产物落点/术语与门禁口径），开房时快照进房间并注入 Lead 与**每个成员**的章程；空串 = 无约定（零注入）；创建时省略 = 空约定，更新时省略 = 不改（传 "" 清空）。改它不影响已开启房间（要生效需重开房间）',
         },
-        flowTemplate: {
-          oneOf: [
-            {
-              type: 'object',
-              properties: {
-                roles: {
-                  type: 'array',
-                  items: { type: 'string' },
-                  description: '循环内可被派发的角色名（1–8 个、不重复、不含空白；顺序无意义）',
-                },
-                requireReview: { type: 'boolean', description: '进入循环前是否必须有任务规划签发的方案审阅批准（缺省 false）' },
-              },
-              required: ['roles'],
-              additionalProperties: false,
-            },
-            { type: 'null' },
-          ],
-          description:
-            '开发循环声明（M26）：只声明「哪些角色在循环里」，不声明阶段顺序；开房时快照进房间，循环内 Lead 只能派这些角色（+ 常驻角色），出循环重置。null / 省略（更新时）= 无流程 / 不改；改它不影响已开启房间',
-        },
         roleIds: {
           type: 'array',
           items: { type: 'string' },
           description:
-            '成员角色 id 的**有序**数组（顺序即群内成员顺序，不要排序）；只做选择/排序，**不改变已有会话策略**（保留成员的既有覆盖，被移除角色的覆盖随之丢弃）；update 传了就全量替换。需要设置/清空会话策略请改用 members。先 action:list 查有效 id',
-        },
-        members: {
-          type: 'array',
-          description:
-            '成员数组（与 roleIds 二选一，不能同时给）：每项 { roleId, lifecycle? }；lifecycle 省略或 "" = 常驻（缺省），task = 单任务（本轮任务内复用会话，本轮结束退场），resident = 常驻（跨轮复用）。数组顺序即群内成员顺序',
-          items: {
-            type: 'object',
-            properties: {
-              roleId: { type: 'string', description: '角色 id（role-<uuid>）；先 action:list 查有效 id' },
-              lifecycle: {
-                type: 'string',
-                enum: ['', 'resident', 'task'],
-                description: '该成员在本分组里的会话策略："" 或省略 = 常驻（缺省）；task = 单任务（本轮任务内复用同一子会话，本轮结束退场）；resident = 常驻（跨轮复用）',
-              },
-            },
-            required: ['roleId'],
-            additionalProperties: false,
-          },
+            '成员角色 id 的**有序**数组（顺序即群内成员顺序，不要排序）；update 传了就全量替换，省略 = 沿用当前名册。先 action:list 查有效 id',
         },
         includePrompt: {
           type: 'boolean',
           description:
-            'list 时是否返回每个分组的团队约定与流程声明全文（缺省 false：只给 hasPrompt / hasFlow 布尔值，省上下文；要读原文时传 true）。create/update/duplicate 回执不受此开关影响，恒带全文',
+            'list 时是否返回每个分组的团队约定全文（缺省 false：只给 hasPrompt 布尔值，省上下文；要读原文时传 true）。create/update/duplicate 回执不受此开关影响，恒带全文',
         },
         confirm: { type: 'boolean', description: '删除确认：delete 必须为 true，否则拒绝且不删除' },
       },
@@ -835,7 +743,7 @@ function teamTool(deps: ConfigToolsDeps): ConfigToolDefinition {
             type: 'array',
             items: { type: 'string' },
             description:
-              'update 时实际改动的字段名；成员集合/顺序/会话策略（lifecycle override）有实际差异时也会报 members（members 路径含仅重排顺序；roleIds 路径重排由 roleIds 自身表达、成员增删或覆盖变化才补报 members）；prompt（团队约定）有实际差异时同样报出；空数组 = 无实际改动',
+              'update 时实际改动的字段名；roleIds（成员集合/顺序）/ prompt（团队约定）有实际差异时也会报出；空数组 = 无实际改动',
           },
         },
         required: ['ok'],
@@ -873,17 +781,11 @@ function teamTool(deps: ConfigToolsDeps): ConfigToolDefinition {
           const patch = pickFields(input, TEAM_INPUT_FIELDS);
           const team = updateTeam(db, id, patch, deps.gen);
           if (team === undefined) throwNotFound(deps, db, 'team', id);
-          // changed 按**实际差异**报：字段名取补丁里真实变化的键；成员行差异时补一条 `members`。
-          // - `members` 路径按**有序**比较：仅重排顺序（sort 变了）也报 members；
-          // - `roleIds` 路径只在成员集合/任一覆盖值变化时补报（重排已由 `roleIds` 自身表达）。
-          const changed = changedFields(teamFields(before), teamFields(team), patch);
-          const rows = memberRowDiff(before, team);
-          const memberRowsDiffer = Object.hasOwn(patch, 'members') ? rows.sequence : rows.set;
-          if (memberRowsDiffer && !changed.includes('members')) changed.push('members');
+          // changed 按**实际差异**报：字段名取补丁里真实变化的键（roleIds 是有序比较，仅重排也算改动）
           return jsonSafe({
             ok: true,
             team: teamView(team, roleIndex(db), true),
-            changed,
+            changed: changedFields(teamFields(before), teamFields(team), patch),
           });
         }
         if (input.confirm !== true) rejectTeamDelete(deps, db, id);

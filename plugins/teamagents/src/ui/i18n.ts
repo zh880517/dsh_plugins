@@ -49,7 +49,6 @@ const ZH: Record<string, string> = {
   'roles.empty.hint': '空库起步，没有预置数据。创建第一个角色：填写身份描述与职责提示词，保存后就能在预分组里编排它。',
   'roles.badge.enabled': '启用',
   'roles.badge.disabled': '已停用',
-  // M24（§31.1 / D80）：角色不再有生命周期设置——常驻 / 单任务是分组里的会话策略
   // M11（§21 / D40、D42）：内置卡通人头像——角色 = 头像造型 × 颜色 token（空串 = 自动散列）
   'roles.avatar': '头像',
   'roles.avatar.hint': '用角色颜色染色的卡通人头像；不指定时按角色名自动分配（同名恒定）。',
@@ -95,8 +94,6 @@ const ZH: Record<string, string> = {
   'teams.empty.hint': '预分组是预先编好的角色阵容：新建会话时选一个，该会话就成为 TeamAgents 群聊房间。',
   'teams.members': '{count} 名成员',
   'teams.members.disabled': '{count} 名已停用（开启时跳过）',
-  // M24（D80）：阵容里有几个「单任务」成员（会话策略只在分组里设置）
-  'teams.members.task': '{count} 名单任务成员',
   // M16（§26.4）：分组卡片上的「含团队约定」徽标（空约定不占位）
   'teams.prompt.present': '含团队约定',
   'teams.prompt.presentHint': '开房时固化进房间：Lead 与每位成员都会看到；之后改分组不影响已开启房间。',
@@ -167,22 +164,12 @@ const ZH: Record<string, string> = {
   'members.status.running': '工作中',
   'members.status.ended': '已结束',
   'members.status.error': '出错',
-  // M24（§31.3）：单任务成员的会话在本轮内复用，本轮结束才退场——「已退场」与常驻的「已结束」区分
-  'members.status.retired': '已退场',
-  'members.task.badge': '单任务',
-  'members.task.badgeHint': '单任务成员：本轮任务内复用同一会话，本轮结束退场，下一轮重新拉起',
   'members.model.follow': '跟随 Lead',
   'members.row.insertHint': '点击插入 @{name} 到输入框',
-  // M24：单任务成员的读屏文案带上会话策略（与名字旁的「单任务」小标同口径）
-  'members.row.insertHintTask': '点击插入 @{name} 到输入框（单任务成员）',
   'members.stop': '停止',
   'members.stopping': '停止中…',
   'members.stop.title': '停止 {name}',
   'members.stopFailed': '停止失败：返回体无法识别，请重试。',
-  // M12 / D58：常驻成员「重建」（中断如在跑 + 行置 ended，下次派发新会话；与停止按钮同交互口径）
-  'members.rebuild': '重建',
-  'members.rebuild.title': '重建 {name}：中断（如在跑），下次派发使用全新子会话',
-  'members.rebuildFailed': '重建失败：返回体无法识别，请重试。',
   'members.card.title': '{name} 的成员卡片',
   'members.card.close': '关闭',
   'members.card.model': '模型',
@@ -204,42 +191,6 @@ const ZH: Record<string, string> = {
   'mention.picker.preview': '将插入：{text}',
   'mention.insert.failed': '插入失败：输入框当前不可编辑（发送中或已冻结），请稍后重试。',
 
-  // —— M12 开发流水线（§22.9：群聊页签进度条 / 控制按钮 / 播报徽标）——
-  'pipeline.bar.label': '开发流水线',
-  'pipeline.bar.task': '任务 {seq}/{total}',
-  'pipeline.bar.round': '第 {round}/{max} 轮',
-  'pipeline.bar.paused': '已暂停',
-  // M12-N1：瞬时刷新失败保留旧快照时的淡化提示（title）
-  'pipeline.bar.stale': '上次刷新失败，显示的是稍早的数据',
-  // D57：sticky 阶段点（◇/◆）的 title——常驻角色全程同一会话
-  'pipeline.stage.stickyTitle': '复用：该成员下一次派发沿用已有会话',
-  // M14 / §24.7 / D66：结算降级提示（有结论摘要但档案没落盘，结论全文只在群聊）
-  'pipeline.bar.degraded': '任务 {seq} 的结论只在群聊可见（档案未能落盘），需要全文请读群消息',
-  'pipeline.control.pause': '暂停',
-  'pipeline.control.resume': '继续',
-  'pipeline.control.skip': '跳过',
-  'pipeline.control.retry': '重试',
-  'pipeline.control.rebuild': '重建',
-  'pipeline.resetTeam': '重置团队',
-  'pipeline.confirm.skip.title': '跳过任务「{title}」？',
-  'pipeline.confirm.skip.body': '该任务会被取消（在跑阶段先中止），队列继续下一条。',
-  'pipeline.confirm.skip.confirm': '跳过',
-  // D59；M24：reset_team = 「结束本轮」——只收尾单任务成员，常驻成员与历史不动
-  'pipeline.confirm.reset.title': '结束本轮并重置团队？',
-  'pipeline.confirm.reset.body': '只收尾单任务（task）成员：本轮会话结束、子会话记录清空、状态回到「已重置（还未激活）」、派发计数归零；在跑的会被中断。下一轮 @/派发会拉起全新子代理。常驻成员、名册、群聊历史与产物目录都不动。',
-  'pipeline.confirm.reset.confirm': '重置',
-  'pipeline.confirm.cancel': '取消',
-  'pipeline.notice.paused': '流水线已暂停',
-  'pipeline.notice.resumed': '流水线已继续',
-  'pipeline.notice.skipped': '已跳过任务 {seq}',
-  'pipeline.notice.retried': '已重试任务 {seq}',
-  'pipeline.notice.rebuilt': '已重建任务 {seq} 的当前阶段会话',
-  'pipeline.notice.advanced': '已推进任务 {seq}',
-  'pipeline.notice.teardown': '流水线已拆除',
-  'pipeline.notice.reset': '本轮结束：收尾 {cleared} 个单任务成员，中断 {interrupted} 个',
-  'pipeline.controlFailed': '流水线操作失败：返回体无法识别，请重试。',
-  // 播报徽标：system 消息 meta.pipeline → 气泡旁小 chip
-  'chat.pipeline.badge': '任务 {seq} · {stage}',
 
   // —— 表单公共 ——
   'form.name': '名称',
@@ -300,14 +251,6 @@ const ZH: Record<string, string> = {
   'team.members.up': '上移',
   'team.members.down': '下移',
   'team.members.remove': '移除',
-  // M24（§31.1 / D80）：成员行「会话策略」两态——常驻（缺省，跨轮复用）/ 单任务（本轮内复用，本轮结束退场）
-  'team.members.lifecycle': '会话策略',
-  'team.members.lifecycle.hint': '常驻：跨轮一直复用同一会话；单任务：本轮任务内反复派发都用同一会话，本轮结束（流水线任务结算 / 重置团队）后退场，下一轮重新拉起。只影响此后开启的群聊。',
-  'team.members.lifecycle.task': '单任务',
-  'team.members.lifecycle.resident': '常驻',
-  'team.members.lifecycle.taskHint': '本轮任务内复用；本轮结束退场，下一轮新会话',
-  'team.members.lifecycle.residentHint': '跨轮复用同一会话，保留长期上下文',
-  'team.members.lifecycle.aria': '{name} 的会话策略，当前{current}',
   // M5-2 #6：客户端不再限长（服务端只受 2MiB body 限制）——给「建议简短」提示
   'team.name.hint': '建议简短：配置页与选择浮层里长名字会被截断。',
   'team.description.hint': '建议简短：显示在预分组卡片上。',
@@ -318,12 +261,6 @@ const ZH: Record<string, string> = {
     '整条流程的公共约定（流程、交接、产物落点、术语与门禁口径）；开房时固化进房间，Lead 与每位成员都会看到。留空 = 不注入；之后改分组不影响已开启房间。',
   'team.promptError.tooLong.summary': '团队约定超长（{count} / {max} 字符）',
   'team.promptError.tooLong.hint': '删减到 {max} 字符以内；更长的材料放产物文件或角色职责提示词里。',
-  // M26（§33.3 / D82）：开发循环声明——只声明角色集合，不声明阶段顺序
-  'team.flow.label': '开发循环（流程，可选）',
-  'team.flow.hint': '勾选参与循环的角色；开房后会快照进房间——未进入循环时不能派这些角色，进入后按问题自由派发，出循环（结束任务）时它们全部重置。不勾选 = 本分组无流程（行为与旧版一致）。',
-  'team.flow.noMembers': '先在下面添加成员，才能勾选流程角色',
-  'team.flow.requireReview': '进入循环前需要方案审阅',
-  'team.flow.requireReviewHint': '勾选后，必须由「任务规划」签发方案审阅批准（覆盖任务清单），Lead 才能开始第一个循环。',
   'team.nameError.required.summary': '分组名不能为空',
   'team.nameError.required.hint': '名字至少填一个字（可以含空格、可以重名）。',
 };
@@ -364,7 +301,6 @@ const EN: Record<string, string> = {
     'The library starts empty on purpose. Create the first role: fill in the identity description and duty prompt, then compose it into teams.',
   'roles.badge.enabled': 'Enabled',
   'roles.badge.disabled': 'Disabled',
-  // M24 (§31.1 / D80): roles no longer carry a lifecycle — resident/one-shot is a team-level session policy
   // M11 (§21 / D40, D42): built-in cartoon human-head avatars — a role = avatar style × colour token
   // (empty = auto-assigned from the role name)
   'roles.avatar': 'Avatar',
@@ -419,7 +355,6 @@ const EN: Record<string, string> = {
   'teams.members': 'Members: {count}',
   'teams.members.disabled': '{count} disabled (skipped on enable)',
   // M24 (D80): how many one-shot members a line-up has (session policy lives only in teams)
-  'teams.members.task': '{count} one-shot',
   // M16 (§26.4): "has team convention" badge on team cards (empty convention = no badge)
   'teams.prompt.present': 'Has team convention',
   'teams.prompt.presentHint':
@@ -496,20 +431,13 @@ const EN: Record<string, string> = {
   'members.status.error': 'Error',
   // M24 (§31.3): one-shot members keep their session for one task round — their Retired label stays
   // distinct from the resident Ended label（措辞避开「from + 引号」形状：层次测试会把它当 import 说明符）
-  'members.status.retired': 'Retired',
-  'members.task.badge': 'One-shot',
-  'members.task.badgeHint': 'One-shot member: one session reused within this task round, retires when the round ends, fresh next round',
   'members.model.follow': 'Follows Lead',
   'members.row.insertHint': 'Click to insert @{name} into the composer',
   // M24: the screen-reader label names the session policy for one-shot members (matches the visible badge)
-  'members.row.insertHintTask': 'Click to insert @{name} into the composer (one-shot member)',
   'members.stop': 'Stop',
   'members.stopping': 'Stopping…',
   'members.stop.title': 'Stop {name}',
   'members.stopFailed': 'Stop failed: unrecognized response. Try again.',
-  'members.rebuild': 'Rebuild',
-  'members.rebuild.title': 'Rebuild {name}: interrupt it if running; its next dispatch starts a fresh child session',
-  'members.rebuildFailed': 'Rebuild failed: unrecognized response. Try again.',
   'members.card.title': 'Member card: {name}',
   'members.card.close': 'Close',
   'members.card.model': 'Model',
@@ -531,37 +459,6 @@ const EN: Record<string, string> = {
   'mention.picker.preview': 'Will insert: {text}',
   'mention.insert.failed': 'Insert failed: the composer is not editable right now (sending or frozen). Try again in a moment.',
 
-  // —— M12 dev pipeline (§22.9: chat-tab progress bar / controls / broadcast badge) ——
-  'pipeline.bar.label': 'Dev pipeline',
-  'pipeline.bar.task': 'Task {seq}/{total}',
-  'pipeline.bar.round': 'Round {round}/{max}',
-  'pipeline.bar.paused': 'Paused',
-  'pipeline.bar.stale': 'Last refresh failed; showing slightly stale data',
-  'pipeline.stage.stickyTitle': 'Reuse: the next dispatch continues this member’s existing session',
-  'pipeline.bar.degraded': 'Task {seq}: conclusion lives only in chat (archive missing); read the group messages for the full text',
-  'pipeline.control.pause': 'Pause',
-  'pipeline.control.resume': 'Resume',
-  'pipeline.control.skip': 'Skip',
-  'pipeline.control.retry': 'Retry',
-  'pipeline.control.rebuild': 'Rebuild',
-  'pipeline.resetTeam': 'Reset team',
-  'pipeline.confirm.skip.title': 'Skip task "{title}"?',
-  'pipeline.confirm.skip.body': 'The task will be cancelled (a running stage is stopped first) and the queue moves on to the next one.',
-  'pipeline.confirm.skip.confirm': 'Skip',
-  'pipeline.confirm.reset.title': 'End this round and reset the team?',
-  'pipeline.confirm.reset.body': 'Only one-shot (task) members are wrapped up: this round\'s session ends, child-session records are wiped, status goes back to "reset (not activated)" and the dispatch count resets; running ones are interrupted. The next round starts fresh sub-agents. Resident members, the roster, chat history and artifact directories are untouched.',
-  'pipeline.confirm.reset.confirm': 'Reset',
-  'pipeline.confirm.cancel': 'Cancel',
-  'pipeline.notice.paused': 'Pipeline paused',
-  'pipeline.notice.resumed': 'Pipeline resumed',
-  'pipeline.notice.skipped': 'Task {seq} skipped',
-  'pipeline.notice.retried': 'Task {seq} retried',
-  'pipeline.notice.rebuilt': 'Rebuilt the current-stage session of task {seq}',
-  'pipeline.notice.advanced': 'Task {seq} advanced',
-  'pipeline.notice.teardown': 'Pipeline torn down',
-  'pipeline.notice.reset': 'Round ended: {cleared} one-shot members wrapped up, {interrupted} interrupted',
-  'pipeline.controlFailed': 'Pipeline action failed: unrecognized response. Try again.',
-  'chat.pipeline.badge': 'Task {seq} · {stage}',
 
   // —— shared form copy ——
   'form.name': 'Name',
@@ -625,14 +522,6 @@ const EN: Record<string, string> = {
   'team.members.down': 'Move down',
   'team.members.remove': 'Remove',
   // M24 (§31.1 / D80): per-member "session policy" — resident (default) / one-shot (lives for one task round)
-  'team.members.lifecycle': 'Session policy',
-  'team.members.lifecycle.hint':
-    'Resident: one session reused across every round. One-shot: one session reused for the current task round only, then it retires and the next round starts fresh. Affects group chats started afterwards.',
-  'team.members.lifecycle.task': 'One-shot',
-  'team.members.lifecycle.resident': 'Resident',
-  'team.members.lifecycle.taskHint': 'Reused within this task round; retires when the round ends, fresh session next round',
-  'team.members.lifecycle.residentHint': 'One session reused across rounds, keeping long-term context',
-  'team.members.lifecycle.aria': '{name} session policy: currently {current}',
   // M5-2 #6: no client-side length caps for name/description (server only enforces the 2 MiB body
   // limit); the M16 team convention is the exception — it has a hard 4000-character cap + counter.
   'team.name.hint': 'Keep it short: long names are truncated in the config page and picker.',
@@ -645,14 +534,6 @@ const EN: Record<string, string> = {
   'team.promptError.tooLong.summary': 'Team convention is too long ({count} / {max} characters)',
   'team.promptError.tooLong.hint':
     'Trim it to {max} characters or fewer; put longer material in artifact files or role duty prompts.',
-  // M26 (§33.3 / D82): development loop declaration — role set only, no stage order
-  'team.flow.label': 'Development loop (flow, optional)',
-  'team.flow.hint':
-    'Tick the roles that take part in the loop. Snapshotted into the room at startup: outside a loop these roles cannot be dispatched; inside a loop the Lead dispatches freely by problem, and ending the loop resets all of them. Unticked = no flow (same as before).',
-  'team.flow.noMembers': 'Add members below before ticking loop roles',
-  'team.flow.requireReview': 'Require a plan review before entering the loop',
-  'team.flow.requireReviewHint':
-    'When ticked, the planning role must sign a plan-review approval (covering the task list) before the Lead can start the first loop.',
   'team.nameError.required.summary': 'Team name cannot be empty',
   'team.nameError.required.hint': 'Enter at least one character (spaces and duplicates are allowed).',
 };

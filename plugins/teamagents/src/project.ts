@@ -66,13 +66,13 @@ const USER_SOURCE_KINDS: ReadonlySet<string> = new Set(USER_MESSAGE_SOURCE_KINDS
 const COMPACTION_NOTICE_SUFFIX = '上下文已压缩（群聊记录不受影响）';
 
 /**
- * 常驻成员的压缩播报建议句（M12 / D58）：resident 会话全程复用同一子会话，压缩会损失
- * 细节且 preset/技能面在拉起时装配（后续更新不感知）——提示 Lead/用户用 rebuild 换新会话。
- * task 成员每阶段/每轮本就是新会话，不追加（Lead 也不追加，保持既有文案）。
+ * 成员的压缩播报建议句（M12 / D58）：成员会话跨任务复用，压缩会损失细节且 preset/技能面
+ * 在拉起时装配（后续更新不感知）——提示 Lead/用户用团队重置（teamagents_reset_team）换新会话。
+ * 该提示对全体成员成立（v1.14 会话策略已移除）；Lead 不追加（它没有成员会话）。
  * 用「；」并入同一行而不是 `\n` 另起一行：system 气泡是居中 pill（.ta-bubble-system 无
  * pre-wrap），`\n` 会塌成空格，且完整后缀里已有「上下文已压缩」不宜重复。
  */
-const COMPACTION_REBUILD_HINT = '建议 rebuild 换新会话以重装章程与技能面';
+const COMPACTION_REBUILD_HINT = '建议重置团队（teamagents_reset_team）换新会话以重装章程与技能面';
 
 /**
  * 折叠一条会话事件（§8.3 矩阵全表）。不抛错：库约束冲突按 duplicate 归一，事件形态
@@ -94,8 +94,7 @@ export function foldEvent(db: SqlWriter, input: FoldInput): FoldOutcome {
   // compaction/*：一律不进群消息；end 且无 error（压缩真正完成）→ 一条 system 提示
   if (event.type.startsWith('compaction/')) {
     if (event.type === 'compaction/end' && (event.data as { error?: unknown } | undefined)?.error === undefined) {
-      // D58；M24 / D80：两种会话策略的成员都可 rebuild（单任务成员的会话在本轮内同样复用），
-      // 所以「建议 rebuild」对全体成员成立；Lead 不适用（它不是成员会话）。
+      // D58；v1.14：会话策略已移除，重置团队对全体成员成立；Lead 不适用（它不是成员会话）。
       const residentMember = !isLead;
       const content = residentMember
         ? `${subject} ${COMPACTION_NOTICE_SUFFIX}；${COMPACTION_REBUILD_HINT}`

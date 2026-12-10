@@ -30,8 +30,6 @@ import { ErrorBanner, LoadingState, NoticeLine } from './widgets.js';
 import { RoleAvatar } from './avatar.js';
 import type { Translate } from './i18n.js';
 import { classifyTaError } from './logic.js';
-import { PipelineBar } from './pipeline-bar.js';
-import type { PipelineControlApi, PipelineMeta } from './pipeline-logic.js';
 import { pollErrorVisible, type MemberInterruptApi, type RoomMessage } from './room-logic.js';
 import { TeamMemberBar } from './member-bar.js';
 import { createMentionLookup, resolveMentionTarget, scanMentionTokens, type MentionLookup, type MentionTarget } from './mention-logic.js';
@@ -400,18 +398,6 @@ export function ArtifactChips(props: {
 }
 
 /**
- * 流水线播报徽标（M12，设计 §22.9）：system 消息 `meta.pipeline` → 气泡旁小 chip「任务 3 · review」。
- * 纯展示；meta 缺该键（普通 system 消息）不渲染。
- */
-export function PipelineBadge(props: { meta: PipelineMeta; t: Translate }): React.ReactElement {
-  return (
-    <span className="ta-pipeline-badge">
-      {props.t('chat.pipeline.badge', { seq: props.meta.seq, stage: props.meta.stage })}
-    </span>
-  );
-}
-
-/**
  * 长消息折叠（M20）：气泡正文最多显示 **3 行**（CSS `max-height:4.5em`，1.5 行高 × 3），
  * 超出才在气泡内给「展开全文 / 收起」切换。
  *
@@ -437,7 +423,6 @@ export function isLikelyLongContent(content: string): boolean {
  * 起点）；member 左侧带角色色边（角色色走 CSS 变量映射）；system 居中灰字。
  * M4-2：正文接 @解析器（文本节点高亮，代码块不解析）。
  * M8：非 system 气泡在 meta 小标之后渲染产物 chip（`meta.artifacts`）。
- * M12：system 播报带 `meta.pipeline` 时在气泡旁渲染「任务 N · stage」徽标。
  * M18/M20：正文最多 3 行（`.ta-bubble-clamp`），超出才在气泡内给「展开全文 / 收起」切换；
  * 是否超出按真实渲染高度测量（layout effect + ResizeObserver），`expanded` 与 `overflowing`
  * 都是气泡本地 state——轮询刷新不会把已展开的消息折回去，切页签重新挂载才复位。
@@ -474,11 +459,9 @@ export function MessageBubble(props: {
     return () => { observer.disconnect(); };
   }, [expanded, message.content]);
   if (message.kind === 'system') {
-    const pipeline = message.meta?.pipeline;
     return (
       <div className="ta-bubble ta-bubble-system" data-seq={message.seq}>
         {message.content}
-        {pipeline !== undefined && <PipelineBadge meta={pipeline} t={t} />}
       </div>
     );
   }
@@ -559,7 +542,6 @@ export function MessageBubble(props: {
  *   与 composer.dock 是同一份 per-session 对象，不需要跨槽位桥接）
  * @param props.useInput - 槽位 standardProps 的输入快照 selector 桥（读草稿供退化追加）
  * @param props.memberApi - 成员操作 IO（停止按钮；client.tsx 注入，缺省时按钮不显示）
- * @param props.pipelineApi - 流水线控制 IO（M12 进度条控制按钮 + 重置团队；缺省时只读展示）
  */
 export function TeamChatView(props: {
   t: Translate;
@@ -569,7 +551,6 @@ export function TeamChatView(props: {
   inputActions?: unknown;
   useInput?: unknown;
   memberApi?: MemberInterruptApi;
-  pipelineApi?: PipelineControlApi;
 }): React.ReactElement {
   const { t, tracker } = props;
   // getSnapshot 兼作 getServerSnapshot：快照恒可同步读取，静态渲染（renderToStaticMarkup）
@@ -687,16 +668,6 @@ export function TeamChatView(props: {
     <div className="ta-chat" data-conversation-composer-overlay="">
       <Styles />
       <div className="ta-chat-main">
-        {/* M12（§22.9）：开发流水线进度条——消息流上方固定条；未声明流水线的房间整个不渲染。
-            M12-N1：瞬时刷新失败时保留旧快照并淡化（stale），避免 2s 轮询下的闪断。 */}
-        <PipelineBar
-          t={t}
-          sessionId={props.sessionId}
-          pipeline={snapshot.pipeline}
-          stale={snapshot.pipelineStale === true}
-          api={props.pipelineApi}
-          onChanged={onMemberChanged}
-        />
         {/* P1-11：路径复制结果（成功/失败都出这一行，3s 自清） */}
         {toast !== null && (
           <div className="ta-chat-notice">
@@ -746,7 +717,6 @@ export function TeamChatView(props: {
         inputActions={props.inputActions}
         useInput={props.useInput}
         api={props.memberApi}
-        pipelineApi={props.pipelineApi}
         onChanged={onMemberChanged}
       />
       {card !== null && cardTarget !== null && (

@@ -334,27 +334,18 @@ describe('getRoomState 两态', () => {
     db.close();
   });
 
-  it('已开启 → 契约形状（teamName/roster/locked/counts/flow；roster 行含 M3-1 的 model 合成行）', async () => {
+  it('已开启 → 契约形状（teamName/roster/locked/counts；roster 行含 M3-1 的 model 合成行）', async () => {
     const db = openMemoryDb();
     const { teamId } = seedTeam(db);
     await enableRoom(db, { sessionId: 's-1', teamId }, ALWAYS);
     const state = getRoomState(db, 's-1');
-    expect(Object.keys(state).sort()).toEqual(['counts', 'enabled', 'flow', 'locked', 'roster', 'scratchDir', 'teamName']);
-    // M26 / D82–D84：无流程房间的 flow 是零值（不是缺键）——REST/客户端可无条件读
-    expect(state.enabled && state.flow).toEqual({
-      enabled: false,
-      roles: [],
-      requireReview: false,
-      loopState: 'idle',
-      loopTask: '',
-      planReview: null,
-    });
+    expect(Object.keys(state).sort()).toEqual(['counts', 'enabled', 'locked', 'roster', 'scratchDir', 'teamName']);
+    // v1.14：rooms.flow 契约字段已删除（旧循环流程；房间 flow 视图由 M28-3 重建）
     expect(state.enabled && Object.keys(state.roster[0]!).sort()).toEqual([
       'agentPreset',
       'avatar',
       'color',
       'description',
-      'lifecycle',
       'memberStatus',
       'model',
       'name',
@@ -613,202 +604,41 @@ describe('角色 enabled 真生效（M5 P1-6）', () => {
   });
 });
 
-// ———————————————— M8：成员会话策略快照与名册（D29；M24 / D80 收口） ————————————————
+// ———————————————— v1.14：会话策略已移除（快照不写 lifecycle，旧快照的键被忽略） ————————————————
 
-describe('成员快照的会话策略（M8 / D29；M24 / D80 收口为分组级）', () => {
-  it('按分组 enable 把会话策略固化进快照：task 成员在 state/rosterSummary/LeadRoom/DispatchRoom 都带 task', async () => {
+describe('成员快照不再有会话策略（v1.14 / M28）', () => {
+  it('enable 快照 JSON 不带 lifecycle 键；state/rosterSummary/LeadRoom/DispatchRoom 都不再暴露该字段', async () => {
     const db = openMemoryDb();
     const gen = makeIdGen();
-    const resident = createRole(db, { name: 'Resident' }, gen);
-    const oneShot = createRole(db, { name: 'OneShot' }, gen);
-    const team = createTeam(
-      db,
-      { name: '策略组', members: [{ roleId: resident.id, lifecycle: 'resident' }, { roleId: oneShot.id, lifecycle: 'task' }] },
-      gen,
-    );
-    await enableRoom(db, { sessionId: 's-life', teamId: team.id }, ALWAYS);
+    const role = createRole(db, { name: 'Plain' }, gen);
+    const team = createTeam(db, { name: '普通组', roleIds: [role.id] }, gen);
+    await enableRoom(db, { sessionId: 's-v14', teamId: team.id }, ALWAYS);
 
-    // 快照 JSON 本身带 lifecycle（enable 时固化生效值）
-    const rows = db.prepare('SELECT role_id, snapshot FROM room_members WHERE room_id = ? ORDER BY role_id ASC').all('s-life') as Array<{
-      role_id: string;
-      snapshot: string;
-    }>;
-    const snapshots = new Map(rows.map((row) => [row.role_id, JSON.parse(row.snapshot) as { lifecycle?: string }]));
-    expect(snapshots.get(resident.id)?.lifecycle).toBe('resident');
-    expect(snapshots.get(oneShot.id)?.lifecycle).toBe('task');
+    const row = db.prepare('SELECT snapshot FROM room_members WHERE room_id = ?').get('s-v14') as { snapshot: string };
+    const snapshot = JSON.parse(row.snapshot) as Record<string, unknown>;
+    expect(snapshot).not.toHaveProperty('lifecycle');
+    expect(snapshot.name).toBe('Plain');
 
-    const state = getRoomState(db, 's-life');
+    const state = getRoomState(db, 's-v14');
     if (!state.enabled) throw new Error('unreachable');
-    const stateLifecycles = new Map(state.roster.map((entry) => [entry.roleId, entry.lifecycle]));
-    expect(stateLifecycles.get(oneShot.id)).toBe('task');
-    expect(stateLifecycles.get(resident.id)).toBe('resident');
-
-    const summary = rosterSummary(db, 's-life');
-    expect(summary.roster.find((entry) => entry.roleId === oneShot.id)?.lifecycle).toBe('task');
-    expect(summary.roster.find((entry) => entry.roleId === resident.id)?.lifecycle).toBe('resident');
-
-    expect(loadLeadRoom(db, 's-life')?.members.find((member) => member.roleId === oneShot.id)?.lifecycle).toBe('task');
-    // 投递矩阵从 DispatchMember.lifecycle 读，这里只验证数据面已带出
-    expect(loadDispatchRoom(db, 's-life')?.members.find((member) => member.roleId === oneShot.id)?.lifecycle).toBe('task');
+    expect(state.roster[0]).not.toHaveProperty('lifecycle');
+    const summary = rosterSummary(db, 's-v14');
+    expect(summary.roster[0]).not.toHaveProperty('lifecycle');
+    const lead = loadLeadRoom(db, 's-v14')!;
+    expect(lead.members[0]).not.toHaveProperty('lifecycle');
+    const dispatch = loadDispatchRoom(db, 's-v14')!;
+    expect(dispatch.members[0]).not.toHaveProperty('lifecycle');
     db.close();
   });
 
-  it('按分组 enable：快照取分组生效值（覆盖 ?? 常驻，M24 / D80 起角色库不再提供默认）', async () => {
-    const db = openMemoryDb();
-    const gen = makeIdGen();
-    const covered = createRole(db, { name: 'Covered' }, gen);
-    const uncovered = createRole(db, { name: 'Uncovered' }, gen);
-    const team = createTeam(
-      db,
-      { name: '覆盖组', members: [{ roleId: covered.id, lifecycle: 'task' }, { roleId: uncovered.id, lifecycle: '' }] },
-      gen,
-    );
-    expect(team.roles.map((entry) => [entry.lifecycle, entry.lifecycleOverride])).toEqual([
-      ['task', 'task'],
-      ['resident', ''], // 未覆盖 → 常驻
-    ]);
-
-    await enableRoom(db, { sessionId: 's-override', teamId: team.id }, ALWAYS);
-    const state = getRoomState(db, 's-override');
-    if (!state.enabled) throw new Error('unreachable');
-    const byRole = new Map(state.roster.map((entry) => [entry.roleId, entry.lifecycle]));
-    expect(byRole.get(covered.id)).toBe('task'); // 覆盖生效
-    expect(byRole.get(uncovered.id)).toBe('resident'); // 未覆盖 → 缺省常驻
-    // 快照 JSON 本身即生效值（D3：房间内稳定语义），dispatch 数据面同口径
-    const snapshots = new Map(
-      (db.prepare('SELECT role_id, snapshot FROM room_members WHERE room_id = ?').all('s-override') as Array<{ role_id: string; snapshot: string }>).map(
-        (row) => [row.role_id, JSON.parse(row.snapshot) as { lifecycle?: string }],
-      ),
-    );
-    expect(snapshots.get(covered.id)?.lifecycle).toBe('task');
-    expect(snapshots.get(uncovered.id)?.lifecycle).toBe('resident');
-    const dispatch = loadDispatchRoom(db, 's-override');
-    expect(dispatch?.members.find((member) => member.roleId === covered.id)?.lifecycle).toBe('task');
-    expect(dispatch?.members.find((member) => member.roleId === uncovered.id)?.lifecycle).toBe('resident');
-    db.close();
-  });
-
-  it('手选 roleIds enable：没有分组会话策略可继承 → 全员 resident（分组覆盖不生效）', async () => {
-    const db = openMemoryDb();
-    const gen = makeIdGen();
-    const resident = createRole(db, { name: 'Resident' }, gen);
-    const oneShot = createRole(db, { name: 'OneShot' }, gen);
-    // 同一个角色在分组里被覆盖成 task——手选开启时不应被它影响
-    createTeam(db, { name: '覆盖组', members: [{ roleId: oneShot.id, lifecycle: 'task' }] }, gen);
-    await enableRoom(db, { sessionId: 's-manual', roleIds: [resident.id, oneShot.id] }, ALWAYS);
-    const state = getRoomState(db, 's-manual');
-    if (!state.enabled) throw new Error('unreachable');
-    const byRole = new Map(state.roster.map((entry) => [entry.roleId, entry.lifecycle]));
-    expect(byRole.get(resident.id)).toBe('resident');
-    expect(byRole.get(oneShot.id)).toBe('resident'); // 手选 = 全员常驻，不走分组覆盖
-    db.close();
-  });
-
-  it('按分组 enable 跳过停用成员的逻辑不受覆盖影响（停用成员不落快照，启用成员的覆盖仍生效）', async () => {
-    const db = openMemoryDb();
-    const gen = makeIdGen();
-    const active = createRole(db, { name: 'Active' }, gen);
-    const paused = createRole(db, { name: 'Paused', enabled: false }, gen);
-    const team = createTeam(
-      db,
-      {
-        name: '混合组',
-        members: [
-          { roleId: active.id, lifecycle: 'task' },
-          { roleId: paused.id, lifecycle: 'resident' },
-        ],
-      },
-      gen,
-    );
-    const room = await enableRoom(db, { sessionId: 's-override-skip', teamId: team.id }, ALWAYS);
-    expect(room.memberCount).toBe(1);
-    const state = getRoomState(db, 's-override-skip');
-    if (!state.enabled) throw new Error('unreachable');
-    expect(state.roster.map((entry) => entry.roleId)).toEqual([active.id]);
-    expect(state.roster[0]?.lifecycle).toBe('task'); // 启用成员的覆盖照常生效
-    db.close();
-  });
-
-  it('快照固化：enable 后改分组覆盖值，已开启房间的名册不变（D3 快照语义）', async () => {
-    const db = openMemoryDb();
-    const gen = makeIdGen();
-    const role = createRole(db, { name: 'Stable' }, gen);
-    const team = createTeam(db, { name: '组', members: [{ roleId: role.id, lifecycle: 'task' }] }, gen);
-    await enableRoom(db, { sessionId: 's-override-stable', teamId: team.id }, ALWAYS);
-    updateTeam(db, team.id, { members: [{ roleId: role.id, lifecycle: 'resident' }] }, gen);
-
-    const state = getRoomState(db, 's-override-stable');
-    if (!state.enabled) throw new Error('unreachable');
-    expect(state.roster[0]?.lifecycle).toBe('task'); // 房间快照保留 enable 时的生效值
-    expect(getTeam(db, team.id)?.roles[0]?.lifecycle).toBe('resident'); // 分组已是新值（对照）
-    db.close();
-  });
-
-  it('旧分组（v8 之前，lifecycle 列为缺省空串）升级后 enable：未覆盖 → 常驻（不再有角色默认可跟随）', async () => {
-    const db = openMemoryDb();
-    const gen = makeIdGen();
-    const role = createRole(db, { name: 'LegacyTeam' }, gen);
-    const team = createTeam(db, { name: '旧组', roleIds: [role.id] }, gen);
-    // 直接抹成 v7 形状：覆盖列空串（新库默认即空串，这里显式断言列值）
-    db.prepare('UPDATE team_members SET lifecycle = ? WHERE team_id = ?').run('', team.id);
-    expect(getTeam(db, team.id)?.roles[0]).toMatchObject({ lifecycle: 'resident', lifecycleOverride: '' });
-    await enableRoom(db, { sessionId: 's-legacy-team', teamId: team.id }, ALWAYS);
-    const state = getRoomState(db, 's-legacy-team');
-    if (!state.enabled) throw new Error('unreachable');
-    expect(state.roster[0]?.lifecycle).toBe('resident');
-    db.close();
-  });
-
-  it('角色不再自带会话策略（v11 已删 roles.lifecycle）：同一角色在两个分组里可分别为 resident / task', async () => {
-    const db = openMemoryDb();
-    const gen = makeIdGen();
-    const role = createRole(db, { name: 'Shared' }, gen);
-    // M24 / D80：策略是分组属性，角色只描述「是谁 / 怎么干活」
-    expect(Object.hasOwn(getRole(db, role.id)!, 'lifecycle')).toBe(false);
-    const teamA = createTeam(db, { name: 'A 组', members: [{ roleId: role.id, lifecycle: 'resident' }] }, gen);
-    const teamB = createTeam(db, { name: 'B 组', members: [{ roleId: role.id, lifecycle: 'task' }] }, gen);
-    await enableRoom(db, { sessionId: 's-a', teamId: teamA.id }, ALWAYS);
-    await enableRoom(db, { sessionId: 's-b', teamId: teamB.id }, ALWAYS);
-
-    const stateA = getRoomState(db, 's-a');
-    const stateB = getRoomState(db, 's-b');
-    if (!stateA.enabled || !stateB.enabled) throw new Error('unreachable');
-    expect(stateA.roster[0]?.lifecycle).toBe('resident');
-    expect(stateB.roster[0]?.lifecycle).toBe('task');
-    // 已开启房间按快照运行：改分组不回头影响房间（D3）
-    expect(stateA.roster[0]?.roleId).toBe(role.id);
-    db.close();
-  });
-
-  it('旧快照（无 lifecycle 字段）→ parseMemberSnapshot 回填 resident 且不抛错；坏 json / 未知值同样退回 resident', () => {
-    const legacy = parseMemberSnapshot({ snapshot: JSON.stringify({ name: 'Old', color: 'green' }) });
-    expect(legacy).toMatchObject({ name: 'Old', color: 'green', lifecycle: 'resident', avatar: '' });
-    expect(parseMemberSnapshot({ snapshot: 'not-json' }).lifecycle).toBe('resident');
-    expect(parseMemberSnapshot({ snapshot: JSON.stringify({ lifecycle: 'task' }) }).lifecycle).toBe('task');
-    expect(parseMemberSnapshot({ snapshot: JSON.stringify({ lifecycle: 'weird' }) }).lifecycle).toBe('resident');
-  });
-
-  it('v4 之前写入的旧房间快照（无 lifecycle）升级后 state/rosterSummary 回填 resident（不迁移历史快照）', async () => {
-    const db = openMemoryDb();
-    const role = createRole(db, { name: 'Legacy' }, makeIdGen());
-    await enableRoom(db, { sessionId: 's-legacy', roleIds: [role.id] }, ALWAYS);
-    // 抹掉 lifecycle 字段，模拟 v3 时代写入的快照
-    db.prepare('UPDATE room_members SET snapshot = ? WHERE room_id = ? AND role_id = ?').run(
-      JSON.stringify({ name: 'Legacy', description: '', prompt: '', provider: '', model: '', reasoningEffort: '', color: 'blue' }),
-      's-legacy',
-      role.id,
-    );
-    const state = getRoomState(db, 's-legacy');
-    if (!state.enabled) throw new Error('unreachable');
-    expect(state.roster[0]?.lifecycle).toBe('resident');
-    expect(state.roster[0]?.avatar).toBe(''); // M11：旧快照同样没有 avatar → 回填空串（自动头像）
-    expect(rosterSummary(db, 's-legacy').roster[0]?.lifecycle).toBe('resident');
-    db.close();
+  it('parseMemberSnapshot：旧快照里的 lifecycle 键被忽略（不读、不回填），坏 JSON 也不崩', () => {
+    const legacy = JSON.stringify({ name: 'Old', lifecycle: 'task' });
+    expect(parseMemberSnapshot({ snapshot: legacy })).not.toHaveProperty('lifecycle');
+    expect(parseMemberSnapshot({ snapshot: legacy }).name).toBe('Old');
+    expect(parseMemberSnapshot({ snapshot: '{bad' }).name).toBe('');
+    expect(parseMemberSnapshot({ snapshot: JSON.stringify({ name: 'X', lifecycle: 'unknown' }) })).not.toHaveProperty('lifecycle');
   });
 });
-
-// ———————————————— M9：成员快照的 Agent preset 绑定（D36） ————————————————
-
 describe('成员快照的 Agent preset 绑定（M9 / D36）', () => {
   it('enable 把角色 agentPreset 固化进快照：state/rosterSummary/LeadRoom/DispatchRoom 都带出（空串照原样）', async () => {
     const db = openMemoryDb();
@@ -858,7 +688,8 @@ describe('成员快照的 Agent preset 绑定（M9 / D36）', () => {
 
   it('v5 之前写入的旧快照（无 agentPreset）→ parseMemberSnapshot 回填空串，state/rosterSummary 同样回填', async () => {
     const legacy = parseMemberSnapshot({ snapshot: JSON.stringify({ name: 'Old', color: 'green', lifecycle: 'task' }) });
-    expect(legacy).toMatchObject({ name: 'Old', color: 'green', lifecycle: 'task', agentPreset: '', avatar: '' });
+    expect(legacy).toMatchObject({ name: 'Old', color: 'green', agentPreset: '', avatar: '' });
+    expect(legacy).not.toHaveProperty('lifecycle');
     expect(parseMemberSnapshot({ snapshot: 'not-json' }).agentPreset).toBe('');
     expect(parseMemberSnapshot({ snapshot: JSON.stringify({ agentPreset: 42 }) }).agentPreset).toBe('');
     expect(parseMemberSnapshot({ snapshot: JSON.stringify({ agentPreset: 'cordis' }) }).agentPreset).toBe('cordis');

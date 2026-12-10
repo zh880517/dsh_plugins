@@ -3,7 +3,7 @@
 //
 // 类型来源：Role/Team 直接 `import type` 自 Host 的 db.ts（REST 契约的 JSON 形态，
 // 编译期擦除、不进 client bundle）——单一事实源，避免两份字段漂移。
-import type { LifecycleOverride, Role, RoleLifecycle, Team } from '../db.js';
+import type { Role, Team } from '../db.js';
 import { DEFAULT_ROLE_COLOR, isRoleAvatar } from '../constants.js';
 import { TaHttpError, type AgentPresetCatalog, type AgentPresetEntry } from './ta-fetch.js';
 
@@ -34,27 +34,8 @@ export interface RoleDraft {
 }
 
 /**
- * 分组成员的会话策略（M13 / D60；M24 / D80 起是**唯一**设置位置）：`''` = 未覆盖（按常驻生效）；
- * `task` = 单任务（本轮任务内复用同一子会话，本轮结束退场）；`resident` = 常驻（跨轮复用）。
- * 与 Host `db.ts` 的 `LifecycleOverride` 是同一事实源（REST 契约的 JSON 形态），这里只做别名，
- * 避免客户端再维护一份取值域。
- */
-export type TeamLifecycleOverride = LifecycleOverride;
-
-/** 生效的会话策略（与 `RoleLifecycle` 同形） */
-export type TeamMemberLifecycle = RoleLifecycle;
-
-/** 保存 payload 的成员项（M13：`members[].lifecycle` 承载**覆盖值**，'' = 未覆盖） */
-export interface TeamMemberDraft {
-  roleId: string;
-  lifecycle: TeamLifecycleOverride;
-}
-
-/**
- * 预分组表单的提交草稿（M13 起用 `members` 有序数组承载成员与覆盖值——顺序即
- * team_members.sort；不再发 `roleIds`。理由：新后端已支持 members，且「成员 + 覆盖值」
- * 必须原子提交；只发一种形状避免两种写法并存时服务端二选一校验的歧义。
- * 旧后端没有 members 通道，但 M13 的数据层与 Client 同期发布，不做旧写路径兼容。）
+ * 预分组表单的提交草稿（v1.14：`roleIds` 有序数组承载成员与顺序——普通任务组的手选名册；
+ * flow 组的图与 kind 由 M28 的流程编辑器单独提交，本表单只管普通组）。
  */
 export interface TeamDraft {
   name: string;
@@ -65,9 +46,8 @@ export interface TeamDraft {
    * 真要置空由用户在文本框里删空后提交 `''`。
    */
   prompt: string;
-  /** M26（§33.3 / D82）：分组流程声明；null = 无流程 */
-  flowTemplate: { roles: string[]; requireReview: boolean } | null;
-  members: TeamMemberDraft[];
+  /** 手选名册（顺序即群内顺序）；角色 id 有序数组 */
+  roleIds: string[];
 }
 
 /** 一次变更的结果：失败时携带原始错误（展示层再分类） */
@@ -485,82 +465,12 @@ export function teamMemberIds(team: Pick<Team, 'roles'>): string[] {
   return [...team.roles].sort((left, right) => left.sort - right.sort).map((entry) => entry.roleId);
 }
 
-// ———————— 分组成员会话策略（M13，设计 D60；M24 / D80 收口为唯一入口） ————————
-//
-// 后端 `team_members.lifecycle` 三态：`''` 未覆盖（按常驻生效）、`task` 单任务、`resident` 常驻。
-// GET /teams 的成员条目给两个字段：`lifecycle`（生效值）与 `lifecycleOverride`（覆盖值）；
-// 旧后端没有 `lifecycleOverride`（甚至可能没有 `lifecycle`）时按「未覆盖（常驻）」降级，读路径不崩。
-
-/**
- * API 成员条目的最小结构（只取本模块用到的字段）：`TeamRoleEntry` / 旧后端裸对象都结构化兼容。
- * 字段全部可选之外的 roleId 必填——没有 roleId 的条目本来也无法渲染成员行。
- */
-export interface TeamMemberShape {
-  roleId: string;
-  sort?: number;
-  /** 生效策略（`resident` / `task`；缺省 / 非法 → 常驻） */
-  lifecycle?: string;
-  /** 覆盖策略（`''` / `task` / `resident`；缺省 → 未覆盖） */
-  lifecycleOverride?: string;
-}
-
-/** 覆盖值归一：只认两个字面量；缺字段、空串、历史脏值一律 → `''`（未覆盖） */
-export function normalizeLifecycleOverride(raw: unknown): TeamLifecycleOverride {
-  return raw === 'task' || raw === 'resident' ? raw : '';
-}
-
-/** 覆盖值 → 表单两态（`''` / 脏值 = 常驻；`'task'` = 单任务） */
-export function lifecycleSelectValue(override: TeamLifecycleOverride): Exclude<TeamLifecycleOverride, ''> {
-  return override === 'task' ? 'task' : 'resident';
-}
-
-/** 成员的覆盖值（读 API 形状；旧后端缺字段 → `''`） */
-export function memberLifecycleOverride(entry: TeamMemberShape): TeamLifecycleOverride {
-  return normalizeLifecycleOverride(entry.lifecycleOverride);
-}
-
-/**
- * 成员的生效策略（卡片/名册展示）：只看分组覆盖值；未覆盖 = 常驻（M24 / D80：角色库不再有默认值）。
- * 刻意**不读**服务端回传的生效值 `entry.lifecycle`——它是同一个覆盖值的派生投影，读它会让
- * 「显示」依赖两个可能互相矛盾的字段（新 Client + 新 Host 下二者必然一致）。
- */
-export function memberEffectiveLifecycle(entry: TeamMemberShape): TeamMemberLifecycle {
-  const override = memberLifecycleOverride(entry);
-  return override === '' ? 'resident' : override;
-}
-
-/** 会话策略文案（`team.members.lifecycle.<value>`，短标签） */
-export function memberLifecycleLabel(lifecycle: TeamMemberLifecycle, t: (key: string) => string): string {
-  return t(`team.members.lifecycle.${lifecycle}`);
-}
-
-/**
- * 成员行的选项（value = 提交值）。M24 / D80：只有两态——常驻（缺省在前）→ 单任务。
- * `''`（旧数据的未覆盖标记）在表单里按常驻显示，保存后写成显式的 `resident`。
- */
-export function teamLifecycleOverrideOptions(
-  t: (key: string) => string,
-): Array<{ value: Exclude<TeamLifecycleOverride, ''>; label: string }> {
-  return [
-    { value: 'resident', label: memberLifecycleLabel('resident', t) },
-    { value: 'task', label: memberLifecycleLabel('task', t) },
-  ];
-}
-
-/** 成员行副标题：说明该策略的运行语义（常驻跨轮复用 / 单任务本轮复用、本轮结束退场） */
-export function memberLifecycleHint(
-  override: TeamLifecycleOverride,
-  t: (key: string, params?: Record<string, string | number>) => string,
-): string {
-  return t(
-    lifecycleSelectValue(override) === 'task' ? 'team.members.lifecycle.taskHint' : 'team.members.lifecycle.residentHint',
-  );
-}
+// ———————— 分组成员（v1.14：会话策略已移除，表单只剩有序 roleIds） ————————
 
 /**
  * 表单当前值 → 提交草稿（provider/model/effort 去首尾空白；sort 由调用方解析后传入）。
  * 抽成纯函数：提交 payload 的字段集合与 RoleFormValues 一一对应，测试可直测——否则
- * 「表单加了 lifecycle、提交 payload 忘了带」这类漏字段只能靠渲染测试猜。
+ * 「表单加了字段、提交 payload 忘了带」这类漏字段只能靠渲染测试猜。
  */
 export function roleDraftOf(values: RoleFormValues, sort: number): RoleDraft {
   return {
@@ -639,48 +549,29 @@ export function isRoleFormDirty(initial: Role | null | undefined, values: RoleFo
   return false;
 }
 
-/** 预分组表单当前值（成员顺序参与比较：上移/下移也是改动；M13 起成员覆盖值也参与比较） */
+/** 预分组表单当前值（成员顺序参与比较：上移/下移也是改动） */
 export interface TeamFormValues {
   name: string;
   description: string;
   /** M16（§26.4）：分组级团队约定（`''` = 不注入；旧 Host 缺字段归一成空串） */
   prompt: string;
+  /** 手选名册（roleId 有序；顺序即群内顺序） */
   memberIds: readonly string[];
-  /**
-   * M13 成员覆盖策略（key = roleId）。M24 / D80：表单只持有两态 `'resident'` / `'task'`
-   * （旧数据 `''` 在装载时归一成 `'resident'`，见 teamFormValues），`''` 仍允许出现在类型里
-   * 只是为了兼容调用方传入的旧值——比较与提交都会先归一。
-   */
-  memberLifecycles: Readonly<Record<string, TeamLifecycleOverride>>;
-  /** M26（§33.3 / D82）：流程角色名（顺序无意义）；空数组 = 无流程 */
-  flowRoles: readonly string[];
-  /** M26：进入循环前是否要求任务规划签发的方案审阅批准 */
-  flowRequireReview: boolean;
 }
 
 /** 预分组表单初值（成员按 team_members.sort 归一，与 TeamForm 的 useState 初值同源） */
 export function teamFormValues(initial?: Team | null): TeamFormValues {
-  const memberLifecycles: Record<string, TeamLifecycleOverride> = {};
-  if (initial !== null && initial !== undefined) {
-    // 旧后端没有 lifecycleOverride / 旧数据是 '' → normalizeLifecycleOverride 归一成 ''，
-    // 再按「未覆盖 = 常驻」落到两态（表单只显示常驻/单任务两个选项）
-    for (const entry of initial.roles) memberLifecycles[entry.roleId] = lifecycleSelectValue(memberLifecycleOverride(entry));
-  }
   return {
     name: initial?.name ?? '',
     description: initial?.description ?? '',
     // M16：旧 Host 的 GET /teams 没有 prompt 字段 → 归一成 ''（不注入，§26.5）
-    prompt: teamPromptOf(initial),
+    prompt: initial?.prompt ?? '',
     memberIds: initial === null || initial === undefined ? [] : teamMemberIds(initial),
-    memberLifecycles,
-    // M26：旧 Host 没有 flowTemplate 字段 → 无流程（空数组 + 不要求审阅）
-    flowRoles: initial?.flowTemplate?.roles ?? [],
-    flowRequireReview: initial?.flowTemplate?.requireReview ?? false,
   };
 }
 
 /**
- * 预分组表单值是否被改动（名称 / 描述 / 团队约定 / 成员集合与顺序 / 任一成员覆盖策略）。
+ * 预分组表单值是否被改动（名称 / 描述 / 团队约定 / 成员集合与顺序）。
  * 抽成「以初值为基准」的形态：编辑态先 `teamFormValues(initial)` 再比较；复制的预填值
  * 本身就是 `TeamFormValues`（由 `teamCopyTarget.initialValues` 产出），可直接当基准。
  */
@@ -689,24 +580,10 @@ export function isTeamFormValuesDirty(base: TeamFormValues, values: TeamFormValu
   // M16：团队约定编辑也算未保存修改（否则切换编辑对象会静默丢弃长文本）。
   // 比较用 `trim()` 后文本：Host 落库值就是 trim 后的，首尾空白不构成落库变化 → 不标脏，
   // 避免「只加了几个空格、保存后值没变、表单却一直提示未保存」的抖动（与提交口径一致）。
-  if (base.prompt.trim() !== values.prompt.trim()) return true;
+  // `?? ''`：旧测试 fixture / 旧服务端可能缺 prompt 字段（防御，不炸表单）。
+  if ((base.prompt ?? '').trim() !== (values.prompt ?? '').trim()) return true;
   if (base.memberIds.length !== values.memberIds.length) return true;
-  if (base.memberIds.some((id, index) => id !== values.memberIds[index])) return true;
-  // 只比较当前成员：已移除成员的残留覆盖值不应把表单一直标脏（提交时也不会带上它们）。
-  // 两侧都先归一成两态——旧数据 `''` 与 `'resident'` 是同一策略，来回切换不应产生假脏。
-  const memberDirty = values.memberIds.some(
-    (id) =>
-      lifecycleSelectValue(base.memberLifecycles[id] ?? '') !==
-      lifecycleSelectValue(values.memberLifecycles[id] ?? ''),
-  );
-  if (memberDirty) return true;
-  // M26：流程角色按集合比较（顺序无意义），审阅开关按值比较
-  if (base.flowRequireReview !== values.flowRequireReview) return true;
-  const baseRoles = new Set(base.flowRoles);
-  const valueRoles = new Set(values.flowRoles);
-  if (baseRoles.size !== valueRoles.size) return true;
-  for (const role of valueRoles) if (!baseRoles.has(role)) return true;
-  return false;
+  return base.memberIds.some((id, index) => id !== values.memberIds[index]);
 }
 
 /** 预分组表单是否被改动（编辑初值 → TeamFormValues 后走 isTeamFormValuesDirty） */
@@ -715,9 +592,9 @@ export function isTeamFormDirty(initial: Team | null | undefined, values: TeamFo
 }
 
 /**
- * 预分组表单当前值 → 提交草稿（M13：`members: [{roleId, lifecycle}]`，顺序即成员顺序）。
+ * 预分组表单当前值 → 提交草稿（`roleIds` 有序数组，顺序即成员顺序）。
  * 抽成纯函数：提交 payload 的字段集合与 TeamFormValues 一一对应，测试可直测——
- * 避免「表单加了策略选择、提交忘了带」只能靠渲染测试猜。
+ * 避免「表单加了字段、提交忘了带」只能靠渲染测试猜。
  */
 export function teamDraftOf(values: TeamFormValues): TeamDraft {
   return {
@@ -727,74 +604,45 @@ export function teamDraftOf(values: TeamFormValues): TeamDraft {
     // trim 后计）。表单与计数仍显示原文，这里只削首尾、不动内部换行——不 trim 会让首尾空白
     // 在保存时被 Host 悄悄吃掉，形成「这次保存与下次装载的值不一致」的口径分叉。
     prompt: values.prompt.trim(),
-    // M26：流程角色为空 = 无流程（null），与 Host `serializeFlowTemplate` 同口径
-    flowTemplate:
-      values.flowRoles.length === 0
-        ? null
-        : { roles: [...values.flowRoles], requireReview: values.flowRequireReview },
-    members: values.memberIds.map((roleId) => ({
-      roleId,
-      // M24 / D80：提交两态（旧值 `''` → 显式 `'resident'`），与表单显示同一口径，
-      // 避免「界面显示常驻、库里存未覆盖」的双重表达。
-      lifecycle: lifecycleSelectValue(values.memberLifecycles[roleId] ?? ''),
-    })),
+    roleIds: [...values.memberIds],
   };
 }
 
-// ———————— 成员选择状态的三类变更（M13 / M1：onChange、加人、减人的纯函数路径） ————————
+// ———————— 成员选择状态的两类变更（onChange、加人、减人的纯函数路径） ————————
 //
-// TeamForm 的 handleChange / 加人 / 减人只做 setState，规则都收在这里直测——
-// 否则「某成员从跟随改成单任务」这类接线被改坏时，只提交初值的端到端用例仍然全绿。
+// TeamForm 的加人/减人只做 setState，规则都收在这里直测——
+// 否则「某成员被重复加入」这类接线被改坏时，只提交初值的端到端用例仍然全绿。
 
-/** 成员选择状态（TeamForm 的两个 useState 合并后的纯数据形态） */
+/** 成员选择状态（TeamForm 的 useState 合并后的纯数据形态） */
 export interface TeamMemberSelection {
   memberIds: readonly string[];
-  memberLifecycles: Readonly<Record<string, TeamLifecycleOverride>>;
 }
 
-/** 三类变更的输出状态（可变数组/记录，便于直接喂给两个 setState） */
+/** 变更的输出状态（可变数组，便于直接喂给 setState） */
 export interface TeamMemberSelectionState {
   memberIds: string[];
-  memberLifecycles: Record<string, TeamLifecycleOverride>;
 }
 
 /** 选择状态的浅拷贝（变更函数都返回新对象，绝不改入参） */
 function cloneSelection(selection: TeamMemberSelection): TeamMemberSelectionState {
-  return { memberIds: [...selection.memberIds], memberLifecycles: { ...selection.memberLifecycles } };
-}
-
-/**
- * 切换某成员的会话策略（成员行 `<select onChange>` 的纯逻辑）：值归一成两态
- * （`'task'`；其余含 `''` / 脏值一律 `'resident'`），返回新状态、不改入参。
- * roleId 不在名册里也照写（防御；渲染只遍历 memberIds，提交也不会带上它）。
- */
-export function withMemberLifecycle(
-  selection: TeamMemberSelection,
-  roleId: string,
-  lifecycle: unknown,
-): TeamMemberSelectionState {
-  const next = cloneSelection(selection);
-  next.memberLifecycles[roleId] = lifecycleSelectValue(normalizeLifecycleOverride(lifecycle));
-  return next;
+  return { memberIds: [...selection.memberIds] };
 }
 
 /**
  * 加入成员（「添加」按钮的纯逻辑）：空 id / 已在名册 → 原样返回（去重，顺序不变）；
- * 否则追加到末尾，并把会话策略重置为缺省常驻（清掉此前移除同 id 的残留值）。
+ * 否则追加到末尾。
  */
 export function addTeamMember(selection: TeamMemberSelection, roleId: string): TeamMemberSelectionState {
   const next = cloneSelection(selection);
   if (roleId === '' || selection.memberIds.includes(roleId)) return next;
   next.memberIds.push(roleId);
-  next.memberLifecycles[roleId] = 'resident';
   return next;
 }
 
-/** 移除成员（「移除」按钮的纯逻辑）：连带删除其覆盖值；不在名册 → 原样返回。 */
+/** 移除成员（「移除」按钮的纯逻辑）：不在名册 → 原样返回。 */
 export function removeTeamMember(selection: TeamMemberSelection, roleId: string): TeamMemberSelectionState {
   const next = cloneSelection(selection);
   next.memberIds = next.memberIds.filter((id) => id !== roleId);
-  delete next.memberLifecycles[roleId];
   return next;
 }
 

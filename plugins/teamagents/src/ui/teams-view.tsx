@@ -1,9 +1,8 @@
 // 预分组视图：列表（名称 + 描述 + 成员角色色点序列）+ 新建/编辑表单（成员有序多选，
-// M1 用上移/下移调整顺序，拖拽留 M5）+ 删除确认。members 提交顺序即 team_members.sort。
-// M13：每个成员行单独设置「会话策略」（常驻 / 单任务），保存时随整份 members 提交；
-// 列表卡片的色点 title 标注每个成员的生效策略，卡片计数栏标出单任务成员数。
-// M24 / D80：角色库不再有生命周期字段，会话策略只剩分组这一处（缺省常驻）。
-// M15：卡片加「复制」——打开新建表单并预填 description + 成员顺序 + 逐成员会话策略（保存才创建）。
+// 上移/下移调整顺序）+ 删除确认。roleIds 提交顺序即 team_members.sort。
+// v1.14（M28 / D85–D89）：会话策略（lifecycle）与开发循环声明（flowTemplate）已彻底移除；
+// 普通任务组只维护名称/描述/团队约定/成员顺序（flow 组的图编辑器由 M28-5 新建，不在本视图）。
+// M15：卡片加「复制」——打开新建表单并预填 description + 团队约定 + 成员顺序（保存才创建）。
 import * as React from 'react';
 
 import type { Role, Team } from '../db.js';
@@ -14,11 +13,6 @@ import {
   editSwitchNeedsConfirm,
   isTeamFormDirty,
   isTeamFormValuesDirty,
-  lifecycleSelectValue,
-  memberEffectiveLifecycle,
-  memberLifecycleHint,
-  memberLifecycleLabel,
-  memberLifecycleOverride,
   moveMember,
   removeTeamMember,
   selectableRoles,
@@ -28,40 +22,18 @@ import {
   teamDraftOf,
   teamFormSlot,
   teamFormValues,
-  teamLifecycleOverrideOptions,
   teamNameIssueText,
   teamPromptIssueText,
   teamPromptOf,
   validateTeamName,
   validateTeamPrompt,
-  withMemberLifecycle,
   type ConfigApi,
   type IssueText,
   type TeamDraft,
   type TeamFormValues,
-  type TeamLifecycleOverride,
-  type TeamMemberSelection,
-  type TeamMemberSelectionState,
 } from './logic.js';
 import { teamCopyTarget } from './duplicate-logic.js';
 import { ColorDot, ConfirmDialog, EmptyState, ErrorBanner, NoticeLine, useTransientNotice } from './widgets.js';
-
-/**
- * 成员行「会话策略」select 的 onChange 处理器（M13 / F3）。
- *
- * TeamForm 把它直接接在 `select.onChange` 上（只把返回的新状态落进两个 setState）：
- * 事件 raw value 先归一再走 `withMemberLifecycle`，返回 `{memberIds, memberLifecycles}` 新状态。
- * 导出为组件层可直测的接线点——仓库没有 DOM 渲染器时，测试直接调它并沿
- * 「切换 → 组件状态 → 提交 payload」整链断言（覆盖 → 跟随 / 跟随 → 覆盖 两个方向），
- * 同时静态断言渲染出的每个成员 select 都真的挂了 onChange（接线被删会红）。
- */
-export function applyMemberLifecycleChange(
-  selection: TeamMemberSelection,
-  roleId: string,
-  rawValue: unknown,
-): TeamMemberSelectionState {
-  return withMemberLifecycle(selection, roleId, rawValue);
-}
 
 /** 预分组表单（新建/编辑复用）：名称必填、描述、成员角色有序多选 */
 export function TeamForm(props: {
@@ -99,14 +71,7 @@ export function TeamForm(props: {
   /** M16（§26.4 / D71）：分组级团队约定——空串 = 不注入；开房时固化进房间 */
   const [prompt, setPrompt] = React.useState(initialValues.prompt);
   const [memberIds, setMemberIds] = React.useState<string[]>([...initialValues.memberIds]);
-  /** M13 / M24：成员会话策略（key = roleId；表单只持有两态，缺 key 视为常驻） */
-  const [memberLifecycles, setMemberLifecycles] = React.useState<Record<string, TeamLifecycleOverride>>(() => ({
-    ...initialValues.memberLifecycles,
-  }));
   const [pendingAdd, setPendingAdd] = React.useState('');
-  /** M26（§33.3 / D82）：流程角色名（顺序无意义）+ 是否要求方案审阅 */
-  const [flowRoles, setFlowRoles] = React.useState<string[]>([...initialValues.flowRoles]);
-  const [flowRequireReview, setFlowRequireReview] = React.useState(initialValues.flowRequireReview);
   /** 首次提交后才显示内联校验错误 */
   const [attempted, setAttempted] = React.useState(false);
   const [busy, setBusy] = React.useState(false);
@@ -121,7 +86,6 @@ export function TeamForm(props: {
   const promptError: IssueText | null = promptIssue !== null ? teamPromptIssueText(promptLength, t) : null;
   const candidates = selectableRoles(props.roles, memberIds);
   const roleById = React.useMemo(() => new Map(props.roles.map((role) => [role.id, role])), [props.roles]);
-  const lifecycleChoices = teamLifecycleOverrideOptions(t);
   // 候选耗尽的原因分三种（M5 P1-6：停用角色不进候选，不能再说「全部角色都已加入」）
   const hasEnabledRoles = props.roles.some((role) => role.enabled);
   // M15（§25.3）：复制模式是**新建**表单（提交走 create），只把标题改成「复制分组」并标明来源。
@@ -129,18 +93,13 @@ export function TeamForm(props: {
   const title = isCopy ? t('teams.copy.title') : initial === null || initial === undefined ? t('teams.new') : t('teams.edit');
 
   // P1-7：把「表单是否改过」报给父层（切换编辑对象前据此弹「放弃未保存的修改？」）。
-  // 与提交共用同一份 values：脏检查与 payload 的字段集合不会漂移（M13 起含成员覆盖策略，
-  // M16 起含团队约定）。
+  // 与提交共用同一份 values：脏检查与 payload 的字段集合不会漂移。
   // M15：复制态以预填值为基准（否则恒脏/恒不脏都会错）。
-  const values = {
+  const values: TeamFormValues = {
     name,
     description,
     prompt,
     memberIds,
-    memberLifecycles,
-    // M26：只保留仍在名册里的流程角色（成员被移除后退回无流程，而不是留一个派不出去的名字）
-    flowRoles: flowRoles.filter((roleName) => memberIds.some((id) => (roleById.get(id)?.name ?? id) === roleName)),
-    flowRequireReview,
   };
   const dirty =
     props.initialValues !== undefined
@@ -153,26 +112,16 @@ export function TeamForm(props: {
 
   const addPending = (): void => {
     if (pendingAdd === '' || memberIds.includes(pendingAdd)) return;
-    // 规则在 logic.addTeamMember：追加末尾 + 会话策略重置为缺省常驻（清掉此前移除的残留）
-    const next = addTeamMember({ memberIds, memberLifecycles }, pendingAdd);
+    // 规则在 logic.addTeamMember：追加末尾（去重）
+    const next = addTeamMember({ memberIds }, pendingAdd);
     setMemberIds(next.memberIds);
-    setMemberLifecycles(next.memberLifecycles);
     setPendingAdd('');
   };
 
   const removeMember = (roleId: string): void => {
-    // 规则在 logic.removeTeamMember：连带删除该成员的覆盖值（不让残留值把表单标脏）
-    const next = removeTeamMember({ memberIds, memberLifecycles }, roleId);
+    // 规则在 logic.removeTeamMember：从名册移除
+    const next = removeTeamMember({ memberIds }, roleId);
     setMemberIds(next.memberIds);
-    setMemberLifecycles(next.memberLifecycles);
-  };
-
-  const setMemberLifecycle = (roleId: string, rawValue: unknown): void => {
-    // F3：select onChange 的接线点——归一与状态变更走导出的 applyMemberLifecycleChange，
-    // 测试直调同一函数覆盖「切换 → 状态 → payload」整链。
-    const next = applyMemberLifecycleChange({ memberIds, memberLifecycles }, roleId, rawValue);
-    setMemberIds(next.memberIds);
-    setMemberLifecycles(next.memberLifecycles);
   };
 
   const submit = async (event: React.FormEvent): Promise<void> => {
@@ -249,67 +198,20 @@ export function TeamForm(props: {
         )}
       </label>
 
-      {/* M26 / D82：开发循环声明——只声明「哪些角色在循环里」，不声明阶段顺序。
-          角色候选只列当前名册成员（房间名册是开启时快照，不在名册的角色选了也派不出去）。 */}
-      <div className="ta-field ta-field-wide">
-        <span className="ta-field-label">{t('team.flow.label')}</span>
-        <span className="ta-field-hint">{t('team.flow.hint')}</span>
-        {memberIds.length === 0 ? (
-          <p className="ta-form-note">{t('team.flow.noMembers')}</p>
-        ) : (
-          <div className="ta-checkboxes">
-            {memberIds.map((roleId) => {
-              const role = roleById.get(roleId);
-              const roleName = role?.name ?? roleId;
-              const checked = flowRoles.includes(roleName);
-              return (
-                <label key={roleId} className="ta-checkbox">
-                  <input
-                    type="checkbox"
-                    checked={checked}
-                    disabled={busy}
-                    onChange={() => {
-                      setFlowRoles((current) =>
-                        current.includes(roleName) ? current.filter((name) => name !== roleName) : [...current, roleName],
-                      );
-                    }}
-                  />
-                  <span>{roleName}</span>
-                </label>
-              );
-            })}
-          </div>
-        )}
-        <label className="ta-switch">
-          <input
-            type="checkbox"
-            checked={flowRequireReview}
-            disabled={busy || flowRoles.length === 0}
-            onChange={(event) => setFlowRequireReview(event.target.checked)}
-          />
-          <span>{t('team.flow.requireReview')}</span>
-        </label>
-        <span className="ta-field-hint">{t('team.flow.requireReviewHint')}</span>
-      </div>
-
       <div className="ta-field ta-field-wide">
         <span className="ta-field-label">{t('team.members.label')}</span>
         <span className="ta-field-hint">{t('team.members.hint')}</span>
-        <span className="ta-field-hint">{t('team.members.lifecycle.hint')}</span>
         {memberIds.length === 0 ? (
           <p className="ta-form-note">{t('team.members.empty')}</p>
         ) : (
           <ul className="ta-members">
             {memberIds.map((roleId, index) => {
               const role = roleById.get(roleId);
-              const override = memberLifecycles[roleId] ?? '';
-              const effective = lifecycleSelectValue(override);
               return (
                 <li
                   key={roleId}
                   className="ta-member"
                   data-disabled={role?.enabled === false ? 'true' : 'false'}
-                  data-lifecycle={effective}
                 >
                   <ColorDot color={role?.color ?? ''} title={role?.name ?? roleId} />
                   <span className="ta-member-name">{role?.name ?? roleId}</span>
@@ -348,30 +250,6 @@ export function TeamForm(props: {
                       {t('team.members.remove')}
                     </button>
                   </span>
-                  {/* M24 / D80：会话策略只有两态——常驻（缺省）/ 单任务。
-                      M2：aria-label 带上成员名与**生效值**，读屏在选中项之外也能感知逐人策略。 */}
-                  <span className="ta-member-lifecycle">
-                    <label className="ta-member-lifecycle-field">
-                      <span className="ta-field-label">{t('team.members.lifecycle')}</span>
-                      <select
-                        className="ta-select ta-select-mini"
-                        value={effective}
-                        disabled={busy}
-                        aria-label={t('team.members.lifecycle.aria', {
-                          name: role?.name ?? roleId,
-                          current: memberLifecycleLabel(effective, t),
-                        })}
-                        onChange={(event) => setMemberLifecycle(roleId, event.target.value)}
-                      >
-                        {lifecycleChoices.map((option) => (
-                          <option key={option.value} value={option.value}>
-                            {option.label}
-                          </option>
-                        ))}
-                      </select>
-                    </label>
-                    <span className="ta-member-lifecycle-hint">{memberLifecycleHint(override, t)}</span>
-                  </span>
                 </li>
               );
             })}
@@ -392,7 +270,7 @@ export function TeamForm(props: {
               disabled={busy}
             >
               <option value="">{t('team.members.selectPlaceholder')}</option>
-              {/* M24 / D80：候选只列角色名——会话策略在编入后逐人设置 */}
+              {/* 候选只列未加入的角色（停用角色不进候选） */}
               {candidates.map((role) => (
                 <option key={role.id} value={role.id}>
                   {role.name}
@@ -484,8 +362,6 @@ export function renderTeamCards(props: {
       if (slot.replace) return;
     }
     const { enabled, disabledCount } = splitEnabledMembers(team.roles, enabledIds);
-    // M24 / D80：卡片标出阵容里有多少「单任务」成员（会话策略的唯一来源是分组）
-    const taskCount = enabled.filter((entry) => memberEffectiveLifecycle(entry) === 'task').length;
     items.push(
       <li key={team.id} className="ta-card">
         <div className="ta-card-head">
@@ -517,21 +393,13 @@ export function renderTeamCards(props: {
           ) : (
             <>
               <span className="ta-team-dots" aria-hidden="true">
-                {/* M13：色点 title 带「名字 · 生效策略」，卡片上也能确认每个成员的会话策略 */}
                 {enabled.map((entry) => (
-                  <ColorDot
-                    key={entry.roleId}
-                    color={entry.color}
-                    title={`${entry.name} · ${memberLifecycleLabel(memberEffectiveLifecycle(entry), t)}`}
-                  />
+                  <ColorDot key={entry.roleId} color={entry.color} title={entry.name} />
                 ))}
               </span>
               <span className="ta-team-count">{t('teams.members', { count: enabled.length })}</span>
               {disabledCount > 0 && (
                 <span className="ta-team-count">{t('teams.members.disabled', { count: disabledCount })}</span>
-              )}
-              {taskCount > 0 && (
-                <span className="ta-team-count">{t('teams.members.task', { count: taskCount })}</span>
               )}
               {/* P1-9：色点之外给一行成员名（卡片上此前只有色点 + 计数，无法确认人选）；
                   flex-basis:100% 让它独占下一行（计数留在第一行） */}
@@ -605,7 +473,7 @@ export function TeamsView(props: {
 
   /**
    * M15（§25.3 / D69、D70）：「复制」= 打开**新建**分组表单并按源分组预填（不落库）。
-   * 预填 description + 成员顺序 + 逐成员会话策略覆盖值（`initialValues`）；`team: null` →
+   * 预填 description + 成员顺序（`initialValues`）；`team: null` →
    * 保存走 create（`submitTeamDraft` 分派），打开/取消都不发请求、不预建行。
    * 复制态之间互切沿用「新建 → 新建」口径：静默丢弃未保存草稿、不弹确认。
    */

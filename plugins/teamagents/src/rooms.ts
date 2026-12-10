@@ -7,16 +7,17 @@
 // state 段由 describeRoomError 统一补齐（路由与 Agent 工具共用一份文案）。
 import {
   assertRolesExist,
+  clearMemberSession,
   getRole,
   getTeam,
+  serializeFlowGraph,
   type IdGen,
   type Role,
-  type RoleLifecycle,
   type SqlDatabase,
   type SqlWriter,
   type Team,
+  type TeamKind,
 } from './db.js';
-import { parsePipelineDefinition } from './validation.js';
 
 /** 房间成员快照（enable 时从角色库复制；此后角色库编辑不影响房间，设计 §4.3） */
 export interface RoomMemberSnapshot {
@@ -32,8 +33,11 @@ export interface RoomMemberSnapshot {
    * 角色名稳定散列取头像）。旧快照缺字段由 parseMemberSnapshot 回填空串。
    */
   avatar: string;
-  /** 角色生命周期（M8，D29）：enable 时固化；旧快照缺字段由 parseMemberSnapshot 回填 resident */
-  lifecycle: RoleLifecycle;
+  /**
+   * @deprecated v1.14（M28 / D85–D89）：会话策略已彻底移除；本字段只为兼容旧快照 JSON 的
+   * **类型占位**保留，读写路径一概忽略（parseMemberSnapshot 不填、snapshotOfRole 不写）。
+   */
+  lifecycle?: string;
   /**
    * 绑定的 Agent preset id（M9，D36）：enable 时固化进快照（房间内稳定）；
    * 旧快照缺字段由 parseMemberSnapshot 回填空串（= 继承 Lead 组合）。
@@ -50,7 +54,6 @@ export interface RoomRosterEntry {
   /** 内置卡通头像 id（M11，D41）：空串照原样输出，客户端按角色名散列显示「自动」头像 */
   avatar: RoomMemberSnapshot['avatar'];
   memberStatus: string;
-  lifecycle: RoomMemberSnapshot['lifecycle'];
   /** 绑定的 Agent preset id（M9）：空串照原样输出，客户端显示「继承」 */
   agentPreset: RoomMemberSnapshot['agentPreset'];
 }
@@ -64,16 +67,6 @@ export interface EnabledRoom {
   scratchDir: string | null;
 }
 
-/** 章程渲染所需的流水线摘要（M12 / T3：`rooms.pipeline` 非 NULL 时才注入 Lead 章程段） */
-export interface LeadRoomPipeline {
-  /** 阶段数（stages 声明数） */
-  stages: number;
-  /** 当前任务行数（进度条/章程里的「M 任务」） */
-  tasks: number;
-  /** 自动推进开关（autoAdvance=false 时 Lead 用 advance 驱动） */
-  autoAdvance: boolean;
-}
-
 /** 章程渲染所需的房间输入（lead-scope.ts / charter.ts 消费） */
 export interface LeadRoom {
   sessionId: string;
@@ -85,155 +78,6 @@ export interface LeadRoom {
    */
   teamPrompt: string;
   members: Array<RoomMemberSnapshot & { roleId: string }>;
-  /** M12：已声明流水线时的摘要；未声明 = null/省略（charter 不渲染流水线段） */
-  pipeline?: LeadRoomPipeline | null;
-  /** M26 / D82–D84：房间流程与循环状态；未启用流程 = null/省略（charter 不渲染流程段） */
-  flow?: RoomFlowState | null;
-}
-
-/** 房间流程快照（M26 / D82）：`rooms.flow_decl` 的解析形态；null = 本房间未启用流程 */
-export interface RoomFlowDecl {
-  /** 循环内可被派发的角色名（顺序无意义） */
-  roles: string[];
-  /** 进入循环前是否必须有任务规划签发的方案审阅批准 */
-  requireReview: boolean;
-}
-
-/** 方案审阅批准记录（M26 / D84）：只有「任务规划」能签发 */
-export interface PlanReview {
-  planPath: string;
-  /** 本批任务清单（标题或编号）；`loop_start` 的 task 必须在清单内 */
-  tasks: string[];
-  approvedAt: string;
-  approvedBy: string;
-  /** 已被消费的任务（每个任务只能进一次循环） */
-  consumed: string[];
-}
-
-/** 房间流程运行时状态（Host 工具 / REST / Client 共用） */
-export interface RoomFlowState {
-  enabled: boolean;
-  roles: string[];
-  requireReview: boolean;
-  loopState: 'idle' | 'active';
-  loopTask: string;
-  planReview: PlanReview | null;
-}
-
-/** `rooms.flow_decl` 原始值 → 流程声明：'' / 坏 JSON / roles 空 → null（读路径不崩） */
-export function parseFlowDecl(raw: string): RoomFlowDecl | null {
-  if (raw === '') return null;
-  try {
-    const parsed = JSON.parse(raw) as { roles?: unknown; requireReview?: unknown };
-    const roles = Array.isArray(parsed.roles)
-      ? parsed.roles.filter((role): role is string => typeof role === 'string' && role !== '')
-      : [];
-    if (roles.length === 0) return null;
-    return { roles, requireReview: parsed.requireReview === true };
-  } catch {
-    return null;
-  }
-}
-
-/** 流程声明 → 库列（null / 空 roles 一律 `''`） */
-export function serializeFlowDecl(decl: RoomFlowDecl | null): string {
-  if (decl === null || decl.roles.length === 0) return '';
-  return JSON.stringify({ roles: decl.roles, requireReview: decl.requireReview });
-}
-
-/** `rooms.plan_review` 原始值 → 批准记录：'' / 坏 JSON → null */
-export function parsePlanReview(raw: string): PlanReview | null {
-  if (raw === '') return null;
-  try {
-    const parsed = JSON.parse(raw) as Partial<PlanReview>;
-    if (typeof parsed.planPath !== 'string') return null;
-    const tasks = Array.isArray(parsed.tasks)
-      ? parsed.tasks.filter((task): task is string => typeof task === 'string' && task !== '')
-      : [];
-    const consumed = Array.isArray(parsed.consumed)
-      ? parsed.consumed.filter((task): task is string => typeof task === 'string' && task !== '')
-      : [];
-    return {
-      planPath: parsed.planPath,
-      tasks,
-      consumed,
-      approvedAt: typeof parsed.approvedAt === 'string' ? parsed.approvedAt : '',
-      approvedBy: typeof parsed.approvedBy === 'string' ? parsed.approvedBy : '',
-    };
-  } catch {
-    return null;
-  }
-}
-
-/**
- * 房间级流程设置（M26 / D82）：启用/关闭/改角色集合。循环进行中一律拒绝（先 end）。
- * 角色名必须在**房间名册**里（否则循环里派不出去）。
- * @throws RoomError 三段式（未开启 / 循环中 / 角色缺失 / 角色为空）
- */
-export function updateRoomFlow(
-  db: SqlWriter,
-  input: { roomId: string; enabled: boolean; roles: readonly string[]; requireReview: boolean },
-): RoomFlowState {
-  const row = getRoomRow(db, input.roomId);
-  if (row === undefined) {
-    throw new RoomError(
-      'room-not-enabled',
-      input.roomId,
-      `会话 ${input.roomId} 未开启 TeamAgents 群聊`,
-      '流程是房间级设置；先在空白会话上开启群聊（enable）再配置。',
-    );
-  }
-  if (row.loop_state === 'active') {
-    throw new RoomError(
-      'loop-active',
-      input.roomId,
-      '循环进行中，不能修改流程设置',
-      '先结束循环（teamagents_loop action:end 或页签上的「结束循环」），再改流程角色 / 开关。',
-    );
-  }
-  let decl: RoomFlowDecl | null = null;
-  if (input.enabled) {
-    const roles = [...new Set(input.roles.map((role) => role.trim()).filter((role) => role !== ''))];
-    if (roles.length === 0) {
-      throw new RoomError(
-        'roles-empty',
-        input.roomId,
-        '启用流程至少要选一个流程角色',
-        'roles 传名册里的角色名（例如 ["方案细化","代码开发","代码审查","测试"]）；不想启用就传 enabled:false。',
-      );
-    }
-    const names = new Set(listRoomMemberRows(db, row.id).map((member) => parseMemberSnapshot(member).name.toLowerCase()));
-    const missing = roles.filter((role) => !names.has(role.toLowerCase()));
-    if (missing.length > 0) {
-      throw new RoomError(
-        'flow-role-missing',
-        input.roomId,
-        `流程角色不在房间名册里：${missing.join('、')}`,
-        '只选名册里的角色（GET /teamagents/sessions/:id 的 roster 可查）；要加角色请重新开房（房间名册是开启时的快照）。',
-      );
-    }
-    decl = { roles, requireReview: input.requireReview };
-  }
-  db.prepare("UPDATE rooms SET flow_decl = ?, loop_state = 'idle', loop_task = '' WHERE id = ?").run(
-    serializeFlowDecl(decl),
-    row.id,
-  );
-  return loadRoomFlow(db, row.id)!;
-}
-
-/** 读房间流程状态（房间不存在 → undefined；未启用流程 → enabled=false 的零值） */
-export function loadRoomFlow(db: SqlDatabase, sessionId: string): RoomFlowState | undefined {
-  const row = getRoomRow(db, sessionId);
-  if (row === undefined) return undefined;
-  const decl = parseFlowDecl(row.flow_decl);
-  return {
-    enabled: decl !== null,
-    roles: decl?.roles ?? [],
-    requireReview: decl?.requireReview ?? false,
-    loopState: row.loop_state === 'active' ? 'active' : 'idle',
-    loopTask: row.loop_task,
-    planReview: parsePlanReview(row.plan_review),
-  };
 }
 
 /** 房间操作的可预期失败：400 三段式；code 供路由与工具选 state 文案 */
@@ -247,8 +91,8 @@ export type RoomErrorCode =
   | 'roles-empty'
   | 'roles-duplicate'
   | 'role-disabled'
-  | 'flow-role-missing'
-  | 'loop-active'
+  | 'interrupt-unavailable'
+  | 'interrupt-failed'
   | 'room-not-enabled'
   | 'room-locked';
 
@@ -284,18 +128,12 @@ interface RoomRow {
   enabled_at: string;
   last_activity: string;
   scratch_dir: string | null;
-  /** M12：流水线定义 JSON（NULL = 未声明；只有 loadLeadRoom 的章程摘要会读它） */
-  pipeline: string | null;
   /** M16 / D71：分组级团队约定快照（'' = 无约定；手选角色开启与旧房间均为 ''） */
   team_prompt: string;
-  /** M26 / D82：流程声明快照 JSON（'' = 未启用流程；手选角色开启与旧房间均为 ''） */
-  flow_decl: string;
-  /** M26 / D83：开发循环状态（'idle' / 'active'） */
-  loop_state: string;
-  /** M26 / D83：当前循环的任务标识（idle 时 ''） */
-  loop_task: string;
-  /** M26 / D84：方案审阅批准记录 JSON（'' = 无） */
-  plan_review: string;
+  /** v1.14：开房时的整图快照 JSON（flow 组；plain 与旧房间均为 ''） */
+  flow_graph: string;
+  /** v1.14：房间运行态 JSON（'' = 未开始；引擎写入留给 M28-2） */
+  flow_run: string;
 }
 
 interface RoomMemberRow {
@@ -327,10 +165,9 @@ interface RoomMessageRow {
 
 /**
  * 快照列的 json 键序与 Role 字段一一对应（camelCase 出接口，设计 §4.3）。
- * `lifecycle`（M13 / D60；M24 / D80 收口）：按分组开启时传**分组生效值**，手选角色开启时
- * 取缺省 `resident`——房间快照始终固化生效值，房间内语义稳定（D3）。
+ * v1.14 / D85–D89：会话策略（lifecycle）彻底移除——快照不再写该键（旧快照里残留的键读路径忽略）。
  */
-function snapshotOfRole(role: Role, lifecycle: RoleLifecycle = 'resident'): string {
+function snapshotOfRole(role: Role): string {
   return JSON.stringify({
     name: role.name,
     description: role.description,
@@ -340,17 +177,15 @@ function snapshotOfRole(role: Role, lifecycle: RoleLifecycle = 'resident'): stri
     reasoningEffort: role.reasoningEffort,
     color: role.color,
     avatar: role.avatar,
-    lifecycle,
     agentPreset: role.agentPreset,
   });
 }
 
 /**
  * 快照 json → 成员视图（坏 json 不抛：缺字段退回空值，名册不崩）；导出给 member-status.ts 复用。
- * `lifecycle` 对 v4 之前写入的旧快照（没有该字段）回填 `resident`——旧房间语义就是常驻成员，
- * 升级后不需要迁移历史快照（M8 / D29）；`agentPreset` 对 v5 之前的旧快照回填空串（M9 / D36，
- * 空 = 继承 Lead 组合，与旧房间语义一致）；`avatar` 对 v6 之前的旧快照回填空串（M11 / D41，
- * 空 = 自动头像，客户端按角色名散列——旧房间同样不需要迁移快照）。
+ * `agentPreset` 对 v5 之前的旧快照回填空串（M9 / D36，空 = 继承 Lead 组合，与旧房间语义一致）；
+ * `avatar` 对 v6 之前的旧快照回填空串（M11 / D41，空 = 自动头像，客户端按角色名散列）。
+ * v1.14：旧快照里的 `lifecycle` 键一律忽略（不读、不回填——字段本身已无任何语义）。
  */
 export function parseMemberSnapshot(row: { snapshot: string }): RoomMemberSnapshot {
   let parsed: Partial<RoomMemberSnapshot> = {};
@@ -368,7 +203,6 @@ export function parseMemberSnapshot(row: { snapshot: string }): RoomMemberSnapsh
     reasoningEffort: typeof parsed.reasoningEffort === 'string' ? parsed.reasoningEffort : '',
     color: typeof parsed.color === 'string' ? parsed.color : '',
     avatar: typeof parsed.avatar === 'string' ? parsed.avatar : '',
-    lifecycle: parsed.lifecycle === 'task' ? 'task' : 'resident',
     agentPreset: typeof parsed.agentPreset === 'string' ? parsed.agentPreset : '',
   };
 }
@@ -391,7 +225,7 @@ export function parseWriteScopes(raw: string): string[] {
 function getRoomRow(db: SqlDatabase, sessionId: string): RoomRow | undefined {
   return db
     .prepare(
-      'SELECT id, team_id, team_name, status, enabled_at, last_activity, scratch_dir, pipeline, team_prompt, flow_decl, loop_state, loop_task, plan_review FROM rooms WHERE id = ?',
+      'SELECT id, team_id, team_name, status, enabled_at, last_activity, scratch_dir, team_prompt, flow_graph, flow_run FROM rooms WHERE id = ?',
     )
     .get(sessionId) as RoomRow | undefined;
 }
@@ -407,7 +241,7 @@ export function roomExists(db: SqlDatabase, sessionId: string): boolean {
   return getRoomRow(db, sessionId) !== undefined;
 }
 
-/** 读章程所需的房间（rooms + 成员快照投影 + 流水线摘要）；未开启返回 undefined */
+/** 读章程所需的房间（rooms + 成员快照投影）；未开启返回 undefined */
 export function loadLeadRoom(db: SqlDatabase, sessionId: string): LeadRoom | undefined {
   const row = getRoomRow(db, sessionId);
   if (row === undefined) return undefined;
@@ -421,20 +255,7 @@ export function loadLeadRoom(db: SqlDatabase, sessionId: string): LeadRoom | und
       roleId: member.role_id,
       ...parseMemberSnapshot(member),
     })),
-    pipeline: leadRoomPipelineOf(db, row.id, row.pipeline),
-    flow: loadRoomFlow(db, row.id) ?? null,
   };
-}
-
-/**
- * rooms.pipeline 列 → 章程用的摘要（M12 / T3）：未声明（NULL/坏 JSON）→ null；
- * 任务数直接数 room_tasks 行（章程只需「M 任务」的展示值，不解析任务内容）。
- */
-function leadRoomPipelineOf(db: SqlDatabase, roomId: string, raw: string | null): LeadRoomPipeline | null {
-  const definition = parsePipelineDefinition(raw);
-  if (definition === null) return null;
-  const count = db.prepare('SELECT COUNT(*) AS n FROM room_tasks WHERE room_id = ?').get(roomId) as { n: number };
-  return { stages: definition.stages.length, tasks: count.n, autoAdvance: definition.autoAdvance };
 }
 
 /**
@@ -474,13 +295,12 @@ function raiseAlreadyEnabled(sessionId: string): never {
  * 开启房间（校验链全 400 三段式，顺序固定：会话存在 → 空白 → 未开启过 → 分组/角色有效）。
  * M5 P1-6：角色的「启用」开关真生效——roleIds 含停用角色 → 400；按分组开启时跳过停用成员
  * （全停用 → 400）。已开启房间仍按快照运行（不受角色库后续改动影响）。
- * M8：成员快照同时固化角色的 `lifecycle`（D29，房间内稳定）；`scratchDir` 由 Host 解析并传入
- * （D32，本层只落库；未传/创建失败 = NULL，开启照常成功）。
+ * M8：`scratchDir` 由 Host 解析并传入（D32，本层只落库；未传/创建失败 = NULL，开启照常成功）。
  * M9：快照同时固化角色的 `agentPreset`（D36，房间内稳定）；空串照原样落库 = 继承 Lead 组合。
- * M13 / D60；M24 / D80 收口：按分组开启时 `lifecycle` 固化**分组生效值**（覆盖 ?? 常驻）；
- * 手选 roleIds 开启没有分组会话策略可继承，一律 `resident`。成员快照结构与语义不变。
  * M16 / D71：按分组开启时同时快照 `teams.prompt` 到 `rooms.team_prompt`（手选 roleIds → `''`）；
  * 此后改分组不影响已开启房间（D3），章程注入读的是快照。
+ * v1.14 / M28：按 `team.kind` 快照 `rooms.flow_graph`（flow 组写整图 JSON，plain 与手选写 `''`）；
+ * `flow_run` 恒 `''`（引擎写入留给 M28-2），旧房间缺省 `''` → 行为等同普通任务组。
  * 动作（单事务）：插 rooms 行 + room_members 快照（全员 not_started，**不拉起任何子代理**，
  * D13 惰性）+ 落一条 system 消息「群聊已开启，共 N 名成员」。
  */
@@ -491,8 +311,6 @@ export async function enableRoom(
     teamId?: string;
     roleIds?: string[];
     scratchDir?: string | null;
-    /** M26 / D82：按分组开启时是否启用分组流程（缺省 true）；手选角色开启忽略此字段 */
-    flow?: boolean;
   },
   deps: RoomEnableDeps,
 ): Promise<EnabledRoom> {
@@ -523,17 +341,13 @@ export async function enableRoom(
   let teamName: string | null;
   let roleIds: readonly string[];
   /**
-   * 按分组开启时的生效会话策略（M13 / D60；M24 / D80）：`member.lifecycleOverride || 'resident'`
-   * 由 db 层派生进 `TeamRoleEntry.lifecycle`。手选 roleIds 路径保持 null —— 快照取缺省常驻。
-   */
-  let lifecycleByRole: Map<string, RoleLifecycle> | null = null;
-  /**
    * 团队约定快照（M16 / D71）：按 teamId 开启复制 `teams.prompt`；手选 roleIds 开启为 `''`
    * （手选没有分组级约定可快照）。与成员快照同事务落库，房间内此后改分组不再生效（D3）。
    */
   let teamPrompt = '';
-  /** M26 / D82：流程声明快照（按分组开启且模板非空、且未显式 flow:false 时写入） */
-  let flowDecl: RoomFlowDecl | null = null;
+  /** v1.14：分组二分 + 图快照（手选角色开启恒 plain/空图，行为与旧版完全一致） */
+  let teamKind: TeamKind = 'plain';
+  let flowGraph = '';
   if (input.teamId !== undefined) {
     const team: Team | undefined = getTeam(db, input.teamId);
     if (team === undefined) {
@@ -554,8 +368,7 @@ export async function enableRoom(
     }
     teamId = team.id;
     teamName = team.name;
-    // M13 / D60：分组级生命周期覆盖——快照固化生效值（覆盖 ?? 角色默认），不是覆盖值本身。
-    lifecycleByRole = new Map(team.roles.map((entry) => [entry.roleId, entry.lifecycle]));
+    teamKind = team.kind;
     // M16 / D71：团队约定按分组快照（空串 = 无约定，章程零注入）
     teamPrompt = team.prompt;
     // M5 P1-6：按预分组开启时跳过停用成员（名册只含启用角色）；一个都不剩 → 400 三段式。
@@ -570,22 +383,8 @@ export async function enableRoom(
         '该分组的角色都处于停用状态；在 TeamAgents 配置页启用至少一个角色，或改用手选角色方式开启。',
       );
     }
-    // M26 / D82：流程声明快照——角色必须都在「启用后的名册」里，否则循环里派不出去。
-    if (team.flowTemplate !== null && input.flow !== false) {
-      const enabledNames = new Set(
-        team.roles.filter((entry) => !disabledIds.has(entry.roleId)).map((entry) => entry.name.toLowerCase()),
-      );
-      const missing = team.flowTemplate.roles.filter((role) => !enabledNames.has(role.toLowerCase()));
-      if (missing.length > 0) {
-        throw new RoomError(
-          'flow-role-missing',
-          sessionId,
-          `分组「${team.name}」的流程声明引用了不在名册里的角色：${missing.join('、')}`,
-          '把这些角色加进分组并启用，或修改分组的流程声明（teamagents_team action:update 传 flowTemplate）后再开启房间。',
-        );
-      }
-      flowDecl = { roles: [...team.flowTemplate.roles], requireReview: team.flowTemplate.requireReview };
-    }
+    // v1.14：flow 组把整图（含停用角色引用）原样快照进房间——运行时按快照，不随分组后续编辑变化。
+    if (teamKind === 'flow') flowGraph = serializeFlowGraph(team.graph);
   } else {
     teamId = null;
     teamName = null;
@@ -633,15 +432,14 @@ export async function enableRoom(
     // 事务之间插入 await 即可出现），输家在这里得到 400 三段式，而不是撞 PRIMARY KEY。
     if (getRoomRow(db, sessionId) !== undefined) raiseAlreadyEnabled(sessionId);
     db.prepare(
-      'INSERT INTO rooms (id, team_id, team_name, status, enabled_at, last_activity, scratch_dir, team_prompt, flow_decl) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
-    ).run(sessionId, teamId, teamName, 'active', now, now, scratchDir, teamPrompt, serializeFlowDecl(flowDecl));
+      'INSERT INTO rooms (id, team_id, team_name, status, enabled_at, last_activity, scratch_dir, team_prompt, flow_graph, flow_run) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+    ).run(sessionId, teamId, teamName, 'active', now, now, scratchDir, teamPrompt, flowGraph, '');
     const insertMember = db.prepare(
       'INSERT INTO room_members (room_id, role_id, snapshot, child_session_id, child_name, member_status, joined_at, last_active_at, dispatch_count) VALUES (?, ?, ?, NULL, NULL, ?, NULL, NULL, 0)',
     );
     for (const roleId of roleIds) {
       const role = getRole(db, roleId)!;
-      // 按分组开启：取该成员在分组里的生效值（含覆盖）；手选开启：lifecycleByRole 为 null → 常驻
-      insertMember.run(sessionId, roleId, snapshotOfRole(role, lifecycleByRole?.get(roleId) ?? 'resident'), 'not_started');
+      insertMember.run(sessionId, roleId, snapshotOfRole(role), 'not_started');
     }
     insertRoomMessage(db, {
       roomId: sessionId,
@@ -649,9 +447,9 @@ export async function enableRoom(
       authorRoleId: null,
       authorName: 'TeamAgents',
       content:
-        flowDecl === null
-          ? `群聊已开启，共 ${roleIds.length} 名成员`
-          : `群聊已开启，共 ${roleIds.length} 名成员；流程已启用：${flowDecl.roles.join(' → ')}（循环外不可派这些角色${flowDecl.requireReview ? '；进入循环前需方案审阅批准' : ''}）`,
+        teamKind === 'flow'
+          ? `群聊已开启，共 ${roleIds.length} 名成员；流程任务组已启用（图快照 ${flowGraph === '' ? '缺失' : '已固化'}）`
+          : `群聊已开启，共 ${roleIds.length} 名成员`,
       ts: now,
       sourceSession: null,
       sourceSeq: null,
@@ -695,10 +493,10 @@ export function isRoomLocked(db: SqlDatabase, sessionId: string): boolean {
 }
 
 // ---- dispatch 数据面（M3-1） ------------------------------------------------------------
-// Lead 派发工具（tools.ts → dispatch.ts）的房间读写：成员行带生命周期列（child 会话/
+// Lead 派发工具（tools.ts → dispatch.ts）的房间读写：成员行带派发簿记列（child 会话/
 // 状态/派发计数），拉起成功后的落库由这里统一（dispatch.ts 只做决策与宿主调用）。
 
-/** dispatch 视角的成员行：角色快照 + 生命周期列（child_session_id 即 startActivation 返回的 childId） */
+/** dispatch 视角的成员行：角色快照 + 派发簿记列（child_session_id 即 startActivation 返回的 childId） */
 export interface DispatchMember extends RoomMemberSnapshot {
   roleId: string;
   childSessionId: string | null;
@@ -721,7 +519,7 @@ export interface DispatchRoom {
   members: DispatchMember[];
 }
 
-/** 读 dispatch 房间（rooms 行 + 成员快照 + 生命周期列）；房间不存在返回 undefined */
+/** 读 dispatch 房间（rooms 行 + 成员快照 + 派发簿记列）；房间不存在返回 undefined */
 export function loadDispatchRoom(db: SqlDatabase, sessionId: string): DispatchRoom | undefined {
   const row = getRoomRow(db, sessionId);
   if (row === undefined) return undefined;
@@ -829,12 +627,6 @@ export interface ProjectionMember {
   name: string;
   color: string;
   childSessionId: string | null;
-  /**
-   * 角色生命周期快照（M12 / D58 压缩播报用：resident 成员被压缩时追加「建议 rebuild」，
-   * task 成员每派本就是新会话、不提示）。旧 fixture/旧调用可省略——省略按 resident 语义处理
-   * （与 parseMemberSnapshot 对旧快照回填 resident 同口径）。
-   */
-  lifecycle?: RoleLifecycle;
 }
 
 /** 投影用的房间：Lead 会话 id + 成员名册（foldEvent 的 room 入参，设计 §8.3） */
@@ -854,7 +646,7 @@ export function loadProjectionRoom(db: SqlDatabase, sessionId: string): Projecti
     scratchDir: row.scratch_dir,
     members: listRoomMemberRows(db, row.id).map((member) => {
       const snapshot = parseMemberSnapshot(member);
-      return { roleId: member.role_id, name: snapshot.name, color: snapshot.color, childSessionId: member.child_session_id, lifecycle: snapshot.lifecycle };
+      return { roleId: member.role_id, name: snapshot.name, color: snapshot.color, childSessionId: member.child_session_id };
     }),
   };
 }
@@ -916,40 +708,6 @@ export function postSystemMessage(db: SqlWriter, roomId: string, content: string
 }
 
 /**
- * 流水线播报 meta（契约 §5：`{ pipeline: { taskId, seq, stage, round } }`）。
- * M14 / D63 修复轮：从 pipeline.ts 下沉到本层，让活性对账（reconcile.ts）也能落带徽标的
- * 流水线播报而**不 import pipeline.ts**（依赖方向保持 reconcile → rooms、pipeline → rooms）。
- */
-export interface PipelineBroadcastMeta {
-  readonly taskId: string;
-  readonly seq: number;
-  readonly stage: string;
-  readonly round: number;
-}
-
-/**
- * 插一条流水线 system 播报（meta.pipeline 供客户端渲染徽标 chip；M12 的 6 个播报点与
- * M14 对账暂停播报共用本函数，meta 形状一字不差）。ts 由调用方注入时钟（既有调用点
- * 复用结算时刻的 `now`，不另取时钟）；返回房内 seq。
- */
-export function postPipelineSystemMessage(
-  db: SqlWriter,
-  input: { roomId: string; content: string; meta: PipelineBroadcastMeta; ts: string },
-): number {
-  return insertRoomMessage(db, {
-    roomId: input.roomId,
-    kind: 'system',
-    authorRoleId: null,
-    authorName: 'TeamAgents',
-    content: input.content,
-    ts: input.ts,
-    sourceSession: null,
-    sourceSeq: null,
-    meta: JSON.stringify({ pipeline: input.meta }),
-  });
-}
-
-/**
  * 成员行状态直接迁移到 ended（M4 用户主动中断）：带 child_session_id 守卫——
  * 成员重拉后旧 child 的迟到事件/旧请求不覆盖新行。
  * @returns 是否命中并迁移（未命中=false）
@@ -969,9 +727,9 @@ export function markMemberEnded(
 /**
  * 活性对账的成员行收口（M14 / D63，设计 §24.4）：把「running 但其实已不在运行」的行迁移到
  * **可复用态 `idle`**——M24 / D80 起 resident 与 task 同口径：对账不是用户动作，不能替用户做
- * 「本轮结束」的裁决，所以单任务成员也不在这里退场（退场只由流水线任务结算 / reset_team 触发）。
+ * 「本轮结束」的裁决，所以任何成员都不在这里退场（退场只由用户停止 / 重置团队触发）。
  *
- * 与 {@link markMemberEnded} 的差别：那是用户主动中断（一律 ended）且无生命周期分叉。
+ * 与 {@link markMemberEnded} 的差别：那是用户主动中断（一律 ended）；对账只纠正「假 running」。
  *
  * 守卫口径：`child_session_id` + `member_status='running'` 双条件——成员重拉后旧 child 的
  * 迟到事件/并发状态变化不会覆盖新行；对账可重复调用（第二次 changes=0）。
@@ -989,32 +747,94 @@ export function markMemberInactive(
   return Number(result.changes) > 0;
 }
 
+/** reset_team 的外部能力（中断在跑成员用；测试给假件） */
+export interface ResetTeamDeps {
+  readonly gen: IdGen;
+  readonly subagents?: { interrupt?(targetSessionId: string, authority: { kind: 'user' }): void };
+}
+
+/** reset_team 回执（与旧契约同形：ok/cleared/interrupted/systemSeq） */
+export interface ResetTeamResult {
+  ok: true;
+  cleared: number;
+  interrupted: number;
+  systemSeq: number;
+}
+
 /**
- * 本轮任务结束的成员收尾（M24 / D80，设计 §31.3）：把房间内**单任务**成员置 `ended`，
- * 下一轮派发自然拉起全新子会话；常驻成员一律不动。
+ * 团队重置（`teamagents_reset_team`；v1.14 起语义 = **成员全量重置**，与会话策略无关）：
+ * - 在跑的成员先 `subagents.interrupt`（fire-and-return；缺失/失败 → 400 三段式，簿记未改动），
+ *   同一事务内先 `markMemberEnded` 收口（沿用旧实现：带 child 守卫）；
+ * - 随后单事务把**每个已激活过**的成员清成「已重置（还未激活）」：
+ *   `child_session_id = NULL` + `member_status = 'reset'`（`clearMemberSession`，db.ts 唯一写入点），
+ *   并清理调度簿记——`child_name = NULL`、`dispatch_count = 0`、`write_scopes = '[]'`
+ *   （D59：重拉前旧会话/计数/写域声明都不复活）；
+ * - `not_started` 的成员本来就没有会话，保持「未激活」不动；
+ * - 落一条 system 播报「本轮结束：N 名成员已重置（M 个在跑已中断）」。
  *
- * 收尾口径（只改成员行，**不中断任何在跑的会话**）：
- * - `not_started` / `ended`：本就是未激活 / 已退场，跳过（幂等，重复调用零动作）；
- * - `running`：跳过——它可能在做本轮之外的临时工作（流水线房间允许 ad-hoc 派发），替用户中断
- *   会吞掉正在产出的结果；这一行等它自己结束（回 idle）后，由**下一轮结束时的收尾**统一处理
- *   （本轮内可能被短暂复用，属已知边界，见设计 §31.4）。
- * - `idle` / `error`：置 `ended`（退场），并返回名字供调用方播报。
- *
- * @returns 本次被收尾的成员名（按名册 rowid 顺序；空数组 = 没有可收尾的单任务成员）
+ * 名册、群聊历史与产物目录都不动；下一次 @/派发走投递矩阵的拉起分支（新子会话）。
+ * @throws RoomError 三段式（未开启 / 中断通道不可用 / 中断失败）
  */
-export function retireTaskMembers(db: SqlWriter, roomId: string): string[] {
-  const rows = db
-    .prepare('SELECT role_id, snapshot, member_status FROM room_members WHERE room_id = ? ORDER BY rowid ASC')
-    .all(roomId) as Array<{ role_id: string; snapshot: string; member_status: string }>;
-  const retired: string[] = [];
-  for (const row of rows) {
-    const snapshot = parseMemberSnapshot(row);
-    if (snapshot.lifecycle !== 'task') continue;
-    if (row.member_status === 'not_started' || row.member_status === 'ended' || row.member_status === 'running') continue;
-    db.prepare("UPDATE room_members SET member_status = 'ended' WHERE room_id = ? AND role_id = ?").run(roomId, row.role_id);
-    retired.push(snapshot.name);
+export function resetTeam(db: SqlWriter, roomId: string, deps: ResetTeamDeps): ResetTeamResult {
+  const room = loadDispatchRoom(db, roomId);
+  if (room === undefined) {
+    throw new RoomError(
+      'room-not-enabled',
+      roomId,
+      `会话 ${roomId} 未开启 TeamAgents 群聊`,
+      '只有在房间会话上才能重置团队；GET /teamagents/sessions/:id 确认房间状态。',
+    );
   }
-  return retired;
+  const targets = room.members.filter((member) => member.memberStatus !== 'not_started');
+  const running = targets.filter((member) => member.memberStatus === 'running' && member.childSessionId !== null);
+  let interrupted = 0;
+  if (running.length > 0) {
+    // 服务对象 + 方法调用（宿主 subagents 实现读 this；与 interrupt.ts 同纪律）
+    const subagents = deps.subagents;
+    if (typeof subagents?.interrupt !== 'function') {
+      throw new RoomError(
+        'interrupt-unavailable',
+        roomId,
+        '重置团队失败：宿主 subagents 中断通道不可用',
+        '当前宿主组合缺少 subagents.interrupt；重启 DSH 或检查插件服务组合后重试（团队簿记未改动）。',
+      );
+    }
+    for (const member of running) {
+      try {
+        subagents.interrupt(member.childSessionId!, { kind: 'user' });
+        interrupted += 1;
+      } catch (error) {
+        throw new RoomError(
+          'interrupt-failed',
+          roomId,
+          `中断在跑成员 ${member.name} 失败：${error instanceof Error ? error.message : String(error)}`,
+          '稍后重试；已发出的中断指令不会回滚，刷新名册确认成员状态后再操作。',
+        );
+      }
+    }
+  }
+  const systemSeq = db.transaction(() => {
+    // 旧实现口径：在跑成员先按 ended 收口（带 child 守卫；随后 clearMemberSession 再清 child）
+    for (const member of running) {
+      if (member.childSessionId !== null) {
+        markMemberEnded(db, { roomId, roleId: member.roleId, childSessionId: member.childSessionId });
+      }
+    }
+    const clearBookkeeping = db.prepare(
+      "UPDATE room_members SET child_name = NULL, dispatch_count = 0, write_scopes = '[]' WHERE room_id = ? AND role_id = ?",
+    );
+    for (const member of targets) {
+      clearMemberSession(db, roomId, member.roleId);
+      clearBookkeeping.run(roomId, member.roleId);
+    }
+    return postSystemMessage(
+      db,
+      roomId,
+      `本轮结束：${targets.length} 名成员已重置（${interrupted} 个在跑已中断），下一轮 @/派发将拉起全新子代理`,
+      deps.gen,
+    );
+  })();
+  return { ok: true, cleared: targets.length, interrupted, systemSeq };
 }
 
 /** 全部房间 id（重放对齐遍历用，按 id 升序稳定） */
@@ -1122,8 +942,6 @@ export interface RoomStateEnabled {
   roster: RoomStateRosterEntry[];
   locked: boolean;
   counts: { messages: number };
-  /** M26 / D82–D84：房间流程与循环状态（未启用流程时为 enabled=false 的零值） */
-  flow: RoomFlowState;
 }
 
 /** 快照模型字段的合成显示行：`provider/model` 或空串（跟随 Lead） */
@@ -1150,21 +968,12 @@ export function getRoomState(db: SqlDatabase, sessionId: string): RoomState {
         avatar: snapshot.avatar,
         memberStatus: member.member_status,
         statusKind: displayStatusOf(member.member_status, member.joined_at),
-        lifecycle: snapshot.lifecycle,
         agentPreset: snapshot.agentPreset,
         model: modelBadgeOf(snapshot),
       };
     }),
     locked: isRoomLocked(db, row.id),
     counts: { messages: countRoomMessages(db, row.id) },
-    flow: loadRoomFlow(db, row.id) ?? {
-      enabled: false,
-      roles: [],
-      requireReview: false,
-      loopState: 'idle',
-      loopTask: '',
-      planReview: null,
-    },
   };
 }
 
@@ -1263,7 +1072,7 @@ export interface RosterSummaryEntry extends RoomRosterEntry {
  *   轮询走 getRoomState，只读 room_members；群聊页签轮询走 listRoomMessages，带游标）；
  * - 一次扫描是一张房间的小表 + 每行一次 Map set，千级消息仍是毫秒级；
  * - 要压成 O(名册) 需要 `(room_id, author_role_id, seq)` 索引（留待下一次迁移，v4 已被 M8
- *   的角色 lifecycle / 房间 scratch_dir 占用）。为一次低频工具调用的观感开 schema 迁移不划算
+ *   的房间 scratch_dir 占用）。为一次低频工具调用的观感开 schema 迁移不划算
  *   （Task 14 brief 明确选注释方案），量级变化时再迁移。
  */
 export function rosterSummary(db: SqlDatabase, sessionId: string): {
@@ -1305,7 +1114,6 @@ export function rosterSummary(db: SqlDatabase, sessionId: string): {
         color: snapshot.color,
         avatar: snapshot.avatar,
         memberStatus: member.member_status,
-        lifecycle: snapshot.lifecycle,
         agentPreset: snapshot.agentPreset,
         dispatchCount: member.dispatch_count,
         // 只在 running 且声明非空时带出（M14 / D65）：省略键 = 没占用写域，名册不因此变吵
@@ -1392,10 +1200,10 @@ export function roomErrorState(code: RoomErrorCode, sessionId: string): string {
       return '请求未被处理，数据未改动；手选角色清单校验未通过。';
     case 'role-disabled':
       return '请求未被处理，数据未改动；清单里有已停用的角色。';
-    case 'flow-role-missing':
-      return '请求未被处理，房间未开启；分组的流程声明与名册不一致。';
-    case 'loop-active':
-      return '请求未被处理，房间仍处于循环中；先结束循环（teamagents_loop action:end）。';
+    case 'interrupt-unavailable':
+      return '请求未被处理，团队簿记未改动；宿主 subagents 中断通道不可用。';
+    case 'interrupt-failed':
+      return '请求未完成：部分在跑成员可能已收到中断指令，团队簿记未改动。';
     case 'room-not-enabled':
       return `该会话尚未开启 TeamAgents 群聊（GET /teamagents/sessions/${sessionId} 返回 enabled:false）。`;
     case 'room-locked':

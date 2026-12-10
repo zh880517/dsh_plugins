@@ -83,32 +83,28 @@ function fakeAgent(id: string): FakeAgent {
   return { agent: { id, ctx }, sections, preStepListeners };
 }
 
+function roomMember(roleId: string, name: string, description: string): LeadRoom['members'][number] {
+  return {
+    roleId,
+    name,
+    description,
+    prompt: '',
+    provider: '',
+    model: '',
+    reasoningEffort: '',
+    color: 'blue',
+    avatar: '',
+    agentPreset: '',
+  };
+}
+
 function sampleRoom(): LeadRoom {
   return {
     sessionId: 'session-1',
     teamName: '评审组',
-    members: [
-      {
-        roleId: 'role-a',
-        name: 'Architect',
-        description: '把关技术方案',
-        prompt: '你是架构师',
-        provider: '',
-        model: '',
-        reasoningEffort: '',
-        color: 'violet',
-      },
-      {
-        roleId: 'role-b',
-        name: 'Dev',
-        description: '写代码',
-        prompt: '',
-        provider: 'deepseek',
-        model: 'deepseek-chat',
-        reasoningEffort: '',
-        color: 'blue',
-      },
-    ],
+    scratchDir: null,
+    teamPrompt: '',
+    members: [roomMember('role-a', 'Architect', '把关技术方案'), roomMember('role-b', 'Dev', '写代码')],
   };
 }
 

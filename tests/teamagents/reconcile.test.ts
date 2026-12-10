@@ -8,12 +8,6 @@ import { NodeSqliteDb } from '../../plugins/teamagents/src/sqlite.js';
 import { createRole, createTeam, migrateSchema, type IdGen, type SqlWriter } from '../../plugins/teamagents/src/db.js';
 import { enableRoom, loadDispatchRoom } from '../../plugins/teamagents/src/rooms.js';
 import {
-  createPipeline,
-  getPipelineStatus,
-  getRoomTask,
-  updateRoomTask,
-} from '../../plugins/teamagents/src/pipeline-tasks.js';
-import {
   deliverToMember,
   dispatchToMember,
   DispatchError,
@@ -136,11 +130,7 @@ async function seedRoom(options: { devLifecycle?: 'task' | 'resident' } = {}): P
     db,
     {
       name: '对账阵容',
-      members: [
-        { roleId: dev.id, lifecycle: options.devLifecycle ?? 'task' },
-        { roleId: architect.id, lifecycle: 'resident' },
-        { roleId: push.id, lifecycle: 'resident' },
-      ],
+      roleIds: [dev.id, architect.id, push.id],
     },
     gen,
   );
@@ -188,31 +178,6 @@ function systemContents(db: NodeSqliteDb, roomId: string): string[] {
   ).map((row) => row.content);
 }
 
-/** 声明流水线并摆一条「阶段 running + stage_child」的 active 任务（模拟卡住的阶段） */
-function seedRunningStage(db: NodeSqliteDb, roomId: string, gen: IdGen, stageChild: string): string {
-  createPipeline(db, {
-    roomId,
-    definition: {
-      stages: [
-        { id: 'dev', role: 'Dev', kind: 'work' },
-        { id: 'review', role: 'Architect', kind: 'gate', failTo: 'dev' },
-      ],
-      autoAdvance: true,
-      maxAttempts: 3,
-    },
-    tasks: [{ title: '实现登录接口', detail: '验收口径' }],
-    gen: { taskId: () => 'task-1', now: () => gen.now() },
-  });
-  const updated = updateRoomTask(db, {
-    roomId,
-    taskId: 'task-1',
-    patch: { stageStatus: 'running', stageChild, attempts: 1 },
-    now: gen.now(),
-  });
-  expect(updated).toBe(true);
-  return 'task-1';
-}
-
 function depsOf(db: NodeSqliteDb, subagents: FakeSubagents): ReconcileDeps {
   return { openDb: () => db, gen: makeGen(), subagents };
 }
@@ -238,12 +203,10 @@ describe('reconcileRoom：成员行按强证据收口（§24.4）', () => {
     expect(result).toEqual({
       status: 'ok',
       correctedMembers: 2,
-      correctedStages: 0,
       correctedMemberNames: ['Dev', 'Architect'], // 名册顺序（role_id ASC）
       reason: '',
     });
-    // M24 / D80：对账一律置 idle（resident 与 task 同口径）——对账不是用户动作，不能替用户
-    // 做「本轮结束」的裁决，所以单任务成员也不在这里退场。
+    // v1.14：对账一律置 idle——对账不是用户动作，不能替用户结束一轮。
     expect(memberRow(db, roomId, roles.dev)).toMatchObject({ child_session_id: 'child-dev', member_status: 'idle' });
     expect(memberRow(db, roomId, roles.architect)).toMatchObject({ child_session_id: 'child-arch', member_status: 'idle' });
     // child 仍在但 activity=running 的成员不受影响（本用例里只有其它成员；Push 未激活）
@@ -261,7 +224,7 @@ describe('reconcileRoom：成员行按强证据收口（§24.4）', () => {
 
     // 幂等：再对账一次不再动作、不再播报
     const again = await reconcileRoom(depsOf(db, fake), roomId);
-    expect(again).toEqual({ status: 'ok', correctedMembers: 0, correctedStages: 0, correctedMemberNames: [], reason: '' });
+    expect(again).toEqual({ status: 'ok', correctedMembers: 0, correctedMemberNames: [], reason: '' });
     expect(systemContents(db, roomId)).toHaveLength(3);
     expect(fake.listCalls).toHaveLength(2); // 每次触发 ≤1 次
     db.close();
@@ -274,7 +237,7 @@ describe('reconcileRoom：成员行按强证据收口（§24.4）', () => {
 
     const result = await reconcileRoom(depsOf(db, fake), roomId);
 
-    expect(result).toMatchObject({ status: 'ok', correctedMembers: 0, correctedStages: 0 });
+    expect(result).toMatchObject({ status: 'ok', correctedMembers: 0 });
     expect(memberRow(db, roomId, roles.dev)).toMatchObject({ child_session_id: 'child-dev', member_status: 'running' });
     expect(systemContents(db, roomId)).toEqual(['群聊已开启，共 3 名成员']);
     db.close();
@@ -316,11 +279,9 @@ describe('reconcileRoom：成员行按强证据收口（§24.4）', () => {
 });
 
 describe('reconcileRoom：不可用一律零写入（§24.4）', () => {
-  it('列举抛错 → unavailable + 零写入（成员行 / 消息 / 流水线闸门都不动）', async () => {
-    const { db, roomId, gen, roles } = await seedRoom();
+  it('列举抛错 → unavailable + 零写入（成员行 / 消息都不动）', async () => {
+    const { db, roomId, roles } = await seedRoom();
     setMember(db, roomId, roles.dev, 'child-dev', 'running');
-    seedRunningStage(db, roomId, gen, 'child-pipe');
-    const before = getRoomTask(db, roomId, 'task-1')!;
     const fake = fakeSubagents({ listError: Object.assign(new Error('catalog unreadable'), { code: 'SUBAGENT_CONTROL_PROJECTIONS_UNAVAILABLE' }) });
 
     const result = await reconcileRoom(depsOf(db, fake), roomId);
@@ -329,10 +290,7 @@ describe('reconcileRoom：不可用一律零写入（§24.4）', () => {
     expect(result.reason).toContain('列举子会话失败');
     expect(result.reason).toContain('catalog unreadable');
     expect(result.correctedMembers).toBe(0);
-    expect(result.correctedStages).toBe(0);
     expect(memberRow(db, roomId, roles.dev).member_status).toBe('running');
-    expect(getPipelineStatus(db, roomId)).toBe('running');
-    expect(getRoomTask(db, roomId, 'task-1')).toEqual(before);
     expect(systemContents(db, roomId)).toEqual(['群聊已开启，共 3 名成员']);
     db.close();
   });
@@ -344,7 +302,7 @@ describe('reconcileRoom：不可用一律零写入（§24.4）', () => {
 
     const result = await reconcileRoom(depsOf(db, fake), roomId);
 
-    expect(result).toMatchObject({ status: 'unavailable', correctedMembers: 0, correctedStages: 0 });
+    expect(result).toMatchObject({ status: 'unavailable', correctedMembers: 0 });
     expect(result.reason).toContain('listDescendants');
     expect(memberRow(db, roomId, roles.dev).member_status).toBe('running');
     expect(systemContents(db, roomId)).toHaveLength(1);
@@ -386,82 +344,6 @@ describe('reconcileRoom：不可用一律零写入（§24.4）', () => {
     const db = openMemoryDb();
     const fake = fakeSubagents({ descendants: [] });
     await expect(reconcileRoom(depsOf(db, fake), 'session-no-room')).rejects.toMatchObject({ code: 'room-not-enabled' });
-    db.close();
-  });
-});
-
-// ---- 流水线阶段对账 ----------------------------------------------------------------
-
-describe('reconcileRoom：流水线阶段只暂停、不猜结论（§24.4 / D47）', () => {
-  it('stage running + stage_child inactive → pipeline_status=paused + 播报；attempts/阶段字段/verdict 全不动', async () => {
-    const { db, roomId, gen } = await seedRoom();
-    seedRunningStage(db, roomId, gen, 'child-pipe');
-    const fake = fakeSubagents({ descendants: [{ kind: 'child', id: 'child-pipe', activity: 'inactive' }] });
-
-    const result = await reconcileRoom(depsOf(db, fake), roomId);
-
-    expect(result).toMatchObject({ status: 'ok', correctedMembers: 0, correctedStages: 1 });
-    expect(getPipelineStatus(db, roomId)).toBe('paused');
-    // 「绝不猜 verdict」：台账保持结算前状态——active / running / 同一 stage_child / attempts 不变
-    expect(getRoomTask(db, roomId, 'task-1')).toMatchObject({
-      status: 'active',
-      stage: 'dev',
-      stageStatus: 'running',
-      stageChild: 'child-pipe',
-      attempts: 1,
-      handoff: '',
-      handoffPath: null,
-      artifacts: [],
-    });
-    const messages = systemContents(db, roomId);
-    expect(messages).toContain('dev 阶段的子会话已不在运行（对账纠正），流水线已暂停');
-    // 没有任何「通过/失败」判定被写出来
-    expect(messages.join('\n')).not.toContain('PIPELINE_VERDICT');
-    expect(messages.join('\n')).not.toContain('阶段通过');
-
-    // 幂等：闸门已 paused 时不再重复播报/计数（阶段台账等人工 retry/skip）
-    const again = await reconcileRoom(depsOf(db, fake), roomId);
-    expect(again).toMatchObject({ status: 'ok', correctedStages: 0 });
-    expect(systemContents(db, roomId).filter((content) => content.includes('对账纠正'))).toHaveLength(1);
-    db.close();
-  });
-
-  it('活动性仍是 running / 不在列表的 stage child → 不暂停', async () => {
-    const { db, roomId, gen } = await seedRoom();
-    seedRunningStage(db, roomId, gen, 'child-pipe');
-
-    const running = fakeSubagents({ descendants: [{ kind: 'child', id: 'child-pipe', activity: 'running' }] });
-    expect(await reconcileRoom(depsOf(db, running), roomId)).toMatchObject({ correctedStages: 0 });
-    expect(getPipelineStatus(db, roomId)).toBe('running');
-
-    const missing = fakeSubagents({ descendants: [] });
-    expect(await reconcileRoom(depsOf(db, missing), roomId)).toMatchObject({ correctedStages: 0 });
-    expect(getPipelineStatus(db, roomId)).toBe('running');
-    db.close();
-  });
-
-  it('成员与阶段同一次对账各自纠正（同一事务；一次列举）', async () => {
-    const { db, roomId, gen, roles } = await seedRoom();
-    setMember(db, roomId, roles.dev, 'child-dev', 'running');
-    seedRunningStage(db, roomId, gen, 'child-pipe');
-    const fake = fakeSubagents({
-      descendants: [
-        { kind: 'child', id: 'child-dev', activity: 'inactive' },
-        { kind: 'child', id: 'child-pipe', activity: 'inactive' },
-      ],
-    });
-
-    const result = await reconcileRoom(depsOf(db, fake), roomId);
-
-    expect(result).toMatchObject({ status: 'ok', correctedMembers: 1, correctedStages: 1 });
-    expect(memberRow(db, roomId, roles.dev).member_status).toBe('idle'); // M24 / D80：对账一律回 idle
-    expect(getPipelineStatus(db, roomId)).toBe('paused');
-    expect(fake.listCalls).toHaveLength(1);
-    expect(systemContents(db, roomId)).toEqual([
-      '群聊已开启，共 3 名成员',
-      'Dev 已失联（对账纠正）：按结束处理',
-      'dev 阶段的子会话已不在运行（对账纠正），流水线已暂停',
-    ]);
     db.close();
   });
 });
@@ -695,7 +577,7 @@ describe('dispatchToMember：running 拦截前先对账（F1；§24.4 触发点�
     seeded.db.close();
   });
 
-  it('真 running（activity=running）→ 仍抛 member-running 三段式（单任务成员文案专表「本轮任务」）', async () => {
+  it('真 running（activity=running）→ 仍抛 member-running 三段式', async () => {
     const seeded = await seedRoom();
     setMember(seeded.db, seeded.roomId, seeded.roles.dev, 'child-dev', 'running', 1);
     const fake = fakeSubagents({ descendants: [{ kind: 'child', id: 'child-dev', activity: 'running' }] });
@@ -707,11 +589,10 @@ describe('dispatchToMember：running 拦截前先对账（F1；§24.4 触发点�
         dispatchDepsOf(fake),
       ),
       'member-running',
-      // M24 / D80 单任务成员文案：等这一轮结束，不等退场
-      '成员 Dev 正在执行本轮任务',
-      '等它这一轮结束（完成通知会发到群里）后再派；它的会话在本轮内保持不变，不等它退场——退场只发生在本轮任务结束时。',
+      '成员 Dev 当前正在执行任务',
+      '等待它的完成通知（任务结束后状态回空闲并在群里提示）或稍后重试',
     );
-    expect(error.summary).toBe('成员 Dev 正在执行本轮任务');
+    expect(error.summary).toBe('成员 Dev 当前正在执行任务');
     expect(error.state).toContain('Dev（工作中）');
     expect(fake.starts).toHaveLength(0);
     expect(fake.prompts).toHaveLength(0);
@@ -751,7 +632,7 @@ describe('dispatchToMember：running 拦截前先对账（F1；§24.4 触发点�
         dispatchDepsOf(fake),
       ),
       'member-running',
-      '成员 Dev 正在执行本轮任务',
+      '成员 Dev 当前正在执行任务',
     );
     expect(fake.listCalls).toHaveLength(1);
     seeded.db.close();
@@ -790,54 +671,6 @@ describe('dispatchToMember：running 拦截前先对账（F1；§24.4 触发点�
 });
 
 describe('对账播报的 meta（F2：流水线暂停带徽标，成员失联不带）', () => {
-  it('成员失联播报 meta=null；阶段暂停播报 meta.pipeline 形状与 M12 播报一致', async () => {
-    const { db, roomId, gen, roles } = await seedRoom();
-    setMember(db, roomId, roles.dev, 'child-dev', 'running');
-    seedRunningStage(db, roomId, gen, 'child-pipe');
-    const fake = fakeSubagents({
-      descendants: [
-        { kind: 'child', id: 'child-dev', activity: 'inactive' },
-        { kind: 'child', id: 'child-pipe', activity: 'inactive' },
-      ],
-    });
-
-    await reconcileRoom(depsOf(db, fake), roomId);
-
-    const rows = db
-      .prepare('SELECT content, meta FROM room_messages WHERE room_id = ? ORDER BY seq ASC')
-      .all(roomId) as Array<{ content: string; meta: string | null }>;
-    const lost = rows.find((row) => row.content.includes('已失联'));
-    expect(lost).toBeDefined();
-    expect(lost!.meta).toBeNull(); // 成员播报不属于流水线，不带徽标
-    const stage = rows.find((row) => row.content.includes('子会话已不在运行'));
-    expect(stage).toBeDefined();
-    expect(JSON.parse(stage!.meta!)).toEqual({
-      pipeline: { taskId: 'task-1', seq: 1, stage: 'dev', round: 1 },
-    });
-    db.close();
-  });
-});
-
-// ---- 修复轮 2（审查 Minor M1/M3 + 测试补强） ---------------------------------------
-
-/**
- * 在「写流水线闸门」这一步注入失败的 SqlWriter（模拟事务中途炸）：
- * 只拦 `UPDATE rooms SET pipeline_status`，其余读写与事务（BEGIN/SAVEPOINT/ROLLBACK）原样委托。
- */
-function writerFailingPipelineStatus(db: NodeSqliteDb): SqlWriter {
-  return {
-    prepare(sql: string) {
-      if (sql.includes('UPDATE rooms SET pipeline_status')) throw new Error('stage write boom');
-      return db.prepare(sql);
-    },
-    exec: (sql: string) => db.exec(sql),
-    userVersion: () => db.userVersion(),
-    setUserVersion: (version: number) => db.setUserVersion(version),
-    transaction: <T,>(fn: () => T) => db.transaction(fn),
-  };
-}
-
-describe('reconcileRoom：修复轮 2（M3 取消复检 / 反竞态 / 并发幂等 / 事务回滚）', () => {
   it('M3：列举在 abort 同一 tick 内成功返回 → 复检命中，unavailable 零写入', async () => {
     const { db, roomId, roles } = await seedRoom();
     setMember(db, roomId, roles.dev, 'child-dev', 'running');
@@ -850,7 +683,7 @@ describe('reconcileRoom：修复轮 2（M3 取消复检 / 反竞态 / 并发幂�
 
     const result = await reconcileRoom(depsOf(db, fake), roomId, { signal: controller.signal });
 
-    expect(result).toMatchObject({ status: 'unavailable', correctedMembers: 0, correctedStages: 0 });
+    expect(result).toMatchObject({ status: 'unavailable', correctedMembers: 0 });
     expect(result.reason).toContain('取消');
     expect(fake.listCalls).toHaveLength(1);
     expect(memberRow(db, roomId, roles.dev).member_status).toBe('running');
@@ -902,29 +735,39 @@ describe('reconcileRoom：修复轮 2（M3 取消复检 / 反竞态 / 并发幂�
   });
 
   it('事务中途失败 → 整体回滚：成员行与播报都不落库（错误外抛给调用方）', async () => {
-    const { db, roomId, gen, roles } = await seedRoom();
+    const { db, roomId, roles } = await seedRoom();
     setMember(db, roomId, roles.dev, 'child-dev', 'running');
-    seedRunningStage(db, roomId, gen, 'child-pipe');
-    const baseline = getRoomTask(db, roomId, 'task-1');
-    const fake = fakeSubagents({
-      descendants: [
-        { kind: 'child', id: 'child-dev', activity: 'inactive' },
-        { kind: 'child', id: 'child-pipe', activity: 'inactive' },
-      ],
-    });
+    const fake = fakeSubagents({ descendants: [{ kind: 'child', id: 'child-dev', activity: 'inactive' }] });
+    /** 只拦播报 INSERT：成员 UPDATE 已执行后抛错，验证整个事务回滚 */
+    function writerFailingMessage(): SqlWriter {
+      return {
+        prepare(sql: string) {
+          return {
+            all: (...params: unknown[]) => db.prepare(sql).all(...params),
+            get: (...params: unknown[]) => db.prepare(sql).get(...params),
+            run: (...params: unknown[]) => {
+              if (sql.includes('INSERT INTO room_messages')) throw new Error('message write boom');
+              return db.prepare(sql).run(...params);
+            },
+          };
+        },
+        exec: (sql: string) => db.exec(sql),
+        userVersion: () => db.userVersion(),
+        setUserVersion: (version: number) => db.setUserVersion(version),
+        transaction: <T>(fn: () => T): (() => T) => db.transaction(fn),
+      };
+    }
     const deps: ReconcileDeps = {
-      openDb: () => writerFailingPipelineStatus(db),
+      openDb: () => writerFailingMessage(),
       gen: makeGen(),
       subagents: fake,
     };
 
-    await expect(reconcileRoom(deps, roomId)).rejects.toThrow('stage write boom');
+    await expect(reconcileRoom(deps, roomId)).rejects.toThrow('message write boom');
 
-    // 成员写在前、阶段写在后：阶段抛错 → 整个事务回滚，成员行/播报/闸门全部保持原样
+    // 播报写失败 → 整个事务回滚，成员行/消息全部保持原样
     expect(memberRow(db, roomId, roles.dev).member_status).toBe('running');
     expect(systemContents(db, roomId)).toEqual(['群聊已开启，共 3 名成员']);
-    expect(getPipelineStatus(db, roomId)).toBe('running');
-    expect(getRoomTask(db, roomId, 'task-1')).toEqual(baseline);
     db.close();
   });
 });

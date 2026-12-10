@@ -242,102 +242,119 @@ function readRoleIds(object) {
 	}
 	return [...value];
 }
-/**
-* members 元素（M13 / D60；M24 / D80 起是会话策略的**唯一**入口）：`{ roleId, lifecycle? }` 形状。
-* `roleId` 非空字符串、数组内去重保序（数组顺序即成员顺序）；`lifecycle` 省略 = `''`（未覆盖，
-* 按常驻生效），出现时只认 `'' | 'task' | 'resident'` 三态，其它值（含 null）一律拒绝。
-*/
-function readMembers(object) {
-	if (!Object.hasOwn(object, "members")) return void 0;
-	const value = object.members;
-	if (value === null) return [];
-	if (!Array.isArray(value)) fail$1("members", "members 必须是对象数组", "members 传 [{roleId, lifecycle?}] 有序数组（数组顺序就是成员顺序），例如 [{\"roleId\":\"role-…\",\"lifecycle\":\"task\"},{\"roleId\":\"role-…\"}]；不需要成员就传 [] 或省略。");
-	const seen = /* @__PURE__ */ new Set();
-	return value.map((item, index) => {
-		const field = `members[${index}]`;
-		if (item === null || typeof item !== "object" || Array.isArray(item)) fail$1(field, `members 第 ${index + 1} 项不是对象`, "每一项都必须是 { roleId, lifecycle? } 形状的对象，例如 {\"roleId\":\"role-…\",\"lifecycle\":\"task\"}；只做选择/排序（不改已有会话策略）时用 roleIds 更省事。");
-		const entry = item;
-		const roleId = entry.roleId;
-		if (typeof roleId !== "string" || roleId === "") fail$1(`${field}.roleId`, `members 第 ${index + 1} 项缺少角色 id（roleId）`, "members 每一项都必须带非空的 roleId 字符串（有效 id 先用 GET /teamagents/roles 或 action:list 查）。");
-		if (seen.has(roleId)) fail$1(`${field}.roleId`, `members 含重复角色：${roleId}`, "同一个角色在一个分组里只能出现一次；去掉重复项后按期望顺序重排提交。");
-		seen.add(roleId);
-		let lifecycle = "";
-		if (Object.hasOwn(entry, "lifecycle")) {
-			const raw = entry.lifecycle;
-			if (raw !== "" && raw !== "task" && raw !== "resident") fail$1(`${field}.lifecycle`, `members 第 ${index + 1} 项的 lifecycle 不合法（收到 ${JSON.stringify(raw)}）`, "lifecycle 三态：省略或 \"\" = 常驻（缺省）；\"task\" = 单任务（本轮任务内复用会话，本轮结束退场）；\"resident\" = 常驻（跨轮复用）。");
-			lifecycle = raw;
-		}
-		return {
-			roleId,
-			lifecycle
-		};
-	});
-}
-function readTeamMemberSource(object) {
-	const hasMembers = Object.hasOwn(object, "members");
-	const hasRoleIds = Object.hasOwn(object, "roleIds");
-	if (hasMembers && hasRoleIds) fail$1("members", "members 与 roleIds 不能同时提供", "团队输入二选一：需要显式设置/清空会话策略时用 members（[{\"roleId\":\"role-…\",\"lifecycle\":\"task\"}]），只做选择/排序时用 roleIds（不改已有会话策略）；两者不能同时出现。");
-	if (hasMembers) return {
-		kind: "members",
-		members: readMembers(object) ?? []
-	};
-	const roleIds = readRoleIds(object);
-	return roleIds === void 0 ? void 0 : {
-		kind: "roleIds",
-		roleIds
-	};
-}
-/**
-* 分组流程声明（M26 / D82）：`{ roles: string[], requireReview?: boolean }`。
-* - 省略字段 → undefined（不改）；`null` → null（清空流程）；
-* - `roles` 必须是 1–8 个**不重复的非空角色名**（角色名本身禁空白，见 readRoleName）；
-* - `requireReview` 省略 = false（进入循环不需要方案审阅）。
-*/
-function readFlowTemplate(object) {
-	if (!Object.hasOwn(object, "flowTemplate")) return void 0;
-	const value = object.flowTemplate;
-	if (value === null) return null;
-	if (typeof value !== "object" || Array.isArray(value)) fail$1("flowTemplate", `flowTemplate 必须是对象或 null（收到 ${JSON.stringify(value)}）`, "flowTemplate 传 { roles: [\"方案细化\",\"代码开发\",\"代码审查\",\"测试\"], requireReview: true }；null 或省略表示无流程。");
-	const raw = value;
-	const rolesValue = raw.roles;
-	if (!Array.isArray(rolesValue)) fail$1("flowTemplate.roles", "flowTemplate.roles 必须是角色名数组", "例如 { roles: [\"方案细化\",\"代码开发\",\"代码审查\",\"测试\"] }；空数组 = 无流程。");
-	const roles = [];
-	for (const entry of rolesValue) {
-		if (typeof entry !== "string" || entry === "") fail$1("flowTemplate.roles", `flowTemplate.roles 含非字符串或空串（收到 ${JSON.stringify(entry)}）`, "每个元素必须是名册里的角色名（非空字符串），不要传 role id。");
-		if (/\s/.test(entry)) fail$1("flowTemplate.roles", `流程角色名「${entry}」含空白字符`, "角色名不含空白（@ 解析按空白切段）；直接写名册里的角色名。");
-		if (roles.includes(entry)) fail$1("flowTemplate.roles", `流程角色「${entry}」重复`, "每个角色只在 roles 里出现一次；循环内同一角色可以承担多步，不需要重复声明。");
-		roles.push(entry);
+var FLOW_NODE_TYPES = /* @__PURE__ */ new Set([
+	"start",
+	"end",
+	"agent",
+	"decision"
+]);
+/** 节点形状：id/type/title/prompt/roles/position 齐备且类型正确 */
+function isFlowNodeShape(value) {
+	if (value === null || typeof value !== "object" || Array.isArray(value)) return false;
+	const node = value;
+	if (typeof node.id !== "string" || node.id === "") return false;
+	if (typeof node.type !== "string" || !FLOW_NODE_TYPES.has(node.type)) return false;
+	if (typeof node.title !== "string" || typeof node.prompt !== "string") return false;
+	if (!Array.isArray(node.roles)) return false;
+	for (const entry of node.roles) {
+		if (entry === null || typeof entry !== "object" || Array.isArray(entry)) return false;
+		const role = entry;
+		if (typeof role.roleId !== "string" || role.roleId === "") return false;
+		if (typeof role.keepSession !== "boolean") return false;
 	}
-	if (roles.length > 8) fail$1("flowTemplate.roles", `流程角色最多 8 个（收到 ${roles.length} 个）`, "流程只声明「哪些角色在循环里」；阶段顺序由 Lead 编排，不需要把每一步都列成角色。");
-	const requireReview = raw.requireReview;
-	if (requireReview !== void 0 && typeof requireReview !== "boolean") fail$1("flowTemplate.requireReview", "flowTemplate.requireReview 必须是布尔值", "true = 进入循环前必须有任务规划签发且未消费的方案审阅批准；false / 省略 = 不要求。");
-	return roles.length === 0 ? null : {
-		roles,
-		requireReview: requireReview === true
+	if (node.position === null || typeof node.position !== "object" || Array.isArray(node.position)) return false;
+	const position = node.position;
+	if (typeof position.x !== "number" || !Number.isFinite(position.x)) return false;
+	if (typeof position.y !== "number" || !Number.isFinite(position.y)) return false;
+	return true;
+}
+/** 边形状：id/from/to/branchKey 必填；label/description 出现时必须是字符串、isDefault 必须是布尔 */
+function isFlowEdgeShape(value) {
+	if (value === null || typeof value !== "object" || Array.isArray(value)) return false;
+	const edge = value;
+	if (typeof edge.id !== "string" || edge.id === "") return false;
+	if (typeof edge.from !== "string" || edge.from === "") return false;
+	if (typeof edge.to !== "string" || edge.to === "") return false;
+	if (typeof edge.branchKey !== "string" || edge.branchKey === "") return false;
+	if (edge.label !== void 0 && typeof edge.label !== "string") return false;
+	if (edge.description !== void 0 && typeof edge.description !== "string") return false;
+	if (edge.isDefault !== void 0 && typeof edge.isDefault !== "boolean") return false;
+	return true;
+}
+/**
+* 分支键格式（§8.11）：1–24 个字母 / 数字 / 下划线 / 连字符；默认出口固定 `default`。
+* 这是形状层兜底（Host 权威），编辑器的输入框校验与它同口径。
+*/
+var FLOW_BRANCH_KEY_PATTERN = /^[A-Za-z0-9_-]{1,24}$/;
+/** graph 入参 → 图（形状不合法 → 400 三段式；节点/边按数组顺序保留） */
+function readFlowGraphObject(value) {
+	if (value === null || typeof value !== "object" || Array.isArray(value)) fail$1("graph", `graph 必须是对象（收到 ${JSON.stringify(value)}）`, "graph 传 { nodes: [...], edges: [...] }：节点形如 {id,type,title,prompt,roles,position:{x,y}}，边形如 {id,from,to,branchKey,isDefault?}。");
+	const raw = value;
+	if (!Array.isArray(raw.nodes) || !Array.isArray(raw.edges)) fail$1("graph", "graph 必须带 nodes 与 edges 两个数组", "graph 传 { nodes: [...], edges: [...] }；新建流程至少要有 1 个 start 节点与 1 个 end 节点。");
+	const nodes = [];
+	const nodeIds = /* @__PURE__ */ new Set();
+	raw.nodes.forEach((node, index) => {
+		if (!isFlowNodeShape(node)) fail$1(`graph.nodes[${index}]`, `graph.nodes 第 ${index + 1} 个节点形状不合法`, "节点必须是 { id, type: start|end|agent|decision, title, prompt, roles: [{roleId, keepSession}], position: {x,y} }；roles 对 start/end/decision 恒为空数组。");
+		if (nodeIds.has(node.id)) fail$1(`graph.nodes[${index}].id`, `节点 id「${node.id}」在图中重复`, "图内节点 id 必须唯一；复制/导入节点时重新生成 id（编辑器会自动发新 id）。");
+		nodeIds.add(node.id);
+		nodes.push(node);
+	});
+	const edges = [];
+	const edgeIds = /* @__PURE__ */ new Set();
+	raw.edges.forEach((edge, index) => {
+		if (!isFlowEdgeShape(edge)) fail$1(`graph.edges[${index}]`, `graph.edges 第 ${index + 1} 条边形状不合法`, "边必须是 { id, from, to, branchKey, label?, description?, isDefault? }；默认出口固定 branchKey=\"default\" 且 isDefault=true。");
+		if (edgeIds.has(edge.id)) fail$1(`graph.edges[${index}].id`, `连线 id「${edge.id}」在图中重复`, "图内连线 id 必须唯一；复制/导入连线时重新生成 id。");
+		if (!nodeIds.has(edge.from)) fail$1(`graph.edges[${index}].from`, `连线引用了不存在的源节点「${edge.from}」`, "连线的 from 必须是 graph.nodes 里的节点 id；先删掉这条悬空边，或先补上对应节点。");
+		if (!nodeIds.has(edge.to)) fail$1(`graph.edges[${index}].to`, `连线引用了不存在的目标节点「${edge.to}」`, "连线的 to 必须是 graph.nodes 里的节点 id；先删掉这条悬空边，或先补上对应节点。");
+		if (!FLOW_BRANCH_KEY_PATTERN.test(edge.branchKey)) fail$1(`graph.edges[${index}].branchKey`, `分支键「${edge.branchKey}」格式不合法`, "branchKey 只允许 1–24 个字母、数字、下划线或连字符（例如 pass / fail / rework_2 / branch-3）；默认出口固定 \"default\"。");
+		if (edge.isDefault === true && edge.branchKey !== "default") fail$1(`graph.edges[${index}].isDefault`, `默认出口的分支键必须是 "default"（当前「${edge.branchKey}」）`, "默认出口固定 branchKey=\"default\" 且 isDefault=true；其余分支用唯一键并取消 isDefault。");
+		edgeIds.add(edge.id);
+		edges.push(edge);
+	});
+	return {
+		nodes,
+		edges
 	};
 }
-/** POST /teamagents/teams 的请求体 → 全量字段（name 必填，members 缺省 []） */
+/** kind 入参：只认 plain / flow（省略 = undefined，由调用方补缺省/沿用当前） */
+function readTeamKind(object) {
+	if (!Object.hasOwn(object, "kind")) return void 0;
+	const value = object.kind;
+	if (value !== "plain" && value !== "flow") fail$1("kind", `kind 必须是 plain 或 flow（收到 ${JSON.stringify(value)}）`, "kind 传 \"plain\"（普通任务组，手选成员）或 \"flow\"（流程任务组，成员由图推导）；创建时省略 = plain，更新时省略 = 不改。");
+	return value;
+}
+/** graph 入参：undefined = 未出现；null = 显式清空；对象 = 形状校验后的图 */
+function readTeamGraph(object) {
+	if (!Object.hasOwn(object, "graph")) return void 0;
+	const value = object.graph;
+	if (value === null) return null;
+	return readFlowGraphObject(value);
+}
+/** POST /teamagents/teams 的请求体 → 全量字段（name 必填；kind 缺省 plain；roleIds 缺省 []） */
 function readTeamInput(body) {
 	const object = asObject(body);
 	const name = readTeamName(object);
 	if (name === void 0) fail$1("name", "缺少分组名（name）", "POST /teamagents/teams 的请求体必须带非空 name 字段，例如 {\"name\":\"评审组\"}。");
-	const source = readTeamMemberSource(object);
-	const members = source === void 0 ? [] : source.kind === "members" ? source.members : source.roleIds.map((roleId) => ({
-		roleId,
-		lifecycle: ""
-	}));
+	const kind = readTeamKind(object) ?? "plain";
+	const graph = readTeamGraph(object);
+	const roleIds = readRoleIds(object);
+	if (kind === "flow") {
+		if (graph === void 0 || graph === null) fail$1("graph", "流程任务组必须带流程图（graph）", "flow 组传 graph: {nodes:[…],edges:[…]}（至少一个开始节点与一个结束节点）；只想手选成员请用 kind:\"plain\"。");
+		if (graph.nodes.length === 0) fail$1("graph", "流程图不能为空（至少一个开始节点与一个结束节点）", "先在编辑器里加开始/结束节点与角色节点，再保存；或者改用 kind:\"plain\" 手选成员。");
+		if (roleIds !== void 0) fail$1("roleIds", "流程任务组的成员由流程图推导，不能传 roleIds", "从图的 agent 节点 roles 里维护成员（节点顺序即名册顺序）；要手选成员请改用 kind:\"plain\"。");
+	} else if (graph !== void 0 && graph !== null) fail$1("graph", "普通任务组不能带流程图", "要建流程任务组请传 kind:\"flow\" 与 graph；普通组只维护 roleIds 名册。");
 	return {
 		name,
 		description: readText(object, "description") ?? "",
 		prompt: readTeamPrompt(object) ?? "",
-		flowTemplate: readFlowTemplate(object) ?? null,
-		members
+		kind,
+		graph: kind === "flow" ? graph : null,
+		...roleIds === void 0 ? {} : { roleIds }
 	};
 }
 /**
-* PUT /teamagents/teams/:id 的请求体 → 只读出现的键。**保留来源**：`roleIds` 原样留在
-* `patch.roleIds`（纯选择，db 层按 roleId 沿用既有覆盖），`members` 留在 `patch.members`
-* （显式覆盖，全量替换）。
+* PUT /teamagents/teams/:id 的请求体 → 只读出现的键。kind 与当前值的一致性在 db.updateTeam
+* 判定（模式不可互转）；这里只挡「kind 已明确为 plain 却带图」这种自相矛盾。
 */
 function readTeamPatch(body) {
 	const object = asObject(body);
@@ -348,11 +365,13 @@ function readTeamPatch(body) {
 	if (description !== void 0) patch.description = description;
 	const prompt = readTeamPrompt(object);
 	if (prompt !== void 0) patch.prompt = prompt;
-	const flowTemplate = readFlowTemplate(object);
-	if (flowTemplate !== void 0) patch.flowTemplate = flowTemplate;
-	const source = readTeamMemberSource(object);
-	if (source?.kind === "members") patch.members = source.members;
-	else if (source?.kind === "roleIds") patch.roleIds = source.roleIds;
+	const kind = readTeamKind(object);
+	if (kind !== void 0) patch.kind = kind;
+	const graph = readTeamGraph(object);
+	if (graph !== void 0) patch.graph = graph;
+	if (kind === "plain" && graph !== void 0 && graph !== null) fail$1("graph", "普通任务组不能带流程图", "要改成流程任务组请同时传 kind:\"flow\" 与 graph；普通组只维护 roleIds 名册。");
+	const roleIds = readRoleIds(object);
+	if (roleIds !== void 0) patch.roleIds = roleIds;
 	return patch;
 }
 /**
@@ -391,204 +410,200 @@ function readRoomEnableInput(body) {
 	if (hasTeamId) {
 		const value = object.teamId;
 		if (typeof value !== "string" || value.trim() === "") fail$1("teamId", "teamId 必须是非空字符串", "teamId 传预分组 id；可用 id 先用 GET /teamagents/teams 查。");
-		const flow = object.flow;
-		if (flow !== void 0 && typeof flow !== "boolean") fail$1("flow", "flow 必须是布尔值", "flow=true（缺省）按分组流程声明启用开发循环；flow=false 只建群不启用流程（模板仍留在分组里）。");
-		return {
-			teamId: value,
-			...flow === void 0 ? {} : { flow }
-		};
+		return { teamId: value };
 	}
 	const roleIds = readRoleIds(object);
 	if (roleIds === void 0 || roleIds.length === 0) fail$1("roleIds", "roleIds 必须是非空的角色 id 数组", "手选角色开启至少要选一个角色：GET /teamagents/roles 查看有效 id 后，按期望的成员顺序提交 roleIds。");
 	return { roleIds };
 }
-/** 任务详情字符上限（简报预算：detail ≤ 30 行且 ≤ 4000 字符） */
-var PIPELINE_DETAIL_MAX = 4e3;
-/** 阶段 id 格式：小写字母开头，后续小写字母/数字/下划线，最长 16 字符 */
-var PIPELINE_STAGE_ID_PATTERN = /^[a-z][a-z0-9_]{0,15}$/;
-/** 文本行数（空串 = 0 行；末行换行符不算新行） */
-function lineCount(text) {
-	if (text === "") return 0;
-	const lines = text.split(/\r\n|\r|\n/);
-	if (lines.length > 1 && lines[lines.length - 1] === "") lines.pop();
-	return lines.length;
+/** 节点提示词上限（I9） */
+var FLOW_PROMPT_MAX = 2e3;
+/** state 段里每类问题的计数标签（三段式第三段 = 当前图状态） */
+var FLOW_ISSUE_STATE_LABEL = {
+	"start-count": "开始节点异常",
+	"start-inlet": "开始节点有入边",
+	"end-outlet": "结束节点有出边",
+	"no-outlet": "缺少出口",
+	"no-inlet": "缺少入口",
+	"branch-duplicate": "分支键重复",
+	"default-count": "默认出口异常",
+	"role-empty": "缺少角色",
+	"role-invalid": "角色无效",
+	"role-forbidden": "多余角色",
+	unreachable: "不可达",
+	"dead-end": "无法到达结束节点",
+	"too-large": "超出规模",
+	"self-loop": "自连",
+	"prompt-empty": "缺少提示词",
+	"prompt-forbidden": "多余提示词",
+	"branch-desc-missing": "缺少分支说明"
+};
+/** 节点展示名（标题空 = 用 id；标题不参与校验，只影响文案） */
+function nodeLabel(node) {
+	const title = node.title.trim();
+	return title === "" ? node.id : title;
 }
-/** 单个阶段输入 → 归一化阶段（id 正则/唯一在 readPipelineStages 里统一检查） */
-function readPipelineStage(object, field) {
-	const id = object.id;
-	if (typeof id !== "string" || !PIPELINE_STAGE_ID_PATTERN.test(id)) fail$1(`${field}.id`, `阶段 id 不合法（收到 ${JSON.stringify(id)}）`, "阶段 id 必须匹配 ^[a-z][a-z0-9_]{0,15}$：小写字母开头，只能含小写字母/数字/下划线，最长 16 字符（例如 dev、review_2）。");
-	const kind = object.kind;
-	if (kind !== "work" && kind !== "gate") fail$1(`${field}.kind`, `阶段「${id}」的 kind 必须是 work 或 gate（收到 ${JSON.stringify(kind)}）`, "kind 传 \"work\"（执行段，Agent 完成即过）或 \"gate\"（门禁段，按末行 PIPELINE_VERDICT 判定）。");
-	const role = object.role;
-	if (typeof role !== "string" || role.trim() === "") fail$1(`${field}.role`, `阶段「${id}」缺少角色名（role）`, "stage.role 传名册里的角色名（不区分大小写）；teamagents_roster 可查看名册。角色的会话策略由其生命周期决定：task＝每阶段新会话、resident＝粘滞复用。");
-	let failTo;
-	if (Object.hasOwn(object, "failTo") && object.failTo !== null) {
-		const value = object.failTo;
-		if (typeof value !== "string") fail$1(`${field}.failTo`, `阶段「${id}」的 failTo 必须是字符串`, "failTo 传已声明的 work 段 id（省略 = 回退到首个 work 段）；不要传 null 以外的非字符串值。");
-		failTo = value;
+/**
+* 图校验（Host 权威，纯函数）：按 §3.2 的 code 表顺序产出问题，同 code 内按 `nodes` 顺序
+* （自连/重复分支键等带边的再按出边数组顺序）。空数组 = 合法。
+*
+* 规则覆盖（§2.2 I1–I11 / §34.4）：
+* - I1 起止：`start-count`（恰好 1 个；end ≥1 由 `dead-end` 兜底——无 end 时所有节点都到不了结束）；
+* - I2 起止连接：`start-inlet` / `end-outlet`；
+* - I3 出口与默认边：`no-outlet` / `default-count`（含默认边键必须为 `default`）；
+* - I4 入口：`no-inlet`；
+* - I5/I6 分支键：`branch-duplicate`；
+* - I7 自连：`self-loop`；
+* - I8 角色：`role-empty` / `role-invalid` / `role-forbidden`；
+* - I9 提示词：`prompt-empty`（含超长）/ `prompt-forbidden`；
+* - I10 分支说明：`branch-desc-missing`（含超长）；
+* - I11 规模与可达性：`too-large` / `unreachable` / `dead-end`。
+* 环与回边不受限（不产生问题）；`position` 不参与校验。
+*/
+function validateFlowGraph(graph, rolesById) {
+	const nodes = graph.nodes;
+	const edges = graph.edges;
+	const outgoing = /* @__PURE__ */ new Map();
+	const incoming = /* @__PURE__ */ new Map();
+	for (const node of nodes) {
+		outgoing.set(node.id, []);
+		incoming.set(node.id, []);
 	}
-	return failTo === void 0 ? {
-		id,
-		role: role.trim(),
-		kind
-	} : {
-		id,
-		role: role.trim(),
-		kind,
-		failTo
-	};
-}
-/** stages[]：1–6 段、id 正则且唯一、role 必须在名册（大小写不敏感）、首段 work、failTo 指向 work 段 */
-function readPipelineStages(object, rosterNames) {
-	if (!Object.hasOwn(object, "stages")) fail$1("stages", "缺少 stages（流水线阶段定义）", "stages 传 1–6 段的有序数组，例如 [{id:\"dev\",role:\"开发者\",kind:\"work\"},{id:\"review\",role:\"评审者\",kind:\"gate\",failTo:\"dev\"}]；首段必须是 work。");
-	const value = object.stages;
-	if (!Array.isArray(value)) fail$1("stages", "stages 必须是数组", "stages 传阶段定义数组（有序即执行顺序），首段必须是 work，共 1–6 段。");
-	if (value.length === 0 || value.length > 6) fail$1("stages", `stages 必须包含 1–6 段（收到 ${value.length} 段）`, `把阶段数控制在 1–6 之间；典型流水线 dev → review → test → push → deploy 共 5 段。`);
-	const rosterByLower = /* @__PURE__ */ new Map();
-	for (const name of rosterNames) rosterByLower.set(name.trim().toLowerCase(), name.trim());
-	const stages = [];
-	const seen = /* @__PURE__ */ new Set();
-	value.forEach((item, index) => {
-		const field = `stages[${index}]`;
-		if (item === null || typeof item !== "object" || Array.isArray(item)) fail$1(field, `阶段 ${index + 1} 不是 JSON 对象`, "stages 的每一项都必须是 { id, role, kind, failTo? } 形状的对象。");
-		const stage = readPipelineStage(item, field);
-		if (seen.has(stage.id)) fail$1(`${field}.id`, `阶段 id「${stage.id}」重复`, "同一流水线内阶段 id 必须唯一；给重复的段换一个 id（例如 dev_2）。");
-		seen.add(stage.id);
-		const canonical = rosterByLower.get(stage.role.toLowerCase());
-		if (canonical === void 0) fail$1(`${field}.role`, `名册里没有阶段角色「${stage.role}」`, "把 stages[].role 改成名册里的角色名（不区分大小写）；teamagents_roster 可查看名册。任意生命周期的角色都可以引用：task＝每阶段新会话、resident＝粘滞复用。");
-		stages.push({
-			...stage,
-			role: canonical
-		});
-	});
-	if (stages[0].kind !== "work") fail$1("stages[0].kind", `首段必须是 work（收到 ${stages[0].kind}）`, "把第一个阶段改成 work（执行段）；gate 门禁段只能出现在 work 之后，且 failTo 必须指向已声明的 work 段。");
-	stages.forEach((stage, index) => {
-		if (stage.failTo === void 0) return;
-		const target = stages.find((candidate) => candidate.id === stage.failTo);
-		if (target === void 0) fail$1(`stages[${index}].failTo`, `阶段「${stage.id}」的 failTo「${stage.failTo}」未在 stages 中声明`, "failTo 必须指向本流水线已声明的阶段 id；省略 failTo = 回退到首个 work 段。");
-		if (target.kind !== "work") fail$1(`stages[${index}].failTo`, `阶段「${stage.id}」的 failTo「${stage.failTo}」不是 work 段（是 ${target.kind}）`, "failTo 只能指向 work 执行段（防 gate→gate 死循环）；把回退目标改成 work 段 id，或省略 failTo 用首个 work 段。");
-	});
-	return stages;
-}
-/** tasks[]：1–50 条；title 非空 ≤80 字符；detail ≤4000 字符且 ≤30 行 */
-function readPipelineTasks(object) {
-	if (!Object.hasOwn(object, "tasks")) fail$1("tasks", "缺少 tasks（任务清单）", "tasks 传 1–50 条任务，例如 [{title:\"实现登录接口\",detail:\"验收口径……\"}]；首条会立即激活。");
-	const value = object.tasks;
-	if (!Array.isArray(value)) fail$1("tasks", "tasks 必须是数组", "tasks 传任务对象数组，按数组顺序执行（seq 1 起）。");
-	if (value.length === 0 || value.length > 50) fail$1("tasks", `tasks 必须包含 1–50 条任务（收到 ${value.length} 条）`, `一次最多声明 50 条任务；任务更多时拆成多批（teardown 后重建）。`);
-	return value.map((item, index) => {
-		const field = `tasks[${index}]`;
-		if (item === null || typeof item !== "object" || Array.isArray(item)) fail$1(field, `任务 ${index + 1} 不是 JSON 对象`, "tasks 的每一项都必须是 { title, detail? } 形状的对象。");
-		const task = item;
-		const title = task.title;
-		if (typeof title !== "string" || title.trim() === "") fail$1(`${field}.title`, `任务 ${index + 1} 的标题（title）不能为空`, "title 传非空字符串（≤80 字符），它是进度条与简报里显示的任务名。");
-		if (title.length > 80) fail$1(`${field}.title`, `任务 ${index + 1} 的标题超长（${title.length} 字符 > 80）`, `title 控制在 80 字符以内（它进进度条与阶段简报，只占 1 行）；细节写进 detail。`);
-		let detail = "";
-		if (Object.hasOwn(task, "detail") && task.detail !== null) {
-			if (typeof task.detail !== "string") fail$1(`${field}.detail`, `任务 ${index + 1} 的 detail 必须是字符串`, "detail 传任务详情/验收口径文本；省略或 null = 无详情。");
-			detail = task.detail;
-		}
-		if (detail.length > 4e3) fail$1(`${field}.detail`, `任务 ${index + 1} 的 detail 超长（${detail.length} 字符 > ${PIPELINE_DETAIL_MAX}）`, `detail 控制在 ${PIPELINE_DETAIL_MAX} 字符以内；更长的材料放产物文件，在 detail 里写路径。`);
-		const lines = lineCount(detail);
-		if (lines > 30) fail$1(`${field}.detail`, `任务 ${index + 1} 的 detail 超行（${lines} 行 > 30 行）`, `detail 控制在 30 行以内（每阶段简报的注入预算）；更长的材料放产物文件，在 detail 里写路径。`);
-		return {
-			title,
-			detail
+	for (const edge of edges) {
+		outgoing.get(edge.from)?.push(edge);
+		incoming.get(edge.to)?.push(edge);
+	}
+	const outOf = (nodeId) => outgoing.get(nodeId) ?? [];
+	const inOf = (nodeId) => incoming.get(nodeId) ?? [];
+	const issues = [];
+	const push = (code, summary, hint, extra = {}) => {
+		const issue = {
+			code,
+			summary,
+			hint
 		};
-	});
-}
-/** autoAdvance：布尔，缺省 true（自动推进；false = manual 模式，Lead 用 advance 驱动） */
-function readAutoAdvance(object) {
-	if (!Object.hasOwn(object, "autoAdvance") || object.autoAdvance === null) return true;
-	const value = object.autoAdvance;
-	if (typeof value !== "boolean") fail$1("autoAdvance", "autoAdvance 必须是布尔值", "autoAdvance 传 true（自动推进，缺省）或 false（manual 模式，阶段由 Lead 用 pipeline_control advance 驱动）。");
-	return value;
-}
-/** maxAttempts：整数 1–5，缺省 3（重做轮数上限，设计 §22.7 / D49） */
-function readMaxAttempts(object) {
-	if (!Object.hasOwn(object, "maxAttempts") || object.maxAttempts === null) return 3;
-	const value = object.maxAttempts;
-	if (typeof value !== "number" || !Number.isInteger(value) || value < 1 || value > 5) fail$1("maxAttempts", `maxAttempts 必须是 1–5 的整数（收到 ${JSON.stringify(value)}）`, `maxAttempts 传 1–5 的整数（缺省 3）：门禁判 fail 后回退重做的轮数上限。`);
-	return value;
-}
-/**
-* `teamagents_pipeline_create` 的请求体 → 收敛后的全量输入（缺省补真值）。
-* `rosterNames` = 房间成员快照的角色名清单（大小写不敏感匹配；stages[].role 归一成快照里的
-* 规范写法）。D57：**不校验生命周期**——task / resident 角色都可以被阶段引用。
-*/
-function readPipelineCreateInput(body, rosterNames) {
-	const object = asObject(body);
-	if (!Array.isArray(rosterNames) || rosterNames.length === 0) fail$1("roster", "房间名册为空，无法校验阶段角色", "流水线只能在已开启且名册非空的 TeamAgents 房间里声明；先 enable 房间并配置角色。");
-	return {
-		stages: readPipelineStages(object, rosterNames),
-		tasks: readPipelineTasks(object),
-		autoAdvance: readAutoAdvance(object),
-		maxAttempts: readMaxAttempts(object)
+		if (extra.nodeId !== void 0) issue.nodeId = extra.nodeId;
+		if (extra.edgeId !== void 0) issue.edgeId = extra.edgeId;
+		issues.push(issue);
 	};
-}
-/**
-* rooms.pipeline 列 JSON → 流水线定义（M12 读路径的降级边界）：
-* - NULL / 空串 / 坏 JSON / 形态不对 → `null`（按「未声明流水线」处理，读路径不崩）；
-* - 缺失字段回填缺省：`autoAdvance=true`、`maxAttempts=3`、`kind` 缺省 `work`；
-* - stages 里的畸形项（非对象 / id 或 role 非空串）按条跳过；过滤后为空 → `null`。
-* 写路径（create 工具）已由 readPipelineCreateInput 校验，这里的容错只服务历史脏数据。
-*/
-function parsePipelineDefinition(raw) {
-	if (raw === null || raw === void 0 || raw === "") return null;
-	let parsed;
-	try {
-		parsed = JSON.parse(raw);
-	} catch {
-		return null;
+	const starts = nodes.filter((node) => node.type === "start");
+	if (starts.length !== 1) push("start-count", `流程必须有且只有一个开始节点（当前 ${starts.length} 个）`, "删掉多余的开始节点，或把它的类型改成 Agent/判断节点");
+	for (const node of nodes) {
+		if (node.type !== "start" || inOf(node.id).length === 0) continue;
+		push("start-inlet", "开始节点不能有入边", "删掉指向「开始」的连线；分支只能指向 Agent/判断/结束节点", { nodeId: node.id });
 	}
-	if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) return null;
-	const object = parsed;
-	if (!Array.isArray(object.stages)) return null;
-	const stages = [];
-	for (const item of object.stages) {
-		if (item === null || typeof item !== "object" || Array.isArray(item)) continue;
-		const stage = item;
-		const id = typeof stage.id === "string" ? stage.id : "";
-		const role = typeof stage.role === "string" ? stage.role : "";
-		if (id === "" || role === "") continue;
-		const kind = stage.kind === "gate" ? "gate" : "work";
-		const failTo = typeof stage.failTo === "string" && stage.failTo !== "" ? stage.failTo : void 0;
-		stages.push(failTo === void 0 ? {
-			id,
-			role,
-			kind
-		} : {
-			id,
-			role,
-			kind,
-			failTo
+	for (const node of nodes) {
+		if (node.type !== "end" || outOf(node.id).length === 0) continue;
+		push("end-outlet", "结束节点不能有出边", "删掉从「结束」出发的连线", { nodeId: node.id });
+	}
+	for (const node of nodes) {
+		if (node.type === "end" || outOf(node.id).length > 0) continue;
+		push("no-outlet", `节点「${nodeLabel(node)}」缺少出口`, "给它加一条出边，并把其中一条设为默认出口", { nodeId: node.id });
+	}
+	for (const node of nodes) {
+		if (node.type === "start" || inOf(node.id).length > 0) continue;
+		push("no-inlet", `节点「${nodeLabel(node)}」没有入口`, "从上游节点连一条边进来", { nodeId: node.id });
+	}
+	for (const node of nodes) {
+		const groups = /* @__PURE__ */ new Map();
+		for (const edge of outOf(node.id)) {
+			const bucket = groups.get(edge.branchKey);
+			if (bucket === void 0) groups.set(edge.branchKey, [edge]);
+			else bucket.push(edge);
+		}
+		for (const [branchKey, bucket] of groups) {
+			if (bucket.length < 2) continue;
+			push("branch-duplicate", `节点「${nodeLabel(node)}」的分支键「${branchKey}」重复（${bucket.length} 条）`, "改成 fail / rework 等唯一键", {
+				nodeId: node.id,
+				edgeId: bucket[1].id
+			});
+		}
+	}
+	for (const node of nodes) {
+		if (node.type === "end") continue;
+		const defaults = outOf(node.id).filter((edge) => edge.isDefault === true);
+		if (defaults.length !== 1) push("default-count", defaults.length === 0 ? `节点「${nodeLabel(node)}」缺少默认出口` : `节点「${nodeLabel(node)}」有 ${defaults.length} 条默认出口`, "把其中一条边的「默认出口」勾上（其余取消）", { nodeId: node.id });
+		else if (defaults[0].branchKey !== "default") push("default-count", `节点「${nodeLabel(node)}」的默认出口分支键必须是 default（当前「${defaults[0].branchKey}」）`, "默认出口的键固定为 default，其余分支用 pass / fail / branch-N 等唯一键", {
+			nodeId: node.id,
+			edgeId: defaults[0].id
 		});
 	}
-	if (stages.length === 0) return null;
-	const autoAdvance = typeof object.autoAdvance === "boolean" ? object.autoAdvance : true;
-	const rawMax = object.maxAttempts;
-	return {
-		stages,
-		autoAdvance,
-		maxAttempts: typeof rawMax === "number" && Number.isInteger(rawMax) && rawMax >= 1 && rawMax <= 5 ? rawMax : 3
-	};
-}
-/** 流水线定义 → rooms.pipeline 列 JSON（camelCase 键；failTo 缺省时省略） */
-function serializePipelineDefinition(definition) {
-	return JSON.stringify({
-		stages: definition.stages.map((stage) => stage.failTo === void 0 ? {
-			id: stage.id,
-			role: stage.role,
-			kind: stage.kind
-		} : {
-			id: stage.id,
-			role: stage.role,
-			kind: stage.kind,
-			failTo: stage.failTo
-		}),
-		autoAdvance: definition.autoAdvance,
-		maxAttempts: definition.maxAttempts
-	});
+	for (const node of nodes) {
+		if (node.type !== "agent") continue;
+		if (node.roles.length === 0) {
+			push("role-empty", `节点「${nodeLabel(node)}」没有绑定角色`, "在右侧属性面板添加角色", { nodeId: node.id });
+			continue;
+		}
+		for (const role of node.roles) {
+			const info = rolesById.get(role.roleId);
+			if (info !== void 0 && info.enabled) continue;
+			push("role-invalid", `角色「${info?.name ?? role.roleId}」不存在或已停用`, "换一个启用的角色", { nodeId: node.id });
+		}
+	}
+	for (const node of nodes) {
+		if (node.type === "agent" || node.roles.length === 0) continue;
+		push("role-forbidden", `${node.type === "decision" ? "判断节点" : node.type === "start" ? "开始节点" : "结束节点"}不能绑定角色`, node.type === "decision" ? "清空该节点的角色（判断由 Lead 选择分支）" : "清空该节点的角色", { nodeId: node.id });
+	}
+	const reachable = /* @__PURE__ */ new Set();
+	const forward = starts.map((node) => node.id);
+	while (forward.length > 0) {
+		const id = forward.shift();
+		if (reachable.has(id)) continue;
+		reachable.add(id);
+		for (const edge of outOf(id)) forward.push(edge.to);
+	}
+	for (const node of nodes) {
+		if (reachable.has(node.id)) continue;
+		push("unreachable", `节点「${nodeLabel(node)}」从开始节点不可达`, "补一条从上游进入的边", { nodeId: node.id });
+	}
+	const ends = nodes.filter((node) => node.type === "end");
+	const reachesEnd = /* @__PURE__ */ new Set();
+	const backward = ends.map((node) => node.id);
+	while (backward.length > 0) {
+		const id = backward.shift();
+		if (reachesEnd.has(id)) continue;
+		reachesEnd.add(id);
+		for (const edge of inOf(id)) backward.push(edge.from);
+	}
+	for (const node of nodes) {
+		if (reachesEnd.has(node.id)) continue;
+		push("dead-end", `节点「${nodeLabel(node)}」无法到达结束节点`, "从它连一条边到某个结束节点", { nodeId: node.id });
+	}
+	if (nodes.length > 40) push("too-large", `流程过大（${nodes.length} 节点 > 40）`, "拆成多个流程任务组");
+	if (edges.length > 80) push("too-large", `流程过大（${edges.length} 边 > 80）`, "拆成多个流程任务组");
+	for (const node of nodes) for (const edge of outOf(node.id)) {
+		if (edge.to !== node.id) continue;
+		push("self-loop", `节点「${nodeLabel(node)}」不能连到自己`, "选择其它目标", {
+			nodeId: node.id,
+			edgeId: edge.id
+		});
+	}
+	for (const node of nodes) if (node.type === "agent" || node.type === "decision") {
+		if (node.prompt.trim() === "") push("prompt-empty", `节点「${nodeLabel(node)}」缺少提示词（进入时没有内容注入）`, "在右侧属性面板写清这一步要做什么、产出什么", { nodeId: node.id });
+		else if (node.prompt.length > 2e3) push("prompt-empty", `节点「${nodeLabel(node)}」的提示词超长（${node.prompt.length} 字符 > ${FLOW_PROMPT_MAX}）`, "把提示词压缩到上限内；更长的材料放文档或产物文件，在提示词里写路径", { nodeId: node.id });
+	} else if (node.prompt !== "") push("prompt-forbidden", node.type === "start" ? "开始节点不需要提示词" : "结束节点不需要提示词", "清空提示词", { nodeId: node.id });
+	for (const node of nodes) {
+		const out = outOf(node.id);
+		if (out.length <= 1) continue;
+		for (const edge of out) {
+			if (edge.isDefault === true) continue;
+			const description = edge.description ?? "";
+			if (description.trim() === "") push("branch-desc-missing", `节点「${nodeLabel(node)}」的分支「${edge.branchKey}」缺少说明`, "写一句「什么情况走这条」，Lead 才能判断", {
+				nodeId: node.id,
+				edgeId: edge.id
+			});
+			else if (description.length > 200) push("branch-desc-missing", `节点「${nodeLabel(node)}」的分支「${edge.branchKey}」说明超长（${description.length} 字符 > 200）`, "把分支说明压缩成一句话（≤200 字符）", {
+				nodeId: node.id,
+				edgeId: edge.id
+			});
+		}
+	}
+	const counts = /* @__PURE__ */ new Map();
+	for (const issue of issues) counts.set(issue.code, (counts.get(issue.code) ?? 0) + 1);
+	return issues.map((issue) => ({
+		...issue,
+		state: `当前 ${nodes.length} 节点 · ${edges.length} 边 · ${FLOW_ISSUE_STATE_LABEL[issue.code]} ${counts.get(issue.code) ?? 0} 处`
+	}));
 }
 //#endregion
 //#region
@@ -618,6 +633,52 @@ var SchemaTooNewError = class extends Error {
 		super(`数据库 schema 版本 ${dbVersion} 高于当前插件支持的 ${codeVersion}：请升级 TeamAgents 插件后再打开。`);
 		this.dbVersion = dbVersion;
 		this.codeVersion = codeVersion;
+	}
+};
+/**
+* 分组模式不可变（v1.14 / M28 / flow-dev-plan §0 口径#1、§1「不做模式转化」）：
+* plain ↔ flow 互转会不可逆丢失图/名册语义，update 时一律 400 三段式。
+* 继承 `FieldValidationError`（同库既有 400 风格）：summary/hint 在这里产出，
+* 第三段（state）由 `state()` 统一给出——组名 + 当前模式，方便调用方直接照抄。
+*/
+var TeamKindImmutableError = class extends FieldValidationError {
+	teamId;
+	teamName;
+	kind;
+	constructor(teamId, teamName, kind) {
+		super({
+			field: "kind",
+			summary: "两种模式不能互相转化",
+			hint: "要换模式请新建或复制一个任务组（现有分组保持原模式，模式创建后不可更改）。"
+		});
+		this.teamId = teamId;
+		this.teamName = teamName;
+		this.kind = kind;
+	}
+	/** 三段式的 state 段（当前组名与 kind） */
+	state() {
+		const label = this.kind === "flow" ? "流程任务组" : "普通任务组";
+		return `分组「${this.teamName}」（${this.teamId}）当前是${label}（kind=${this.kind}），模式创建后不可更改。`;
+	}
+};
+/**
+* flow 组图校验失败（400 三段式）：summary/hint 由问题清单汇总，**state 用图自身状态**
+* （`当前 N 节点 · M 边 · 不合法 K 处（首个：…）`），不再借用库状态文案。
+* 继承 `FieldValidationError`：既有路由/工具错误出口与测试的 `instanceof` 判定保持兼容。
+*/
+var FlowGraphInvalidError = class extends FieldValidationError {
+	graphIssues;
+	graphState;
+	constructor(graphIssues, graphState) {
+		const summaries = graphIssues.slice(0, 5).map((issue) => issue.summary);
+		const more = graphIssues.length > 5 ? `；还有 ${graphIssues.length - 5} 条` : "";
+		super({
+			field: "graph",
+			summary: `流程图不合法（${graphIssues.length} 处）：${summaries.join("；")}${more}`,
+			hint: graphIssues.slice(0, 3).map((issue) => issue.hint).join("；")
+		});
+		this.graphIssues = graphIssues;
+		this.graphState = graphState;
 	}
 };
 /**
@@ -805,6 +866,25 @@ var MIGRATIONS = [
   ALTER TABLE rooms ADD COLUMN loop_state TEXT NOT NULL DEFAULT 'idle';
   ALTER TABLE rooms ADD COLUMN loop_task TEXT NOT NULL DEFAULT '';
   ALTER TABLE rooms ADD COLUMN plan_review TEXT NOT NULL DEFAULT '';
+  `,
+	`
+  -- v13（M28 / D85–D89）：普通任务组 / 流程任务组二分；删除 loop 与 pipeline。只追加，不改历史。
+  ALTER TABLE teams ADD COLUMN kind TEXT NOT NULL DEFAULT 'plain';
+  ALTER TABLE teams ADD COLUMN graph TEXT NOT NULL DEFAULT '';
+  ALTER TABLE teams DROP COLUMN flow_template;
+
+  ALTER TABLE team_members DROP COLUMN lifecycle;
+
+  ALTER TABLE rooms ADD COLUMN flow_graph TEXT NOT NULL DEFAULT '';
+  ALTER TABLE rooms ADD COLUMN flow_run TEXT NOT NULL DEFAULT '';
+  ALTER TABLE rooms DROP COLUMN flow_decl;
+  ALTER TABLE rooms DROP COLUMN loop_state;
+  ALTER TABLE rooms DROP COLUMN loop_task;
+  ALTER TABLE rooms DROP COLUMN plan_review;
+  ALTER TABLE rooms DROP COLUMN pipeline;
+  ALTER TABLE rooms DROP COLUMN pipeline_status;
+
+  DROP TABLE IF EXISTS room_tasks;
   `
 ];
 /**
@@ -821,10 +901,6 @@ function migrateSchema(db) {
 	})();
 }
 var ROLE_COLUMNS = "id, name, description, prompt, provider, model, reasoning_effort, color, sort, enabled, created_at, updated_at, agent_preset, avatar";
-/** `team_members.lifecycle` 原始值 → 覆盖值：只认两个生命周期字面量，其它（脏数据）按未覆盖 */
-function toLifecycleOverride(raw) {
-	return raw === "task" || raw === "resident" ? raw : "";
-}
 function toRole(row) {
 	return {
 		id: row.id,
@@ -843,48 +919,77 @@ function toRole(row) {
 		updatedAt: row.updated_at
 	};
 }
-/** `teams.flow_template` 原始值 → 模板：空串 / 坏 JSON / roles 空 → null（读路径不崩） */
-function parseFlowTemplate(raw) {
+/**
+* `teams.graph` 原始值 → 图：`''` / 坏 JSON / 形状不符 → null（**读路径不崩**）。
+* 调用方（toTeam）对 null 一律按 plain 降级——旧库里的脏数据不会让配置页/开房炸掉。
+* 形状判定与写路径共用 validation.ts 的 isFlowNodeShape/isFlowEdgeShape（同一份口径）。
+*/
+function parseFlowGraph(raw) {
 	if (raw === "") return null;
+	let parsed;
 	try {
-		const parsed = JSON.parse(raw);
-		const roles = Array.isArray(parsed.roles) ? parsed.roles.filter((role) => typeof role === "string" && role !== "") : [];
-		if (roles.length === 0) return null;
-		return {
-			roles,
-			requireReview: parsed.requireReview === true
-		};
+		parsed = JSON.parse(raw);
 	} catch {
 		return null;
 	}
+	if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) return null;
+	const candidate = parsed;
+	if (!Array.isArray(candidate.nodes) || !Array.isArray(candidate.edges)) return null;
+	if (!candidate.nodes.every(isFlowNodeShape) || !candidate.edges.every(isFlowEdgeShape)) return null;
+	return {
+		nodes: candidate.nodes,
+		edges: candidate.edges
+	};
 }
-/** 模板 → 库列：null / 空 roles 一律 `''`（无流程） */
-function serializeFlowTemplate(template) {
-	if (template === null || template.roles.length === 0) return "";
+/** 图 → 库列：null / 空图一律 `''`（plain 组；flow 组的空图在校验层已被拒绝） */
+function serializeFlowGraph(graph) {
+	if (graph === null || graph.nodes.length === 0) return "";
 	return JSON.stringify({
-		roles: template.roles,
-		requireReview: template.requireReview
+		nodes: graph.nodes,
+		edges: graph.edges
 	});
 }
+/**
+* 成员推导（§2.4）：按 `nodes` 顺序、节点内 `roles` 顺序首次出现去重 → roleId[]。
+* flow 组保存时按本结果**重写** `team_members`（顺序即名册顺序；只读）。
+*/
+function deriveMembersFromGraph(graph) {
+	if (graph === null) return [];
+	const seen = /* @__PURE__ */ new Set();
+	const roleIds = [];
+	for (const node of graph.nodes) for (const role of node.roles) {
+		if (seen.has(role.roleId)) continue;
+		seen.add(role.roleId);
+		roleIds.push(role.roleId);
+	}
+	return roleIds;
+}
+/**
+* 清掉一个成员的子会话簿记（「已重置（还未激活）」）：`child_session_id = NULL`、
+* `member_status = 'reset'`。下一次 @/派发自然拉起全新子代理（投递矩阵见 dispatch.ts）。
+* @returns 是否命中该成员行（未命中 = 房间/成员不存在，false）
+*/
+function clearMemberSession(db, roomId, roleId) {
+	const result = db.prepare("UPDATE room_members SET child_session_id = NULL, member_status = 'reset' WHERE room_id = ? AND role_id = ?").run(roomId, roleId);
+	return Number(result.changes) > 0;
+}
 function toTeam(base, members) {
+	const graph = parseFlowGraph(base.graph);
+	const kind = base.kind === "flow" && graph !== null ? "flow" : "plain";
 	return {
 		id: base.id,
 		name: base.name,
 		description: base.description,
 		prompt: base.prompt,
-		flowTemplate: parseFlowTemplate(base.flow_template),
-		roles: members.map((member) => {
-			const lifecycleOverride = toLifecycleOverride(member.member_lifecycle);
-			return {
-				roleId: member.role_id,
-				name: member.name,
-				description: member.description,
-				color: member.color,
-				sort: member.sort,
-				lifecycle: lifecycleOverride === "" ? "resident" : lifecycleOverride,
-				lifecycleOverride
-			};
-		})
+		kind,
+		graph: kind === "flow" ? graph : null,
+		roles: members.map((member) => ({
+			roleId: member.role_id,
+			name: member.name,
+			description: member.description,
+			color: member.color,
+			sort: member.sort
+		}))
 	};
 }
 /** 校验角色名未被占用（NOCASE）；exceptId 用于更新时排除自身 */
@@ -953,10 +1058,9 @@ function deleteRole(db, id) {
 }
 /** 分组列表（按创建顺序），roles 名册按 team_members.sort 排序 */
 function listTeams(db) {
-	const bases = db.prepare("SELECT id, name, description, prompt, flow_template FROM teams ORDER BY created_at ASC, id ASC").all();
+	const bases = db.prepare("SELECT id, name, description, prompt, kind, graph FROM teams ORDER BY created_at ASC, id ASC").all();
 	if (bases.length === 0) return [];
-	const members = db.prepare(`SELECT m.team_id, m.role_id, m.sort, r.name, r.description, r.color,
-              m.lifecycle AS member_lifecycle
+	const members = db.prepare(`SELECT m.team_id, m.role_id, m.sort, r.name, r.description, r.color
        FROM team_members m JOIN roles r ON r.id = m.role_id
        ORDER BY m.sort ASC, m.role_id ASC`).all();
 	return bases.map((base) => toTeam(base, members.filter((member) => member.team_id === base.id)));
@@ -965,19 +1069,25 @@ function listTeams(db) {
 function countTeams(db) {
 	return db.prepare("SELECT COUNT(*) AS n FROM teams").get().n;
 }
-function insertMembers(db, teamId, members) {
-	const insert = db.prepare("INSERT INTO team_members (team_id, role_id, sort, lifecycle) VALUES (?, ?, ?, ?)");
-	members.forEach((member, index) => insert.run(teamId, member.roleId, index, member.lifecycle));
+/** 名册行写入：数组顺序即 `team_members.sort`（flow 组按图推导的顺序；plain 组按手选顺序） */
+function insertMembers(db, teamId, roleIds) {
+	const insert = db.prepare("INSERT INTO team_members (team_id, role_id, sort) VALUES (?, ?, ?)");
+	roleIds.forEach((roleId, index) => insert.run(teamId, roleId, index));
 }
 /** 读单条预分组（rooms.ts 的 enable 校验也用它：分组存在性 + 名册） */
 function getTeam(db, id) {
-	const base = db.prepare("SELECT id, name, description, prompt, flow_template FROM teams WHERE id = ?").get(id);
+	const base = db.prepare("SELECT id, name, description, prompt, kind, graph FROM teams WHERE id = ?").get(id);
 	if (base === void 0) return void 0;
-	return toTeam(base, db.prepare(`SELECT m.team_id, m.role_id, m.sort, r.name, r.description, r.color,
-              m.lifecycle AS member_lifecycle
+	return toTeam(base, db.prepare(`SELECT m.team_id, m.role_id, m.sort, r.name, r.description, r.color
        FROM team_members m JOIN roles r ON r.id = m.role_id
        WHERE m.team_id = ?
        ORDER BY m.sort ASC, m.role_id ASC`).all(id));
+}
+/** 读 `teams.kind` 原始列（**不降级**）：未命中 → undefined；脏值按 plain（升级后缺省值） */
+function storedTeamKind(db, id) {
+	const row = db.prepare("SELECT kind FROM teams WHERE id = ?").get(id);
+	if (row === void 0) return void 0;
+	return row.kind === "flow" ? "flow" : "plain";
 }
 /** 校验 roleIds 全部存在（无效 id 汇总成 UnknownRoleIdsError；rooms.ts 手选角色模式复用） */
 function assertRolesExist(db, roleIds) {
@@ -985,31 +1095,63 @@ function assertRolesExist(db, roleIds) {
 	if (unknown.length > 0) throw new UnknownRoleIdsError(unknown);
 }
 /**
-* 建分组：name 必填可重名；members 有序即成员顺序（重复项由校验层拒绝，
-* 无效 roleId 在这里对照角色库拒绝）。建组+成员同一事务。
-* `members` 可来自请求的 `members`（逐成员生命周期覆盖）或旧 `roleIds`（纯选择，
-* 校验层统一归一带 `lifecycle: ''`）。
+* 保存 flow 组前的图校验（§3.1 Host 权威）：`validateFlowGraph` 非空 → 400 三段式。
+* 角色存在性/启用态由校验器的 `role-invalid` 一并覆盖（rolesById 来自角色库）。
+*/
+function assertFlowGraphValid(db, graph) {
+	const issues = validateFlowGraph(graph, new Map(listRoles(db).map((role) => [role.id, role])));
+	if (issues.length === 0) return;
+	throw new FlowGraphInvalidError(issues, `当前 ${graph.nodes.length} 节点 · ${graph.edges.length} 边 · 不合法 ${issues.length} 处（首个：${issues[0].state}）`);
+}
+/** flow 组保存前的公共前置：空图/手选名册一律 400（流程的名册只能由图推导） */
+function assertFlowSaveShape(kind, graph, hasRoleIds) {
+	if (kind !== "flow") return;
+	if (graph === null || graph.nodes.length === 0) throw new FieldValidationError({
+		field: "graph",
+		summary: "流程任务组必须带非空流程图",
+		hint: "传 graph: {nodes:[…],edges:[…]}（至少一个开始节点与一个结束节点）；只想手选成员请用 kind:\"plain\"。"
+	});
+	if (hasRoleIds) throw new FieldValidationError({
+		field: "roleIds",
+		summary: "流程任务组的成员由流程图推导，不能手选 roleIds",
+		hint: "从图的 agent 节点 roles 里维护成员（节点顺序即名册顺序）；要手选成员请改用 kind:\"plain\"。"
+	});
+}
+/**
+* 建分组：name 必填可重名；建组 + 成员行同一事务。
+* - plain：`roleIds` 有序即成员顺序（无效 roleId 在这里对照角色库拒绝）；
+* - flow：先 `validateFlowGraph`，再按 `deriveMembersFromGraph` 重写名册（只读名册）。
 */
 function createTeam(db, input, gen) {
 	const fields = readTeamInput(input);
-	const members = fields.members;
-	assertRolesExist(db, members.map((member) => member.roleId));
+	const kind = fields.kind;
+	assertFlowSaveShape(kind, fields.graph, fields.roleIds !== void 0);
+	const graph = kind === "flow" ? fields.graph : null;
+	let roleIds;
+	if (kind === "flow") {
+		assertFlowGraphValid(db, graph);
+		roleIds = deriveMembersFromGraph(graph);
+	} else {
+		roleIds = fields.roleIds ?? [];
+		assertRolesExist(db, roleIds);
+	}
 	const id = gen.teamId();
 	const now = gen.now();
 	db.transaction(() => {
-		db.prepare("INSERT INTO teams (id, name, description, prompt, flow_template, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)").run(id, fields.name, fields.description, fields.prompt, serializeFlowTemplate(fields.flowTemplate), now, now);
-		insertMembers(db, id, members);
+		db.prepare("INSERT INTO teams (id, name, description, prompt, kind, graph, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)").run(id, fields.name, fields.description, fields.prompt, kind, serializeFlowGraph(graph), now, now);
+		insertMembers(db, id, roleIds);
 	})();
 	return getTeam(db, id);
 }
 /**
-* 部分更新分组：name/description 只改出现的字段；成员清单出现即全量替换（事务内
-* 先清后插）。空 patch 为合法 no-op。
-* 两条入口的来源由 validation.ts 保留（M13 / D60）：
-* - `patch.roleIds`（旧入口）= 纯选择/排序：**按 roleId 沿用该成员在分组里的既有覆盖**，
-*   被移除的角色连同其覆盖自然丢弃——绝不静默清空既有覆盖；
-* - `patch.members`（新入口）= 显式逐成员覆盖，含 `''` 表示清空该成员覆盖；
-* - 都不出现（仅改名等）= 沿用当前成员与覆盖。
+* 部分更新分组：name/description/prompt/graph/roleIds 只改出现的字段；名册出现即全量替换
+* （事务内先清后插）。空 patch 为合法 no-op。
+* - plain：`roleIds` 有序即成员顺序（省略 = 沿用当前名册）；
+* - flow：名册恒由 `graph` 推导（省略 graph = 沿用当前图；`roleIds` 一律 400）；
+* - **kind 不可变**（flow-dev-plan §0 口径#1 / §1）：判定对比的是**库里 `teams.kind` 原始值**
+*   （`storedKind`），不是读取路径降级后的有效 kind——`graph` 坏掉的 flow 组读取时虽按 plain
+*   暴露，但原始 kind 仍是 flow：允许重传 `kind:'flow'` + 新 `graph` 修复，不允许改成 plain。
+* - 「plain 组不许带 graph」同样按 `storedKind` 判定。
 * @returns 更新后的分组；id 不存在时 undefined（路由层转 404）
 */
 function updateTeam(db, id, input, gen) {
@@ -1017,24 +1159,34 @@ function updateTeam(db, id, input, gen) {
 	const current = getTeam(db, id);
 	if (current === void 0) return void 0;
 	if (Object.keys(patch).length === 0) return current;
+	const storedKind = storedTeamKind(db, id) ?? current.kind;
+	if (patch.kind !== void 0 && patch.kind !== storedKind) throw new TeamKindImmutableError(current.id, current.name, storedKind);
 	const name = patch.name ?? current.name;
 	const description = patch.description ?? current.description;
 	const prompt = patch.prompt ?? current.prompt;
-	const previousByRole = new Map(current.roles.map((entry) => [entry.roleId, entry.lifecycleOverride]));
-	const members = patch.members ?? (patch.roleIds !== void 0 ? patch.roleIds.map((roleId) => ({
-		roleId,
-		lifecycle: previousByRole.get(roleId) ?? ""
-	})) : current.roles.map((entry) => ({
-		roleId: entry.roleId,
-		lifecycle: entry.lifecycleOverride
-	})));
-	assertRolesExist(db, members.map((member) => member.roleId));
-	const flowTemplate = patch.flowTemplate !== void 0 ? patch.flowTemplate : current.flowTemplate;
+	const kind = storedKind;
+	assertFlowSaveShape(kind, kind === "flow" ? patch.graph !== void 0 ? patch.graph : current.graph : null, patch.roleIds !== void 0);
+	let roleIds;
+	let graph;
+	if (kind === "flow") {
+		graph = patch.graph !== void 0 ? patch.graph : current.graph;
+		assertFlowGraphValid(db, graph);
+		roleIds = deriveMembersFromGraph(graph);
+	} else {
+		if (patch.graph !== void 0 && patch.graph !== null) throw new FieldValidationError({
+			field: "graph",
+			summary: "普通任务组不能带流程图",
+			hint: "要改成流程任务组请同时传 kind:\"flow\" 与 graph；普通组只维护 roleIds 名册。"
+		});
+		graph = null;
+		roleIds = patch.roleIds ?? current.roles.map((entry) => entry.roleId);
+		assertRolesExist(db, roleIds);
+	}
 	const now = gen.now();
 	db.transaction(() => {
-		db.prepare("UPDATE teams SET name = ?, description = ?, prompt = ?, flow_template = ?, updated_at = ? WHERE id = ?").run(name, description, prompt, serializeFlowTemplate(flowTemplate), now, id);
+		db.prepare("UPDATE teams SET name = ?, description = ?, prompt = ?, kind = ?, graph = ?, updated_at = ? WHERE id = ?").run(name, description, prompt, kind, serializeFlowGraph(graph), now, id);
 		db.prepare("DELETE FROM team_members WHERE team_id = ?").run(id);
-		insertMembers(db, id, members);
+		insertMembers(db, id, roleIds);
 	})();
 	return getTeam(db, id);
 }
@@ -1082,6 +1234,43 @@ function copyNameExhausted(sourceName, candidate) {
 		summary: `自动生成的副本名重试 ${AUTO_NAME_RETRIES} 次仍与并发创建的角色重名（源角色「${sourceName}」，最后尝试「${candidate}」）`,
 		hint: "这是并发复制的极端竞态，本次没有创建任何角色。请手动指定 name 再试一次（例如 {\"action\":\"duplicate\",\"id\":\"<源角色 id>\",\"name\":\"<你想要的副本名>\"}），或稍后重试。"
 	});
+}
+/**
+* 流程图深拷贝 + 节点/边 id 重生（v1.14 / §2.4「复制组：graph 深拷贝 + 新 id」）。
+* id 只要求图内唯一：按数组序号重发 `n_<i>` / `e_<i>`（确定性，便于测试断言），
+* 边的 from/to 同步映射到新节点 id；roles/position 逐项拷贝，不共享可变引用。
+*/
+function duplicateFlowGraph(graph) {
+	const nodeIds = /* @__PURE__ */ new Map();
+	return {
+		nodes: graph.nodes.map((node, index) => {
+			const id = `n_${index + 1}`;
+			nodeIds.set(node.id, id);
+			return {
+				id,
+				type: node.type,
+				title: node.title,
+				prompt: node.prompt,
+				roles: node.roles.map((role) => ({
+					roleId: role.roleId,
+					keepSession: role.keepSession
+				})),
+				position: {
+					x: node.position.x,
+					y: node.position.y
+				}
+			};
+		}),
+		edges: graph.edges.map((edge, index) => ({
+			id: `e_${index + 1}`,
+			from: nodeIds.get(edge.from) ?? edge.from,
+			to: nodeIds.get(edge.to) ?? edge.to,
+			branchKey: edge.branchKey,
+			...edge.label === void 0 ? {} : { label: edge.label },
+			...edge.description === void 0 ? {} : { description: edge.description },
+			...edge.isDefault === void 0 ? {} : { isDefault: edge.isDefault }
+		}))
+	};
 }
 /** 角色名占用判定：roles.name 是 `COLLATE NOCASE UNIQUE`，`=` 比较自带大小写折叠 */
 function roleNameTaken(db, name) {
@@ -1152,8 +1341,9 @@ function duplicateRole(db, input, gen) {
 }
 /**
 * 复制预分组（§25.1 / §25.3）：复制 description + **团队约定 `prompt`（M16 / D71）** +
-* **成员顺序 + 逐成员会话策略覆盖**（`team_members.lifecycle`，`''` = 未覆盖原样保留）；
-* 新 id / 新名字，建组 + N 成员行同一事务。
+* **成员顺序**（plain 的 roleIds / flow 的图）；新 id / 新名字，建组 + N 成员行同一事务。
+* v1.14（M28 / §2.4）：flow 组的 `graph` 深拷贝 + 节点/边 id 重新生成（`duplicateFlowGraph`），
+* 名册由 createTeam 按新图重新推导。
 * 自动名不重试：分组名没有唯一约束（`teams.name` 允许重名），并发自动名最坏只是两张同名卡片，
 * 不会撞唯一约束（与角色不同）。
 * @param input - 已由 validation.readDuplicateInput 归一：`{ sourceId, name? }`。
@@ -1162,99 +1352,19 @@ function duplicateRole(db, input, gen) {
 function duplicateTeam(db, input, gen) {
 	const source = getTeam(db, input.sourceId);
 	if (source === void 0) return void 0;
+	const name = input.name ?? nextCopyName(source.name, (candidate) => teamNameTaken(db, candidate));
+	const graph = source.kind === "flow" && source.graph !== null ? duplicateFlowGraph(source.graph) : null;
 	return createTeam(db, {
-		name: input.name ?? nextCopyName(source.name, (candidate) => teamNameTaken(db, candidate)),
+		name,
 		description: source.description,
 		prompt: source.prompt,
-		flowTemplate: source.flowTemplate,
-		members: source.roles.map((entry) => ({
-			roleId: entry.roleId,
-			lifecycle: entry.lifecycleOverride
-		}))
+		kind: source.kind,
+		...graph === null ? {} : { graph },
+		...source.kind === "flow" ? {} : { roleIds: source.roles.map((entry) => entry.roleId) }
 	}, gen);
 }
 //#endregion
 //#region
-/** `rooms.flow_decl` 原始值 → 流程声明：'' / 坏 JSON / roles 空 → null（读路径不崩） */
-function parseFlowDecl(raw) {
-	if (raw === "") return null;
-	try {
-		const parsed = JSON.parse(raw);
-		const roles = Array.isArray(parsed.roles) ? parsed.roles.filter((role) => typeof role === "string" && role !== "") : [];
-		if (roles.length === 0) return null;
-		return {
-			roles,
-			requireReview: parsed.requireReview === true
-		};
-	} catch {
-		return null;
-	}
-}
-/** 流程声明 → 库列（null / 空 roles 一律 `''`） */
-function serializeFlowDecl(decl) {
-	if (decl === null || decl.roles.length === 0) return "";
-	return JSON.stringify({
-		roles: decl.roles,
-		requireReview: decl.requireReview
-	});
-}
-/** `rooms.plan_review` 原始值 → 批准记录：'' / 坏 JSON → null */
-function parsePlanReview(raw) {
-	if (raw === "") return null;
-	try {
-		const parsed = JSON.parse(raw);
-		if (typeof parsed.planPath !== "string") return null;
-		const tasks = Array.isArray(parsed.tasks) ? parsed.tasks.filter((task) => typeof task === "string" && task !== "") : [];
-		const consumed = Array.isArray(parsed.consumed) ? parsed.consumed.filter((task) => typeof task === "string" && task !== "") : [];
-		return {
-			planPath: parsed.planPath,
-			tasks,
-			consumed,
-			approvedAt: typeof parsed.approvedAt === "string" ? parsed.approvedAt : "",
-			approvedBy: typeof parsed.approvedBy === "string" ? parsed.approvedBy : ""
-		};
-	} catch {
-		return null;
-	}
-}
-/**
-* 房间级流程设置（M26 / D82）：启用/关闭/改角色集合。循环进行中一律拒绝（先 end）。
-* 角色名必须在**房间名册**里（否则循环里派不出去）。
-* @throws RoomError 三段式（未开启 / 循环中 / 角色缺失 / 角色为空）
-*/
-function updateRoomFlow(db, input) {
-	const row = getRoomRow(db, input.roomId);
-	if (row === void 0) throw new RoomError("room-not-enabled", input.roomId, `会话 ${input.roomId} 未开启 TeamAgents 群聊`, "流程是房间级设置；先在空白会话上开启群聊（enable）再配置。");
-	if (row.loop_state === "active") throw new RoomError("loop-active", input.roomId, "循环进行中，不能修改流程设置", "先结束循环（teamagents_loop action:end 或页签上的「结束循环」），再改流程角色 / 开关。");
-	let decl = null;
-	if (input.enabled) {
-		const roles = [...new Set(input.roles.map((role) => role.trim()).filter((role) => role !== ""))];
-		if (roles.length === 0) throw new RoomError("roles-empty", input.roomId, "启用流程至少要选一个流程角色", "roles 传名册里的角色名（例如 [\"方案细化\",\"代码开发\",\"代码审查\",\"测试\"]）；不想启用就传 enabled:false。");
-		const names = new Set(listRoomMemberRows(db, row.id).map((member) => parseMemberSnapshot(member).name.toLowerCase()));
-		const missing = roles.filter((role) => !names.has(role.toLowerCase()));
-		if (missing.length > 0) throw new RoomError("flow-role-missing", input.roomId, `流程角色不在房间名册里：${missing.join("、")}`, "只选名册里的角色（GET /teamagents/sessions/:id 的 roster 可查）；要加角色请重新开房（房间名册是开启时的快照）。");
-		decl = {
-			roles,
-			requireReview: input.requireReview
-		};
-	}
-	db.prepare("UPDATE rooms SET flow_decl = ?, loop_state = 'idle', loop_task = '' WHERE id = ?").run(serializeFlowDecl(decl), row.id);
-	return loadRoomFlow(db, row.id);
-}
-/** 读房间流程状态（房间不存在 → undefined；未启用流程 → enabled=false 的零值） */
-function loadRoomFlow(db, sessionId) {
-	const row = getRoomRow(db, sessionId);
-	if (row === void 0) return void 0;
-	const decl = parseFlowDecl(row.flow_decl);
-	return {
-		enabled: decl !== null,
-		roles: decl?.roles ?? [],
-		requireReview: decl?.requireReview ?? false,
-		loopState: row.loop_state === "active" ? "active" : "idle",
-		loopTask: row.loop_task,
-		planReview: parsePlanReview(row.plan_review)
-	};
-}
 /** 房间层错误（summary/hint 在本层，state 由 describeRoomError 按 code + sessionId 补） */
 var RoomError = class extends Error {
 	code;
@@ -1271,10 +1381,9 @@ var RoomError = class extends Error {
 };
 /**
 * 快照列的 json 键序与 Role 字段一一对应（camelCase 出接口，设计 §4.3）。
-* `lifecycle`（M13 / D60；M24 / D80 收口）：按分组开启时传**分组生效值**，手选角色开启时
-* 取缺省 `resident`——房间快照始终固化生效值，房间内语义稳定（D3）。
+* v1.14 / D85–D89：会话策略（lifecycle）彻底移除——快照不再写该键（旧快照里残留的键读路径忽略）。
 */
-function snapshotOfRole(role, lifecycle = "resident") {
+function snapshotOfRole(role) {
 	return JSON.stringify({
 		name: role.name,
 		description: role.description,
@@ -1284,16 +1393,14 @@ function snapshotOfRole(role, lifecycle = "resident") {
 		reasoningEffort: role.reasoningEffort,
 		color: role.color,
 		avatar: role.avatar,
-		lifecycle,
 		agentPreset: role.agentPreset
 	});
 }
 /**
 * 快照 json → 成员视图（坏 json 不抛：缺字段退回空值，名册不崩）；导出给 member-status.ts 复用。
-* `lifecycle` 对 v4 之前写入的旧快照（没有该字段）回填 `resident`——旧房间语义就是常驻成员，
-* 升级后不需要迁移历史快照（M8 / D29）；`agentPreset` 对 v5 之前的旧快照回填空串（M9 / D36，
-* 空 = 继承 Lead 组合，与旧房间语义一致）；`avatar` 对 v6 之前的旧快照回填空串（M11 / D41，
-* 空 = 自动头像，客户端按角色名散列——旧房间同样不需要迁移快照）。
+* `agentPreset` 对 v5 之前的旧快照回填空串（M9 / D36，空 = 继承 Lead 组合，与旧房间语义一致）；
+* `avatar` 对 v6 之前的旧快照回填空串（M11 / D41，空 = 自动头像，客户端按角色名散列）。
+* v1.14：旧快照里的 `lifecycle` 键一律忽略（不读、不回填——字段本身已无任何语义）。
 */
 function parseMemberSnapshot(row) {
 	let parsed = {};
@@ -1309,7 +1416,6 @@ function parseMemberSnapshot(row) {
 		reasoningEffort: typeof parsed.reasoningEffort === "string" ? parsed.reasoningEffort : "",
 		color: typeof parsed.color === "string" ? parsed.color : "",
 		avatar: typeof parsed.avatar === "string" ? parsed.avatar : "",
-		lifecycle: parsed.lifecycle === "task" ? "task" : "resident",
 		agentPreset: typeof parsed.agentPreset === "string" ? parsed.agentPreset : ""
 	};
 }
@@ -1328,7 +1434,7 @@ function parseWriteScopes(raw) {
 	return parsed.filter((entry) => typeof entry === "string");
 }
 function getRoomRow(db, sessionId) {
-	return db.prepare("SELECT id, team_id, team_name, status, enabled_at, last_activity, scratch_dir, pipeline, team_prompt, flow_decl, loop_state, loop_task, plan_review FROM rooms WHERE id = ?").get(sessionId);
+	return db.prepare("SELECT id, team_id, team_name, status, enabled_at, last_activity, scratch_dir, team_prompt, flow_graph, flow_run FROM rooms WHERE id = ?").get(sessionId);
 }
 function listRoomMemberRows(db, roomId) {
 	return db.prepare("SELECT room_id, role_id, snapshot, child_session_id, child_name, member_status, joined_at, last_active_at, dispatch_count, write_scopes FROM room_members WHERE room_id = ? ORDER BY role_id ASC").all(roomId);
@@ -1337,7 +1443,7 @@ function listRoomMemberRows(db, roomId) {
 function roomExists(db, sessionId) {
 	return getRoomRow(db, sessionId) !== void 0;
 }
-/** 读章程所需的房间（rooms + 成员快照投影 + 流水线摘要）；未开启返回 undefined */
+/** 读章程所需的房间（rooms + 成员快照投影）；未开启返回 undefined */
 function loadLeadRoom(db, sessionId) {
 	const row = getRoomRow(db, sessionId);
 	if (row === void 0) return void 0;
@@ -1349,23 +1455,7 @@ function loadLeadRoom(db, sessionId) {
 		members: listRoomMemberRows(db, row.id).map((member) => ({
 			roleId: member.role_id,
 			...parseMemberSnapshot(member)
-		})),
-		pipeline: leadRoomPipelineOf(db, row.id, row.pipeline),
-		flow: loadRoomFlow(db, row.id) ?? null
-	};
-}
-/**
-* rooms.pipeline 列 → 章程用的摘要（M12 / T3）：未声明（NULL/坏 JSON）→ null；
-* 任务数直接数 room_tasks 行（章程只需「M 任务」的展示值，不解析任务内容）。
-*/
-function leadRoomPipelineOf(db, roomId, raw) {
-	const definition = parsePipelineDefinition(raw);
-	if (definition === null) return null;
-	const count = db.prepare("SELECT COUNT(*) AS n FROM room_tasks WHERE room_id = ?").get(roomId);
-	return {
-		stages: definition.stages.length,
-		tasks: count.n,
-		autoAdvance: definition.autoAdvance
+		}))
 	};
 }
 /**
@@ -1397,13 +1487,12 @@ function raiseAlreadyEnabled(sessionId) {
 * 开启房间（校验链全 400 三段式，顺序固定：会话存在 → 空白 → 未开启过 → 分组/角色有效）。
 * M5 P1-6：角色的「启用」开关真生效——roleIds 含停用角色 → 400；按分组开启时跳过停用成员
 * （全停用 → 400）。已开启房间仍按快照运行（不受角色库后续改动影响）。
-* M8：成员快照同时固化角色的 `lifecycle`（D29，房间内稳定）；`scratchDir` 由 Host 解析并传入
-* （D32，本层只落库；未传/创建失败 = NULL，开启照常成功）。
+* M8：`scratchDir` 由 Host 解析并传入（D32，本层只落库；未传/创建失败 = NULL，开启照常成功）。
 * M9：快照同时固化角色的 `agentPreset`（D36，房间内稳定）；空串照原样落库 = 继承 Lead 组合。
-* M13 / D60；M24 / D80 收口：按分组开启时 `lifecycle` 固化**分组生效值**（覆盖 ?? 常驻）；
-* 手选 roleIds 开启没有分组会话策略可继承，一律 `resident`。成员快照结构与语义不变。
 * M16 / D71：按分组开启时同时快照 `teams.prompt` 到 `rooms.team_prompt`（手选 roleIds → `''`）；
 * 此后改分组不影响已开启房间（D3），章程注入读的是快照。
+* v1.14 / M28：按 `team.kind` 快照 `rooms.flow_graph`（flow 组写整图 JSON，plain 与手选写 `''`）；
+* `flow_run` 恒 `''`（引擎写入留给 M28-2），旧房间缺省 `''` → 行为等同普通任务组。
 * 动作（单事务）：插 rooms 行 + room_members 快照（全员 not_started，**不拉起任何子代理**，
 * D13 惰性）+ 落一条 system 消息「群聊已开启，共 N 名成员」。
 */
@@ -1418,38 +1507,26 @@ async function enableRoom(db, input, deps) {
 	let teamName;
 	let roleIds;
 	/**
-	* 按分组开启时的生效会话策略（M13 / D60；M24 / D80）：`member.lifecycleOverride || 'resident'`
-	* 由 db 层派生进 `TeamRoleEntry.lifecycle`。手选 roleIds 路径保持 null —— 快照取缺省常驻。
-	*/
-	let lifecycleByRole = null;
-	/**
 	* 团队约定快照（M16 / D71）：按 teamId 开启复制 `teams.prompt`；手选 roleIds 开启为 `''`
 	* （手选没有分组级约定可快照）。与成员快照同事务落库，房间内此后改分组不再生效（D3）。
 	*/
 	let teamPrompt = "";
-	/** M26 / D82：流程声明快照（按分组开启且模板非空、且未显式 flow:false 时写入） */
-	let flowDecl = null;
+	/** v1.14：分组二分 + 图快照（手选角色开启恒 plain/空图，行为与旧版完全一致） */
+	let teamKind = "plain";
+	let flowGraph = "";
 	if (input.teamId !== void 0) {
 		const team = getTeam(db, input.teamId);
 		if (team === void 0) throw new RoomError("team-not-found", sessionId, `预分组 ${input.teamId} 不存在`, "它可能已被删除；GET /teamagents/teams 查看当前列表后换一个分组。");
 		if (team.roles.length === 0) throw new RoomError("team-empty", sessionId, `预分组「${team.name}」名册为空`, "空分组无法建群；先 PUT /teamagents/teams/" + team.id + " 给它配置 roleIds，或改用手选角色方式开启。");
 		teamId = team.id;
 		teamName = team.name;
-		lifecycleByRole = new Map(team.roles.map((entry) => [entry.roleId, entry.lifecycle]));
+		teamKind = team.kind;
 		teamPrompt = team.prompt;
 		const teamRoleIds = team.roles.map((entry) => entry.roleId);
 		const disabledIds = new Set(disabledRolesOf(db, teamRoleIds).map((role) => role.id));
 		roleIds = teamRoleIds.filter((roleId) => !disabledIds.has(roleId));
 		if (roleIds.length === 0) throw new RoomError("team-no-enabled-members", sessionId, `预分组「${team.name}」没有启用的成员`, "该分组的角色都处于停用状态；在 TeamAgents 配置页启用至少一个角色，或改用手选角色方式开启。");
-		if (team.flowTemplate !== null && input.flow !== false) {
-			const enabledNames = new Set(team.roles.filter((entry) => !disabledIds.has(entry.roleId)).map((entry) => entry.name.toLowerCase()));
-			const missing = team.flowTemplate.roles.filter((role) => !enabledNames.has(role.toLowerCase()));
-			if (missing.length > 0) throw new RoomError("flow-role-missing", sessionId, `分组「${team.name}」的流程声明引用了不在名册里的角色：${missing.join("、")}`, "把这些角色加进分组并启用，或修改分组的流程声明（teamagents_team action:update 传 flowTemplate）后再开启房间。");
-			flowDecl = {
-				roles: [...team.flowTemplate.roles],
-				requireReview: team.flowTemplate.requireReview
-			};
-		}
+		if (teamKind === "flow") flowGraph = serializeFlowGraph(team.graph);
 	} else {
 		teamId = null;
 		teamName = null;
@@ -1467,18 +1544,18 @@ async function enableRoom(db, input, deps) {
 	const now = deps.gen.now();
 	return db.transaction(() => {
 		if (getRoomRow(db, sessionId) !== void 0) raiseAlreadyEnabled(sessionId);
-		db.prepare("INSERT INTO rooms (id, team_id, team_name, status, enabled_at, last_activity, scratch_dir, team_prompt, flow_decl) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)").run(sessionId, teamId, teamName, "active", now, now, scratchDir, teamPrompt, serializeFlowDecl(flowDecl));
+		db.prepare("INSERT INTO rooms (id, team_id, team_name, status, enabled_at, last_activity, scratch_dir, team_prompt, flow_graph, flow_run) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)").run(sessionId, teamId, teamName, "active", now, now, scratchDir, teamPrompt, flowGraph, "");
 		const insertMember = db.prepare("INSERT INTO room_members (room_id, role_id, snapshot, child_session_id, child_name, member_status, joined_at, last_active_at, dispatch_count) VALUES (?, ?, ?, NULL, NULL, ?, NULL, NULL, 0)");
 		for (const roleId of roleIds) {
 			const role = getRole(db, roleId);
-			insertMember.run(sessionId, roleId, snapshotOfRole(role, lifecycleByRole?.get(roleId) ?? "resident"), "not_started");
+			insertMember.run(sessionId, roleId, snapshotOfRole(role), "not_started");
 		}
 		insertRoomMessage(db, {
 			roomId: sessionId,
 			kind: "system",
 			authorRoleId: null,
 			authorName: "TeamAgents",
-			content: flowDecl === null ? `群聊已开启，共 ${roleIds.length} 名成员` : `群聊已开启，共 ${roleIds.length} 名成员；流程已启用：${flowDecl.roles.join(" → ")}（循环外不可派这些角色${flowDecl.requireReview ? "；进入循环前需方案审阅批准" : ""}）`,
+			content: teamKind === "flow" ? `群聊已开启，共 ${roleIds.length} 名成员；流程任务组已启用（图快照 ${flowGraph === "" ? "缺失" : "已固化"}）` : `群聊已开启，共 ${roleIds.length} 名成员`,
 			ts: now,
 			sourceSession: null,
 			sourceSeq: null,
@@ -1509,7 +1586,7 @@ function disableRoom(db, sessionId) {
 function isRoomLocked(db, sessionId) {
 	return db.prepare("SELECT 1 AS one FROM room_messages WHERE room_id = ? AND kind = ? LIMIT 1").get(sessionId, "user") !== void 0;
 }
-/** 读 dispatch 房间（rooms 行 + 成员快照 + 生命周期列）；房间不存在返回 undefined */
+/** 读 dispatch 房间（rooms 行 + 成员快照 + 派发簿记列）；房间不存在返回 undefined */
 function loadDispatchRoom(db, sessionId) {
 	const row = getRoomRow(db, sessionId);
 	if (row === void 0) return void 0;
@@ -1591,8 +1668,7 @@ function loadProjectionRoom(db, sessionId) {
 				roleId: member.role_id,
 				name: snapshot.name,
 				color: snapshot.color,
-				childSessionId: member.child_session_id,
-				lifecycle: snapshot.lifecycle
+				childSessionId: member.child_session_id
 			};
 		})
 	};
@@ -1644,24 +1720,6 @@ function postSystemMessage(db, roomId, content, gen) {
 	}))();
 }
 /**
-* 插一条流水线 system 播报（meta.pipeline 供客户端渲染徽标 chip；M12 的 6 个播报点与
-* M14 对账暂停播报共用本函数，meta 形状一字不差）。ts 由调用方注入时钟（既有调用点
-* 复用结算时刻的 `now`，不另取时钟）；返回房内 seq。
-*/
-function postPipelineSystemMessage(db, input) {
-	return insertRoomMessage(db, {
-		roomId: input.roomId,
-		kind: "system",
-		authorRoleId: null,
-		authorName: "TeamAgents",
-		content: input.content,
-		ts: input.ts,
-		sourceSession: null,
-		sourceSeq: null,
-		meta: JSON.stringify({ pipeline: input.meta })
-	});
-}
-/**
 * 成员行状态直接迁移到 ended（M4 用户主动中断）：带 child_session_id 守卫——
 * 成员重拉后旧 child 的迟到事件/旧请求不覆盖新行。
 * @returns 是否命中并迁移（未命中=false）
@@ -1673,9 +1731,9 @@ function markMemberEnded(db, input) {
 /**
 * 活性对账的成员行收口（M14 / D63，设计 §24.4）：把「running 但其实已不在运行」的行迁移到
 * **可复用态 `idle`**——M24 / D80 起 resident 与 task 同口径：对账不是用户动作，不能替用户做
-* 「本轮结束」的裁决，所以单任务成员也不在这里退场（退场只由流水线任务结算 / reset_team 触发）。
+* 「本轮结束」的裁决，所以任何成员都不在这里退场（退场只由用户停止 / 重置团队触发）。
 *
-* 与 {@link markMemberEnded} 的差别：那是用户主动中断（一律 ended）且无生命周期分叉。
+* 与 {@link markMemberEnded} 的差别：那是用户主动中断（一律 ended）；对账只纠正「假 running」。
 *
 * 守卫口径：`child_session_id` + `member_status='running'` 双条件——成员重拉后旧 child 的
 * 迟到事件/并发状态变化不会覆盖新行；对账可重复调用（第二次 changes=0）。
@@ -1686,29 +1744,54 @@ function markMemberInactive(db, input) {
 	return Number(result.changes) > 0;
 }
 /**
-* 本轮任务结束的成员收尾（M24 / D80，设计 §31.3）：把房间内**单任务**成员置 `ended`，
-* 下一轮派发自然拉起全新子会话；常驻成员一律不动。
+* 团队重置（`teamagents_reset_team`；v1.14 起语义 = **成员全量重置**，与会话策略无关）：
+* - 在跑的成员先 `subagents.interrupt`（fire-and-return；缺失/失败 → 400 三段式，簿记未改动），
+*   同一事务内先 `markMemberEnded` 收口（沿用旧实现：带 child 守卫）；
+* - 随后单事务把**每个已激活过**的成员清成「已重置（还未激活）」：
+*   `child_session_id = NULL` + `member_status = 'reset'`（`clearMemberSession`，db.ts 唯一写入点），
+*   并清理调度簿记——`child_name = NULL`、`dispatch_count = 0`、`write_scopes = '[]'`
+*   （D59：重拉前旧会话/计数/写域声明都不复活）；
+* - `not_started` 的成员本来就没有会话，保持「未激活」不动；
+* - 落一条 system 播报「本轮结束：N 名成员已重置（M 个在跑已中断）」。
 *
-* 收尾口径（只改成员行，**不中断任何在跑的会话**）：
-* - `not_started` / `ended`：本就是未激活 / 已退场，跳过（幂等，重复调用零动作）；
-* - `running`：跳过——它可能在做本轮之外的临时工作（流水线房间允许 ad-hoc 派发），替用户中断
-*   会吞掉正在产出的结果；这一行等它自己结束（回 idle）后，由**下一轮结束时的收尾**统一处理
-*   （本轮内可能被短暂复用，属已知边界，见设计 §31.4）。
-* - `idle` / `error`：置 `ended`（退场），并返回名字供调用方播报。
-*
-* @returns 本次被收尾的成员名（按名册 rowid 顺序；空数组 = 没有可收尾的单任务成员）
+* 名册、群聊历史与产物目录都不动；下一次 @/派发走投递矩阵的拉起分支（新子会话）。
+* @throws RoomError 三段式（未开启 / 中断通道不可用 / 中断失败）
 */
-function retireTaskMembers(db, roomId) {
-	const rows = db.prepare("SELECT role_id, snapshot, member_status FROM room_members WHERE room_id = ? ORDER BY rowid ASC").all(roomId);
-	const retired = [];
-	for (const row of rows) {
-		const snapshot = parseMemberSnapshot(row);
-		if (snapshot.lifecycle !== "task") continue;
-		if (row.member_status === "not_started" || row.member_status === "ended" || row.member_status === "running") continue;
-		db.prepare("UPDATE room_members SET member_status = 'ended' WHERE room_id = ? AND role_id = ?").run(roomId, row.role_id);
-		retired.push(snapshot.name);
+function resetTeam(db, roomId, deps) {
+	const room = loadDispatchRoom(db, roomId);
+	if (room === void 0) throw new RoomError("room-not-enabled", roomId, `会话 ${roomId} 未开启 TeamAgents 群聊`, "只有在房间会话上才能重置团队；GET /teamagents/sessions/:id 确认房间状态。");
+	const targets = room.members.filter((member) => member.memberStatus !== "not_started");
+	const running = targets.filter((member) => member.memberStatus === "running" && member.childSessionId !== null);
+	let interrupted = 0;
+	if (running.length > 0) {
+		const subagents = deps.subagents;
+		if (typeof subagents?.interrupt !== "function") throw new RoomError("interrupt-unavailable", roomId, "重置团队失败：宿主 subagents 中断通道不可用", "当前宿主组合缺少 subagents.interrupt；重启 DSH 或检查插件服务组合后重试（团队簿记未改动）。");
+		for (const member of running) try {
+			subagents.interrupt(member.childSessionId, { kind: "user" });
+			interrupted += 1;
+		} catch (error) {
+			throw new RoomError("interrupt-failed", roomId, `中断在跑成员 ${member.name} 失败：${error instanceof Error ? error.message : String(error)}`, "稍后重试；已发出的中断指令不会回滚，刷新名册确认成员状态后再操作。");
+		}
 	}
-	return retired;
+	const systemSeq = db.transaction(() => {
+		for (const member of running) if (member.childSessionId !== null) markMemberEnded(db, {
+			roomId,
+			roleId: member.roleId,
+			childSessionId: member.childSessionId
+		});
+		const clearBookkeeping = db.prepare("UPDATE room_members SET child_name = NULL, dispatch_count = 0, write_scopes = '[]' WHERE room_id = ? AND role_id = ?");
+		for (const member of targets) {
+			clearMemberSession(db, roomId, member.roleId);
+			clearBookkeeping.run(roomId, member.roleId);
+		}
+		return postSystemMessage(db, roomId, `本轮结束：${targets.length} 名成员已重置（${interrupted} 个在跑已中断），下一轮 @/派发将拉起全新子代理`, deps.gen);
+	})();
+	return {
+		ok: true,
+		cleared: targets.length,
+		interrupted,
+		systemSeq
+	};
 }
 /** 全部房间 id（重放对齐遍历用，按 id 升序稳定） */
 function listRoomIds(db) {
@@ -1792,21 +1875,12 @@ function getRoomState(db, sessionId) {
 				avatar: snapshot.avatar,
 				memberStatus: member.member_status,
 				statusKind: displayStatusOf(member.member_status, member.joined_at),
-				lifecycle: snapshot.lifecycle,
 				agentPreset: snapshot.agentPreset,
 				model: modelBadgeOf(snapshot)
 			};
 		}),
 		locked: isRoomLocked(db, row.id),
-		counts: { messages: countRoomMessages(db, row.id) },
-		flow: loadRoomFlow(db, row.id) ?? {
-			enabled: false,
-			roles: [],
-			requireReview: false,
-			loopState: "idle",
-			loopTask: "",
-			planReview: null
-		}
+		counts: { messages: countRoomMessages(db, row.id) }
 	};
 }
 /**
@@ -1850,7 +1924,7 @@ function postLeadMessage(db, sessionId, content, gen, meta = null) {
 *   轮询走 getRoomState，只读 room_members；群聊页签轮询走 listRoomMessages，带游标）；
 * - 一次扫描是一张房间的小表 + 每行一次 Map set，千级消息仍是毫秒级；
 * - 要压成 O(名册) 需要 `(room_id, author_role_id, seq)` 索引（留待下一次迁移，v4 已被 M8
-*   的角色 lifecycle / 房间 scratch_dir 占用）。为一次低频工具调用的观感开 schema 迁移不划算
+*   的房间 scratch_dir 占用）。为一次低频工具调用的观感开 schema 迁移不划算
 *   （Task 14 brief 明确选注释方案），量级变化时再迁移。
 */
 function rosterSummary(db, sessionId) {
@@ -1881,7 +1955,6 @@ function rosterSummary(db, sessionId) {
 				color: snapshot.color,
 				avatar: snapshot.avatar,
 				memberStatus: member.member_status,
-				lifecycle: snapshot.lifecycle,
 				agentPreset: snapshot.agentPreset,
 				dispatchCount: member.dispatch_count,
 				...writeScopes.length === 0 ? {} : { writeScopes },
@@ -1932,8 +2005,8 @@ function roomErrorState(code, sessionId) {
 		case "roles-empty":
 		case "roles-duplicate": return "请求未被处理，数据未改动；手选角色清单校验未通过。";
 		case "role-disabled": return "请求未被处理，数据未改动；清单里有已停用的角色。";
-		case "flow-role-missing": return "请求未被处理，房间未开启；分组的流程声明与名册不一致。";
-		case "loop-active": return "请求未被处理，房间仍处于循环中；先结束循环（teamagents_loop action:end）。";
+		case "interrupt-unavailable": return "请求未被处理，团队簿记未改动；宿主 subagents 中断通道不可用。";
+		case "interrupt-failed": return "请求未完成：部分在跑成员可能已收到中断指令，团队簿记未改动。";
 		case "room-not-enabled": return `该会话尚未开启 TeamAgents 群聊（GET /teamagents/sessions/${sessionId} 返回 enabled:false）。`;
 		case "room-locked": return `该房间已有用户消息（锁定），无法取消；GET /teamagents/sessions/${sessionId} 可查看当前状态。`;
 	}
@@ -1970,14 +2043,13 @@ var ROLE_INPUT_FIELDS = [
 	"enabled",
 	"agentPreset"
 ];
-/** 预分组输入字段（members 有序即成员顺序；roleIds 为旧纯选择入口，二者互斥；prompt = 团队约定） */
+/** 预分组输入字段（roleIds 有序即成员顺序；prompt = 团队约定。v1.14：flow 组的 kind/graph
+* 由 M28-3 的工具面接入，本里程碑只在 REST/db 层生效） */
 var TEAM_INPUT_FIELDS = [
 	"name",
 	"description",
 	"prompt",
-	"flowTemplate",
-	"roleIds",
-	"members"
+	"roleIds"
 ];
 /** action 的统一说明（两个工具共用：必填项随动作变化） */
 var ACTION_DESCRIPTION = "动作：list 查看（无其它必填）、create 新建（name 必填）、update 修改（id 必填）、delete 删除（id 与 confirm: true 必填）、duplicate 复制（id 必填；name 可选，省略则自动 `<原名>-副本`，被占用时递增 -副本2/-副本3…）";
@@ -2058,29 +2130,6 @@ var TEAM_VIEW_SCHEMA = {
 			description: "团队约定全文（M16 / D71；≤4000 字符，换行原样）：**仅 list + includePrompt:true 或 create/update/duplicate 回执时返回**；list 默认省略该键（用 hasPrompt 判断有无）"
 		},
 		memberCount: { type: "integer" },
-		hasFlow: {
-			type: "boolean",
-			description: "是否声明了开发循环流程（M26 / D82）：true = 开房时快照进房间，循环内只能派 roles 里的角色。list 默认只给这个布尔值，要读全文加 includePrompt:true"
-		},
-		flowTemplate: {
-			oneOf: [{
-				type: "object",
-				properties: {
-					roles: {
-						type: "array",
-						items: { type: "string" },
-						description: "循环内可被派发的角色名（顺序无意义）"
-					},
-					requireReview: {
-						type: "boolean",
-						description: "进入循环前是否必须有任务规划签发的方案审阅批准"
-					}
-				},
-				required: ["roles", "requireReview"],
-				additionalProperties: false
-			}, { type: "null" }],
-			description: "流程声明全文（M26 / D82）：**仅 list + includePrompt:true 或 create/update/duplicate 回执时返回**；null = 无流程"
-		},
 		members: {
 			type: "array",
 			items: {
@@ -2089,29 +2138,13 @@ var TEAM_VIEW_SCHEMA = {
 					id: { type: "string" },
 					name: { type: "string" },
 					color: { type: "string" },
-					enabled: { type: "boolean" },
-					lifecycle: {
-						type: "string",
-						enum: ["resident", "task"],
-						description: "成员的**生效**会话策略（展示用）：resident 常驻 / task 单任务（本轮任务内复用会话，本轮结束退场）"
-					},
-					lifecycleOverride: {
-						type: "string",
-						enum: [
-							"",
-							"resident",
-							"task"
-						],
-						description: "分组级覆盖值：\"\" = 未覆盖（按常驻生效），task / resident = 本分组对该成员的覆盖（M13 / D60；M24 起是唯一设置位置）"
-					}
+					enabled: { type: "boolean" }
 				},
 				required: [
 					"id",
 					"name",
 					"color",
-					"enabled",
-					"lifecycle",
-					"lifecycleOverride"
+					"enabled"
 				],
 				additionalProperties: false
 			}
@@ -2122,7 +2155,6 @@ var TEAM_VIEW_SCHEMA = {
 		"name",
 		"description",
 		"hasPrompt",
-		"hasFlow",
 		"memberCount",
 		"members"
 	],
@@ -2191,7 +2223,7 @@ function jsonSafe$1(value) {
 	return JSON.parse(JSON.stringify(value));
 }
 /** args 归一成对象（宿主按 schema 校验，这里只防御非对象形态） */
-function argsOf$1(args) {
+function argsOf(args) {
 	return args !== null && typeof args === "object" && !Array.isArray(args) ? args : {};
 }
 /** 只取出现的字段（未出现的键由 db 层保持原值/补默认值） */
@@ -2258,9 +2290,11 @@ function validRolesState(deps, db) {
 }
 /** 类型化错误 → 三段式（透传校验层的 summary/hint，state 段补当前库状态）；未知错误原样抛 */
 function adaptConfigError(deps, error, db) {
+	if (error instanceof FlowGraphInvalidError) toolError$1(error.issue.summary, error.issue.hint, error.graphState);
+	if (error instanceof TeamKindImmutableError) toolError$1(error.message, "要换模式请新建或复制一个任务组（duplicate 可先复制再重建）；现有分组保持原模式。", error.state());
 	if (error instanceof FieldValidationError) toolError$1(error.issue.summary, error.issue.hint, libraryState(deps, db));
 	if (error instanceof DuplicateRoleNameError) toolError$1(`角色名「${error.requested}」与已有角色「${error.existing}」重名（角色名不区分大小写）。`, "换一个角色名（名字里不能有任何空白字符）；要改既有角色请用 action:update + id。", libraryState(deps, db));
-	if (error instanceof UnknownRoleIdsError) toolError$1(error.message, "roleIds / members[].roleId 里只能放已存在的角色 id（先 action:list 查），数组顺序即成员顺序；不确定成员时就省略。", validRolesState(deps, db));
+	if (error instanceof UnknownRoleIdsError) toolError$1(error.message, "roleIds 里只能放已存在的角色 id（先 action:list 查），数组顺序即成员顺序；不确定成员时就省略。", validRolesState(deps, db));
 	throw error;
 }
 /** id 不存在 → 三段式（hint 明确先 list 取 id） */
@@ -2316,33 +2350,28 @@ function roleIndex(db) {
 	return new Map(listRoles(db).map((role) => [role.id, role]));
 }
 /**
-* 预分组视图（成员顺序即 team.roles 顺序，不排序；lifecycle 为生效值，lifecycleOverride 为覆盖值）。
+* 预分组视图（成员顺序即 team.roles 顺序，不排序）。
 * M16 / D71：团队约定全文只在 `withPrompt` 时返回——list 默认只给 `hasPrompt` 布尔
 * （工具结果进模型上下文，N 个分组 × 4000 字符是固定开销）；create/update/duplicate 回执
 * 与 `list + includePrompt:true` 才带全文。REST `GET /teams` 不受影响，恒返回全文。
+* v1.14：会话策略已移除（成员只剩 id/name/color/enabled）；`:kind/graph` 由 M28-3 接入。
 */
 function teamView(team, roles, withPrompt) {
 	const members = team.roles.map((entry) => ({
 		id: entry.roleId,
 		name: entry.name,
 		color: entry.color,
-		enabled: roles.get(entry.roleId)?.enabled ?? false,
-		lifecycle: entry.lifecycle,
-		lifecycleOverride: entry.lifecycleOverride
+		enabled: roles.get(entry.roleId)?.enabled ?? false
 	}));
 	const view = {
 		id: team.id,
 		name: team.name,
 		description: team.description,
 		hasPrompt: team.prompt !== "",
-		hasFlow: team.flowTemplate !== null,
 		memberCount: members.length,
 		members
 	};
-	if (withPrompt) {
-		view.prompt = team.prompt;
-		view.flowTemplate = team.flowTemplate;
-	}
+	if (withPrompt) view.prompt = team.prompt;
 	return view;
 }
 /** 删角色回执的级联影响：team id → team name（团队仍存在，删角色不删分组） */
@@ -2366,10 +2395,9 @@ function teamNamesByRole(db) {
 	}
 	return names;
 }
-/** 字段比较：数组按元素逐个比（order 也算改动），对象按结构比（M26 的 flowTemplate），其余按值比 */
+/** 字段比较：数组按元素逐个比（order 也算改动），其余按值比 */
 function sameFieldValue(before, after) {
 	if (Array.isArray(before) && Array.isArray(after)) return before.length === after.length && before.every((value, index) => value === after[index]);
-	if (before !== null && typeof before === "object" || after !== null && typeof after === "object") return JSON.stringify(before) === JSON.stringify(after);
 	return before === after;
 }
 /** update 回执的 changed：只统计补丁里出现的字段，且值确实变了（空数组=补丁与库中原值相同） */
@@ -2398,41 +2426,7 @@ function teamFields(team) {
 		name: team.name,
 		description: team.description,
 		prompt: team.prompt,
-		flowTemplate: team.flowTemplate,
 		roleIds: team.roles.map((entry) => entry.roleId)
-	};
-}
-/**
-* 成员行差异（M13，F1 收尾）：
-* - `sequence`：roleId+override **序列逐位比较**（含仅重排顺序——sort 确实变了）；
-* - `set`：集合比较（忽略顺序），只看成员集合或任一覆盖值是否变化。
-* `members` 路径用 sequence（重排也是实际改动）；`roleIds` 路径重排已由 `roleIds` 自身表达，
-* 用 set 只补报「成员集合/覆盖」变化，避免重复。
-*/
-function memberRowDiff(before, after) {
-	const sequence = before.roles.length !== after.roles.length || before.roles.some((entry, index) => {
-		const other = after.roles[index];
-		return entry.roleId !== other.roleId || entry.lifecycleOverride !== other.lifecycleOverride;
-	});
-	if (sequence) {
-		const beforeOverrides = new Map(before.roles.map((entry) => [entry.roleId, entry.lifecycleOverride]));
-		const afterOverrides = new Map(after.roles.map((entry) => [entry.roleId, entry.lifecycleOverride]));
-		if (beforeOverrides.size !== afterOverrides.size) return {
-			sequence,
-			set: true
-		};
-		for (const [roleId, override] of beforeOverrides) if (afterOverrides.get(roleId) !== override) return {
-			sequence,
-			set: true
-		};
-		return {
-			sequence,
-			set: false
-		};
-	}
-	return {
-		sequence,
-		set: false
 	};
 }
 function roleTool(deps) {
@@ -2541,7 +2535,7 @@ function roleTool(deps) {
 		},
 		async execute(args, exec) {
 			rejectRoomMemberCaller(deps, exec);
-			const input = argsOf$1(args);
+			const input = argsOf(args);
 			const action = actionOf(deps, input);
 			const id = requiredIdOf(deps, input, action, "role");
 			const db = openOrExplain$1(deps);
@@ -2601,7 +2595,7 @@ function roleTool(deps) {
 function teamTool(deps) {
 	return {
 		name: "teamagents_team",
-		description: "管理预分组（新建/修改/删除/查看/复制）。预分组=开房时选用的角色阵容，成员顺序即群内顺序。可带分组级团队约定（prompt：≤4000 字符，开房时快照进房间、注入 Lead 与每个成员的章程；空=不注入，改它不影响已开启房间）。list 默认只给 hasPrompt（省上下文），要读约定全文加 includePrompt:true；create/update/duplicate 回执恒带全文。成员可逐人设置会话策略（members[].lifecycle：省略或 \"\" = 常驻（缺省），task = 单任务（本轮任务内复用同一子会话，本轮结束退场），resident = 常驻（跨轮复用））。用法：action 选 list/create/update/delete/duplicate；update/delete/duplicate 传 id，delete 还要 confirm: true。duplicate 复制说明、团队约定、成员顺序与逐成员会话策略覆盖，不碰既有房间（快照语义不变）。",
+		description: "管理预分组（新建/修改/删除/查看/复制）。预分组=开房时选用的角色阵容，成员顺序即群内顺序。可带分组级团队约定（prompt：≤4000 字符，开房时快照进房间、注入 Lead 与每个成员的章程；空=不注入，改它不影响已开启房间）。list 默认只给 hasPrompt（省上下文），要读约定全文加 includePrompt:true；create/update/duplicate 回执恒带全文。用法：action 选 list/create/update/delete/duplicate；update/delete/duplicate 传 id，delete 还要 confirm: true。duplicate 复制说明、团队约定与成员顺序，不碰既有房间（快照语义不变）。",
 		parameters: {
 			type: "object",
 			properties: {
@@ -2626,57 +2620,14 @@ function teamTool(deps) {
 					type: "string",
 					description: "团队约定（分组级，可选，≤4000 字符）：整条流程的公共约定（每轮流程/交接规矩/产物落点/术语与门禁口径），开房时快照进房间并注入 Lead 与**每个成员**的章程；空串 = 无约定（零注入）；创建时省略 = 空约定，更新时省略 = 不改（传 \"\" 清空）。改它不影响已开启房间（要生效需重开房间）"
 				},
-				flowTemplate: {
-					oneOf: [{
-						type: "object",
-						properties: {
-							roles: {
-								type: "array",
-								items: { type: "string" },
-								description: "循环内可被派发的角色名（1–8 个、不重复、不含空白；顺序无意义）"
-							},
-							requireReview: {
-								type: "boolean",
-								description: "进入循环前是否必须有任务规划签发的方案审阅批准（缺省 false）"
-							}
-						},
-						required: ["roles"],
-						additionalProperties: false
-					}, { type: "null" }],
-					description: "开发循环声明（M26）：只声明「哪些角色在循环里」，不声明阶段顺序；开房时快照进房间，循环内 Lead 只能派这些角色（+ 常驻角色），出循环重置。null / 省略（更新时）= 无流程 / 不改；改它不影响已开启房间"
-				},
 				roleIds: {
 					type: "array",
 					items: { type: "string" },
-					description: "成员角色 id 的**有序**数组（顺序即群内成员顺序，不要排序）；只做选择/排序，**不改变已有会话策略**（保留成员的既有覆盖，被移除角色的覆盖随之丢弃）；update 传了就全量替换。需要设置/清空会话策略请改用 members。先 action:list 查有效 id"
-				},
-				members: {
-					type: "array",
-					description: "成员数组（与 roleIds 二选一，不能同时给）：每项 { roleId, lifecycle? }；lifecycle 省略或 \"\" = 常驻（缺省），task = 单任务（本轮任务内复用会话，本轮结束退场），resident = 常驻（跨轮复用）。数组顺序即群内成员顺序",
-					items: {
-						type: "object",
-						properties: {
-							roleId: {
-								type: "string",
-								description: "角色 id（role-<uuid>）；先 action:list 查有效 id"
-							},
-							lifecycle: {
-								type: "string",
-								enum: [
-									"",
-									"resident",
-									"task"
-								],
-								description: "该成员在本分组里的会话策略：\"\" 或省略 = 常驻（缺省）；task = 单任务（本轮任务内复用同一子会话，本轮结束退场）；resident = 常驻（跨轮复用）"
-							}
-						},
-						required: ["roleId"],
-						additionalProperties: false
-					}
+					description: "成员角色 id 的**有序**数组（顺序即群内成员顺序，不要排序）；update 传了就全量替换，省略 = 沿用当前名册。先 action:list 查有效 id"
 				},
 				includePrompt: {
 					type: "boolean",
-					description: "list 时是否返回每个分组的团队约定与流程声明全文（缺省 false：只给 hasPrompt / hasFlow 布尔值，省上下文；要读原文时传 true）。create/update/duplicate 回执不受此开关影响，恒带全文"
+					description: "list 时是否返回每个分组的团队约定全文（缺省 false：只给 hasPrompt 布尔值，省上下文；要读原文时传 true）。create/update/duplicate 回执不受此开关影响，恒带全文"
 				},
 				confirm: {
 					type: "boolean",
@@ -2703,7 +2654,7 @@ function teamTool(deps) {
 					changed: {
 						type: "array",
 						items: { type: "string" },
-						description: "update 时实际改动的字段名；成员集合/顺序/会话策略（lifecycle override）有实际差异时也会报 members（members 路径含仅重排顺序；roleIds 路径重排由 roleIds 自身表达、成员增删或覆盖变化才补报 members）；prompt（团队约定）有实际差异时同样报出；空数组 = 无实际改动"
+						description: "update 时实际改动的字段名；roleIds（成员集合/顺序）/ prompt（团队约定）有实际差异时也会报出；空数组 = 无实际改动"
 					}
 				},
 				required: ["ok"],
@@ -2713,7 +2664,7 @@ function teamTool(deps) {
 		},
 		async execute(args, exec) {
 			rejectRoomMemberCaller(deps, exec);
-			const input = argsOf$1(args);
+			const input = argsOf(args);
 			const action = actionOf(deps, input);
 			const id = requiredIdOf(deps, input, action, "team");
 			const db = openOrExplain$1(deps);
@@ -2744,13 +2695,10 @@ function teamTool(deps) {
 					const patch = pickFields(input, TEAM_INPUT_FIELDS);
 					const team = updateTeam(db, id, patch, deps.gen);
 					if (team === void 0) throwNotFound(deps, db, "team", id);
-					const changed = changedFields(teamFields(before), teamFields(team), patch);
-					const rows = memberRowDiff(before, team);
-					if ((Object.hasOwn(patch, "members") ? rows.sequence : rows.set) && !changed.includes("members")) changed.push("members");
 					return jsonSafe$1({
 						ok: true,
 						team: teamView(team, roleIndex(db), true),
-						changed
+						changed: changedFields(teamFields(before), teamFields(team), patch)
 					});
 				}
 				if (input.confirm !== true) rejectTeamDelete(deps, db, id);
@@ -2806,7 +2754,7 @@ function interruptMember(db, input, deps) {
 	if (room === void 0) throw new RoomError("room-not-enabled", input.sessionId, `会话 ${input.sessionId} 未开启 TeamAgents 群聊`, `只有在房间会话上才能停止成员；GET /teamagents/sessions/${input.sessionId} 确认状态。`);
 	const member = room.members.find((entry) => entry.roleId === input.roleId);
 	if (member === void 0) throw new InterruptError("member-not-found", `名册里没有成员 roleId「${input.roleId}」`, `GET /teamagents/sessions/${input.sessionId} 的 roster 里取成员的 roleId 再停止（成员栏停止按钮传的就是它）。`, roomState$1(room));
-	if (!STOPPABLE_STATUSES.has(member.memberStatus) || member.childSessionId === null) throw new InterruptError("member-not-stoppable", `成员 ${member.name} 当前状态是「${memberStatusText$2(member.memberStatus, member.lifecycle)}」，不可停止`, "只有「工作中」或「出错」的成员可停止；「未激活」成员尚未拉起，空闲成员无需停止。", roomState$1(room));
+	if (!STOPPABLE_STATUSES.has(member.memberStatus) || member.childSessionId === null) throw new InterruptError("member-not-stoppable", `成员 ${member.name} 当前状态是「${memberStatusText$2(member.memberStatus)}」，不可停止`, "只有「工作中」或「出错」的成员可停止；「未激活」成员尚未拉起，空闲成员无需停止。", roomState$1(room));
 	if (member.memberStatus === "running") {
 		if (typeof deps.subagents?.interrupt !== "function") throw new InterruptError("interrupt-failed", `停止成员 ${member.name} 失败：宿主 subagents 中断通道不可用`, "当前宿主组合缺少 subagents.interrupt；重启 DSH 或检查插件服务组合后重试。", "请求未被处理，成员状态未改动。");
 		try {
@@ -2834,21 +2782,20 @@ function interruptMember(db, input, deps) {
 /** 三段式 state 段：名册 + 各成员状态（照着改就能过） */
 function roomState$1(room) {
 	if (room.members.length === 0) return "当前名册为空。";
-	const entries = room.members.map((member) => `${member.name}（${memberStatusText$2(member.memberStatus, member.lifecycle)}）`).join("、");
+	const entries = room.members.map((member) => `${member.name}（${memberStatusText$2(member.memberStatus)}）`).join("、");
 	return `当前名册共 ${room.members.length} 名成员：${entries}。`;
 }
 /**
 * member_status 的中文标签（state 段可读性；与 dispatch.ts/mention.ts 同口径）。
-* M8/D30；M24/D80：单任务成员（快照 lifecycle='task'）的 `ended` 是「退场」（本轮任务结束，
-* 下一轮可再投递），与常驻成员的「已结束」区分。调用点都从成员快照拿 lifecycle；拿不到
-* lifecycle（如未来新增的弱形态调用）按常驻语义显示「已结束」，不猜测。
+* v1.14 / D80 收口：会话策略已移除，`ended` 统一叫「已结束」。
 */
-function memberStatusText$2(status, lifecycle) {
+function memberStatusText$2(status) {
 	switch (status) {
 		case "not_started": return "未激活";
+		case "reset": return "已重置（还未激活）";
 		case "running": return "工作中";
 		case "idle": return "空闲";
-		case "ended": return lifecycle === "task" ? "已退场" : "已结束";
+		case "ended": return "已结束";
 		case "error": return "出错";
 		default: return status;
 	}
@@ -2870,13 +2817,10 @@ function roomTitle(teamName) {
 function renderChatHead(room, sender, content, addressee = "你") {
 	return `[群聊] ${roomTitle(room.teamName)} · ${sender} @${addressee}：${content}`;
 }
-/** 名册段：每成员一行「名：一行描述」，单任务（task）成员行尾标「（单任务）」（D29/§19.1） */
+/** 名册段：每成员一行「名：一行描述」（v1.14：会话策略已移除，不再有单任务标注） */
 function rosterLines(members) {
 	if (members.length === 0) return ["（名册为空）"];
-	return members.map((member) => {
-		const oneOff = member.lifecycle === "task" ? "（单任务）" : "";
-		return `- ${member.name}：${member.description === "" ? "（无描述）" : member.description}${oneOff}`;
-	});
+	return members.map((member) => `- ${member.name}：${member.description === "" ? "（无描述）" : member.description}`);
 }
 /** 房间会话临时目录是否就绪（非空字符串；旧 fixture 省略字段按未就绪处理，不渲染该段） */
 function scratchDirOf(room) {
@@ -2904,17 +2848,10 @@ function renderLeadCharter(room, members) {
 		...rosterLines(members),
 		`（共 ${members.length} 名成员；成员在首次被派发或首次被 @ 时才入群——未入群前成员栏显示「未激活」，reset_team 清理后显示「已重置（还未激活）」；期间用户消息由你正常应答。）`
 	];
-	if (scratchDir !== null) lines.push("", `本会话临时目录（全群共享，产物与中间文件都放这里）：${scratchDir}`, "- 单任务成员（名册里标「（单任务）」）在本轮任务内复用同一会话：同一任务可以反复派给它（修问题、补测），上下文不丢；本轮任务结束（流水线结算或你调 teamagents_reset_team）后它才退场，下一轮重新拉起。");
+	if (scratchDir !== null) lines.push("", `本会话临时目录（全群共享，产物与中间文件都放这里）：${scratchDir}`, "- 成员的会话在任务之间保持可复用：同一成员可以反复派发（修问题、补测），上下文不丢；需要换新会话时由你或用户显式重置团队。");
 	const teamPrompt = teamPromptOf(room);
 	if (teamPrompt !== null) lines.push("", "团队约定（分组级 · Host 注入）：", teamPrompt);
 	lines.push("", "派发协议：", "- 收到用户任务先判断「自己答」还是「派成员」：直接对话的问题就自己答；需要角色专属视角、并行推进或大量独立工作时派给成员。", "- 用 teamagents_dispatch({role, task, context?}) 派发或追加任务；首次派发会把该成员拉起入群（惰性创建，不占闲余量）。", "- 派发后在群里用 teamagents_post({content}) 汇报进度、澄清、汇总或收尾；成员完成会以原生结算通知回到你这里，由你决定下一步。", "- 用户 @成员 的消息会直接转投给该成员处理，不需要你中转；无 @ 与 @Lead 的消息由你应答。", "", "状态恢复通道（你的外部记忆，比你的上下文更持久）：", "- teamagents_roster：名册 + 各成员状态 + 每人最近一条消息摘要。", "- teamagents_room_context({limit?})：最近 N 条群消息。", "- 你的上下文被压缩后，先调 teamagents_room_context 恢复现场，再继续编排。", "", "你仍有全部原生能力：subagent、send_message、工具调用、文件读写照旧可用；TeamAgents 的派发协议是引导不是约束。");
-	const pipeline = room.pipeline;
-	if (pipeline !== void 0 && pipeline !== null) lines.push("", `本房间已声明开发流水线（${pipeline.stages} 阶段 / ${pipeline.tasks} 任务，自动推进 ${pipeline.autoAdvance ? "开" : "关"}）：自动推进中的成员结算通知是播报，无需你转发或派发；用户问进度用 teamagents_pipeline_status；暂停/跳过/重试/重建用 teamagents_pipeline_control（sticky 阶段上下文劣化时用 rebuild 换新会话）。`);
-	const flow = room.flow;
-	if (flow !== void 0 && flow !== null && flow.enabled) {
-		const loop = flow.loopState === "active" ? `循环中：${flow.loopTask}` : "当前空闲（未进入循环）";
-		lines.push("", `本房间已启用开发循环（流程角色：${flow.roles.join("、")}；${loop}）：`, "- 未进入循环时不能派这些角色（teamagents_dispatch 会被拒绝）；用 teamagents_loop({action:\"start\", task}) 进入循环，action:\"end\" 结束并把它们重置。", "- 循环内顺序由你决定：谁先谁后、回退给谁按问题派发即可；角色只负责自己那份分工，发现问题报给你，由你决定派谁。", ...flow.requireReview ? ["- 进入循环前需要「任务规划」签发方案审阅批准（teamagents_plan_approve）；没有批准时 start 会被拒绝。"] : []);
-	}
 	return lines.join("\n");
 }
 /**
@@ -2924,12 +2861,11 @@ function renderLeadCharter(room, members) {
 * 模型调用完成入群+开工，D13）；任务段标题按触发源区分（dispatch=Lead 派发、
 * 用户 @、成员 @ 交接），正文不变。
 * M8 追加（§19.2 / §19.4 / D29–D31）：房间临时目录就绪时注入绝对路径段 +「收尾列出
-* 产物路径」约定；本人是 task 成员时注入退场语义行。
+* 产物路径」约定。v1.14：单任务成员语义行随会话策略一起删除。
 */
 function renderMemberCharter(room, member, task, context, taskLabel = "Lead 派发的任务") {
 	const duty = member.prompt === "" ? "（角色未配置职责提示词）" : member.prompt;
 	const scratchDir = scratchDirOf(room);
-	const oneOff = member.lifecycle === "task";
 	const lines = [
 		"[TeamAgents 成员章程 · Host 注入]",
 		`你是群「${roomTitle(room.teamName)}」的成员 ${member.name}：${member.description === "" ? "（无身份描述）" : member.description}。`,
@@ -2938,7 +2874,6 @@ function renderMemberCharter(room, member, task, context, taskLabel = "Lead 派�
 	const teamPrompt = teamPromptOf(room);
 	if (teamPrompt !== null) lines.push("", "团队约定（分组级 · Host 注入）：", teamPrompt);
 	lines.push("工作方式：独立上下文完成任务；你的最终回复会以你的名义进群展示给用户；", "需要澄清时给出具体问题而不是猜测。");
-	if (oneOff) lines.push("你是单任务成员：本轮任务内会一直复用本会话（可被反复派发，上下文保留）；本轮任务结束时退场，下一轮重新拉起。");
 	lines.push("", "群成员名册（@ 交接用）：", ...rosterLines(room.members), "交接规则：任务完成即正常结束（Lead 会收到完成通知并决定下一步）；", "只有当你确知下一步该谁做时才用 teamagents_mention @ 他（含 @Lead）；", "不确定就收尾，不要为了交接而交接。");
 	if (scratchDir !== null) lines.push("", `本会话临时目录（临时文件与中间产物写这里）：${scratchDir}`, "收尾时在回复末尾列出产物路径（每行一个绝对路径）；Lead 会把它们交给下游。");
 	lines.push(`[${taskLabel}]`, task === "" ? "（任务正文为空）" : task);
@@ -3010,7 +2945,7 @@ function textOfMessageContent(content, options = {}) {
 */
 var TOKEN_STOP = /[\s"'`“”‘’（）()\[\]{}<>【】《》〈〉「」『』〔〕》，。；：、！？…*|]/;
 /** token 尾部要剥掉的 ASCII 标点（`.`/`,`/`:` 等出现在路径内部是合法的，只可能在尾部当标点剥） */
-var TRAILING_PUNCT$1 = /[.,;:!?…]+$/;
+var TRAILING_PUNCT = /[.,;:!?…]+$/;
 /** 路径 token 的延续字符：前缀必须处在 token 起点（前面不能再接路径字符，防 `foo/x` 误认） */
 var PATH_CHAR = /[A-Za-z0-9_\-./\\]/;
 /** 路径分隔符（Windows 反斜杠 / POSIX 斜杠都算） */
@@ -3021,7 +2956,7 @@ var DRIVE_PREFIX = /^[A-Za-z]:/;
 function readToken(text, start) {
 	let end = start;
 	while (end < text.length && !TOKEN_STOP.test(text[end])) end += 1;
-	let token = text.slice(start, end).replace(TRAILING_PUNCT$1, "");
+	let token = text.slice(start, end).replace(TRAILING_PUNCT, "");
 	while (token.length > 0 && SEPARATOR.test(token[token.length - 1])) token = token.slice(0, -1);
 	return token;
 }
@@ -3126,390 +3061,11 @@ function extractArtifacts(text, scratchDir, roomSessionId) {
 	}
 	return out;
 }
-//#endregion
-//#region
-/** 终态集合：进入后 stage/stage_status 冻结，任何更新被拒绝（设计 §22.3 终态冻结） */
-var TERMINAL_ROOM_TASK_STATUSES = [
-	"passed",
-	"failed",
-	"cancelled"
-];
-var ROOM_TASK_STATUSES = [
-	"queued",
-	"active",
-	"passed",
-	"failed",
-	"cancelled"
-];
-var STAGE_STATUSES = [
-	"pending",
-	"running",
-	"passed",
-	"failed",
-	"error",
-	"aborted"
-];
-/** 流水线数据层拒绝：可预期、不崩；message 即「错在哪」 */
-var PipelineDataError = class extends Error {
-	code;
-	constructor(code, message) {
-		super(message);
-		this.code = code;
-	}
-};
-/**
-* node:sqlite 的约束冲突（PK / UNIQUE / partial unique）：写路径捕获后映射成
-* PipelineDataError('task-conflict')，避免原始 SQLITE_CONSTRAINT 穿透到工具层（F3）。
-* 不按 errcode 硬编码——不同约束（19/1555/2067…）都以 errstr/message 的 "constraint" 标识。
-*/
-function isConstraintViolation(error) {
-	const candidate = error;
-	if ((typeof candidate?.errstr === "string" ? candidate.errstr : "").toLowerCase().includes("constraint")) return true;
-	const message = typeof candidate?.message === "string" ? candidate.message : "";
-	return /constraint failed|UNIQUE constraint/i.test(message);
-}
-var ROOM_TASK_COLUMNS = "room_id, task_id, seq, title, detail, stage, stage_status, stage_child, attempts, dispatch_no, status, artifacts, handoff, handoff_path, created_at, updated_at";
-/** 库列 → status：未知历史脏值退回 queued（读路径不崩；写路径只写合法值） */
-function toTaskStatus(raw) {
-	return ROOM_TASK_STATUSES.includes(raw) ? raw : "queued";
-}
-/** 库列 → stage_status：未知历史脏值退回 pending */
-function toStageStatus(raw) {
-	return STAGE_STATUSES.includes(raw) ? raw : "pending";
-}
-/** 库列 → pipeline_status：只有 paused 是另一态，其余（含 NULL/脏值）按 running */
-function toPipelineStatus(raw) {
-	return raw === "paused" ? "paused" : "running";
-}
-/** 是否终态（passed/failed/cancelled） */
-function isTerminalRoomTaskStatus(status) {
-	return TERMINAL_ROOM_TASK_STATUSES.includes(status);
-}
-/** artifacts 列 JSON → 字符串数组：坏 JSON / 非数组 → []，数组里的非字符串项按条丢弃 */
-function parseArtifacts(raw) {
-	let parsed;
-	try {
-		parsed = JSON.parse(raw);
-	} catch {
-		return [];
-	}
-	if (!Array.isArray(parsed)) return [];
-	return parsed.filter((item) => typeof item === "string");
-}
-/** 字符串数组 → artifacts 列 JSON（空数组 = '[]'；调用方负责去重/上限） */
-function serializeArtifacts(artifacts) {
-	return JSON.stringify(artifacts);
-}
-/** 库行 → 台账行（artifacts 反序列化；缺字段回填缺省） */
-function rowToTask(row) {
-	return {
-		roomId: row.room_id,
-		taskId: row.task_id,
-		seq: row.seq,
-		title: row.title,
-		detail: row.detail,
-		stage: row.stage,
-		stageStatus: toStageStatus(row.stage_status),
-		stageChild: row.stage_child,
-		attempts: row.attempts,
-		dispatchNo: row.dispatch_no,
-		status: toTaskStatus(row.status),
-		artifacts: parseArtifacts(row.artifacts),
-		handoff: typeof row.handoff === "string" ? row.handoff : "",
-		handoffPath: row.handoff_path,
-		createdAt: row.created_at,
-		updatedAt: row.updated_at
-	};
-}
-/**
-* 结算降级判定——**全仓唯一真源**（审查 M2 收敛）：`handoff` 非空（有结论摘要）而
-* `handoff_path` 为 NULL（档案没落盘）→ `'handoff-archive-failed'`；否则 null
-* （`handoff` 空 = 无结论，不算降级；路径有值 = 档案可读全文）。
-*
-* 两个消费方：
-* - `pipeline.ts` 结算时判定落盘是否失败（失败要清旧路径，M2 口径）；
-* - `pipeline-api.ts` 的 status 投影（由 room_tasks 两列派生 `tasks[].degraded`）。
-* 两边共用同一条件，避免枚举/判断各写一份后漂移。
-*/
-function handoffDegraded(input) {
-	if (input.handoff.trim() === "" || input.handoffPath !== null) return null;
-	return "handoff-archive-failed";
-}
-/**
-* 读房间流水线（rooms.pipeline + rooms.pipeline_status）。
-* @returns 房间不存在 → undefined；房间存在但未声明流水线 → {definition:null,status:'running'}
-*/
-function loadPipeline(db, roomId) {
-	const row = db.prepare("SELECT pipeline, pipeline_status FROM rooms WHERE id = ?").get(roomId);
-	if (row === void 0) return void 0;
-	return {
-		definition: parsePipelineDefinition(row.pipeline),
-		status: toPipelineStatus(row.pipeline_status)
-	};
-}
-/** 读闸门状态（房间不存在 → undefined；未声明流水线的房间也返回缺省 running） */
-function getPipelineStatus(db, roomId) {
-	return loadPipeline(db, roomId)?.status;
-}
-/**
-* 写流水线定义（rooms.pipeline JSON，camelCase 键；room 不存在返回 false）。
-* 不覆盖 pipeline_status——闸门状态由 setPipelineStatus / create 流程单独管理。
-*/
-function writePipelineDefinition(db, roomId, definition) {
-	const result = db.prepare("UPDATE rooms SET pipeline = ? WHERE id = ?").run(serializePipelineDefinition(definition), roomId);
-	return Number(result.changes) > 0;
-}
-/** 写闸门状态（running|paused；room 不存在返回 false） */
-function setPipelineStatus(db, roomId, status) {
-	const result = db.prepare("UPDATE rooms SET pipeline_status = ? WHERE id = ?").run(status, roomId);
-	return Number(result.changes) > 0;
-}
-/** 房间任务表（按 seq 升序 = 执行顺序） */
-function listRoomTasks(db, roomId) {
-	return db.prepare(`SELECT ${ROOM_TASK_COLUMNS} FROM room_tasks WHERE room_id = ? ORDER BY seq ASC`).all(roomId).map(rowToTask);
-}
-/** 按 (room_id, task_id) 取单条；不存在返回 undefined */
-function getRoomTask(db, roomId, taskId) {
-	const row = db.prepare(`SELECT ${ROOM_TASK_COLUMNS} FROM room_tasks WHERE room_id = ? AND task_id = ?`).get(roomId, taskId);
-	return row === void 0 ? void 0 : rowToTask(row);
-}
-/** 取房间当前 active 任务（partial unique 索引保证每房最多一条）；无则 undefined */
-function getActiveRoomTask(db, roomId) {
-	const row = db.prepare(`SELECT ${ROOM_TASK_COLUMNS} FROM room_tasks WHERE room_id = ? AND status = 'active' LIMIT 1`).get(roomId);
-	return row === void 0 ? void 0 : rowToTask(row);
-}
-/**
-* 按 stage_child（当前阶段派发的子会话 id）反查任务行；未命中 undefined（迟到/无关事件守卫用）。
-* **只匹配 active 行**：sticky 阶段的 `stage_child` 在全流程恒为同一 childId，而终态任务冻结时
-* 不清空它（设计 §22.3）——同房间可能同时存在「旧终态行 + 新 active 行」持有同一 childId，
-* 不限定 active 会依赖未定义的扫描顺序，可能把合法结算当迟到事件吞掉。
-*/
-function findRoomTaskByStageChild(db, roomId, stageChild) {
-	const row = db.prepare(`SELECT ${ROOM_TASK_COLUMNS} FROM room_tasks WHERE room_id = ? AND stage_child = ? AND status = 'active' LIMIT 1`).get(roomId, stageChild);
-	return row === void 0 ? void 0 : rowToTask(row);
-}
-/** 房间任务数（state/REST 摘要用） */
-function countRoomTasks(db, roomId) {
-	return db.prepare("SELECT COUNT(*) AS n FROM room_tasks WHERE room_id = ?").get(roomId).n;
-}
-/** 首个 work 段（队列激活/回退缺省目标）；定义里没有 work 段 → undefined */
-function firstWorkStage(definition) {
-	return definition.stages.find((stage) => stage.kind === "work");
-}
-/**
-* 批量建任务（依赖已声明的流水线定义确定首段）：
-* - task_id 由 gen.taskId() 生成（Host = `task-<uuid>`）；seq 从房内 MAX(seq)+1 连续递增；
-* - **首条 active + stage=首 work 段 + stage_status=pending**，其余 queued（stage=''、pending）；
-* - 一房一 active 不变式：已有 active 任务 → PipelineDataError('active-task-exists')。
-* 整批同一事务（任一插入失败整批回滚）。
-*
-* @returns 新任务行（按 seq 升序）
-*/
-function createRoomTasks(db, input) {
-	const snapshot = loadPipeline(db, input.roomId);
-	if (snapshot === void 0) throw new PipelineDataError("room-not-found", `会话 ${input.roomId} 未开启 TeamAgents 群聊`);
-	if (snapshot.definition === null) throw new PipelineDataError("pipeline-not-declared", `会话 ${input.roomId} 未声明流水线`);
-	const firstWork = firstWorkStage(snapshot.definition);
-	if (firstWork === void 0) throw new PipelineDataError("pipeline-no-work-stage", `会话 ${input.roomId} 的流水线没有 work 段`);
-	if (input.tasks.length === 0) throw new PipelineDataError("empty-task-list", "任务清单为空");
-	return db.transaction(() => {
-		if (getActiveRoomTask(db, input.roomId) !== void 0) throw new PipelineDataError("active-task-exists", `会话 ${input.roomId} 已有 active 任务（一房最多一个）`);
-		const max = db.prepare("SELECT COALESCE(MAX(seq), 0) AS max FROM room_tasks WHERE room_id = ?").get(input.roomId);
-		const now = input.gen.now();
-		const insert = db.prepare("INSERT INTO room_tasks (room_id, task_id, seq, title, detail, stage, stage_status, stage_child, attempts, dispatch_no, status, artifacts, handoff, handoff_path, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, NULL, 0, 0, ?, ?, ?, NULL, ?, ?)");
-		try {
-			input.tasks.forEach((task, index) => {
-				const active = index === 0;
-				insert.run(input.roomId, input.gen.taskId(), max.max + index + 1, task.title, task.detail ?? "", active ? firstWork.id : "", "pending", active ? "active" : "queued", "[]", "", now, now);
-			});
-		} catch (error) {
-			if (isConstraintViolation(error)) throw new PipelineDataError("task-conflict", `会话 ${input.roomId} 建任务冲突（task_id 或 seq 重复）：整批已回滚；请重试或 teardown 后重建流水线`);
-			throw error;
-		}
-		return listRoomTasks(db, input.roomId).filter((task) => task.seq > max.max);
-	})();
-}
-/**
-* 声明流水线并建任务（原子）：已声明流水线的房间拒绝（D44「一房一流水线」，先 teardown），
-* 任务板容量不足拒绝（§24.5 / D64：计数 = 全部历史行含终态 + 本次新建条数，**严格上限**，
-* 拒绝时给准确数字），随后写 rooms.pipeline + rooms.pipeline_status='running' 并批量建任务
-* （首条激活）。
-*/
-function createPipeline(db, input) {
-	return db.transaction(() => {
-		const snapshot = loadPipeline(db, input.roomId);
-		if (snapshot === void 0) throw new PipelineDataError("room-not-found", `会话 ${input.roomId} 未开启 TeamAgents 群聊`);
-		if (snapshot.definition !== null) throw new PipelineDataError("pipeline-already-declared", `会话 ${input.roomId} 已声明流水线（先 teardown 再重建）`);
-		const existing = countRoomTasks(db, input.roomId);
-		const incoming = input.tasks.length;
-		if (existing + incoming > 200) throw new PipelineDataError("room-task-limit", `会话 ${input.roomId} 的任务板容量不足（当前 ${existing} 行 + 本次 ${incoming} 条 / 上限 200 行，含已完成/已取消的历史任务）`);
-		writePipelineDefinition(db, input.roomId, input.definition);
-		setPipelineStatus(db, input.roomId, "running");
-		return createRoomTasks(db, {
-			roomId: input.roomId,
-			tasks: input.tasks,
-			gen: input.gen
-		});
-	})();
-}
-/** RoomTaskPatch → SET 片段（只拼出现过的键；artifacts 走 JSON 序列化；undefined = 不动，null = 清空） */
-function patchAssignments(patch) {
-	const columns = [];
-	const values = [];
-	if (patch.stage !== void 0) {
-		columns.push("stage = ?");
-		values.push(patch.stage);
-	}
-	if (patch.stageStatus !== void 0) {
-		columns.push("stage_status = ?");
-		values.push(patch.stageStatus);
-	}
-	if (patch.stageChild !== void 0) {
-		columns.push("stage_child = ?");
-		values.push(patch.stageChild);
-	}
-	if (patch.attempts !== void 0) {
-		columns.push("attempts = ?");
-		values.push(patch.attempts);
-	}
-	if (patch.dispatchNo !== void 0) {
-		columns.push("dispatch_no = ?");
-		values.push(patch.dispatchNo);
-	}
-	if (patch.artifacts !== void 0) {
-		columns.push("artifacts = ?");
-		values.push(serializeArtifacts(patch.artifacts));
-	}
-	if (patch.handoff !== void 0) {
-		columns.push("handoff = ?");
-		values.push(patch.handoff);
-	}
-	if (patch.handoffPath !== void 0) {
-		columns.push("handoff_path = ?");
-		values.push(patch.handoffPath);
-	}
-	return {
-		columns,
-		values
-	};
-}
-/**
-* 更新任务行（当前阶段/状态/计数/产物/handoff）：
-* - 行不存在或已是终态 → false（终态冻结：passed/failed/cancelled 行不再被任何事件改写；
-*   读侧预检 + SQL `status NOT IN (...)` 前置双保险，与 finishRoomTask 同口径）；
-* - 空 patch 是合法 no-op（返回 true，不碰 updated_at）；
-* - 成功时写 updated_at=now。
-* @returns 是否落库（被终态挡住也是 false）
-*/
-function updateRoomTask(db, input) {
-	const current = getRoomTask(db, input.roomId, input.taskId);
-	if (current === void 0 || isTerminalRoomTaskStatus(current.status)) return false;
-	const assignment = patchAssignments(input.patch);
-	if (assignment.columns.length === 0) return true;
-	const result = db.prepare(`UPDATE room_tasks SET ${assignment.columns.join(", ")}, updated_at = ? WHERE room_id = ? AND task_id = ? AND status NOT IN ('passed', 'failed', 'cancelled')`).run(...assignment.values, input.now, input.roomId, input.taskId);
-	return Number(result.changes) > 0;
-}
-/**
-* 终态写入（passed/failed/cancelled）：与 patch 同一 UPDATE 落库。
-* - 行不存在或已是终态 → false（终态行不可再被更新，含重复迟到结算）；
-* - stage/stage_status 的冻结值由调用方通过 patch 传入（本层不臆断），status 即本次终态。
-* @returns 是否落库
-*/
-function finishRoomTask(db, input) {
-	const current = getRoomTask(db, input.roomId, input.taskId);
-	if (current === void 0 || isTerminalRoomTaskStatus(current.status)) return false;
-	const assignment = patchAssignments(input.patch ?? {});
-	const result = db.prepare(`UPDATE room_tasks SET ${assignment.columns.length > 0 ? `${assignment.columns.join(", ")}, ` : ""}status = ?, updated_at = ? WHERE room_id = ? AND task_id = ? AND status NOT IN ('passed', 'failed', 'cancelled')`).run(...assignment.values, input.status, input.now, input.roomId, input.taskId);
-	return Number(result.changes) > 0;
-}
-/**
-* 激活下一条排队任务（上一任务 passed 的同一结算事务里调用）：
-* - 取 seq 最小的 queued 行 → status=active、stage=首 work 段、stage_status=pending、stage_child=NULL；
-* - 已有 active 任务 / 没有 queued 行 / 未声明流水线 / 无 work 段 → undefined（幂等 no-op，不抛）；
-* @returns 激活后的任务行
-*/
-function activateNextRoomTask(db, input) {
-	const snapshot = loadPipeline(db, input.roomId);
-	if (snapshot === void 0 || snapshot.definition === null) return void 0;
-	const firstWork = firstWorkStage(snapshot.definition);
-	if (firstWork === void 0) return void 0;
-	if (getActiveRoomTask(db, input.roomId) !== void 0) return void 0;
-	const next = db.prepare("SELECT task_id FROM room_tasks WHERE room_id = ? AND status = 'queued' ORDER BY seq ASC LIMIT 1").get(input.roomId);
-	if (next === void 0) return void 0;
-	const result = db.prepare("UPDATE room_tasks SET status = 'active', stage = ?, stage_status = 'pending', stage_child = NULL, updated_at = ? WHERE room_id = ? AND task_id = ? AND status = 'queued'").run(firstWork.id, input.now, input.roomId, next.task_id);
-	if (Number(result.changes) === 0) return void 0;
-	return getRoomTask(db, input.roomId, next.task_id);
-}
-/**
-* 重开 failed 任务（`pipeline_control retry` 的失败恢复路径，设计 §22.3 图一）：
-* failed → active、回首 work 段 pending、stage_child 清空、**attempts 重置为 1**（新预算）。
-* 只有 failed 行可重开（passed/cancelled 是冻结终态，不在此列）；房间已有别的 active 任务或
-* 行不是 failed → false（受控拒绝）。
-* `stage` 必须是该房间流水线里已声明的 **work** 段（F5）；不合法抛 `PipelineDataError`
-* (`invalid-work-stage`)，防止调用方传错阶段导致从错误阶段重开。
-* @returns 是否重开
-*/
-function reopenFailedRoomTask(db, input) {
-	const current = getRoomTask(db, input.roomId, input.taskId);
-	if (current === void 0 || current.status !== "failed") return false;
-	if (getActiveRoomTask(db, input.roomId) !== void 0) return false;
-	const snapshot = loadPipeline(db, input.roomId);
-	if (snapshot === void 0 || snapshot.definition === null) throw new PipelineDataError("pipeline-not-declared", `会话 ${input.roomId} 未声明流水线，failed 任务无处重开`);
-	const target = snapshot.definition.stages.find((stage) => stage.id === input.stage);
-	if (target === void 0 || target.kind !== "work") throw new PipelineDataError("invalid-work-stage", `重开目标阶段「${input.stage}」不是已声明的 work 段（会话 ${input.roomId}）：retry failed 必须回 work 执行段`);
-	const result = db.prepare("UPDATE room_tasks SET status = 'active', stage = ?, stage_status = 'pending', stage_child = NULL, attempts = 1, updated_at = ? WHERE room_id = ? AND task_id = ? AND status = 'failed'").run(input.stage, input.now, input.roomId, input.taskId);
-	return Number(result.changes) > 0;
-}
-/**
-* 任务 → cancelled（`pipeline_control skip` 的数据面；M12 / T3c 审查 M10：服务层不再直写
-* room_tasks，所有台账写都收敛到本层）。
-*
-* 这是「failed → cancelled」唯一允许的显式例外：failed 虽是终态冻结，但「跳过这条耗尽失败的
-* 任务、让队列继续」是 §22.7 明写的队列动作；passed / cancelled 仍按终态守卫拒绝（cancelled
-* 本身就是终态，不可再改）。queued / active 同样可取消（active 的「先停阶段」由调用方做）。
-*
-* @returns 是否落库（行不存在 / passed / cancelled / 并发状态变化 → false）
-*/
-function cancelRoomTask(db, input) {
-	const current = getRoomTask(db, input.roomId, input.taskId);
-	if (current === void 0) return false;
-	if (current.status === "passed" || current.status === "cancelled") return false;
-	const result = db.prepare("UPDATE room_tasks SET status = 'cancelled', updated_at = ? WHERE room_id = ? AND task_id = ? AND status IN ('queued', 'active', 'failed')").run(input.now, input.roomId, input.taskId);
-	return Number(result.changes) > 0;
-}
-/**
-* 删除房间全部任务行（teardown 的第二步；不碰 rooms.pipeline，定义清理走 teardownPipeline）。
-* @returns 删除行数
-*/
-function deleteRoomTasks(db, roomId) {
-	const result = db.prepare("DELETE FROM room_tasks WHERE room_id = ?").run(roomId);
-	return Number(result.changes);
-}
-/**
-* 拆除流水线（`teamagents_pipeline_control teardown` 的数据面，单事务）：
-* 1. 在途（非终态）任务先收尾为 cancelled（设计 §22.3 teardown 收尾口径）；
-* 2. 删除 room_tasks 整表（房间内全部任务行）；
-* 3. 清 rooms.pipeline=NULL、rooms.pipeline_status='running'（闸门不复存在，回到未声明缺省）。
-* room_messages 播报历史不在此列（保留）。
-* @returns cancelled = 收尾任务数，deleted = 删除任务数
-*/
-function teardownPipeline(db, input) {
-	return db.transaction(() => {
-		const cancelled = db.prepare("UPDATE room_tasks SET status = 'cancelled', updated_at = ? WHERE room_id = ? AND status NOT IN ('passed', 'failed', 'cancelled')").run(input.now, input.roomId);
-		const deleted = deleteRoomTasks(db, input.roomId);
-		db.prepare("UPDATE rooms SET pipeline = NULL, pipeline_status = 'running' WHERE id = ?").run(input.roomId);
-		return {
-			cancelled: Number(cancelled.changes),
-			deleted
-		};
-	})();
-}
 /** 零写入的不可用结论 */
 function unavailable(reason) {
 	return {
 		status: "unavailable",
 		correctedMembers: 0,
-		correctedStages: 0,
 		correctedMemberNames: [],
 		reason
 	};
@@ -3519,7 +3075,6 @@ function nothingToDo() {
 	return {
 		status: "ok",
 		correctedMembers: 0,
-		correctedStages: 0,
 		correctedMemberNames: [],
 		reason: ""
 	};
@@ -3542,7 +3097,7 @@ function activityIndex(entries) {
 	return index;
 }
 /** 错误摘要（与 dispatch.ts 的 errorText 同风格：typed 错误附带 code 便于定位） */
-function errorText$4(error) {
+function errorText$3(error) {
 	if (error instanceof Error) {
 		const code = error.code;
 		return typeof code === "string" && code !== "" ? `${error.message}（${code}）` : error.message;
@@ -3604,7 +3159,7 @@ async function readActivities(subagents, roomId, opts) {
 	} catch (error) {
 		return {
 			ok: false,
-			reason: timedOut ? `宿主列举子会话超时（${timeoutMs}ms）` : cancelledByCaller ? "调用已取消，未做任何改动" : `宿主列举子会话失败：${errorText$4(error)}`
+			reason: timedOut ? `宿主列举子会话超时（${timeoutMs}ms）` : cancelledByCaller ? "调用已取消，未做任何改动" : `宿主列举子会话失败：${errorText$3(error)}`
 		};
 	} finally {
 		if (timer !== void 0) clearTimeout(timer);
@@ -3628,10 +3183,7 @@ async function reconcileRoom(deps, roomId, opts = {}) {
 	if (!read.ok) return unavailable(read.reason);
 	const activities = read.activities;
 	const lostMembers = room.members.filter((member) => member.memberStatus === "running" && member.childSessionId !== null && activities.get(member.childSessionId) === "inactive");
-	const activeTask = getActiveRoomTask(db, roomId);
-	const lostStage = activeTask !== void 0 && activeTask.stageStatus === "running" && activeTask.stageChild !== null && activities.get(activeTask.stageChild) === "inactive" ? activeTask : void 0;
-	const shouldPause = lostStage !== void 0 && getPipelineStatus(db, roomId) !== "paused";
-	if (lostMembers.length === 0 && !shouldPause) return nothingToDo();
+	if (lostMembers.length === 0) return nothingToDo();
 	return {
 		status: "ok",
 		...db.transaction(() => {
@@ -3647,187 +3199,12 @@ async function reconcileRoom(deps, roomId, opts = {}) {
 				correctedMemberNames.push(member.name);
 				postSystemMessage(db, roomId, `${member.name} 已失联（对账纠正）：按结束处理`, deps.gen);
 			}
-			let correctedStages = 0;
-			if (shouldPause && lostStage !== void 0) {
-				if (setPipelineStatus(db, roomId, "paused")) {
-					correctedStages = 1;
-					postPipelineSystemMessage(db, {
-						roomId,
-						content: `${lostStage.stage} 阶段的子会话已不在运行（对账纠正），流水线已暂停`,
-						meta: {
-							taskId: lostStage.taskId,
-							seq: lostStage.seq,
-							stage: lostStage.stage,
-							round: Math.max(lostStage.attempts, 1)
-						},
-						ts: deps.gen.now()
-					});
-				}
-			}
 			return {
 				correctedMembers,
-				correctedStages,
 				correctedMemberNames
 			};
 		})(),
 		reason: ""
-	};
-}
-//#endregion
-//#region
-/** 循环层的可预期失败（三段式；status 供 REST 用） */
-var LoopError = class extends Error {
-	code;
-	summary;
-	hint;
-	state;
-	status;
-	constructor(code, summary, hint, state, status = 400) {
-		super(summary);
-		this.code = code;
-		this.summary = summary;
-		this.hint = hint;
-		this.state = state;
-		this.status = status;
-	}
-};
-function roomStateOf(roomId, flow) {
-	if (flow === void 0) return `会话 ${roomId} 未开启 TeamAgents 群聊。`;
-	if (!flow.enabled) return "本房间未启用流程（未声明流程角色）。";
-	const loop = flow.loopState === "active" ? `循环中：${flow.loopTask}` : "空闲（未进入循环）";
-	return `本房间流程角色：${flow.roles.join("、")}；当前状态：${loop}。`;
-}
-/**
-* 进入循环（Lead 工具 / REST）：校验流程已启用、当前空闲、方案审阅已批准（如需要）。
-* @returns 回执（任务 + 流程角色）
-* @throws LoopError 三段式
-*/
-function startLoop(db, input) {
-	const flow = loadRoomFlow(db, input.roomId);
-	if (flow === void 0) throw new LoopError("room-not-enabled", `会话 ${input.roomId} 未开启 TeamAgents 群聊`, "先在空白会话上开启群聊（enable）再进入循环。", "请求未被处理，数据未改动。");
-	if (!flow.enabled) throw new LoopError("flow-disabled", "本房间未启用流程，不能进入循环", "先给分组声明流程（teamagents_team action:update 传 flowTemplate），开房时启用；或在房间设置里启用流程。", roomStateOf(input.roomId, flow));
-	if (flow.loopState === "active") throw new LoopError("loop-active", `本房间已在循环中（任务：${flow.loopTask}）`, "先用 teamagents_loop action:end 结束当前循环（会重置流程角色），再开始下一个任务。", roomStateOf(input.roomId, flow));
-	const task = input.task.trim();
-	if (task === "") throw new LoopError("task-required", "开始循环需要任务标识（task）", "task 传任务标题或编号（例如「T5 Web 控制台」），它用于播报与任务板对齐。", roomStateOf(input.roomId, flow));
-	let nextPlanReview = flow.planReview;
-	if (flow.requireReview) {
-		const review = flow.planReview;
-		if (review === null) throw new LoopError("review-required", "本房间要求「进入循环前有方案审阅批准」，当前没有批准记录", "让「任务规划」审阅总方案与任务清单后调用 teamagents_plan_approve（只有任务规划能签发）。", roomStateOf(input.roomId, flow));
-		if (review.tasks.length > 0 && !review.tasks.some((entry) => entry === task)) throw new LoopError("review-task-missing", `方案审阅批准里没有任务「${task}」`, `批准覆盖的任务：${review.tasks.join("、")}；让任务规划重新批准并包含该任务。`, roomStateOf(input.roomId, flow));
-		if (review.consumed.includes(task)) throw new LoopError("review-task-consumed", `任务「${task}」已经用掉了方案审阅批准`, "同一个任务只能进入一次循环；再开一轮需要任务规划重新审阅批准。", roomStateOf(input.roomId, flow));
-		nextPlanReview = {
-			...review,
-			consumed: [...review.consumed, task]
-		};
-	}
-	const now = input.gen.now();
-	db.transaction(() => {
-		db.prepare("UPDATE rooms SET loop_state = 'active', loop_task = ?, last_activity = ? WHERE id = ?").run(task, now, input.roomId);
-		if (nextPlanReview !== null) db.prepare("UPDATE rooms SET plan_review = ? WHERE id = ?").run(JSON.stringify(nextPlanReview), input.roomId);
-		postSystemMessage(db, input.roomId, `任务「${task}」进入开发循环（流程角色：${flow.roles.join("、")}）`, input.gen);
-	})();
-	return {
-		ok: true,
-		task,
-		roles: flow.roles,
-		requireReview: flow.requireReview
-	};
-}
-/** 流程角色对应的成员行（按名册顺序；名字大小写不敏感） */
-function flowMembersOf(db, roomId, roles) {
-	const room = loadDispatchRoom(db, roomId);
-	if (room === void 0) return [];
-	const wanted = new Set(roles.map((role) => role.toLowerCase()));
-	return room.members.filter((member) => wanted.has(member.name.toLowerCase()));
-}
-/**
-* 退出循环（Lead 工具 / REST）：把这些流程角色重置为「未激活」并清空簿记——
-* 在跑的先 interrupt（不静默丢弃运行），随后 child/状态/计数归零（与 reset_team 单成员同口径）。
-* @throws LoopError 三段式（未在循环 / 中断不可用 / 中断失败）
-*/
-function endLoop(db, deps, input) {
-	const flow = loadRoomFlow(db, input.roomId);
-	if (flow === void 0) throw new LoopError("room-not-enabled", `会话 ${input.roomId} 未开启 TeamAgents 群聊`, "先开启群聊再结束循环。", "请求未被处理，数据未改动。");
-	if (!flow.enabled) throw new LoopError("flow-disabled", "本房间未启用流程", "未启用流程的房间没有循环状态，无需结束循环。", roomStateOf(input.roomId, flow));
-	if (flow.loopState !== "active") throw new LoopError("loop-idle", "当前没有进行中的循环", "只有循环中（active）才需要结束；用 teamagents_loop action:status 查看状态。", roomStateOf(input.roomId, flow));
-	const resetTargets = flowMembersOf(db, input.roomId, flow.roles).filter((member) => member.lifecycle !== "resident");
-	const running = resetTargets.filter((member) => member.memberStatus === "running" && member.childSessionId !== null);
-	const subagents = deps.subagents;
-	if (running.length > 0 && (subagents === void 0 || typeof subagents.interrupt !== "function")) throw new LoopError("interrupt-unavailable", "结束循环失败：宿主 subagents 中断通道不可用", "当前宿主组合缺少 subagents.interrupt；重启 DSH 或检查插件服务组合后重试（循环状态未改动）。", roomStateOf(input.roomId, flow));
-	let interrupted = 0;
-	for (const member of running) try {
-		subagents.interrupt(member.childSessionId, { kind: "user" });
-		interrupted += 1;
-	} catch (error) {
-		throw new LoopError("interrupt-failed", `中断成员 ${member.name} 失败：${error instanceof Error ? error.message : String(error)}`, "稍后重试；已发出的中断指令不会回滚，刷新名册确认成员状态后再操作。", roomStateOf(input.roomId, flow));
-	}
-	const now = deps.gen.now();
-	const systemSeq = db.transaction(() => {
-		for (const member of resetTargets) db.prepare("UPDATE room_members SET child_session_id = NULL, child_name = NULL, member_status = 'not_started', dispatch_count = 0, write_scopes = '[]' WHERE room_id = ? AND role_id = ?").run(input.roomId, member.roleId);
-		db.prepare("UPDATE rooms SET loop_state = 'idle', loop_task = '', last_activity = ? WHERE id = ?").run(now, input.roomId);
-		const detail = input.summary === void 0 || input.summary.trim() === "" ? "" : `：${input.summary.trim()}`;
-		return postSystemMessage(db, input.roomId, `循环结束（${input.verdict === "done" ? "完成" : "未完成"}）${detail}；${resetTargets.length} 个流程角色已重置`, deps.gen);
-	})();
-	return {
-		ok: true,
-		verdict: input.verdict,
-		reset: resetTargets.length,
-		interrupted,
-		systemSeq
-	};
-}
-/**
-* 方案审阅批准（M26 / D84）：由「任务规划」在房间里签发；Lead 不能代写（工具层校验角色）。
-* 批准覆盖给定的任务清单，`loop_start` 逐个消费。
-* @throws LoopError 三段式（未启用流程 / 方案路径为空 / 任务清单为空）
-*/
-function approvePlan(db, input) {
-	const flow = loadRoomFlow(db, input.roomId);
-	if (flow === void 0) throw new LoopError("room-not-enabled", `会话 ${input.roomId} 未开启 TeamAgents 群聊`, "只有房间内的流程角色才能签发方案审阅批准。", "请求未被处理，数据未改动。");
-	if (!flow.enabled) throw new LoopError("flow-disabled", "本房间未启用流程，方案审阅批准无意义", "先启用流程（分组 flowTemplate / 房间设置），再让任务规划批准方案。", roomStateOf(input.roomId, flow));
-	const planPath = input.planPath.trim();
-	if (planPath === "") throw new LoopError("task-required", "方案审阅批准需要方案路径（planPath）", "planPath 传方案文件的绝对路径或仓库相对路径，便于审计。", roomStateOf(input.roomId, flow));
-	const tasks = [...new Set(input.tasks.map((task) => task.trim()).filter((task) => task !== ""))];
-	if (tasks.length === 0) throw new LoopError("task-required", "方案审阅批准需要任务清单（tasks）", "tasks 传本批任务标题或编号（与 loop_start 的 task 一致），批准按任务逐个消费。", roomStateOf(input.roomId, flow));
-	const now = input.gen.now();
-	const review = {
-		planPath,
-		tasks,
-		approvedAt: now,
-		approvedBy: input.approvedBy,
-		consumed: []
-	};
-	db.transaction(() => {
-		db.prepare("UPDATE rooms SET plan_review = ?, last_activity = ? WHERE id = ?").run(JSON.stringify(review), now, input.roomId);
-		postSystemMessage(db, input.roomId, `方案审阅已批准（${input.approvedBy}）：${planPath}，覆盖任务：${tasks.join("、")}`, input.gen);
-	})();
-	return {
-		ok: true,
-		planPath,
-		tasks,
-		approvedAt: now
-	};
-}
-/**
-* 循环内派发闸门（供 `dispatch` 工具在投递前调用）：返回拒绝理由；null = 放行。
-* 规则（M26 / D83）：
-* - 未启用流程 → 一律放行（旧行为不变）；
-* - 流程角色 → 必须在 `active` 循环里，否则拒绝；
-* - 非流程角色 → 只有常驻角色放行（任务型非流程角色也拒绝，避免绕过流程）。
-*/
-function flowDispatchRejection(flow, member) {
-	if (!flow.enabled) return null;
-	if (member.lifecycle === "resident") return null;
-	if (flow.roles.some((role) => role.toLowerCase() === member.name.toLowerCase())) {
-		if (flow.loopState === "active") return null;
-		return {
-			summary: `「${member.name}」是本房间的流程角色，但当前没有进行中的循环`,
-			hint: "先用 teamagents_loop action:start（task 传任务标识）进入循环，再按问题派发；循环内顺序由你决定。"
-		};
-	}
-	return {
-		summary: `「${member.name}」既不是流程角色，也不是常驻角色，本房间不允许手动派发`,
-		hint: `本房间流程角色：${flow.roles.join("、")}；只读取证请用常驻角色（如代码阅读），或把该角色加进流程声明。`
 	};
 }
 function fail(summary, hint) {
@@ -3960,17 +3337,9 @@ async function dispatchToMember(db, input, deps) {
 	const found = room.members.find((entry) => entry.name.toLowerCase() === input.role.toLowerCase());
 	if (found === void 0) throw new DispatchError("member-not-found", input.sessionId, `名册里没有角色「${input.role}」`, "role 传名册里的角色名（不区分大小写）；先用 teamagents_roster 查看当前名册。", rosterState(room));
 	let member = found;
-	const roomFlow = loadRoomFlow(db, room.sessionId);
-	if (roomFlow !== void 0) {
-		const rejection = flowDispatchRejection(roomFlow, found);
-		if (rejection !== null) throw new DispatchError("flow-locked", input.sessionId, rejection.summary, rejection.hint, rosterState(room));
-	}
 	if (member.memberStatus === "running") {
-		const refreshed = await refreshRunningMember(db, input.sessionId, member, deliveryDepsOf$1(deps), input.signal);
-		if (refreshed.memberStatus === "running") {
-			const oneShot = member.lifecycle === "task";
-			throw new DispatchError("member-running", input.sessionId, oneShot ? `成员 ${member.name} 正在执行本轮任务` : `成员 ${member.name} 当前正在执行任务`, oneShot ? "等它这一轮结束（完成通知会发到群里）后再派；它的会话在本轮内保持不变，不等它退场——退场只发生在本轮任务结束时。" : "等待它的完成通知（任务结束后状态回空闲并在群里提示）或稍后重试；期间可先派发其他成员或自己推进。", rosterState(room));
-		}
+		const refreshed = await refreshRunningMember(db, input.sessionId, member, deliveryDepsOf(deps), input.signal);
+		if (refreshed.memberStatus === "running") throw new DispatchError("member-running", input.sessionId, `成员 ${member.name} 当前正在执行任务`, "等待它的完成通知（任务结束后状态回空闲并在群里提示）或稍后重试；期间可先派发其他成员或自己推进。", rosterState(room));
 		member = refreshed;
 		const reloaded = loadDispatchRoom(db, input.sessionId);
 		if (reloaded !== void 0) {
@@ -3997,7 +3366,7 @@ async function dispatchToMember(db, input, deps) {
 			to_role: member.name,
 			...bubbleArtifacts.length > 0 ? { artifacts: bubbleArtifacts } : {}
 		}))
-	}, deliveryDepsOf$1(deps));
+	}, deliveryDepsOf(deps));
 	return {
 		ok: true,
 		member: {
@@ -4010,7 +3379,7 @@ async function dispatchToMember(db, input, deps) {
 	};
 }
 /** DispatchDeps → 投递能力（去 undefined 字段，便于 spread 语义清晰） */
-function deliveryDepsOf$1(deps) {
+function deliveryDepsOf(deps) {
 	return {
 		subagents: deps.subagents,
 		gen: deps.gen,
@@ -4020,13 +3389,12 @@ function deliveryDepsOf$1(deps) {
 	};
 }
 /**
-* 成员投递矩阵（M4 三处共用；§9.4 统一视图 + M8/D30 生命周期分支）：
-* - resident（缺省）与 task（单任务）共用同一条复用规则（M24 / D80 收口）：子会话在群且状态
-*   可续投（idle / running / error）→ 复用 `subagents.prompt`（delivery:'queue'；running 成员
-*   本轮忙，queue 天然排到它下一回合；error 可重试→running）；not_started / ended →
-*   `startActivation` 拉起（ended 重拉 = 新 childId 覆盖），首 prompt = 成员章程 + 任务。
-*   两者差别只在**退场时机**：resident 跨轮一直复用；task 的本轮任务结束（流水线任务结算 /
-*   reset_team）时被置 `ended`，于是下一轮自然拉起全新子会话——任务内仍可反复派发、上下文不丢。
+* 成员投递矩阵（M4 三处共用；§9.4 统一视图）：
+* - 会话跨任务复用（v1.14 会话策略已移除）：子会话在群且状态可续投（idle / running / error）→
+*   复用 `subagents.prompt`（delivery:'queue'；running 成员本轮忙，queue 天然排到它下一回合；
+*   error 可重试→running）；not_started / reset / ended → `startActivation` 拉起
+*   （ended/reset 重拉 = 新 childId 覆盖），首 prompt = 成员章程 + 任务。
+* - 退场只由用户动作触发（停止 / 重置团队），届时 child 被清；下一次派发自然新开会话。
 * dispatch 工具在调用本函数前先拦 running（M14 / D63 起先对账再拦：真 running 才三段式
 * 「等完成通知或稍后重试」）——那是「派任务」的编排语义；用户 @ 与成员 @ 走同一矩阵的 queue
 * 语义（设计 §9.2「忙碌排队下一回合」）。
@@ -4119,7 +3487,7 @@ async function deliverToMember(db, delivery, deps) {
 				roleId: member.roleId,
 				scopes: delivery.writeScopes ?? []
 			});
-			if (delivery.quiet !== true) insertRoomMessage(db, {
+			insertRoomMessage(db, {
 				roomId: room.sessionId,
 				kind: "system",
 				authorRoleId: null,
@@ -4146,7 +3514,7 @@ async function deliverToMember(db, delivery, deps) {
 * running 行的活性对账助手（M14 / D63，设计 §24.4 触发点①②）：**只在目标成员行 running
 * 时**触发一次房间对账（内部 ≤1 次 `listDescendants`，5s 超时），把「漏 subagent/end →
 * 卡 running」的行按强证据纠正后重新读该成员行；调用方按返回行继续判定/投递
-* （completed / 对账都回 idle → 复用 prompt；只有 ended 才拉起新子会话——本轮结束 / 停止 / rebuild）。
+* （completed / 对账都回 idle → 复用 prompt；只有 ended/reset 才拉起新子会话——停止 / 重置团队）。
 *
 * 两个调用方共用这一份实现：`deliverToMember`（@ 路由 / 成员 mention 的复用判定前）与
 * `dispatchToMember`（Lead 重派前的 running 拦截）。成本与保守边界：非 running 行零开销
@@ -4170,7 +3538,7 @@ async function refreshRunningMember(db, sessionId, member, deps, signal) {
 /**
 * 拉起前收集「已被占用的子代理名」（M21 / D77）：房间名册里的**当前** child_name
 * 只是有损快照（每个成员只存最新一个），而宿主 subagent catalog 是**持久**的——
-* 单任务成员本轮退场、reset_team 清空名册后，旧名字仍留在 catalog 里。只按名册判重会让
+* 成员停止/重置团队清空名册后，旧名字仍留在 catalog 里。只按名册判重会让
 * slug 从 `<base>`/`member-1` 重新开始，连续撞满 5 次后抛 DUPLICATE_AGENT_NAME。
 * 这里把 `listDescendants`（可选服务）里的全部 child 名并入 taken，首次分配即避开历史名。
 * 目录不可用（旧宿主 / 缺 sessionQuery / 取消 / 列举失败）→ 退回名册口径，不把列举
@@ -4250,7 +3618,7 @@ async function preflightRoute(deps, sessionId, member, agentOptions, parent, sig
 	try {
 		await llm.resolveCallConfig(config, signal);
 	} catch (error) {
-		throw new DispatchError("model-preflight", sessionId, `角色「${member.name}」的模型路由预检失败：${errorText$3(error)}`, "修正角色配置（PUT /teamagents/roles/<id> 的 provider/model/reasoningEffort）或清空留为跟随 Lead；GET /teamagents/models 查看可用模型。", "请求未被处理，成员未拉起。");
+		throw new DispatchError("model-preflight", sessionId, `角色「${member.name}」的模型路由预检失败：${errorText$2(error)}`, "修正角色配置（PUT /teamagents/roles/<id> 的 provider/model/reasoningEffort）或清空留为跟随 Lead；GET /teamagents/models 查看可用模型。", "请求未被处理，成员未拉起。");
 	}
 }
 /** 拉起失败 → 三段式映射（preset 先判：其自愈路径与容量/撞名全然不同；限值含 §7.3 指引） */
@@ -4260,14 +3628,13 @@ function dispatchSpawnFailure(error, room, member) {
 	if (code === "PRESET_UNAVAILABLE") return new DispatchError("agent-preset", room.sessionId, `角色「${member.name}」的 Agent preset 不可用`, "当前 DSH 组合没有提供 agentPresets 服务，无法按 preset 拉起子代理：在配置页把该角色改回「继承 Lead」，或确认宿主的 agent-preset 插件已装载后重启 DSH（GET /teamagents/presets 查看服务是否可用）。", presetState(room, member));
 	if (code === "agent-preset/invalid") return new DispatchError("agent-preset", room.sessionId, `角色「${member.name}」的 Agent preset 不可用`, "该 preset 的声明不可部署（例如缺服务或技能目录，激活失败）：修好 preset 后重启 DSH 再重派，或在配置页把该角色改回「继承 Lead」（GET /teamagents/presets 的 broken 字段可查原因）。", presetState(room, member));
 	if (code === "ACTIVATION_LIMIT_REACHED") return new DispatchError("subagent-limit", room.sessionId, `并发子代理容量已满，无法拉起成员 ${member.name}`, "等待在跑成员结束（空闲成员不占槽，先跑完的会自动释放容量）后重试；或在 DSH 设置调高 maxActiveSubagents（默认 8）；或分批派发 / 改 @单人。", "请求未被处理，成员未拉起。");
-	if (isDepthError(error)) return new DispatchError("subagent-limit", room.sessionId, `派发深度超限，无法拉起成员 ${member.name}（${errorText$3(error)}）`, "在 DSH 设置调高 maxDepth（默认 1），或换用顶层的普通会话做 Lead 房间。", "请求未被处理，成员未拉起。");
+	if (isDepthError(error)) return new DispatchError("subagent-limit", room.sessionId, `派发深度超限，无法拉起成员 ${member.name}（${errorText$2(error)}）`, "在 DSH 设置调高 maxDepth（默认 1），或换用顶层的普通会话做 Lead 房间。", "请求未被处理，成员未拉起。");
 	if (code === "DUPLICATE_AGENT_NAME") return new DispatchError("name-conflict", room.sessionId, `成员 ${member.name} 的子代理名反复撞名（Lead 会话已有多名同名子代理）`, "用 teamagents_roster 查看已拉起的成员；或重命名角色（PUT /teamagents/roles/<id> 的 name）后重新派发。", "请求未被处理，成员未拉起。");
-	return new DispatchError("subagent-failed", room.sessionId, `拉起成员 ${member.name} 失败：${errorText$3(error)}`, "稍后重试；若持续失败，检查角色配置与宿主 subagents 服务状态后重试。", "请求未被处理，成员未拉起。");
+	return new DispatchError("subagent-failed", room.sessionId, `拉起成员 ${member.name} 失败：${errorText$2(error)}`, "稍后重试；若持续失败，检查角色配置与宿主 subagents 服务状态后重试。", "请求未被处理，成员未拉起。");
 }
 /** 投递失败 → 三段式映射（prompt 通道：冷恢复不可达/权限/容量等 RemoteError 家族） */
 function dispatchFailure(error, sessionId, member) {
-	const oneShot = member.lifecycle === "task";
-	return new DispatchError("subagent-failed", sessionId, `向成员 ${member.name} 投递任务失败：${errorText$3(error)}`, oneShot ? "稍后重试；若持续失败，用 teamagents_roster 查看成员状态。单任务成员的会话在本轮内可复用：等它回空闲后重新派发即可；确需换新会话就等本轮结束（reset_team）或对它用 rebuild。房间尚未锁定时也可 disable 后重新 enable 重建名册。" : "稍后重试；若持续失败，用 teamagents_roster 查看成员状态。子会话可能已失效：在群里 @ 该成员触发重新拉起，或等其置「已结束」后重新派发（ended 会重拉新子会话）；房间尚未锁定时也可 disable 后重新 enable 重建名册。", "请求未被处理，成员状态未改动。");
+	return new DispatchError("subagent-failed", sessionId, `向成员 ${member.name} 投递任务失败：${errorText$2(error)}`, "稍后重试；若持续失败，用 teamagents_roster 查看成员状态。子会话可能已失效：在群里 @ 该成员触发重新拉起，或等其置「已结束」后重新派发（ended 会重拉新子会话）；房间尚未锁定时也可 disable 后重新 enable 重建名册。", "请求未被处理，成员状态未改动。");
 }
 /** 宿主 SubagentError 的 code 读取（typed 错误判定；非 typed 返回 undefined） */
 function errorCodeOf(error) {
@@ -4282,7 +3649,7 @@ function isDepthError(error) {
 /** 三段式的 state 段：名册 + 各成员状态（照着改就能过） */
 function rosterState(room) {
 	if (room.members.length === 0) return "当前名册为空。";
-	const entries = room.members.map((member) => `${member.name}（${memberStatusText$1(member.memberStatus, member.lifecycle)}）`).join("、");
+	const entries = room.members.map((member) => `${member.name}（${memberStatusText$1(member.memberStatus)}）`).join("、");
 	return `当前名册共 ${room.members.length} 名成员：${entries}。`;
 }
 /**
@@ -4295,21 +3662,22 @@ function presetState(room, member) {
 	return rosterState(room) + binding;
 }
 /**
-* member_status 的中文标签（state 段可读性）。M8/D30；M24/D80：单任务成员的 `ended` 是
-* 「退场」（本轮任务结束，可在下一轮再投递），与常驻成员的「已结束」区分为不同措辞。
+* member_status 的中文标签（state 段可读性；与 interrupt.ts/mention.ts 同口径）。
+* v1.14 / D80 收口：会话策略已移除，`ended` 统一叫「已结束」。
 */
-function memberStatusText$1(status, lifecycle) {
+function memberStatusText$1(status) {
 	switch (status) {
 		case "not_started": return "未激活";
+		case "reset": return "已重置（还未激活）";
 		case "running": return "工作中";
 		case "idle": return "空闲";
-		case "ended": return lifecycle === "task" ? "已退场" : "已结束";
+		case "ended": return "已结束";
 		case "error": return "出错";
 		default: return status;
 	}
 }
 /** 错误摘要：宿主 typed 错误（SubagentError/RemoteError）附带 code 便于定位 */
-function errorText$3(error) {
+function errorText$2(error) {
 	if (error instanceof Error) {
 		const code = error.code;
 		return typeof code === "string" && code !== "" ? `${error.message}（${code}）` : error.message;
@@ -4403,7 +3771,7 @@ function createPreStepRouter(deps) {
 		try {
 			return await routeDecision(deps, routed, payload, decision);
 		} catch (error) {
-			warn$1(deps, "pre-step @ 路由失败，降级放行", error);
+			warn(deps, "pre-step @ 路由失败，降级放行", error);
 			return decision;
 		}
 	};
@@ -4509,12 +3877,12 @@ async function deliverToTarget(deps, db, room, target, text, parent, signal) {
 		try {
 			postSystemMessage(db, room.sessionId, `向 ${target.name} 投递 @ 消息失败：${summary}`, deps.delivery.gen);
 		} catch (nested) {
-			warn$1(deps, `投递失败且错误消息落库失败（成员 ${target.name}）`, nested);
+			warn(deps, `投递失败且错误消息落库失败（成员 ${target.name}）`, nested);
 		}
 	}
 }
 /** 诊断（logger 可选；诊断自身失败静默，绝不反向抛错） */
-function warn$1(deps, summary, error) {
+function warn(deps, summary, error) {
 	try {
 		const detail = error instanceof Error ? `（${error.message}）` : "";
 		deps.logger?.warn?.(`[teamagents] ${summary}${detail}`);
@@ -4575,7 +3943,7 @@ function attachAgentIfRoom(agent, deps) {
 //#endregion
 //#region
 /** stopReason → 人类可读的结束原因标签（error 态的 system 文案用） */
-function stopReasonLabel$1(stopReason) {
+function stopReasonLabel(stopReason) {
 	switch (stopReason) {
 		case "error": return "模型或传输失败";
 		case "max-tokens": return "达到输出上限";
@@ -4592,7 +3960,6 @@ function findMemberByChild(db, childSessionId) {
 		roomId: row.room_id,
 		roleId: row.role_id,
 		name: snapshot.name,
-		lifecycle: snapshot.lifecycle,
 		memberStatus: row.member_status
 	};
 }
@@ -4613,14 +3980,14 @@ function applySubagentStart(db, info) {
 	return "updated";
 }
 /**
-* subagent/end → 状态机收口（§4.3）：completed → **idle** + system（两种会话策略同口径；
-* 播报按策略区分措辞）；aborted → ended（M4 复用，无系统消息）；error/max-tokens/refusal/未知 →
+* subagent/end → 状态机收口（§4.3）：completed → **idle** + system（会话保留，可继续复用）；
+* aborted → ended（M4 复用，无系统消息）；error/max-tokens/refusal/未知 →
 * error + system（含结束原因标签；详细错误摘要由 M2-2 的 turn/end(error) 投影消息承载）。
 *
-* 幂等与终态守卫：`idle` 重复 end 只认第一次；**`ended` 是「本轮已退场」的终态**——同一 child
-* 迟到/重复的 completed 一律 ignored，绝不把已退场成员翻回 idle（否则下一轮会复用旧会话，
-* 与该 child 的 `fresh` 派生相矛盾）。
-* @returns updated / ignored（反查未命中=非本插件子代理、形态异常、状态未变或已退场）
+* 幂等与终态守卫：`idle` 重复 end 只认第一次；**`ended` 是「已停止 / 已结束」的终态**——同一
+* child 迟到/重复的 completed 一律 ignored，绝不把已结束成员翻回 idle（否则下一次派发会复用
+* 本应作废的旧会话）。
+* @returns updated / ignored（反查未命中=非本插件子代理、形态异常、状态未变或已结束）
 */
 function applySubagentEnd(db, info, ts) {
 	const childSessionId = typeof info?.id === "string" && info.id !== "" ? info.id : void 0;
@@ -4631,7 +3998,7 @@ function applySubagentEnd(db, info, ts) {
 	if (stopReason === "completed") {
 		if (member.memberStatus === "idle" || member.memberStatus === "ended") return "ignored";
 		db.prepare("UPDATE room_members SET member_status = 'idle' WHERE room_id = ? AND role_id = ? AND child_session_id = ?").run(member.roomId, member.roleId, childSessionId);
-		insertSystemMessage(db, member.roomId, member.lifecycle === "task" ? `${member.name} 已完成本轮这一步（会话保留到本轮结束）` : `${member.name} 已完成当前任务`, ts);
+		insertSystemMessage(db, member.roomId, `${member.name} 已完成当前任务`, ts);
 		return "updated";
 	}
 	if (stopReason === "aborted") {
@@ -4642,7 +4009,7 @@ function applySubagentEnd(db, info, ts) {
 	if (member.memberStatus === "ended") return "ignored";
 	if (member.memberStatus === "error") return "ignored";
 	db.prepare("UPDATE room_members SET member_status = 'error' WHERE room_id = ? AND role_id = ? AND child_session_id = ?").run(member.roomId, member.roleId, childSessionId);
-	insertSystemMessage(db, member.roomId, `${member.name} 执行出错：${stopReasonLabel$1(stopReason)}`, ts);
+	insertSystemMessage(db, member.roomId, `${member.name} 执行出错：${stopReasonLabel(stopReason)}`, ts);
 	return "updated";
 }
 /** 状态机的 system 消息（插件自产：source 空、无去重键；ts 由调用方注入时钟） */
@@ -4668,13 +4035,13 @@ var USER_SOURCE_KINDS = new Set(USER_MESSAGE_SOURCE_KINDS);
 *  时更需要分隔；两种主体统一 `${subject} ${suffix}`。 */
 var COMPACTION_NOTICE_SUFFIX = "上下文已压缩（群聊记录不受影响）";
 /**
-* 常驻成员的压缩播报建议句（M12 / D58）：resident 会话全程复用同一子会话，压缩会损失
-* 细节且 preset/技能面在拉起时装配（后续更新不感知）——提示 Lead/用户用 rebuild 换新会话。
-* task 成员每阶段/每轮本就是新会话，不追加（Lead 也不追加，保持既有文案）。
+* 成员的压缩播报建议句（M12 / D58）：成员会话跨任务复用，压缩会损失细节且 preset/技能面
+* 在拉起时装配（后续更新不感知）——提示 Lead/用户用团队重置（teamagents_reset_team）换新会话。
+* 该提示对全体成员成立（v1.14 会话策略已移除）；Lead 不追加（它没有成员会话）。
 * 用「；」并入同一行而不是 `\n` 另起一行：system 气泡是居中 pill（.ta-bubble-system 无
 * pre-wrap），`\n` 会塌成空格，且完整后缀里已有「上下文已压缩」不宜重复。
 */
-var COMPACTION_REBUILD_HINT = "建议 rebuild 换新会话以重装章程与技能面";
+var COMPACTION_REBUILD_HINT = "建议重置团队（teamagents_reset_team）换新会话以重装章程与技能面";
 /**
 * 折叠一条会话事件（§8.3 矩阵全表）。不抛错：库约束冲突按 duplicate 归一，事件形态
 * 异常按 skipped 归一——监听方（live/重放）只管喂事件。
@@ -4869,1744 +4236,6 @@ function eventTime(event) {
 /** 是否带 replace surfaceOp（压缩摘要/剪枝替换的表面事件；SurfaceOp 的对象分支） */
 function isReplaceSurfaceOp(surfaceOp) {
 	return typeof surfaceOp === "object" && surfaceOp !== null && surfaceOp.op === "replace";
-}
-//#endregion
-//#region
-/** gate 阶段最终回复末行的判定标记（大小写/空白容差；Host 只认标记，不做语义判定） */
-var VERDICT_PATTERN = /^PIPELINE_VERDICT\s*:\s*(pass|fail)$/i;
-/** 结算档案落盘目录名（`<scratch>/pipeline/<taskId>/<dispatch_no>-<round>-<stage>.md`） */
-var ARCHIVE_DIR = "pipeline";
-/** handoff 摘要行数预算（≤40 行；超出截断并标注全文档案路径） */
-var HANDOFF_MAX_LINES = 40;
-/** 简报里 [重做原因] 引用的上一轮 gate 结论摘要行数 */
-var REDO_REASON_LINES = 10;
-/** 任务累计产物路径上限 */
-var ARTIFACT_LIMIT = 20;
-/** 阶段要求段：work（执行段）——完成即过，收尾列产物路径 */
-var WORK_REQUIREMENT_LINES = ["你是本阶段执行角色：按任务详情完成本阶段工作，把结果写进最终回复。", "收尾时在回复末尾列出产物路径（每行一个绝对路径），Host 会把它们交给下游阶段。"];
-/** 阶段要求段：gate（门禁段）——判定协议 3 行（设计 §22.4 注入预算） */
-var GATE_PROTOCOL_LINES = [
-	"你是本阶段门禁：对照任务详情与上游交接审查/验证，正文逐条给出发现（带 文件:行号）。",
-	"回复的最后一行必须精确写判定标记（仅此一行）：PIPELINE_VERDICT: pass 或 PIPELINE_VERDICT: fail",
-	"不写标记或写成其它形态会被判为解析失败并暂停队列（不要用「通过」「不通过」等措辞代替标记）。"
-];
-/**
-* 容量满派发失败的 system 播报提示（阶段保持 pending）。
-* 注意（总审 N2）：capacity 场景下闸门仍是 running，T3 修复轮后 `pipeline_control resume`
-* 在 running 下会被三段式拒绝（400）——这里不能给「resume 手动 kick」的陈旧指引，
-* 正解是「等事件自动重派」（容量释放必伴随 subagent/end）+「manual 模式用 advance」。
-*/
-var LIMIT_BROADCAST_HINT = "阶段保持 pending，容量释放后会随下一个子代理事件（start/end）自动重派；manual 模式下由 Lead 用 pipeline_control advance 重派。";
-/** 错误文本摘要（非 Error 也给出可读形态） */
-function errorText$2(error) {
-	if (error instanceof Error) return error.message;
-	return String(error);
-}
-/** 诊断日志：绝不抛错（监听器纪律） */
-function warn(deps, summary, error) {
-	try {
-		const detail = error === void 0 ? "" : `（${errorText$2(error)}）`;
-		deps.logger?.warn?.(`[teamagents] ${summary}${detail}`);
-	} catch {}
-}
-/** 文本行（去掉末尾空行，用于预算/截断）；空串 → [] */
-function textLines(text) {
-	if (text === "") return [];
-	const lines = text.split(/\r\n|\r|\n/);
-	while (lines.length > 0 && lines[lines.length - 1].trim() === "") lines.pop();
-	return lines;
-}
-/** stopReason → 中文标签（与 member-status.ts 的文案同口径，供 error 族播报） */
-function stopReasonLabel(stopReason) {
-	switch (stopReason) {
-		case "error": return "模型或传输失败";
-		case "max-tokens": return "达到输出上限";
-		case "refusal": return "拒绝了任务";
-		default: return `未知结束原因（${stopReason}）`;
-	}
-}
-/** 阶段角色名解析（名册快照，大小写不敏感；与 dispatch 的 role 解析同口径） */
-function findMember(room, role) {
-	const needle = role.trim().toLowerCase();
-	return room.members.find((member) => member.name.trim().toLowerCase() === needle);
-}
-/** 阶段定义查找（坏定义里可能查不到；调用方按 error 收口） */
-function stageOf$1(definition, stageId) {
-	return definition.stages.find((stage) => stage.id === stageId);
-}
-/** 下一阶段（数组序；已末段 → undefined） */
-function nextStageOf(definition, stageId) {
-	const index = definition.stages.findIndex((stage) => stage.id === stageId);
-	if (index < 0) return void 0;
-	return definition.stages[index + 1];
-}
-/** 上一阶段（数组序；首段 / 未找到 → undefined；M8 用于判定 handoff 来源是否为紧邻上一阶段） */
-function previousStageOf(definition, stageId) {
-	const index = definition.stages.findIndex((stage) => stage.id === stageId);
-	if (index <= 0) return void 0;
-	return definition.stages[index - 1];
-}
-/**
-* 回退目标：stage.failTo → 首个 work 段。
-* create 校验已保证 failTo 指向 work；这里对**绕过 create 的脏数据**（failTo 指向 gate/未知段）
-* 显式回落首个 work 段（审查修复 M3），避免回退落到 gate 形成未声明的重入。
-*/
-function failToStageOf(definition, stage) {
-	if (stage.failTo !== void 0) {
-		const target = stageOf$1(definition, stage.failTo);
-		if (target !== void 0 && target.kind === "work") return target;
-	}
-	return firstWorkStage(definition);
-}
-/**
-* 从上一阶段结算档案的文件名反解来源（`<dispatch_no>-<round>-<stage_id>.md`）。
-* `handoff_path` 指向「上一阶段结算」的档案（成功/失败都归档），文件名里的 round 是那个阶段的
-* **实际轮次**——多 failTo 环下靠 attempts±1 猜轮次会错标（审查修复 M10），读档案名是唯一
-* 能确定「上一阶段是谁、在第几轮」的事实源。无档案（scratch 降级 / 无回复内容）或形态不认
-* → null（调用方降级：轮次取 attempts、不附「重做原因」，宁可少一句也不编造失败）。
-*/
-function parseHandoffArchiveSource(handoffPath) {
-	if (typeof handoffPath !== "string" || handoffPath === "") return null;
-	const match = /^(\d+)-(\d+)-(.+)\.md$/.exec(path.basename(handoffPath));
-	if (match === null) return null;
-	const round = Number.parseInt(match[2], 10);
-	if (!Number.isSafeInteger(round) || round < 1) return null;
-	return {
-		round,
-		stageId: match[3]
-	};
-}
-/**
-* 解析 gate 阶段的判定标记：取 `lastAssistantMessage` 的**最后一个非空行**，匹配
-* `^PIPELINE_VERDICT\s*:\s*(pass|fail)$`（忽略首尾空白与大小写）。
-* `lastAssistantMessage` 缺失/非字符串/无标记/形态异常 → null（调用方按 error + 暂停收口，
-* D47：不默认通过、不默认失败、不猜）。
-*/
-function parsePipelineVerdict(lastAssistantMessage) {
-	if (typeof lastAssistantMessage !== "string") return null;
-	const lines = textLines(lastAssistantMessage);
-	for (let index = lines.length - 1; index >= 0; index -= 1) {
-		const line = lines[index];
-		if (line.trim() === "") continue;
-		const match = VERDICT_PATTERN.exec(line.trim());
-		if (match === null) return null;
-		return match[1].toLowerCase() === "pass" ? "pass" : "fail";
-	}
-	return null;
-}
-/** 整行路径的列表前缀（`- ` / `* `，可重复出现） */
-var LIST_MARKER = /^[-*]\s+/;
-/** 整行路径尾部可能被写成的标点（`.`,`,`,`:` 等出现在路径内部是合法的，只剥尾部） */
-var TRAILING_PUNCT = /[.,;:!?。，；：！？…]+$/;
-/** Windows 盘符绝对路径（`C:\...` / `C:/...`） */
-var DRIVE_ABSOLUTE = /^[A-Za-z]:[\\/].+$/;
-/** UNC 绝对路径（`\\server\share\...`） */
-var UNC_ABSOLUTE = /^\\\\[^\\/]+[\\/][^\\/]+/;
-/** POSIX 绝对路径（`/...`；排除 `//` 开头的 UNC 变体） */
-var POSIX_ABSOLUTE = /^\/(?!\/).+$/;
-/** 去掉可选的列表前缀与首尾空白，剥尾部标点；剩余正文 */
-function normalizeWholeLine(line) {
-	let value = line.trim();
-	while (LIST_MARKER.test(value)) value = value.replace(LIST_MARKER, "").trim();
-	value = value.replace(TRAILING_PUNCT, "");
-	while (value.endsWith("/") || value.endsWith("\\")) value = value.slice(0, -1);
-	return value;
-}
-/** 修正 `.teamagents/<roomId>/` 相对路径为临时目录绝对路径（逃出临时目录 → null） */
-function normalizeRelativeArtifact(value, scratchDir, roomId) {
-	const base = scratchDir.replace(/[\\/]+$/, "");
-	if (base === "") return null;
-	const normalized = value.replace(/\\/g, "/");
-	const prefix = `.teamagents/${roomId}/`.replace(/\\/g, "/");
-	if (!normalized.startsWith(prefix)) return null;
-	const rest = normalized.slice(prefix.length).replace(/^\/+/, "");
-	if (rest === "") return null;
-	const segments = rest.split("/").filter((segment) => segment !== "");
-	if (segments.length === 0) return null;
-	const joined = path.join(base, ...segments);
-	const root = base.replace(/\\/g, "/");
-	const candidate = joined.replace(/\\/g, "/");
-	if (candidate.length <= root.length || !candidate.startsWith(`${root}/`)) return null;
-	return joined;
-}
-/**
-* 整行路径识别（设计 §22.5 新口径，比自由 token 识别严格）：
-* 先 `stripCodeSpans`（代码块/行内代码内不识别，与 @ 解析同边界），逐行剥可选 `- ` / `* `
-* 列表前缀与首尾空白，**整行**匹配 Windows 盘符 / UNC / POSIX 绝对路径或
-* `.teamagents/<roomId>/` 相对前缀。返回 null = 该行不是一条纯路径。
-*/
-function parseWholeLineArtifact(line, scratchDir, roomId) {
-	const value = normalizeWholeLine(line);
-	if (value === "") return null;
-	if (typeof scratchDir === "string" && scratchDir !== "") {
-		const relative = normalizeRelativeArtifact(value, scratchDir, roomId);
-		if (relative !== null) return relative;
-	}
-	if (DRIVE_ABSOLUTE.test(value) || UNC_ABSOLUTE.test(value) || POSIX_ABSOLUTE.test(value)) return value;
-	return null;
-}
-/**
-* 结算内容里的产物路径：extractArtifacts（scratch 前缀，D34 口径）∪ 整行路径识别。
-* 去重保序：顺序 = 正文出现顺序（逐行扫描，行内先整行路径再 scratch 前缀 token）。
-* 上限由调用方（{@link mergeArtifacts}）统一截断。
-*/
-function extractPipelineArtifacts(text, scratchDir, roomId) {
-	const stripped = stripCodeSpans(text);
-	if (stripped === "") return [];
-	const out = [];
-	const seen = /* @__PURE__ */ new Set();
-	const push = (value) => {
-		const key = value.replace(/\\/g, "/");
-		if (seen.has(key)) return;
-		seen.add(key);
-		out.push(value);
-	};
-	for (const line of stripped.split(/\r\n|\r|\n/)) {
-		const whole = parseWholeLineArtifact(line, scratchDir, roomId);
-		if (whole !== null) {
-			push(whole);
-			continue;
-		}
-		for (const hit of extractArtifacts(line, scratchDir, roomId)) push(hit);
-	}
-	return out;
-}
-/**
-* 任务累计产物合并：existing 在前、incoming 去重追加；上限 20（超出截断并标记）。
-* 去重键 = 分隔符归一（`/` 与 `\` 视为同一路径），保留首次出现的原样形态。
-*/
-function mergeArtifacts(existing, incoming) {
-	const seen = /* @__PURE__ */ new Set();
-	const merged = [];
-	const push = (value) => {
-		const key = value.replace(/\\/g, "/");
-		if (seen.has(key)) return false;
-		if (merged.length >= ARTIFACT_LIMIT) return false;
-		seen.add(key);
-		merged.push(value);
-		return true;
-	};
-	for (const value of existing) push(value);
-	let truncated = false;
-	for (const value of incoming) {
-		const key = value.replace(/\\/g, "/");
-		if (seen.has(key)) continue;
-		if (!push(value)) truncated = true;
-	}
-	return {
-		artifacts: merged,
-		truncated
-	};
-}
-/** 文件名安全化（task_id / stage_id 正常都在安全字符集内；防御脏数据） */
-function safeFileSegment(value) {
-	const normalized = value.replace(/[^A-Za-z0-9._-]/g, "_");
-	return normalized === "" ? "_" : normalized;
-}
-/** 档案内容里的判定/结束原因行 */
-function describeSettlement(verdict, stopReason) {
-	if (verdict !== null) return verdict;
-	return `（无判定；stopReason=${stopReason}）`;
-}
-/**
-* 结算档案落盘：`<scratch_dir>/pipeline/<task_id>/<dispatch_no>-<round>-<stage>.md`
-* （设计 §22.4：全文归档，台账 handoff 只存 ≤40 行摘要）。
-* **绝不抛错**：scratch 不可用 / 写失败 → 返回 null（调用方降级：只存摘要 + system 警告）。
-*/
-function archiveSettlement(input) {
-	if (typeof input.scratchDir !== "string" || input.scratchDir === "") return null;
-	const dir = path.join(input.scratchDir, ARCHIVE_DIR, safeFileSegment(input.task.taskId));
-	const round = Math.max(input.task.attempts, 1);
-	const file = path.join(dir, `${input.task.dispatchNo}-${round}-${safeFileSegment(input.stageId)}.md`);
-	const header = [
-		"# 流水线阶段结算档案",
-		"",
-		`- 任务：#${input.task.seq}「${input.task.title}」`,
-		`- 阶段：${input.stageId}`,
-		`- 轮次：${round} / 上限 ${input.maxAttempts}`,
-		`- 派发序号：${input.task.dispatchNo}`,
-		`- 结束原因：${input.stopReason}`,
-		`- 判定：${describeSettlement(input.verdict, input.stopReason)}`,
-		"- 产物：",
-		...input.artifacts.length === 0 ? ["  （无）"] : input.artifacts.map((artifact) => `  - ${artifact}`),
-		"",
-		"---",
-		""
-	].join("\n");
-	try {
-		mkdirSync(dir, { recursive: true });
-		writeFileSync(file, `${header}${input.content === "" ? "（本阶段无最终回复内容）" : input.content}\n`, "utf8");
-		return file;
-	} catch {
-		return null;
-	}
-}
-/**
-* handoff 摘要（≤40 行预算，设计 §22.4）：超预算时保留前 39 行 + 一行「全文见档案」；
-* 档案不可用（null）时保留前 39 行 + 「已截断」。
-*/
-function truncateHandoff(content, archivePath) {
-	if (content.trim() === "") return "";
-	const lines = textLines(content);
-	if (lines.length <= HANDOFF_MAX_LINES) return lines.join("\n");
-	const kept = lines.slice(0, 39);
-	const note = archivePath !== null ? `…（全文见 ${archivePath}）` : "…（已截断：会话临时目录不可用，全文未归档）";
-	return [...kept, note].join("\n");
-}
-/** 任务段正文：标题 + 详情 + 本阶段要求段（gate 含 3 行判定协议） */
-function buildTaskBody(task, stage) {
-	const lines = ["[流水线任务]", task.title];
-	if (task.detail !== "") lines.push("", "[任务详情]", task.detail);
-	lines.push("", "[本阶段要求]");
-	lines.push(...stage.kind === "gate" ? GATE_PROTOCOL_LINES : WORK_REQUIREMENT_LINES);
-	return lines.join("\n");
-}
-/**
-* 上游交接包：结论摘要 + 产物路径 + 重做原因（设计 §22.5 简报示例）。
-*
-* **轮次口径（审查修复 M1 + M10）**：摘要抬头与重做原因引用「上一阶段**实际**轮次」，来源从
-* `handoff_path` 档案文件名反解（`<dispatch_no>-<round>-<stage_id>.md`），不再用 attempts±1 猜：
-* - 来源是 gate 且其 failTo 目标正是当前 work 段 → fail 驱动的回退：N=来源轮次，并附
-*   「上一轮判定不通过（第 N 轮）」；
-* - 其它（正常前进 / error 重跑 / 无档案）→ 轮次按来源或 attempts，**不附**「判定不通过」
-*   ——宁可少一句，也不编造没发生的失败。
-* 为什么不再用 attempts±1（M10）：设计允许多个 gate 各自 failTo 不同 work 段；「正常前进经过
-* 的 work 段」可能恰是**另一 gate** 的回退目标，且 attempts>1，±1 推导会把同轮通过结论标成
-* 上一轮并挂虚假失败行。读档案名可同时确定「上一阶段是谁、在第几轮」，多环下依然正确。
-*
-* **空回复/降级时不冒充「上一轮」（审查修复 M8）**：DB 列语义是「最近一次阶段结论摘要」——
-* 某阶段空回复时 settlement 不覆盖 handoff，于是下一次派发看到的是**更早阶段**的结论。抬头
-* 因此在以下情形改为诚实文案，不再写「上一轮（第 N 轮）」：
-* - 来源档案阶段既不是紧邻的上一阶段、也不是当前阶段自身的重跑（`handoffIsPrevious` 为 false）
-*   → 「上一阶段未产出结论；最近一次归档见 <path>（<来源阶段> 阶段第 N 轮）」；
-* - 无档案（scratch 降级 / 无回复内容）→ 「最近一次阶段结论（未归档，来源轮次不可知）」。
-* 残余边界：无档案时无法判断是否紧邻上一阶段，一律按「来源不可知」诚实降级（只影响文案）。
-*/
-function buildHandoffContext(definition, task, stage) {
-	const sections = [];
-	const round = Math.max(task.attempts, 1);
-	const source = parseHandoffArchiveSource(task.handoffPath);
-	const previousStage = previousStageOf(definition, stage.id);
-	const defaultTarget = firstWorkStage(definition)?.id;
-	const redoSource = source !== null && stage.kind === "work" ? definition.stages.find((candidate) => candidate.id === source.stageId && candidate.kind === "gate" && (candidate.failTo ?? defaultTarget) === stage.id) : void 0;
-	const handoffIsPrevious = source !== null && (redoSource !== void 0 || source.stageId === stage.id || previousStage !== void 0 && source.stageId === previousStage.id);
-	const handoffRound = source !== null ? source.round : round;
-	if (task.handoff !== "") {
-		const summary = task.handoff;
-		if (handoffIsPrevious) sections.push(`[上游交接] 上一轮（第 ${handoffRound} 轮）的结论摘要：`, summary);
-		else if (source !== null && task.handoffPath !== null) sections.push(`[上游交接] 上一阶段未产出结论；最近一次归档见 ${task.handoffPath}（${source.stageId} 阶段第 ${source.round} 轮）：`, summary);
-		else sections.push("[上游交接] 最近一次阶段结论（未归档，来源轮次不可知）：", summary);
-	}
-	if (task.artifacts.length > 0) sections.push("[上游产物路径]", ...task.artifacts.map((artifact) => `- ${artifact}`));
-	if (redoSource !== void 0 && task.handoff !== "") {
-		const reasonLines = textLines(task.handoff).slice(0, REDO_REASON_LINES);
-		sections.push(`[重做原因] 上一轮判定不通过（第 ${handoffRound} 轮）：`, ...reasonLines);
-	}
-	return sections.join("\n");
-}
-/**
-* 组装阶段派发简报（fresh / sticky 双路径共用同一份源文本，路径差异只在注入位置）：
-* - fresh：spawnTaskLabel/taskBody/spawnContext 交给成员章程；
-* - sticky：promptText = 正文头 + taskBody + 交接包（gate 判定协议段在 taskBody 里重复声明，
-*   续派不走章程，末行标记约定不在该会话的既有上下文里——D57 / §22.5）。
-*/
-function buildStageBriefing(room, definition, task, stage) {
-	const round = Math.max(task.attempts, 1);
-	const taskLabel = `流水线任务 #${task.seq}「${task.title}」· ${stage.id} 阶段（第 ${round} 轮）`;
-	const taskBody = buildTaskBody(task, stage);
-	const context = buildHandoffContext(definition, task, stage);
-	const promptParts = [
-		renderChatHead(room, "Lead", taskLabel),
-		"",
-		taskBody
-	];
-	if (context !== "") promptParts.push("", context);
-	return {
-		taskLabel,
-		taskBody,
-		context,
-		promptText: promptParts.join("\n"),
-		artifacts: [...task.artifacts]
-	};
-}
-/**
-* 把任务当前阶段置回 pending（`pipeline_control retry / rebuild / advance` 的状态修复面）。
-* 只对非终态、非 queued 的任务行生效；`stage` 缺省 = 当前段。**不改 attempts**（error 族
-* retry 不耗 attempts，D49）。返回是否落库。
-*/
-function resetStageToPending(db, input) {
-	const task = getRoomTask(db, input.roomId, input.taskId);
-	if (task === void 0 || isTerminalRoomTaskStatus(task.status) || task.status !== "active") return false;
-	const patch = {
-		stageStatus: "pending",
-		stageChild: null
-	};
-	if (input.stage !== void 0) patch.stage = input.stage;
-	return updateRoomTask(db, {
-		roomId: input.roomId,
-		taskId: input.taskId,
-		patch,
-		now: input.now
-	});
-}
-/**
-* 同房间「至多一个在飞派发」的内存闸门（顺序流水线不变式：单 active 任务 × 单 running
-* 阶段）。kick 是事件驱动的异步 fire-and-forget，多个事件可能在 `deliverToMember` 的 await
-* 窗口内交错；**入队/查闸在函数同步段内完成**，因此两个并发 kick 只有一个能派发。
-* 宿主单连接、插件半单进程：模块级 Set 即可（测试串行复用同一模块也安全：finally 清理）。
-*/
-var inflightDispatches = /* @__PURE__ */ new Set();
-/** 读 live Lead（agents.get 可能抛错/不存在：一律按不在线处理） */
-function readLeadParent(deps, roomId) {
-	try {
-		const agent = deps.leadAgentOf(roomId);
-		return agent === void 0 || agent === null ? void 0 : agent;
-	} catch {
-		return;
-	}
-}
-/** 派发失败落库：阶段 error + 队列暂停 + system 播报（单事务；自身也不抛错） */
-function markStageError(db, input) {
-	const { roomId, task, stageId } = input;
-	const round = Math.max(task.attempts, 1);
-	try {
-		db.transaction(() => {
-			const now = input.deps.gen.now();
-			if (!updateRoomTask(db, {
-				roomId,
-				taskId: task.taskId,
-				patch: {
-					stageStatus: "error",
-					stageChild: null
-				},
-				now
-			})) return;
-			setPipelineStatus(db, roomId, "paused");
-			postPipelineSystemMessage(db, {
-				roomId,
-				content: `流水线 · 任务 #${task.seq}「${task.title}」：${stageId} 阶段派发失败（${input.reason}），队列已暂停；修复配置/容量后 pipeline_control retry 重跑该阶段。`,
-				meta: {
-					taskId: task.taskId,
-					seq: task.seq,
-					stage: stageId,
-					round
-				},
-				ts: now
-			});
-		})();
-	} catch (error) {
-		warn(input.deps, `房间 ${roomId} 的任务 ${task.taskId} 派发失败收口未能落库`, error);
-	}
-}
-/** 容量满的派发失败：阶段保持 pending（从未写成 running）+ 播报 + 等事件 kick */
-function broadcastDispatchLimited(db, input) {
-	const round = Math.max(input.task.attempts, 1);
-	try {
-		db.transaction(() => {
-			postPipelineSystemMessage(db, {
-				roomId: input.roomId,
-				content: `流水线 · 任务 #${input.task.seq}「${input.task.title}」：${input.stageId} 阶段派发失败（并发子代理容量已满），${LIMIT_BROADCAST_HINT}`,
-				meta: {
-					taskId: input.task.taskId,
-					seq: input.task.seq,
-					stage: input.stageId,
-					round
-				},
-				ts: input.deps.gen.now()
-			});
-		})();
-	} catch (error) {
-		warn(input.deps, `房间 ${input.roomId} 的容量满播报未能落库`, error);
-	}
-}
-/** dispatchStage 的宿主能力组装（deliverToMember 需要的那一半） */
-function deliveryDepsOf(deps) {
-	return {
-		subagents: deps.subagents,
-		gen: deps.gen,
-		requestId: deps.requestId,
-		...deps.llm === void 0 ? {} : { llm: deps.llm },
-		...deps.parentRoute === void 0 ? {} : { parentRoute: deps.parentRoute }
-	};
-}
-/**
-* 阶段派发（唯一派发函数，设计 §22.5 / D57）：把 active 任务当前 pending 阶段派给阶段角色。
-*
-* 双路径由 deliverToMember 的既有投递矩阵决定（本函数只组装两条正文）：
-* - fresh（该成员在本轮内还没有可复用会话）：`spawnTaskLabel/spawnTask/spawnContext` 走成员章程；
-* - sticky（resident 非首次）：`promptText` 紧凑续派（正文头 + 简报 + 交接包；gate 判定协议
-*   段在 taskBody 里重复声明）。两条路径同时提供，由成员行状态裁决，避免本层重复实现矩阵。
-*
-* 落库（appendBubble 与成员行同事务）：stage_status=running、stage_child、dispatch_no+1、
-* attempts（仅首次派发 0→1；轮次由 fail 推进，见文件头注释）。
-*
-* 失败映射（设计 §22.7）：`subagent-limit` → 阶段保持 pending + 播报 + 等事件 kick；
-* 其余 DispatchError → 阶段 error + 队列暂停（配置类错误重试无意义）。
-*/
-/**
-* 阶段派发对外入口（**永不 reject**）：未预期异常（DB 读写意外 / 服务形状异常）归一为
-* `dispatch-error` 诊断后返回，绝不把 reject 抛给事件监听器或工具层（状态机纪律，T1 F3）。
-*/
-async function dispatchStage(input, deps) {
-	try {
-		return await dispatchStageUnchecked(input, deps);
-	} catch (error) {
-		warn(deps, `房间 ${input.roomId} 的阶段派发异常退出（已归一为 dispatch-error）`, error);
-		return {
-			dispatched: false,
-			reason: "dispatch-error"
-		};
-	}
-}
-async function dispatchStageUnchecked(input, deps) {
-	const roomId = input.roomId;
-	let db;
-	try {
-		db = deps.openDb();
-	} catch (error) {
-		warn(deps, `房间 ${roomId} 的阶段派发跳过：数据库不可用`, error);
-		return {
-			dispatched: false,
-			reason: "db-unavailable"
-		};
-	}
-	let snapshot;
-	try {
-		snapshot = loadPipeline(db, roomId);
-	} catch (error) {
-		warn(deps, `房间 ${roomId} 的阶段派发跳过：流水线定义读取失败`, error);
-		return {
-			dispatched: false,
-			reason: "db-unavailable"
-		};
-	}
-	if (snapshot === void 0 || snapshot.definition === null) return {
-		dispatched: false,
-		reason: "no-pipeline"
-	};
-	const definition = snapshot.definition;
-	if (!input.manual) {
-		if (snapshot.status !== "running") return {
-			dispatched: false,
-			reason: "paused"
-		};
-		if (!definition.autoAdvance) return {
-			dispatched: false,
-			reason: "manual-mode"
-		};
-	}
-	const task = input.taskId !== void 0 ? getRoomTask(db, roomId, input.taskId) : getActiveRoomTask(db, roomId);
-	if (task === void 0) return {
-		dispatched: false,
-		reason: "no-active-task"
-	};
-	if (task.status !== "active") return {
-		dispatched: false,
-		reason: "no-active-task"
-	};
-	const stage = stageOf$1(definition, task.stage);
-	if (stage === void 0) {
-		markStageError(db, {
-			roomId,
-			task,
-			stageId: task.stage,
-			reason: "阶段定义缺失",
-			deps
-		});
-		return {
-			dispatched: false,
-			reason: "stage-unknown",
-			taskId: task.taskId,
-			seq: task.seq,
-			stage: task.stage
-		};
-	}
-	if (task.stageStatus !== "pending") return {
-		dispatched: false,
-		reason: "task-not-pending",
-		taskId: task.taskId,
-		seq: task.seq,
-		stage: stage.id,
-		round: Math.max(task.attempts, 1)
-	};
-	if (inflightDispatches.has(roomId)) return {
-		dispatched: false,
-		reason: "inflight",
-		taskId: task.taskId,
-		seq: task.seq,
-		stage: stage.id,
-		round: Math.max(task.attempts, 1)
-	};
-	const room = loadDispatchRoom(db, roomId);
-	if (room === void 0) return {
-		dispatched: false,
-		reason: "no-active-task",
-		taskId: task.taskId,
-		seq: task.seq
-	};
-	const member = findMember(room, stage.role);
-	if (member === void 0) {
-		markStageError(db, {
-			roomId,
-			task,
-			stageId: stage.id,
-			reason: `名册里没有角色「${stage.role}」`,
-			deps
-		});
-		return {
-			dispatched: false,
-			reason: "member-missing",
-			taskId: task.taskId,
-			seq: task.seq,
-			stage: stage.id,
-			round: Math.max(task.attempts, 1)
-		};
-	}
-	const parent = input.parent !== void 0 ? input.parent : readLeadParent(deps, roomId);
-	if (parent === void 0 || parent === null) return {
-		dispatched: false,
-		reason: "lead-offline",
-		taskId: task.taskId,
-		seq: task.seq,
-		stage: stage.id,
-		round: Math.max(task.attempts, 1)
-	};
-	const round = Math.max(task.attempts, 1);
-	const briefing = buildStageBriefing(room, definition, task, stage);
-	const dispatchNo = task.dispatchNo + 1;
-	inflightDispatches.add(roomId);
-	let updateApplied = false;
-	try {
-		const receipt = await deliverToMember(db, {
-			room,
-			member,
-			spawnTask: briefing.taskBody,
-			...briefing.context === "" ? {} : { spawnContext: briefing.context },
-			spawnTaskLabel: briefing.taskLabel,
-			promptText: briefing.promptText,
-			parent,
-			signal: input.signal ?? new AbortController().signal,
-			quiet: true,
-			appendBubble: (writer, posted) => {
-				const now = deps.gen.now();
-				if (!updateRoomTask(writer, {
-					roomId,
-					taskId: task.taskId,
-					patch: {
-						stageStatus: "running",
-						stageChild: posted.childSessionId,
-						dispatchNo,
-						attempts: task.attempts === 0 ? 1 : task.attempts
-					},
-					now
-				})) return null;
-				updateApplied = true;
-				postPipelineSystemMessage(writer, {
-					roomId,
-					content: `流水线 · 任务 #${task.seq}「${task.title}」：${stage.id} 阶段开始（第 ${round} 轮 / 上限 ${definition.maxAttempts} 轮，派发给 ${member.name}）`,
-					meta: {
-						taskId: task.taskId,
-						seq: task.seq,
-						stage: stage.id,
-						round
-					},
-					ts: now
-				});
-				const bubbleMeta = {
-					to_role: member.name,
-					task_id: task.taskId,
-					stage: stage.id,
-					round,
-					dispatch_no: dispatchNo,
-					...briefing.artifacts.length === 0 ? {} : { artifacts: briefing.artifacts }
-				};
-				return postLeadMessage(writer, roomId, `@${member.name} ${briefing.taskLabel}`, deps.gen, JSON.stringify(bubbleMeta));
-			}
-		}, deliveryDepsOf(deps));
-		if (!updateApplied) {
-			warn(deps, `房间 ${roomId} 的任务 ${task.taskId} 在派发窗口内已不可写；本次派发未被台账记录（task-changed）`);
-			return {
-				dispatched: false,
-				reason: "task-changed",
-				taskId: task.taskId,
-				seq: task.seq,
-				stage: stage.id,
-				round,
-				mode: receipt.mode,
-				childSessionId: receipt.childSessionId
-			};
-		}
-		return {
-			dispatched: true,
-			reason: "dispatched",
-			taskId: task.taskId,
-			seq: task.seq,
-			stage: stage.id,
-			round,
-			mode: receipt.mode,
-			childSessionId: receipt.childSessionId
-		};
-	} catch (error) {
-		if (error instanceof DispatchError && error.code === "subagent-limit") {
-			broadcastDispatchLimited(db, {
-				roomId,
-				task,
-				stageId: stage.id,
-				deps
-			});
-			return {
-				dispatched: false,
-				reason: "subagent-limit",
-				taskId: task.taskId,
-				seq: task.seq,
-				stage: stage.id,
-				round
-			};
-		}
-		const reason = error instanceof DispatchError ? `${error.summary}（${error.code}）` : errorText$2(error);
-		markStageError(db, {
-			roomId,
-			task,
-			stageId: stage.id,
-			reason,
-			deps
-		});
-		return {
-			dispatched: false,
-			reason: "dispatch-error",
-			taskId: task.taskId,
-			seq: task.seq,
-			stage: stage.id,
-			round
-		};
-	} finally {
-		inflightDispatches.delete(roomId);
-	}
-}
-/** 从 subagent/end payload 读子会话 id（形态异常 → undefined） */
-function readChildId(info) {
-	const id = info?.id;
-	return typeof id === "string" && id !== "" ? id : void 0;
-}
-/**
-* 按 stage_child 反查任务行与所属房间。**只认 `status='active'` 的行**（迟到事件在 SQL 层挡掉）。
-* 房间反查用一条窄 SQL（finder 需要 roomId），行判定本身委托 T1 的 `findRoomTaskByStageChild`
-* ——「只认 active」的语义只有一个事实源，避免两处各自演化（审查修复 M6）。
-*/
-function locateTaskByStageChild(db, childSessionId) {
-	const row = db.prepare("SELECT room_id FROM room_tasks WHERE stage_child = ? AND status = 'active' LIMIT 1").get(childSessionId);
-	if (row === void 0) return void 0;
-	const task = findRoomTaskByStageChild(db, row.room_id, childSessionId);
-	if (task === void 0) return void 0;
-	return {
-		roomId: row.room_id,
-		task
-	};
-}
-/** 阶段动作的结果（阶段通过/失败）之后是否还需要额外提示 */
-function passBroadcast(task, stage, next, maxAttempts) {
-	const round = Math.max(task.attempts, 1);
-	if (next !== void 0) return `流水线 · 任务 #${task.seq}「${task.title}」：${stage.id} 阶段通过，进入 ${next.id} 阶段（第 ${round} 轮 / 上限 ${maxAttempts} 轮）`;
-	return `流水线 · 任务 #${task.seq}「${task.title}」：${stage.id} 阶段通过，全部阶段完成，任务通过`;
-}
-/**
-* 结算处置计划：判定解析 + 失败策略（设计 §22.3 分支①–⑥ / §22.7 表）。
-* 只做纯计算（档案落盘在调用方、DB 写入在事务里）。
-*/
-function planSettlement(input) {
-	const { definition, task, stage, stopReason, lastAssistantMessage, room } = input;
-	const round = Math.max(task.attempts, 1);
-	const { artifacts, truncated } = mergeArtifacts(task.artifacts, room === void 0 ? [] : extractPipelineArtifacts(lastAssistantMessage, room.scratchDir, room.sessionId));
-	const verdict = stage !== void 0 && stage.kind === "gate" ? parsePipelineVerdict(lastAssistantMessage) : null;
-	if (stage === void 0) return {
-		outcome: "error",
-		stageStatus: "error",
-		pause: true,
-		verdict: null,
-		round,
-		handoff: "",
-		handoffPath: null,
-		clearHandoffPath: false,
-		artifacts,
-		artifactsTruncated: truncated,
-		broadcasts: [`流水线 · 任务 #${task.seq}「${task.title}」：当前阶段「${task.stage}」在流水线定义里不存在，队列已暂停；修正流水线定义后 teardown 重建（或人工 retry）。`]
-	};
-	const archivePath = lastAssistantMessage.trim() === "" ? null : archiveSettlement({
-		scratchDir: room?.scratchDir ?? null,
-		task,
-		stageId: stage.id,
-		verdict,
-		stopReason,
-		artifacts,
-		content: lastAssistantMessage,
-		maxAttempts: definition.maxAttempts
-	});
-	const handoff = truncateHandoff(lastAssistantMessage, archivePath);
-	const degraded = handoffDegraded({
-		handoff,
-		handoffPath: archivePath
-	}) !== null;
-	const withDegradedHint = (content) => degraded ? `${content}；结论全文未能归档（会话临时目录不可用或写入失败），仅保留摘要。` : content;
-	/**
-	* 公共字段：档案可用的 handoff/handoffPath（handoff 为空则不覆盖旧值）。
-	* 有内容但落盘失败（degraded）→ clearHandoffPath=true，事务里把旧路径清 NULL（M2）。
-	*/
-	const settlementFields = () => ({
-		handoff,
-		handoffPath: archivePath,
-		clearHandoffPath: degraded,
-		artifacts,
-		artifactsTruncated: truncated
-	});
-	const artifactNote = truncated ? "（产物路径已超过 20 条，仅保留前 20 条）" : "";
-	if (stopReason !== "completed" && stopReason !== "aborted") return {
-		outcome: "error",
-		stageStatus: "error",
-		pause: true,
-		verdict: null,
-		round,
-		...settlementFields(),
-		broadcasts: [withDegradedHint(`流水线 · 任务 #${task.seq}「${task.title}」：${stage.id} 阶段执行出错（${stopReasonLabel(stopReason)}），队列已暂停；修复后 pipeline_control retry 重跑该阶段（不消耗重做轮次）${artifactNote}`)]
-	};
-	if (stopReason === "aborted") return {
-		outcome: "aborted",
-		stageStatus: "aborted",
-		pause: true,
-		verdict: null,
-		round,
-		...settlementFields(),
-		broadcasts: [withDegradedHint(`流水线 · 任务 #${task.seq}「${task.title}」：${stage.id} 阶段被中断，队列已暂停；pipeline_control retry 重跑该阶段或 skip 跳过${artifactNote}`)]
-	};
-	if (stage.kind === "work" || verdict === "pass") {
-		const next = nextStageOf(definition, stage.id);
-		if (next !== void 0) return {
-			outcome: "passed",
-			stageStatus: "passed",
-			next: {
-				stage: next.id,
-				attempts: task.attempts
-			},
-			pause: false,
-			verdict,
-			round,
-			...settlementFields(),
-			broadcasts: [withDegradedHint(passBroadcast(task, stage, next, definition.maxAttempts) + artifactNote)]
-		};
-		return {
-			outcome: "passed",
-			stageStatus: "passed",
-			finish: "passed",
-			pause: false,
-			verdict,
-			round,
-			...settlementFields(),
-			broadcasts: [withDegradedHint(passBroadcast(task, stage, void 0, definition.maxAttempts) + artifactNote)]
-		};
-	}
-	if (verdict === "fail") {
-		if (task.attempts < definition.maxAttempts) {
-			const failTo = failToStageOf(definition, stage);
-			if (failTo === void 0) return {
-				outcome: "error",
-				stageStatus: "error",
-				pause: true,
-				verdict,
-				round,
-				...settlementFields(),
-				broadcasts: [withDegradedHint(`流水线 · 任务 #${task.seq}「${task.title}」：${stage.id} 阶段判定不通过，但流水线没有可回退的 work 段，队列已暂停；修正流水线定义后 teardown 重建${artifactNote}`)]
-			};
-			const nextRound = task.attempts + 1;
-			return {
-				outcome: "redo",
-				stageStatus: "failed",
-				next: {
-					stage: failTo.id,
-					attempts: nextRound
-				},
-				pause: false,
-				verdict,
-				round: nextRound,
-				...settlementFields(),
-				broadcasts: [withDegradedHint(`流水线 · 任务 #${task.seq}「${task.title}」：${stage.id} 阶段判定不通过，回退 ${failTo.id} 重做（第 ${nextRound} 轮 / 上限 ${definition.maxAttempts} 轮）${artifactNote}`)]
-			};
-		}
-		return {
-			outcome: "exhausted",
-			stageStatus: "failed",
-			finish: "failed",
-			pause: true,
-			verdict,
-			round,
-			...settlementFields(),
-			broadcasts: [withDegradedHint(`流水线 · 任务 #${task.seq}「${task.title}」：${stage.id} 阶段判定不通过，重做轮数已达上限（${definition.maxAttempts} 轮），任务失败，队列已暂停；用 pipeline_control skip 跳下一条或 retry 重开任务${artifactNote}`)]
-		};
-	}
-	return {
-		outcome: "error",
-		stageStatus: "error",
-		pause: true,
-		verdict: null,
-		round,
-		...settlementFields(),
-		broadcasts: [withDegradedHint(`流水线 · 任务 #${task.seq}「${task.title}」：${stage.id} 阶段回复未包含判定标记（PIPELINE_VERDICT），队列已暂停；重跑该阶段用 pipeline_control retry，或读结论档案人工裁决${artifactNote}`)]
-	};
-}
-/**
-* 结算收口（设计 §22.5 / §22.6）：`subagent/end` 之后由 Host 调用（applySubagentEnd 之后，
-* 成员行状态机照常先行收口）。
-*
-* 守卫（设计 §22.6）：
-* - 匹配键 = `room_tasks.stage_child`；不匹配（迟到/无关/ad-hoc 复用）→ ignored（成员行
-*   状态机不受影响，互不干扰）；
-* - 任务非 active / 阶段非 running / 终态 → ignored（重复 end 幂等；终态冻结）；
-* - 单事务：先写阶段级 stage_status，再走任务级转移；system 播报含 meta.pipeline；
-*   档案文件在事务外落盘（写失败降级）。
-* - paused / manual 模式：台账照常推进（保真），只是不自动派发。
-*
-* **绝不抛错**（监听器纪律）；auto 模式下结算后 await pipelineKick 完成自动派发（Host 侧
-* fire-and-forget，不等本函数返回）。
-*/
-async function pipelineOnSettlement(db, info, deps) {
-	let matchedRoomId;
-	let matchedTaskId;
-	try {
-		const childSessionId = readChildId(info);
-		if (childSessionId === void 0) return { outcome: "ignored" };
-		const located = locateTaskByStageChild(db, childSessionId);
-		if (located === void 0) return { outcome: "ignored" };
-		const roomId = located.roomId;
-		const task = located.task;
-		const taskId = task.taskId;
-		matchedRoomId = roomId;
-		matchedTaskId = taskId;
-		if (task.status !== "active" || task.stageStatus !== "running" || task.stageChild !== childSessionId) return { outcome: "ignored" };
-		const snapshot = loadPipeline(db, roomId);
-		if (snapshot === void 0 || snapshot.definition === null) return { outcome: "ignored" };
-		const definition = snapshot.definition;
-		const room = loadDispatchRoom(db, roomId);
-		const stopReason = typeof info.stopReason === "string" && info.stopReason !== "" ? info.stopReason : "unknown";
-		const rawMessage = info.lastAssistantMessage;
-		const lastAssistantMessage = typeof rawMessage === "string" ? rawMessage : "";
-		const plan = planSettlement({
-			definition,
-			task,
-			stage: stageOf$1(definition, task.stage),
-			stopReason,
-			lastAssistantMessage,
-			room
-		});
-		const now = deps.gen.now();
-		db.transaction(() => {
-			const stagePatch = {
-				stageStatus: plan.stageStatus,
-				stageChild: null,
-				...plan.handoff === "" ? {} : { handoff: plan.handoff },
-				...plan.handoffPath !== null ? { handoffPath: plan.handoffPath } : plan.clearHandoffPath ? { handoffPath: null } : {},
-				...plan.artifacts.length > 0 ? { artifacts: plan.artifacts } : {}
-			};
-			if (!updateRoomTask(db, {
-				roomId,
-				taskId,
-				patch: stagePatch,
-				now
-			})) return;
-			const ensureWritten = (ok, what) => {
-				if (!ok) throw new Error(`结算事务内「${what}」未落库（任务 ${taskId} 可能已被终态冻结）`);
-			};
-			if (plan.finish !== void 0) ensureWritten(finishRoomTask(db, {
-				roomId,
-				taskId,
-				status: plan.finish,
-				now
-			}), `终态写入 ${plan.finish}`);
-			else if (plan.next !== void 0) {
-				const nextPatch = {
-					stage: plan.next.stage,
-					stageStatus: "pending"
-				};
-				if (plan.next.attempts !== task.attempts) nextPatch.attempts = plan.next.attempts;
-				ensureWritten(updateRoomTask(db, {
-					roomId,
-					taskId,
-					patch: nextPatch,
-					now
-				}), `换段到 ${plan.next.stage}`);
-			}
-			if (plan.pause) setPipelineStatus(db, roomId, "paused");
-			for (const content of plan.broadcasts) postPipelineSystemMessage(db, {
-				roomId,
-				content,
-				meta: {
-					taskId,
-					seq: task.seq,
-					stage: task.stage,
-					round: plan.round
-				},
-				ts: now
-			});
-			if (plan.finish === "passed") {
-				const retired = retireTaskMembers(db, roomId);
-				if (retired.length > 0) postPipelineSystemMessage(db, {
-					roomId,
-					content: `流水线 · 本轮任务结束：${retired.join("、")} 已退场（下一轮重新拉起）`,
-					meta: {
-						taskId,
-						seq: task.seq,
-						stage: task.stage,
-						round: plan.round
-					},
-					ts: now
-				});
-			}
-			if (plan.finish === "passed") {
-				const activated = activateNextRoomTask(db, {
-					roomId,
-					now
-				});
-				if (activated !== void 0) postPipelineSystemMessage(db, {
-					roomId,
-					content: `流水线 · 任务 #${activated.seq}「${activated.title}」：开始（${activated.stage} 阶段，第 1 轮 / 上限 ${definition.maxAttempts} 轮）`,
-					meta: {
-						taskId: activated.taskId,
-						seq: activated.seq,
-						stage: activated.stage,
-						round: 1
-					},
-					ts: now
-				});
-			}
-		})();
-		const result = {
-			outcome: plan.outcome,
-			taskId,
-			seq: task.seq,
-			stage: task.stage,
-			round: plan.round
-		};
-		if (plan.outcome !== "ignored") await pipelineKick(roomId, deps);
-		return result;
-	} catch (error) {
-		warn(deps, `房间 ${matchedRoomId ?? "?"} 的任务 ${matchedTaskId ?? "?"} 结算收口失败（本条已忽略）`, error);
-		try {
-			const noticeRoomId = matchedRoomId;
-			const noticeTaskId = matchedTaskId;
-			if (noticeRoomId !== void 0) {
-				let noticeSeq = 0;
-				let noticeStage = "";
-				let noticeRound = 1;
-				try {
-					const noticeTask = noticeTaskId === void 0 ? void 0 : getRoomTask(db, noticeRoomId, noticeTaskId);
-					noticeSeq = noticeTask?.seq ?? 0;
-					noticeStage = noticeTask?.stage ?? "";
-					noticeRound = Math.max(noticeTask?.attempts ?? 0, 1);
-				} catch {}
-				db.transaction(() => {
-					setPipelineStatus(db, noticeRoomId, "paused");
-					postPipelineSystemMessage(db, {
-						roomId: noticeRoomId,
-						content: "流水线 · 本次阶段结算处理失败（内部错误），队列已暂停；台账保持结算前状态，请检查诊断日志后用 pipeline_control retry 重跑当前阶段。",
-						meta: {
-							taskId: noticeTaskId ?? "",
-							seq: noticeSeq,
-							stage: noticeStage,
-							round: noticeRound
-						},
-						ts: deps.gen.now()
-					});
-				})();
-			}
-		} catch (noticeError) {
-			warn(deps, "流水线结算失败播报未能落库", noticeError);
-		}
-		return { outcome: "ignored" };
-	}
-}
-/**
-* 房间级 kick（幂等：仅当「有 pending 阶段 + 闸门 running + autoAdvance + Lead 在线 +
-* 无在飞派发」时才真的派发）。**绝不抛错**——监听器与 fire-and-forget 调用方直接 `void`。
-*/
-async function pipelineKick(roomId, deps) {
-	try {
-		if (inflightDispatches.has(roomId)) return;
-		const db = deps.openDb();
-		const snapshot = loadPipeline(db, roomId);
-		if (snapshot === void 0 || snapshot.definition === null) return;
-		if (snapshot.status !== "running") return;
-		if (!snapshot.definition.autoAdvance) return;
-		const task = getActiveRoomTask(db, roomId);
-		if (task === void 0 || task.stageStatus !== "pending") return;
-		await dispatchStage({
-			roomId,
-			taskId: task.taskId
-		}, deps);
-	} catch (error) {
-		warn(deps, `房间 ${roomId} 的流水线 kick 失败`, error);
-	}
-}
-/**
-* 全房间 kick（容量释放是全局事件：别的房间某个成员结束也可能解开本房间的容量等待，
-* D52「容量释放必然伴随 end 事件」）。按房间顺序串行，避免同时拉起多个阶段。
-* **绝不抛错**。
-*/
-async function pipelineKickAll(deps) {
-	let roomIds;
-	try {
-		roomIds = deps.openDb().prepare("SELECT id FROM rooms WHERE pipeline IS NOT NULL ORDER BY id ASC").all().map((row) => row.id);
-	} catch (error) {
-		warn(deps, "流水线 kick 扫描跳过：数据库不可用", error);
-		return;
-	}
-	for (const roomId of roomIds) await pipelineKick(roomId, deps);
-}
-/** 房间当前是否还有 pending 阶段可派发（诊断/工具层判断用；不写库） */
-function hasPendingStage(db, roomId) {
-	const snapshot = loadPipeline(db, roomId);
-	if (snapshot === void 0 || snapshot.definition === null) return false;
-	const task = getActiveRoomTask(db, roomId);
-	return task !== void 0 && task.stageStatus === "pending";
-}
-//#endregion
-//#region
-/** 流水线 API 的可预期失败（summary=错在哪 / hint=正确姿势 / state=当前状态；status 供 REST 用） */
-var PipelineApiError = class extends Error {
-	code;
-	summary;
-	hint;
-	state;
-	status;
-	constructor(code, summary, hint, state, status = 400) {
-		super(summary);
-		this.code = code;
-		this.summary = summary;
-		this.hint = hint;
-		this.state = state;
-		this.status = status;
-	}
-};
-/** PipelineApiError → 三段式（工具拒绝与路由 400/404 共用） */
-function describePipelineApiError(error) {
-	return {
-		summary: error.summary,
-		hint: error.hint,
-		state: error.state
-	};
-}
-/**
-* T1 数据层受控失败 → 三段式提示（数据层只给 message=错在哪；正确姿势按 code 补齐）。
-* create 走事务回滚、control 的 reopen 也是单事务，故 state 统一「数据未改动」；唯一例外是
-* 任务板满（§24.5 / D64）——create 场景的当前状态更值得说清「流水线未创建、任务板行数保持原样」。
-*/
-function describePipelineDataError(error) {
-	const hint = (() => {
-		switch (error.code) {
-			case "room-not-found": return "该会话还没有开启 TeamAgents 群聊；先 enable 房间（空会话）再声明流水线。";
-			case "pipeline-already-declared": return "一个房间只能有一条开发流水线；先 teamagents_pipeline_control({action:\"teardown\"}) 拆除当前流水线后再重建。";
-			case "pipeline-not-declared": return "先 teamagents_pipeline_create 声明流水线与任务清单，再操作队列。";
-			case "pipeline-no-work-stage":
-			case "invalid-work-stage": return "流水线的阶段定义里必须有 work 执行段；retry failed 只能回到 work 段。检查 stages 定义后重建流水线。";
-			case "active-task-exists": return "一房最多一个 active 任务：等当前任务通过/跳过，或 teardown 后重建。";
-			case "empty-task-list": return "tasks 至少传 1 条任务；任务更多时拆成多批（teardown 后重建）。";
-			case "task-conflict": return "任务 id 或房内序号冲突（整批已回滚）：重试一次；持续冲突则 teardown 后重建流水线。";
-			case "room-task-limit": return `先 teamagents_pipeline_control({action:"teardown"}) 清空本房历史任务行（群聊历史保留），或换一个新会话重新 enable + 声明流水线；任务板上限 200 行（按「当前行数 + 本次新建条数」计），历史终态行也计入，插件不会自动删除它们。`;
-		}
-	})();
-	const state = error.code === "room-task-limit" ? "请求未被处理：流水线未创建，任务板行数保持原样（不自动裁剪）。" : "请求未被处理，数据未改动。";
-	return {
-		summary: error.message,
-		hint,
-		state
-	};
-}
-/** 房间未开启的三段式（与 rooms 既有口径一致，工具/REST 共用） */
-function roomNotEnabled(roomId) {
-	return new RoomError("room-not-enabled", roomId, `会话 ${roomId} 未开启 TeamAgents 群聊`, `只有已开启 TeamAgents 群聊的房间才能使用开发流水线；GET /teamagents/sessions/${roomId} 确认状态，或先 enable 房间。`);
-}
-/** 任务 handoff 首个非空行（去首尾空白后截断 80 字符） */
-function handoffFirstLine(handoff) {
-	return (handoff.split(/\r\n|\r|\n/).find((entry) => entry.trim() !== "") ?? "").trim().slice(0, 80);
-}
-/** 文本前 max 行（≤max 时原样返回；超出只取前 max 行，不加省略行以守住行数预算） */
-function firstLines(text, max) {
-	if (text === "") return "";
-	const lines = text.split(/\r\n|\r|\n/);
-	return lines.length <= max ? text : lines.slice(0, max).join("\n");
-}
-/**
-* 名册角色名（大小写不敏感）→ 成员行（create 已把 role 归一成快照写法，这里再兜一层容错）。
-* M24 / D80：`fresh` 不再由角色生命周期派生，改由**成员行是否还有可复用会话**派生——
-* not_started / ended（或无 child）→ 下一次派发会拉起新会话（fresh）；idle / running / error
-* → 会走 prompt 复用的 sticky 路径。
-*/
-function memberOf(room, roleName) {
-	const target = roleName.trim().toLowerCase();
-	return room.members.find((member) => member.name.trim().toLowerCase() === target);
-}
-/** 成员行是否会在下一次派发时拉起新会话（= fresh；查不到名册按 fresh 降级，与客户端缺省一致） */
-function freshNextDispatch(member) {
-	if (member === void 0) return true;
-	return member.childSessionId === null || member.memberStatus === "not_started" || member.memberStatus === "ended";
-}
-/** 阶段行（fresh = 该阶段角色下一次派发是否新开会话） */
-function stageViews(definition, room) {
-	return definition.stages.map((stage) => ({
-		id: stage.id,
-		role: stage.role,
-		kind: stage.kind,
-		fresh: room === void 0 ? true : freshNextDispatch(memberOf(room, stage.role)),
-		failTo: stage.failTo ?? null
-	}));
-}
-/**
-* 结算降级判定（M14 / §24.7 / D66）：**只由 room_tasks 两列派生**，条件本身复用
-* `pipeline-tasks.handoffDegraded`（全仓唯一真源，pipeline.ts 结算判定用同一个函数）——
-* `handoff` 非空 = 有结论摘要，而 `handoff_path` 为 NULL = 档案没落盘（pipeline.ts 的
-* degraded 分支在落盘失败时显式把 handoff_path 清 NULL，M2 口径；本次结算清过路径的
-* 场景同样落成「handoff 有值 + path NULL」）。handoff 为空（无结论）不算降级。
-*/
-function taskDegradedOf(task) {
-	const reason = handoffDegraded({
-		handoff: task.handoff,
-		handoffPath: task.handoffPath
-	});
-	return reason === null ? { degraded: false } : {
-		degraded: true,
-		degradedReason: reason
-	};
-}
-/** 任务行投影 */
-function taskView(task) {
-	return {
-		taskId: task.taskId,
-		seq: task.seq,
-		title: task.title,
-		stage: task.stage,
-		stageStatus: task.stageStatus,
-		attempts: task.attempts,
-		status: task.status,
-		artifactCount: task.artifacts.length,
-		handoffFirstLine: handoffFirstLine(task.handoff),
-		...taskDegradedOf(task)
-	};
-}
-function controlTaskView(task) {
-	return {
-		taskId: task.taskId,
-		seq: task.seq,
-		stage: task.stage,
-		stageStatus: task.stageStatus,
-		status: task.status
-	};
-}
-/** 任务表 → 进度（与 pipelineProgress 同口径，直接由已读任务表派生避免二次查询） */
-function progressOf(tasks) {
-	const active = tasks.find((task) => task.status === "active");
-	return {
-		total: tasks.length,
-		done: tasks.filter((task) => task.status === "passed").length,
-		activeSeq: active === void 0 ? null : active.seq
-	};
-}
-/**
-* 组装 GET /pipeline 的响应（房间不存在/未声明流水线一律 `{enabled:false}`，恒 200——
-* 契约 §1.1；客户端只在房间页签里轮询，不会拿不到 404）。
-*/
-function buildPipelineSnapshot(db, roomId) {
-	const snapshot = loadPipeline(db, roomId);
-	if (snapshot === void 0 || snapshot.definition === null) return { enabled: false };
-	const room = loadDispatchRoom(db, roomId);
-	const tasks = listRoomTasks(db, roomId);
-	return {
-		enabled: true,
-		pipeline: {
-			stages: stageViews(snapshot.definition, room),
-			autoAdvance: snapshot.definition.autoAdvance,
-			maxAttempts: snapshot.definition.maxAttempts
-		},
-		pipelineStatus: snapshot.status,
-		progress: progressOf(tasks),
-		tasks: tasks.map(taskView),
-		taskCount: tasks.length,
-		taskLimit: 200
-	};
-}
-/** 降级任务提示里最多列出的任务序号数（防 200 行全降级时把提示行拉爆） */
-var DEGRADED_HINT_MAX_SEQS = 10;
-/**
-* 有 degraded 任务时的一行提示（M14 / §24.7 / D66；三段式：错在哪 / 正确姿势 / 当前状态）。
-* 无 degraded 任务 → undefined（调用方不带该键，避免空串噪声）。
-*/
-function degradedHintOf(tasks) {
-	const degraded = tasks.filter((task) => task.degraded);
-	if (degraded.length === 0) return void 0;
-	const seqs = degraded.slice(0, DEGRADED_HINT_MAX_SEQS).map((task) => `#${task.seq}`);
-	const seqText = degraded.length > DEGRADED_HINT_MAX_SEQS ? `${seqs.join("、")} 等 ${degraded.length} 个` : seqs.join("、");
-	return `有 ${degraded.length} 个任务的结论档案未能落盘（${seqText}）：这些任务的结论全文只在群聊消息里，需要时直接读群消息；台账状态未受影响（降级只影响交接档案能否读全文，不改变本轮通过/失败判定；该失败时仍按失败策略处理）。`;
-}
-/** 组装 teamagents_pipeline_status 的响应（GET 同构 + activeHandoff ≤10 行；无 active → ""） */
-function buildPipelineStatusPayload(db, roomId) {
-	const snapshot = buildPipelineSnapshot(db, roomId);
-	if (!snapshot.enabled) return { enabled: false };
-	const active = getActiveRoomTask(db, roomId);
-	const degradedHint = degradedHintOf(snapshot.tasks);
-	return {
-		...snapshot,
-		activeHandoff: active === void 0 ? "" : firstLines(active.handoff, 10),
-		...degradedHint === void 0 ? {} : { degradedHint }
-	};
-}
-/**
-* 声明流水线 + 建任务 + 在本次调用内派发首阶段（设计 §22.8）：
-* - 已声明流水线的房间三段式拒绝（先 teardown，D44）；
-* - create 校验矩阵全复用 T1 的 readPipelineCreateInput（roster 名册来自房间快照）；
-* - 首阶段派发传 `parent`（工具层 = exec.agent，live Lead；无「Lead 不在线」窗口）。
-* manual 模式（autoAdvance=false）下 dispatchStage 按 T2 语义返回 manual-mode（首段保持
-* pending，等 Lead advance）——create 不绕过模式闸门。
-*/
-async function createPipelineForRoom(deps, input) {
-	const db = deps.openDb();
-	const room = loadDispatchRoom(db, input.roomId);
-	if (room === void 0) throw roomNotEnabled(input.roomId);
-	const snapshot = loadPipeline(db, input.roomId);
-	if (snapshot === void 0) throw roomNotEnabled(input.roomId);
-	if (snapshot.definition !== null) throw new PipelineApiError("pipeline-already-declared", `会话 ${input.roomId} 已声明开发流水线`, "一个房间只能有一条开发流水线：先 teamagents_pipeline_control({action:\"teardown\"}) 拆除当前流水线（群聊历史保留），再重新 create。", "请求未被处理，流水线未创建。");
-	const parsed = readPipelineCreateInput(input.body, room.members.map((member) => member.name));
-	const definition = {
-		stages: parsed.stages,
-		autoAdvance: parsed.autoAdvance,
-		maxAttempts: parsed.maxAttempts
-	};
-	const created = createPipeline(db, {
-		roomId: input.roomId,
-		definition,
-		tasks: parsed.tasks,
-		gen: {
-			taskId: () => `task-${deps.requestId()}`,
-			now: () => deps.gen.now()
-		}
-	});
-	const dispatch = await dispatchStage({
-		roomId: input.roomId,
-		...input.parent === void 0 ? {} : { parent: input.parent },
-		...input.signal === void 0 ? {} : { signal: input.signal }
-	}, deps);
-	const active = getActiveRoomTask(db, input.roomId) ?? created[0];
-	if (active === void 0) throw new PipelineApiError("create-empty", "流水线任务创建结果为空（内部错误）", "这是插件缺陷，不是调用姿势问题；稍后重试或反馈维护者。", "请求未完成，请用 teamagents_pipeline_status 确认当前台账。");
-	return {
-		ok: true,
-		...dispatch.dispatched ? {} : {
-			dispatched: false,
-			dispatchReason: dispatch.reason
-		},
-		stages: parsed.stages.length,
-		tasks: created.length,
-		pipelineStatus: getPipelineStatus(db, input.roomId) ?? "running",
-		activeTask: {
-			taskId: active.taskId,
-			seq: active.seq,
-			title: active.title,
-			stage: active.stage,
-			stageStatus: active.stageStatus,
-			status: active.status
-		}
-	};
-}
-/** control 动作词表（设计 §22.7 动作表；顺序即 UI/契约词表） */
-var PIPELINE_CONTROL_ACTIONS = [
-	"pause",
-	"resume",
-	"skip",
-	"retry",
-	"rebuild",
-	"advance",
-	"teardown"
-];
-/** 读请求体（非 JSON 对象 → 三段式） */
-function controlBodyOf(body) {
-	if (body === null || typeof body !== "object" || Array.isArray(body)) throw new PipelineApiError("body-invalid", "请求体必须是一个 JSON 对象", "请求体形如 {\"action\":\"pause\"}；action 取 pause/resume/skip/retry/rebuild/advance/teardown，skip/retry/rebuild 还需 taskId。", "请求未被处理，流水线状态未改动。");
-	return body;
-}
-/** 读 action（词表外 → 三段式） */
-function controlActionOf(raw) {
-	if (typeof raw !== "string" || !PIPELINE_CONTROL_ACTIONS.includes(raw)) throw new PipelineApiError("action-invalid", `action 不合法（收到 ${JSON.stringify(raw)}）`, `action 必须是 ${PIPELINE_CONTROL_ACTIONS.join("|")} 之一；例如 {"action":"pause"}。`, "请求未被处理，流水线状态未改动。");
-	return raw;
-}
-/** 任务定位（skip/retry/rebuild 必需；缺 taskId / 任务不存在 → 三段式） */
-function requireTask(db, roomId, action, rawTaskId) {
-	if (typeof rawTaskId !== "string" || rawTaskId.trim() === "") throw new PipelineApiError("task-id-required", `动作 ${action} 需要 taskId`, `taskId 取 teamagents_pipeline_status 输出里 tasks[].taskId；例如 {"action":"${action}","taskId":"task-…"}。`, "请求未被处理，数据未改动。");
-	const task = getRoomTask(db, roomId, rawTaskId);
-	if (task === void 0) throw new PipelineApiError("task-not-found", `任务 ${rawTaskId} 不存在（可能已被 teardown 或跳过）`, "流水线任务 id 以 teamagents_pipeline_status 输出的 tasks[].taskId 为准；队列被拆除后用 pipeline_create 重建。", "请求未被处理，数据未改动。");
-	return task;
-}
-/** 阶段定义（按任务当前 stage id 查；坏定义 → undefined） */
-function stageOf(definition, stageId) {
-	return definition.stages.find((stage) => stage.id === stageId);
-}
-/** 名册里的阶段成员（大小写不敏感；create 已归一角色名） */
-function stageMemberOf(room, stage) {
-	if (stage === void 0) return void 0;
-	const target = stage.role.trim().toLowerCase();
-	return room.members.find((member) => member.name.trim().toLowerCase() === target);
-}
-/**
-* 对在跑成员会话发 fire-and-return interrupt（D53 机制；authority=user）。
-* 中断通道缺失/调用异常 → 三段式（防假成功：成员还在跑却把台账改成没在跑）。
-* @param label 错误文案里的主体（「阶段「dev」」/「成员 Dev（ad-hoc 执行）」）
-*/
-function interruptMemberSession(deps, member, label) {
-	if (member.childSessionId === null) return;
-	const subagents = deps.subagents;
-	if (typeof subagents.interrupt !== "function") throw new PipelineApiError("interrupt-unavailable", `停止${label}的执行失败：宿主 subagents 中断通道不可用`, "当前宿主组合缺少 subagents.interrupt；重启 DSH 或检查插件服务组合后重试（流水线状态未改动）。", "请求未被处理，流水线状态未改动。");
-	try {
-		subagents.interrupt(member.childSessionId, { kind: "user" });
-	} catch (error) {
-		throw new PipelineApiError("interrupt-failed", `停止${label}的执行失败：${error instanceof Error ? error.message : String(error)}`, "稍后重试；若持续失败，等该成员本轮自然结束后再操作（那时阶段已结算，可直接 retry）。", "请求未被处理，流水线状态未改动。");
-	}
-}
-/**
-* 停掉在跑阶段的执行（D53 机制）：interrupt（fire-and-return）+ 返回待在同一事务里
-* markMemberEnded 的成员行定位。只有「任务阶段 running + 成员行仍是这个 child + running」
-* 才需要中断（换段/终态后的旧 child 迟到事件本就由 stage_child 守卫忽略）。
-*/
-function planStageStop(room, task, stage, deps) {
-	if (stage === void 0 || task.stageStatus !== "running" || task.stageChild === null) return void 0;
-	const member = stageMemberOf(room, stage);
-	if (member === void 0 || member.childSessionId !== task.stageChild || member.memberStatus !== "running") return void 0;
-	interruptMemberSession(deps, member, `阶段「${stage.id}」`);
-	return {
-		roleId: member.roleId,
-		childSessionId: member.childSessionId
-	};
-}
-/** 同一事务里把在跑阶段成员行收口 ended（带 child 守卫；与 interrupt 配对使用） */
-function applyStageStop(db, roomId, stop) {
-	if (stop === void 0) return;
-	markMemberEnded(db, {
-		roomId,
-		roleId: stop.roleId,
-		childSessionId: stop.childSessionId
-	});
-}
-/**
-* control 动作之后的派发驱动（M1）：工具路径手里有调用方 live Lead（`input.parent`）时优先
-* 直接用它作 parent 调 `dispatchStage`（与 create 的「无 lead-offline 窗口」同口径，减少
-* `agents.get` 瞬时不可用导致的「ok 但没派发」）；REST 无 exec 上下文时回落 `pipelineKick`
-* （内部 `deps.leadAgentOf`）。两条路径共享同一派发函数与闸门（paused/manual/容量/inflight），
-* 且都永不 reject。manual 模式下 dispatchStage 返回 manual-mode（不派发），与 kick 同口径。
-*/
-async function kickAfterControl(roomId, deps, parent, taskId) {
-	if (parent === void 0) {
-		await pipelineKick(roomId, deps);
-		return;
-	}
-	await dispatchStage({
-		roomId,
-		...taskId === void 0 ? {} : { taskId },
-		parent
-	}, deps);
-}
-/**
-* 把阶段成员行收口 ended（带 child 守卫；**rebuild 必须无条件调用**）。
-* interrupt 可以条件化（只有真在跑才需要停），markMemberEnded 不能条件化：
-* 成员行若仍 idle/error 且保留 child，deliverToMember 的 resident 复用条件成立
-* （dispatch.ts:343-346）→ 重派走 subagents.prompt 继续用旧会话，D58「重派全新子会话」落空。
-* 与 REST rebuildMember 同口径；child 守卫未命中（并发重拉/脏行）时按「读到的 child」兜底置
-* ended（N1 收尾：带 child 条件，不误伤窗口内被重拉的新行）。
-*/
-function endStageMemberRow(db, roomId, member) {
-	if (member.memberStatus === "ended" || member.memberStatus === "not_started") return;
-	if (member.childSessionId === null) {
-		db.prepare("UPDATE room_members SET member_status = 'ended' WHERE room_id = ? AND role_id = ?").run(roomId, member.roleId);
-		return;
-	}
-	if (markMemberEnded(db, {
-		roomId,
-		roleId: member.roleId,
-		childSessionId: member.childSessionId
-	})) return;
-	db.prepare("UPDATE room_members SET member_status = 'ended' WHERE room_id = ? AND role_id = ? AND child_session_id = ?").run(roomId, member.roleId, member.childSessionId);
-}
-/**
-* 执行一个 control 动作（设计 §22.7 动作表；工具与 REST 同一入口）。
-* @param input.parent - 仅 advance 用：工具层传 exec.agent（live Lead），REST 走 deps.leadAgentOf
-*/
-async function controlPipeline(deps, input) {
-	const db = deps.openDb();
-	const room = loadDispatchRoom(db, input.roomId);
-	if (room === void 0) throw roomNotEnabled(input.roomId);
-	const body = controlBodyOf(input.body);
-	const action = controlActionOf(body.action);
-	const snapshot = loadPipeline(db, input.roomId);
-	if (snapshot === void 0) throw roomNotEnabled(input.roomId);
-	if (snapshot.definition === null) throw new PipelineApiError("pipeline-not-declared", `会话 ${input.roomId} 还没有声明开发流水线`, "先用 teamagents_pipeline_create 声明阶段与任务清单，再用 pipeline_control 控制队列。", "请求未被处理，流水线状态未改动。");
-	const definition = snapshot.definition;
-	const roomId = input.roomId;
-	const statusNow = () => getPipelineStatus(db, roomId) ?? "running";
-	const now = () => deps.gen.now();
-	switch (action) {
-		case "pause":
-			db.transaction(() => {
-				setPipelineStatus(db, roomId, "paused");
-			})();
-			return {
-				ok: true,
-				action,
-				pipelineStatus: statusNow()
-			};
-		case "resume":
-			if (snapshot.status !== "paused") throw new PipelineApiError("not-paused", `流水线没有暂停（pipeline_status=${snapshot.status}），resume 无需调用`, "resume 只用于从 paused 恢复闸门；running 且任务卡住的：manual 流水线用 advance 驱动，失败任务用 retry 修复当前阶段。", "请求未被处理，流水线状态未改动。");
-			db.transaction(() => {
-				setPipelineStatus(db, roomId, "running");
-			})();
-			await kickAfterControl(roomId, deps, input.parent);
-			return {
-				ok: true,
-				action,
-				pipelineStatus: statusNow()
-			};
-		case "skip": {
-			const task = requireTask(db, roomId, action, body.taskId);
-			if (task.status === "passed") throw new PipelineApiError("task-already-passed", `任务 #${task.seq}「${task.title}」已通过，不能跳过`, "已通过任务不可再改状态；看队列进度用 teamagents_pipeline_status，需要下一个任务直接用 advance/kick（正常情况下会自动推进）。", "请求未被处理，数据未改动。");
-			if (task.status === "cancelled") throw new PipelineApiError("task-already-cancelled", `任务 #${task.seq}「${task.title}」已被取消，不能重复跳过`, "已被取消/跳过的任务不重复处理；用 teamagents_pipeline_status 查看队列当前状态。", "请求未被处理，数据未改动。");
-			const stop = planStageStop(room, task, stageOf(definition, task.stage), deps);
-			const ts = now();
-			const endsRound = task.status === "active" || task.status === "failed";
-			db.transaction(() => {
-				applyStageStop(db, roomId, stop);
-				if (!cancelRoomTask(db, {
-					roomId,
-					taskId: task.taskId,
-					now: ts
-				})) throw new PipelineApiError("skip-failed", `任务 #${task.seq} 跳过失败：状态已变化`, "刷新 teamagents_pipeline_status 后重试。", "请求未被处理，数据未改动。");
-				if (endsRound) {
-					const retired = retireTaskMembers(db, roomId);
-					if (retired.length > 0) postPipelineSystemMessage(db, {
-						roomId,
-						content: `流水线 · 本轮任务结束：${retired.join("、")} 已退场（下一轮重新拉起）`,
-						meta: {
-							taskId: task.taskId,
-							seq: task.seq,
-							stage: task.stage,
-							round: Math.max(task.attempts, 1)
-						},
-						ts
-					});
-				}
-				activateNextRoomTask(db, {
-					roomId,
-					now: ts
-				});
-				setPipelineStatus(db, roomId, "running");
-			})();
-			const taskView = controlTaskView(getRoomTask(db, roomId, task.taskId) ?? task);
-			await kickAfterControl(roomId, deps, input.parent);
-			return {
-				ok: true,
-				action,
-				pipelineStatus: statusNow(),
-				task: taskView
-			};
-		}
-		case "retry": {
-			const task = requireTask(db, roomId, action, body.taskId);
-			if (task.status === "passed") throw new PipelineApiError("task-already-passed", `任务 #${task.seq}「${task.title}」已通过，无需重试`, "已通过任务不可再改状态；用 teamagents_pipeline_status 查看队列进度。", "请求未被处理，数据未改动。");
-			if (task.status === "cancelled") throw new PipelineApiError("task-already-cancelled", `任务 #${task.seq}「${task.title}」已取消，无法重试`, "已取消任务不能重开；需要它继续执行时重新 pipeline_create（先 teardown）并把它排进任务清单。", "请求未被处理，数据未改动。");
-			if (task.status === "queued") throw new PipelineApiError("task-not-started", `任务 #${task.seq}「${task.title}」尚未开始，无需重试`, "排队中的任务等前一条结算后自动开始；要看队列进度用 teamagents_pipeline_status。", "请求未被处理，数据未改动。");
-			const ts = now();
-			if (task.status === "failed") {
-				const firstWork = definition.stages.find((stage) => stage.kind === "work");
-				if (firstWork === void 0) throw new PipelineApiError("no-work-stage", "流水线没有 work 段，失败任务无处重开", "检查 stages 定义后 teardown 重建（首段必须是 work）。", "请求未被处理，数据未改动。");
-				db.transaction(() => {
-					if (!reopenFailedRoomTask(db, {
-						roomId,
-						taskId: task.taskId,
-						stage: firstWork.id,
-						now: ts
-					})) throw new PipelineApiError("retry-failed", `任务 #${task.seq} 重开失败：状态已变化`, "刷新 teamagents_pipeline_status 后重试。", "请求未被处理，数据未改动。");
-					setPipelineStatus(db, roomId, "running");
-				})();
-			} else {
-				if (task.stageStatus === "passed") throw new PipelineApiError("stage-already-passed", `任务 #${task.seq} 的 ${task.stage} 阶段已通过，等待推进即可`, "阶段已通过时不需要 retry；auto 模式会自动派发下一阶段，manual 模式用 advance 驱动。", "请求未被处理，数据未改动。");
-				const stop = planStageStop(room, task, stageOf(definition, task.stage), deps);
-				db.transaction(() => {
-					applyStageStop(db, roomId, stop);
-					resetStageToPending(db, {
-						roomId,
-						taskId: task.taskId,
-						now: ts
-					});
-					setPipelineStatus(db, roomId, "running");
-				})();
-			}
-			const taskView = controlTaskView(getRoomTask(db, roomId, task.taskId) ?? task);
-			await kickAfterControl(roomId, deps, input.parent, task.taskId);
-			return {
-				ok: true,
-				action,
-				pipelineStatus: statusNow(),
-				task: taskView
-			};
-		}
-		case "rebuild": {
-			const task = requireTask(db, roomId, action, body.taskId);
-			if (task.status !== "active") throw new PipelineApiError("task-not-active", `只有进行中任务的当前阶段可以重建（任务 #${task.seq} 当前是 ${task.status}）`, "rebuild 只换「当前 sticky 阶段」的会话；任务尚未开始/已结束无需重建，failed 任务用 retry 重开。", "请求未被处理，数据未改动。");
-			const stage = stageOf(definition, task.stage);
-			if (stage === void 0) throw new PipelineApiError("stage-unknown", `任务 #${task.seq} 当前阶段「${task.stage}」不在流水线定义里`, "流水线定义可能已损坏：先 teamagents_pipeline_status 核对 stages；修复定义用 teardown 后重新 create，或对 failed 任务用 retry 回 work 段。", "请求未被处理，数据未改动。");
-			const member = stageMemberOf(room, stage);
-			if (member === void 0) throw new PipelineApiError("member-missing", `名册里没有阶段角色「${stage.role}」`, "房间名册快照里找不到该角色（角色被删/改名）；换一个阶段角色，或 teardown 后按当前名册重新 create。", "请求未被处理，数据未改动。");
-			const stop = planStageStop(room, task, stage, deps);
-			if (stop === void 0 && member.memberStatus === "running" && member.childSessionId !== null) interruptMemberSession(deps, member, `成员 ${member.name}（ad-hoc 执行）`);
-			const ts = now();
-			db.transaction(() => {
-				if (stop !== void 0) applyStageStop(db, roomId, stop);
-				else endStageMemberRow(db, roomId, member);
-				resetStageToPending(db, {
-					roomId,
-					taskId: task.taskId,
-					now: ts
-				});
-				setPipelineStatus(db, roomId, "running");
-			})();
-			const taskView = controlTaskView(getRoomTask(db, roomId, task.taskId) ?? task);
-			await kickAfterControl(roomId, deps, input.parent, task.taskId);
-			return {
-				ok: true,
-				action,
-				pipelineStatus: statusNow(),
-				task: taskView
-			};
-		}
-		case "advance": {
-			if (snapshot.status === "paused") throw new PipelineApiError("pipeline-paused", "流水线已暂停，advance 不可用", "先 teamagents_pipeline_control({action:\"resume\"}) 恢复闸门，再 advance 逐段驱动（paused 时 pending 阶段本就不会派发）。", "请求未被处理，流水线状态未改动。");
-			const active = getActiveRoomTask(db, roomId);
-			if (active === void 0 || !hasPendingStage(db, roomId)) throw new PipelineApiError("no-pending-stage", "当前没有待派发的阶段", "只有 active 任务处于 pending 阶段时 advance 才有效；auto 模式下结算会自动派发，manual 模式等上一阶段结算后再 advance。", "请求未被处理，流水线状态未改动。");
-			const dispatched = await dispatchStage({
-				roomId,
-				taskId: active.taskId,
-				manual: true,
-				...input.parent === void 0 ? {} : { parent: input.parent }
-			}, deps);
-			return {
-				ok: true,
-				action,
-				pipelineStatus: statusNow(),
-				...dispatched.dispatched ? {} : {
-					dispatched: false,
-					dispatchReason: dispatched.reason
-				}
-			};
-		}
-		case "teardown": {
-			if (body.confirm !== true) throw new PipelineApiError("confirm-required", "拆除流水线需要确认", "带上 confirm: true 再调用：teardown 会把在途任务收尾为 cancelled 并删除全部任务行（群聊历史保留）。", "请求未被处理，流水线未拆除。");
-			const active = getActiveRoomTask(db, roomId);
-			if (active !== void 0 && active.stageStatus === "running") throw new PipelineApiError("stage-running", `任务 #${active.seq} 的 ${active.stage} 阶段正在执行，不能拆除流水线`, "先 teamagents_pipeline_control({action:\"pause\"}) 暂停并等当前阶段结算，或 skip 跳过该任务后再 teardown。", "请求未被处理，流水线未拆除。");
-			const ts = now();
-			const removed = db.transaction(() => {
-				const result = teardownPipeline(db, {
-					roomId,
-					now: ts
-				});
-				const retired = retireTaskMembers(db, roomId);
-				if (retired.length > 0) postPipelineSystemMessage(db, {
-					roomId,
-					content: `流水线 · 本轮任务结束：${retired.join("、")} 已退场（下一轮重新拉起）`,
-					meta: {
-						taskId: active?.taskId ?? "",
-						seq: active?.seq ?? 0,
-						stage: active?.stage ?? "",
-						round: Math.max(active?.attempts ?? 1, 1)
-					},
-					ts
-				});
-				return result;
-			})();
-			return {
-				ok: true,
-				action,
-				pipelineStatus: statusNow(),
-				removedTasks: removed.deleted
-			};
-		}
-	}
-}
-/**
-* 团队重置（D59，设计 §22.7；M24 / D80：语义 =「结束本轮」）：对**全部 task 生命周期成员**
-* 清理调度簿记（单事务）——running 先 interrupt（fire-and-return）+ markMemberEnded；随后
-* child_session_id/child_name 置 NULL、member_status → not_started、dispatch_count 归零。
-* **resident 一律不动**。
-* - `pipeline_status=running` 且已声明流水线 → 三段式拒绝（A4，先 pause/teardown）；
-* - 收尾 system 播报「本轮结束：N 个单任务成员已收尾（M 个在跑已中断），下一轮 @/派发将拉起全新子代理」。
-*/
-function resetTeam(deps, roomId) {
-	const db = deps.openDb();
-	const room = loadDispatchRoom(db, roomId);
-	if (room === void 0) throw roomNotEnabled(roomId);
-	const snapshot = loadPipeline(db, roomId);
-	if (snapshot !== void 0 && snapshot.definition !== null && snapshot.status === "running") throw new PipelineApiError("pipeline-running", "开发流水线正在自动推进（pipeline_status=running），不能重置团队", "先 teamagents_pipeline_control({action:\"pause\"}) 暂停并等当前阶段结算，或 {action:\"teardown\"} 拆除流水线后重试；典型节奏是流水线跑完 → teardown → reset_team → 贴下一批任务清单。", "请求未被处理，团队簿记未改动。");
-	const taskMembers = room.members.filter((member) => member.lifecycle === "task");
-	const running = taskMembers.filter((member) => member.memberStatus === "running" && member.childSessionId !== null);
-	const subagents = deps.subagents;
-	if (running.length > 0 && typeof subagents.interrupt !== "function") throw new PipelineApiError("interrupt-unavailable", "重置团队失败：宿主 subagents 中断通道不可用", "当前宿主组合缺少 subagents.interrupt；重启 DSH 或检查插件服务组合后重试（团队簿记未改动）。", "请求未被处理，团队簿记未改动。");
-	let interrupted = 0;
-	for (const member of running) try {
-		subagents.interrupt(member.childSessionId, { kind: "user" });
-		interrupted += 1;
-	} catch (error) {
-		throw new PipelineApiError("interrupt-failed", `中断在跑成员 ${member.name} 失败：${error instanceof Error ? error.message : String(error)}`, "稍后重试；已发出的中断指令不会回滚，刷新名册确认成员状态后再操作。", "请求未完成：部分在跑成员可能已收到中断指令，团队簿记未改动。");
-	}
-	const systemSeq = db.transaction(() => {
-		for (const member of taskMembers) {
-			if (member.childSessionId !== null) markMemberEnded(db, {
-				roomId,
-				roleId: member.roleId,
-				childSessionId: member.childSessionId
-			});
-			db.prepare("UPDATE room_members SET child_session_id = NULL, child_name = NULL, member_status = 'not_started', dispatch_count = 0, write_scopes = '[]' WHERE room_id = ? AND role_id = ?").run(roomId, member.roleId);
-		}
-		return postSystemMessage(db, roomId, `本轮结束：${taskMembers.length} 个单任务成员已收尾（${interrupted} 个在跑已中断），下一轮 @/派发将拉起全新子代理`, deps.gen);
-	})();
-	return {
-		ok: true,
-		cleared: taskMembers.length,
-		interrupted,
-		systemSeq
-	};
-}
-/**
-* 成员重建（D58，零新状态机）：interrupt（如在跑）+ 行收口为 ended；下一次派发/@ 自然走
-* 投递矩阵的 ended → startActivation 新会话。
-* - M24 / D80：单任务成员（task）同样可重建——它的会话在本轮内是复用的，换会话有意义；
-* - not_started：幂等成功（已是「未激活」等价态，不改行）。
-*/
-function rebuildMember(deps, input) {
-	const db = deps.openDb();
-	const room = loadDispatchRoom(db, input.roomId);
-	if (room === void 0) throw roomNotEnabled(input.roomId);
-	const member = room.members.find((entry) => entry.roleId === input.roleId);
-	if (member === void 0) throw new PipelineApiError("member-not-found", `名册里没有成员 roleId「${input.roleId}」`, `GET /teamagents/sessions/${input.roomId} 的 roster 取成员的 roleId 后再重建（成员栏重建按钮传的就是它）。`, "请求未被处理，成员状态未改动。", 404);
-	if (member.memberStatus === "not_started") return {
-		ok: true,
-		roleId: member.roleId,
-		childSessionId: null,
-		memberStatus: "not_started"
-	};
-	if (member.memberStatus === "running" && member.childSessionId !== null) {
-		const subagents = deps.subagents;
-		if (typeof subagents.interrupt !== "function") throw new PipelineApiError("interrupt-unavailable", `重建成员 ${member.name} 失败：宿主 subagents 中断通道不可用`, "当前宿主组合缺少 subagents.interrupt；重启 DSH 或检查插件服务组合后重试（成员状态未改动）。", "请求未被处理，成员状态未改动。");
-		try {
-			subagents.interrupt(member.childSessionId, { kind: "user" });
-		} catch (error) {
-			throw new PipelineApiError("interrupt-failed", `重建成员 ${member.name} 失败：${error instanceof Error ? error.message : String(error)}`, "稍后重试；若持续失败，等它本轮自然结束后再重建。", "请求未被处理，成员状态未改动。");
-		}
-	}
-	db.transaction(() => {
-		endStageMemberRow(db, room.sessionId, member);
-	})();
-	return {
-		ok: true,
-		roleId: member.roleId,
-		childSessionId: null,
-		memberStatus: "ended"
-	};
 }
 //#endregion
 //#region
@@ -7074,20 +4703,20 @@ function toRoleOf(meta) {
 /** 三段式 state 段：名册 + 各成员状态（照着改就能过） */
 function roomState(room) {
 	if (room.members.length === 0) return "当前名册为空。";
-	const entries = room.members.map((member) => `${member.name}（${memberStatusText(member.memberStatus, member.lifecycle)}）`).join("、");
+	const entries = room.members.map((member) => `${member.name}（${memberStatusText(member.memberStatus)}）`).join("、");
 	return `当前名册共 ${room.members.length} 名成员：${entries}。`;
 }
 /**
 * member_status 的中文标签（state 段可读性；与 dispatch.ts/interrupt.ts 同口径）。
-* M8/D30；M24/D80：单任务成员的 `ended` 是「退场」（本轮结束，可再投递），常驻成员是「已结束」。
-* 拿不到 lifecycle 时按常驻语义显示「已结束」，不猜测。
+* v1.14 / D80 收口：会话策略已移除，`ended` 统一叫「已结束」。
 */
-function memberStatusText(status, lifecycle) {
+function memberStatusText(status) {
 	switch (status) {
 		case "not_started": return "未激活";
+		case "reset": return "已重置（还未激活）";
 		case "running": return "工作中";
 		case "idle": return "空闲";
-		case "ended": return lifecycle === "task" ? "已退场" : "已结束";
+		case "ended": return "已结束";
 		case "error": return "出错";
 		default: return status;
 	}
@@ -7104,14 +4733,9 @@ function registerLeadTools(ctx, deps) {
 		roomContextTool(deps),
 		dispatchTool(deps),
 		mentionTool(deps),
-		loopTool(deps),
-		planApproveTool(deps),
-		pipelineCreateTool(deps),
-		pipelineStatusTool(deps),
-		pipelineControlTool(deps),
 		resetTeamTool(deps),
 		reconcileTool(deps)
-	].map((definition) => ctx.tools.register(definition, { when: definition.name === "teamagents_mention" || definition.name === "teamagents_plan_approve" ? whenMember : when }));
+	].map((definition) => ctx.tools.register(definition, { when: definition.name === "teamagents_mention" ? whenMember : when }));
 	return () => {
 		for (const dispose of disposers.reverse()) try {
 			dispose();
@@ -7141,10 +4765,6 @@ function textResult(value) {
 		type: "text",
 		text: typeof value === "string" ? value : JSON.stringify(value, null, 2)
 	}];
-}
-/** 工具入参 → 普通对象（宿主保证是对象；防御非对象形态） */
-function argsOf(value) {
-	return typeof value === "object" && value !== null && !Array.isArray(value) ? value : {};
 }
 /** 三段式拼接成工具错误 message（宿主把 Error message 原样回给模型）。
 * M5-2 #14：段间用换行分隔而不是直接拼接——长 hint / state 首尾相连时模型与日志都难读；
@@ -7273,11 +4893,6 @@ function rosterTool(deps) {
 									description: "内置头像 id；空串 = 按角色名自动"
 								},
 								memberStatus: { type: "string" },
-								lifecycle: {
-									type: "string",
-									enum: ["resident", "task"],
-									description: "成员会话策略：resident 常驻（跨轮复用会话），task 单任务（本轮任务内复用会话，本轮结束退场）"
-								},
 								agentPreset: {
 									type: "string",
 									description: "绑定的 Agent preset id；空串 = 继承 Lead 的 Agent 组合"
@@ -7312,7 +4927,6 @@ function rosterTool(deps) {
 								"color",
 								"avatar",
 								"memberStatus",
-								"lifecycle",
 								"agentPreset",
 								"dispatchCount",
 								"lastMessage"
@@ -7598,775 +5212,10 @@ function mentionTool(deps) {
 		}
 	};
 }
-/**
-* 流水线工具共用的宿主能力组装（T2 状态机 deps；工具层补 Lead 回退、logger 与库不可用诊断）。
-* `openDb` 包一层：Host 的 `DatabaseUnavailableError` 在服务层是普通异常，直接落泛化「插件
-* 内部错误」会误导模型；这里按既有 `openOrExplain` 口径转成可自愈的数据库三段式（M6）。
-*/
-function pipelineDepsOf(deps) {
-	return {
-		openDb: () => {
-			try {
-				return deps.openDb();
-			} catch (error) {
-				throw new PipelineApiError("db-unavailable", "TeamAgents 数据库暂不可用。", "稍后重试；若持续失败，检查数据目录权限或升级 TeamAgents 插件后重启 DSH。", describeOpenError(error?.cause ?? error));
-			}
-		},
-		gen: deps.gen,
-		subagents: deps.subagents,
-		requestId: deps.requestId,
-		...deps.resolveLlm === void 0 ? {} : { llm: deps.resolveLlm() },
-		...deps.parentRoute === void 0 ? {} : { parentRoute: deps.parentRoute },
-		leadAgentOf: deps.leadAgentOf ?? (() => void 0),
-		...deps.logger === void 0 ? {} : { logger: deps.logger }
-	};
-}
-/**
-* 流水线工具的错误出口：**永不抛未受控异常**（设计 §10 纪律）——可预期失败拼三段式后抛，
-* 未知异常也兜底成三段式（提示先查 status 确认台账），不把原始栈丢给模型。
-*/
-function adaptPipelineError(error) {
-	if (error instanceof PipelineApiError) {
-		const parts = describePipelineApiError(error);
-		toolError(parts.summary, parts.hint, parts.state);
-	}
-	if (error instanceof PipelineDataError) {
-		const parts = describePipelineDataError(error);
-		toolError(parts.summary, parts.hint, parts.state);
-	}
-	if (error instanceof FieldValidationError) toolError(error.issue.summary, error.issue.hint, "请求未被处理，流水线未创建。");
-	if (error instanceof RoomError || error instanceof DispatchError) adaptError(error);
-	toolError("流水线操作失败：插件内部错误。", "这是插件缺陷或宿主服务异常，不是你的调用姿势问题；稍后重试，若持续失败请反馈插件维护者。", "请求未完成；台账可能已部分更新，先用 teamagents_pipeline_status 确认当前状态再操作。");
-}
-/** 阶段定义的模型可见参数（create 的 stages[] 项） */
-var PIPELINE_STAGE_PARAMETERS = {
-	type: "object",
-	properties: {
-		id: {
-			type: "string",
-			description: "阶段 id：小写字母开头，只能含小写字母/数字/下划线，≤16 字符，例如 dev / review_2"
-		},
-		role: {
-			type: "string",
-			description: "名册里的角色名（不区分大小写）；task 角色每阶段新会话，resident 角色粘滞复用"
-		},
-		kind: {
-			type: "string",
-			enum: ["work", "gate"],
-			description: "work=执行段（完成即过）；gate=门禁段（末行写 PIPELINE_VERDICT: pass/fail）"
-		},
-		failTo: {
-			type: "string",
-			description: "gate 失败回退的 work 段 id（可选；省略=首个 work 段）"
-		}
-	},
-	required: [
-		"id",
-		"role",
-		"kind"
-	],
-	additionalProperties: false
-};
-/** 阶段行的输出 schema（GET/status 共用） */
-var PIPELINE_STAGE_VIEW_SCHEMA = {
-	type: "object",
-	properties: {
-		id: { type: "string" },
-		role: { type: "string" },
-		kind: {
-			type: "string",
-			enum: ["work", "gate"]
-		},
-		fresh: {
-			type: "boolean",
-			description: "true=该角色下一次派发会拉起新子会话；false=会复用已有会话（由成员行是否还有可复用 child 派生，不是角色属性）"
-		},
-		failTo: { oneOf: [{ type: "string" }, { type: "null" }] }
-	},
-	required: [
-		"id",
-		"role",
-		"kind",
-		"fresh",
-		"failTo"
-	],
-	additionalProperties: false
-};
-/** 任务行的输出 schema（GET/status 共用） */
-var PIPELINE_TASK_VIEW_SCHEMA = {
-	type: "object",
-	properties: {
-		taskId: { type: "string" },
-		seq: { type: "integer" },
-		title: { type: "string" },
-		stage: { type: "string" },
-		stageStatus: {
-			type: "string",
-			enum: [
-				"pending",
-				"running",
-				"passed",
-				"failed",
-				"error",
-				"aborted"
-			]
-		},
-		attempts: { type: "integer" },
-		status: {
-			type: "string",
-			enum: [
-				"queued",
-				"active",
-				"passed",
-				"failed",
-				"cancelled"
-			]
-		},
-		artifactCount: { type: "integer" },
-		handoffFirstLine: {
-			type: "string",
-			description: "最近阶段结论首个非空行（≤80 字符；空= \"\"）"
-		},
-		degraded: {
-			type: "boolean",
-			description: "结算降级：有结论摘要但档案没落盘（结论全文只在群聊可见）"
-		},
-		degradedReason: {
-			type: "string",
-			enum: ["handoff-archive-failed"],
-			description: "仅 degraded=true 时出现：降级原因"
-		}
-	},
-	required: [
-		"taskId",
-		"seq",
-		"title",
-		"stage",
-		"stageStatus",
-		"attempts",
-		"status",
-		"artifactCount",
-		"handoffFirstLine",
-		"degraded"
-	],
-	additionalProperties: false
-};
-function pipelineCreateTool(deps) {
-	return {
-		name: "teamagents_pipeline_create",
-		description: "声明开发流水线并一次建好任务队列（首任务立即开始，autoAdvance=true 时首个阶段在本次调用内派发给对应成员；autoAdvance=false 时首阶段保持 pending 等 pipeline_control advance）。用法：stages 传 1–6 个阶段（首段必须 work），tasks 传 1–50 条任务。",
-		parameters: {
-			type: "object",
-			properties: {
-				stages: {
-					type: "array",
-					items: PIPELINE_STAGE_PARAMETERS,
-					description: "阶段定义（有序即执行顺序，1–6 段，首段必须 work）"
-				},
-				tasks: {
-					type: "array",
-					items: {
-						type: "object",
-						properties: {
-							title: {
-								type: "string",
-								description: "任务标题（非空，≤80 字符；进度条与简报里显示）"
-							},
-							detail: {
-								type: "string",
-								description: "任务详情/验收口径（可选，≤4000 字符且 ≤30 行）"
-							}
-						},
-						required: ["title"],
-						additionalProperties: false
-					},
-					description: "任务清单（按数组顺序执行，1–50 条；首条立即激活）"
-				},
-				autoAdvance: {
-					type: "boolean",
-					description: "是否自动推进（缺省 true；false=manual，由 pipeline_control advance 逐段驱动）"
-				},
-				maxAttempts: {
-					type: "integer",
-					description: "门禁失败回退重做的轮数上限（1–5，缺省 3）"
-				}
-			},
-			required: ["stages", "tasks"],
-			additionalProperties: false
-		},
-		output: {
-			schema: {
-				type: "object",
-				properties: {
-					ok: { type: "boolean" },
-					stages: { type: "integer" },
-					tasks: { type: "integer" },
-					pipelineStatus: {
-						type: "string",
-						enum: ["running", "paused"]
-					},
-					activeTask: {
-						type: "object",
-						properties: {
-							taskId: { type: "string" },
-							seq: { type: "integer" },
-							title: { type: "string" },
-							stage: { type: "string" },
-							stageStatus: {
-								type: "string",
-								enum: [
-									"pending",
-									"running",
-									"passed",
-									"failed",
-									"error",
-									"aborted"
-								]
-							},
-							status: {
-								type: "string",
-								enum: [
-									"queued",
-									"active",
-									"passed",
-									"failed",
-									"cancelled"
-								]
-							}
-						},
-						required: [
-							"taskId",
-							"seq",
-							"title",
-							"stage",
-							"stageStatus",
-							"status"
-						],
-						additionalProperties: false
-					},
-					dispatched: {
-						type: "boolean",
-						description: "首阶段是否已在本次调用内派发（autoAdvance=false 的 manual 模式为 false，等 pipeline_control advance；容量满时也为 false）"
-					},
-					dispatchReason: {
-						type: "string",
-						description: "未派发时的原因（manual-mode = 等 Lead advance；subagent-limit = 容量满，稍后事件自动重派；task-changed = 派发窗口内任务被取消/推进，子会话已拉起但不计入台账）"
-					}
-				},
-				required: [
-					"ok",
-					"stages",
-					"tasks",
-					"pipelineStatus",
-					"activeTask"
-				],
-				additionalProperties: false
-			},
-			render: (_args, value) => textResult(value)
-		},
-		async execute(args, exec) {
-			const sessionId = leadSessionIdOf(exec);
-			try {
-				const result = await createPipelineForRoom(pipelineDepsOf(deps), {
-					roomId: sessionId,
-					body: args,
-					...exec.agent === void 0 ? {} : { parent: exec.agent },
-					...exec.signal === void 0 ? {} : { signal: exec.signal }
-				});
-				deps.refreshCharter?.(sessionId);
-				return jsonSafe(result);
-			} catch (error) {
-				adaptPipelineError(error);
-			}
-		}
-	};
-}
-/** teamagents_pipeline_status 的 output schema：未声明（单键）与已声明（完整形状）两个互斥分支 */
-var PIPELINE_STATUS_OUTPUT_SCHEMA = { oneOf: [{
-	type: "object",
-	properties: { enabled: {
-		type: "boolean",
-		enum: [false],
-		description: "本房间未声明流水线（false 时只有这一个键）"
-	} },
-	required: ["enabled"],
-	additionalProperties: false
-}, {
-	type: "object",
-	properties: {
-		enabled: {
-			type: "boolean",
-			description: "本房间是否已声明流水线（false 时只有这一个键）"
-		},
-		pipeline: {
-			type: "object",
-			properties: {
-				stages: {
-					type: "array",
-					items: PIPELINE_STAGE_VIEW_SCHEMA
-				},
-				autoAdvance: { type: "boolean" },
-				maxAttempts: { type: "integer" }
-			},
-			required: [
-				"stages",
-				"autoAdvance",
-				"maxAttempts"
-			],
-			additionalProperties: false
-		},
-		pipelineStatus: {
-			type: "string",
-			enum: ["running", "paused"]
-		},
-		progress: {
-			type: "object",
-			properties: {
-				total: { type: "integer" },
-				done: { type: "integer" },
-				activeSeq: { oneOf: [{ type: "integer" }, { type: "null" }] }
-			},
-			required: [
-				"total",
-				"done",
-				"activeSeq"
-			],
-			additionalProperties: false
-		},
-		tasks: {
-			type: "array",
-			items: PIPELINE_TASK_VIEW_SCHEMA
-		},
-		activeHandoff: {
-			type: "string",
-			description: "active 任务的交接摘要（handoff 前 ≤10 行；无 active = \"\"）"
-		},
-		taskCount: {
-			type: "integer",
-			description: "任务板实际行数（含已完成/已取消的历史行；不自动裁剪）"
-		},
-		taskLimit: {
-			type: "integer",
-			description: `任务板行数上限（当前 200；超限时 pipeline_create 三段式拒绝）`
-		},
-		degradedHint: {
-			type: "string",
-			description: "仅当存在 degraded 任务时出现的一行提示：结论只在群聊可见、档案缺失"
-		}
-	},
-	required: [
-		"enabled",
-		"taskCount",
-		"taskLimit"
-	],
-	additionalProperties: false
-}] };
-function pipelineStatusTool(deps) {
-	return {
-		name: "teamagents_pipeline_status",
-		description: "查看开发流水线台账：阶段定义 + 闸门状态 + 任务表（阶段/状态/轮次/产物数）+ active 任务交接摘要。用法：无参数。",
-		parameters: {
-			type: "object",
-			properties: {},
-			additionalProperties: false
-		},
-		output: {
-			schema: PIPELINE_STATUS_OUTPUT_SCHEMA,
-			render: (_args, value) => textResult(value)
-		},
-		async execute(_args, exec) {
-			const sessionId = leadSessionIdOf(exec);
-			const db = openOrExplain(deps);
-			try {
-				if (!roomExists(db, sessionId)) throw new RoomError("room-not-enabled", sessionId, `会话 ${sessionId} 未开启 TeamAgents 群聊`, `只有已开启 TeamAgents 群聊的房间才有开发流水线；GET /teamagents/sessions/${sessionId} 确认状态，或先 enable 房间。`);
-				return jsonSafe(buildPipelineStatusPayload(db, sessionId));
-			} catch (error) {
-				adaptPipelineError(error);
-			}
-		}
-	};
-}
-function pipelineControlTool(deps) {
-	return {
-		name: "teamagents_pipeline_control",
-		description: "控制开发流水线队列：暂停/继续、跳过/重试任务、给 sticky 阶段换新会话、manual 模式推进、拆除流水线。用法：action 传动作，skip/retry/rebuild 还要 taskId。",
-		parameters: {
-			type: "object",
-			properties: {
-				action: {
-					type: "string",
-					enum: [
-						"pause",
-						"resume",
-						"skip",
-						"retry",
-						"rebuild",
-						"advance",
-						"teardown"
-					],
-					description: "pause=暂停（不打断在跑阶段）；resume=继续；skip=取消任务继续下一条；retry=重跑/重开当前阶段；rebuild=sticky 阶段换新会话；advance=manual 模式推进；teardown=拆除流水线（需 confirm）"
-				},
-				taskId: {
-					type: "string",
-					description: "skip/retry/rebuild 必填：pipeline_status 的 tasks[].taskId"
-				},
-				confirm: {
-					type: "boolean",
-					description: "teardown 必填 true（确认拆除）"
-				}
-			},
-			required: ["action"],
-			additionalProperties: false
-		},
-		output: {
-			schema: {
-				type: "object",
-				properties: {
-					ok: { type: "boolean" },
-					action: {
-						type: "string",
-						enum: [
-							"pause",
-							"resume",
-							"skip",
-							"retry",
-							"rebuild",
-							"advance",
-							"teardown"
-						]
-					},
-					pipelineStatus: {
-						type: "string",
-						enum: ["running", "paused"]
-					},
-					task: {
-						type: "object",
-						properties: {
-							taskId: { type: "string" },
-							seq: { type: "integer" },
-							stage: { type: "string" },
-							stageStatus: {
-								type: "string",
-								enum: [
-									"pending",
-									"running",
-									"passed",
-									"failed",
-									"error",
-									"aborted"
-								]
-							},
-							status: {
-								type: "string",
-								enum: [
-									"queued",
-									"active",
-									"passed",
-									"failed",
-									"cancelled"
-								]
-							}
-						},
-						required: [
-							"taskId",
-							"seq",
-							"stage",
-							"stageStatus",
-							"status"
-						],
-						additionalProperties: false
-					},
-					removedTasks: {
-						type: "integer",
-						description: "teardown 删除的任务行数"
-					},
-					dispatched: {
-						type: "boolean",
-						description: "advance 专用：本次是否真的派发（Lead 离线/容量满/在飞时为 false）"
-					},
-					dispatchReason: {
-						type: "string",
-						description: "advance 未派发时的原因（lead-offline/subagent-limit/inflight/task-not-pending/task-changed = 派发窗口内任务被取消或推进，子会话已拉起但不计入台账）"
-					}
-				},
-				required: [
-					"ok",
-					"action",
-					"pipelineStatus"
-				],
-				additionalProperties: false
-			},
-			render: (_args, value) => textResult(value)
-		},
-		async execute(args, exec) {
-			const sessionId = leadSessionIdOf(exec);
-			try {
-				const result = await controlPipeline(pipelineDepsOf(deps), {
-					roomId: sessionId,
-					body: args,
-					...exec.agent === void 0 ? {} : { parent: exec.agent }
-				});
-				if (result.action === "teardown") deps.refreshCharter?.(sessionId);
-				return jsonSafe(result);
-			} catch (error) {
-				adaptPipelineError(error);
-			}
-		}
-	};
-}
-/**
-* 开发循环工具（M26 / D83）：status / start / end。
-* 循环 = 一个任务；循环内 Lead 自由派发（顺序由 Lead 决定），本工具只管边界与重置。
-*/
-function loopTool(deps) {
-	return {
-		name: "teamagents_loop",
-		description: "开发循环（M26）：status 查看流程与循环状态；start 进入循环（一个任务一轮，需流程已启用；要求审阅时须先有任务规划签发的批准）；end 结束循环并重置流程角色（在跑的先中断）。循环内用 teamagents_dispatch 自由派发——谁先谁后、回退给谁由你按问题决定。用法：action 传 status / start（配 task）/ end（可选 verdict 与 summary）。",
-		parameters: {
-			type: "object",
-			properties: {
-				action: {
-					type: "string",
-					enum: [
-						"status",
-						"start",
-						"end"
-					],
-					description: "status 查看 / start 进入循环 / end 结束循环"
-				},
-				task: {
-					type: "string",
-					description: "start 必填：当前循环的任务标识（标题或编号，例如「T5 Web 控制台」）"
-				},
-				verdict: {
-					type: "string",
-					enum: ["done", "failed"],
-					description: "end 可选：本轮是否完成（缺省 done）"
-				},
-				summary: {
-					type: "string",
-					description: "end 可选：一句话结论（进 system 播报，便于事后回溯）"
-				}
-			},
-			required: ["action"],
-			additionalProperties: false
-		},
-		output: {
-			schema: {
-				type: "object",
-				properties: {
-					ok: { type: "boolean" },
-					action: { type: "string" },
-					flow: {
-						type: "object",
-						properties: {
-							enabled: { type: "boolean" },
-							roles: {
-								type: "array",
-								items: { type: "string" }
-							},
-							requireReview: { type: "boolean" },
-							loopState: {
-								type: "string",
-								enum: ["idle", "active"]
-							},
-							loopTask: { type: "string" },
-							approvedTasks: {
-								type: "array",
-								items: { type: "string" }
-							},
-							consumedTasks: {
-								type: "array",
-								items: { type: "string" }
-							}
-						},
-						required: [
-							"enabled",
-							"roles",
-							"requireReview",
-							"loopState",
-							"loopTask",
-							"approvedTasks",
-							"consumedTasks"
-						],
-						additionalProperties: false
-					},
-					task: { type: "string" },
-					reset: { type: "integer" },
-					interrupted: { type: "integer" }
-				},
-				required: ["ok", "action"],
-				additionalProperties: false
-			},
-			render: (_args, value) => textResult(value)
-		},
-		async execute(args, exec) {
-			const sessionId = leadSessionIdOf(exec);
-			const input = argsOf(args);
-			const action = input.action;
-			if (action !== "status" && action !== "start" && action !== "end") toolError("teamagents_loop 的 action 必须是 status / start / end", "action 传 status（看状态）、start（进入循环）或 end（结束循环）。", "请求未被处理，数据未改动。");
-			const db = openOrExplain(deps);
-			try {
-				if (action === "status") {
-					const flow = loadRoomFlow(db, sessionId);
-					if (flow === void 0) toolError(`会话 ${sessionId} 未开启 TeamAgents 群聊`, "只有已开启的房间才有流程与循环状态。", "请求未被处理，数据未改动。");
-					return jsonSafe({
-						ok: true,
-						action,
-						flow: {
-							enabled: flow.enabled,
-							roles: flow.roles,
-							requireReview: flow.requireReview,
-							loopState: flow.loopState,
-							loopTask: flow.loopTask,
-							approvedTasks: flow.planReview?.tasks ?? [],
-							consumedTasks: flow.planReview?.consumed ?? []
-						}
-					});
-				}
-				if (action === "start") return jsonSafe({
-					ok: true,
-					action,
-					task: startLoop(db, {
-						roomId: sessionId,
-						task: typeof input.task === "string" ? input.task : "",
-						gen: deps.gen
-					}).task,
-					flow: loopFlowView(db, sessionId)
-				});
-				const verdict = input.verdict === "failed" ? "failed" : "done";
-				const summary = typeof input.summary === "string" ? input.summary : void 0;
-				const ended = endLoop(db, {
-					gen: deps.gen,
-					subagents: deps.subagents
-				}, {
-					roomId: sessionId,
-					verdict,
-					...summary === void 0 ? {} : { summary }
-				});
-				return jsonSafe({
-					ok: true,
-					action,
-					reset: ended.reset,
-					interrupted: ended.interrupted,
-					flow: loopFlowView(db, sessionId)
-				});
-			} catch (error) {
-				if (error instanceof LoopError) toolError(error.summary, error.hint, error.state);
-				throw error;
-			}
-		}
-	};
-}
-/** loop 回执里的 flow 视图（集中一处，避免每个分支重复拼） */
-function loopFlowView(db, sessionId) {
-	const flow = loadRoomFlow(db, sessionId);
-	if (flow === void 0) return {
-		enabled: false,
-		roles: [],
-		requireReview: false,
-		loopState: "idle",
-		loopTask: "",
-		approvedTasks: [],
-		consumedTasks: []
-	};
-	return {
-		enabled: flow.enabled,
-		roles: flow.roles,
-		requireReview: flow.requireReview,
-		loopState: flow.loopState,
-		loopTask: flow.loopTask,
-		approvedTasks: flow.planReview?.tasks ?? [],
-		consumedTasks: flow.planReview?.consumed ?? []
-	};
-}
-/** 方案审阅批准只允许「任务规划」签发（M26 / D84） */
-var PLAN_APPROVER_ROLE = "任务规划";
-/**
-* 方案审阅批准工具（M26 / D84）：成员可见，但只有「任务规划」能签发；Lead 不能代写。
-* 批准覆盖任务清单，`loop_start` 逐个消费。
-*/
-function planApproveTool(deps) {
-	return {
-		name: "teamagents_plan_approve",
-		description: "方案审阅批准（M26）：只有「任务规划」能调用。审阅总方案与任务拆分后，把方案路径与本批任务清单写进房间；Lead 的 teamagents_loop action:start 会消费它。用法：planPath 传方案路径，tasks 传本批任务清单。",
-		parameters: {
-			type: "object",
-			properties: {
-				planPath: {
-					type: "string",
-					description: "方案文件路径（绝对路径或仓库相对路径），用于审计与回溯"
-				},
-				tasks: {
-					type: "array",
-					items: { type: "string" },
-					description: "本批任务清单（标题或编号，与 loop_start 的 task 一致）"
-				},
-				note: {
-					type: "string",
-					description: "可选：一句话审阅结论"
-				}
-			},
-			required: ["planPath", "tasks"],
-			additionalProperties: false
-		},
-		output: {
-			schema: {
-				type: "object",
-				properties: {
-					ok: { type: "boolean" },
-					planPath: { type: "string" },
-					tasks: {
-						type: "array",
-						items: { type: "string" }
-					},
-					approvedAt: { type: "string" }
-				},
-				required: [
-					"ok",
-					"planPath",
-					"tasks",
-					"approvedAt"
-				],
-				additionalProperties: false
-			},
-			render: (_args, value) => textResult(value)
-		},
-		async execute(args, exec) {
-			const callerId = typeof exec.agent?.id === "string" ? exec.agent.id : "";
-			if (callerId === "") toolError("无法识别调用者会话", "本工具只能在房间成员子会话里调用。", "请求未被处理，数据未改动。");
-			const db = openOrExplain(deps);
-			const found = loadMemberRoomByChildSession(db, callerId);
-			if (found === void 0) toolError("只有房间成员能签发方案审阅批准", "在房间群聊里由成员子代理调用；Lead 不能代写批准。", "请求未被处理，数据未改动。");
-			if (found.member.name !== PLAN_APPROVER_ROLE) toolError(`只有「${PLAN_APPROVER_ROLE}」能签发方案审阅批准（当前调用者是「${found.member.name}」）`, "让任务规划审阅方案后自行调用；其他角色把审阅意见报给 Lead，由 Lead 转给任务规划。", `房间 ${found.room.sessionId} 的名册与流程状态可用 teamagents_loop action:status 查看。`);
-			const input = argsOf(args);
-			const planPath = typeof input.planPath === "string" ? input.planPath : "";
-			const tasks = Array.isArray(input.tasks) ? input.tasks.filter((task) => typeof task === "string") : [];
-			try {
-				const result = approvePlan(db, {
-					roomId: found.room.sessionId,
-					planPath,
-					tasks,
-					approvedBy: found.member.name,
-					gen: deps.gen
-				});
-				return jsonSafe({
-					ok: true,
-					planPath: result.planPath,
-					tasks: result.tasks,
-					approvedAt: result.approvedAt
-				});
-			} catch (error) {
-				if (error instanceof LoopError) toolError(error.summary, error.hint, error.state);
-				throw error;
-			}
-		}
-	};
-}
 function resetTeamTool(deps) {
 	return {
 		name: "teamagents_reset_team",
-		description: "结束本轮并重置团队（阶段边界）：收尾全部单任务（task）成员的调度簿记——本轮子会话记录清空、状态回「未激活」、派发计数归零；在跑的会被中断，下一轮 @/派发拉起全新子代理。常驻成员、名册、群聊历史与产物目录不动。用法：无参数。",
+		description: "重置团队（阶段边界）：把每个已激活过的成员的子会话簿记清空——状态回「已重置（还未激活）」、下一轮 @/派发拉起全新子代理；在跑的会被中断。名册、群聊历史与产物目录不动。用法：无参数。",
 		parameters: {
 			type: "object",
 			properties: {},
@@ -8379,7 +5228,7 @@ function resetTeamTool(deps) {
 					ok: { type: "boolean" },
 					cleared: {
 						type: "integer",
-						description: "被清成「未激活」的 task 成员数"
+						description: "被重置的成员数（已激活过的成员）"
 					},
 					interrupted: {
 						type: "integer",
@@ -8403,9 +5252,12 @@ function resetTeamTool(deps) {
 		async execute(_args, exec) {
 			const sessionId = leadSessionIdOf(exec);
 			try {
-				return jsonSafe(resetTeam(pipelineDepsOf(deps), sessionId));
+				return jsonSafe(resetTeam(openOrExplain(deps), sessionId, {
+					gen: deps.gen,
+					subagents: deps.subagents
+				}));
 			} catch (error) {
-				adaptPipelineError(error);
+				adaptError(error);
 			}
 		}
 	};
@@ -8415,17 +5267,14 @@ function resetTeamTool(deps) {
 * 说清为什么 + 状态保持原样（不假装成功、也不把不可用升级成工具错误）。
 */
 function reconcileNotice(result) {
-	if (result.status === "unavailable") return `对账暂不可用：${result.reason}；成员与流水线状态按旧记录保持原样（未做任何改动）。`;
-	if (result.correctedMembers === 0 && result.correctedStages === 0) return "对账完成：没有发现卡在运行态但实际已结束的成员或流水线阶段。";
-	const parts = [];
-	if (result.correctedMembers > 0) parts.push(`把 ${result.correctedMembers} 名成员（${result.correctedMemberNames.join("、")}）按结束处理`);
-	if (result.correctedStages > 0) parts.push("暂停了 1 条卡在运行态的流水线阶段（只暂停、未判定通过/失败）");
-	return `对账完成：${parts.join("；")}。可继续派发；流水线阶段用 teamagents_pipeline_control 的 retry / skip 推进。`;
+	if (result.status === "unavailable") return `对账暂不可用：${result.reason}；成员状态按旧记录保持原样（未做任何改动）。`;
+	if (result.correctedMembers === 0) return "对账完成：没有发现卡在运行态但实际已结束的成员。";
+	return `对账完成：把 ${result.correctedMembers} 名成员（${result.correctedMemberNames.join("、")}）按结束处理。可继续派发。`;
 }
 function reconcileTool(deps) {
 	return {
 		name: "teamagents_reconcile",
-		description: "活性对账（怀疑卡死时主动调）：用宿主子会话目录核对成员与流水线阶段是否真的还在运行——漏结束事件卡在「工作中」的成员会按结束处理（一律回空闲：会话仍可复用，单任务成员的退场只由本轮结束触发）并播报；卡住的流水线阶段只暂停、不猜通过/失败。用法：无参数。ok=false 表示对账未跑通（状态未变）。",
+		description: "活性对账（怀疑卡死时主动调）：用宿主子会话目录核对成员是否真的还在运行——漏结束事件卡在「工作中」的成员会按结束处理（一律回空闲：会话仍可复用）并播报。用法：无参数。ok=false 表示对账未跑通（状态未变）。",
 		parameters: {
 			type: "object",
 			properties: {},
@@ -8437,7 +5286,7 @@ function reconcileTool(deps) {
 				properties: {
 					ok: {
 						type: "boolean",
-						description: "true=对账已跑通；false=对账未跑通（unavailable，成员与流水线状态未变）"
+						description: "true=对账已跑通；false=对账未跑通（unavailable，成员状态未变）"
 					},
 					status: {
 						type: "string",
@@ -8448,13 +5297,9 @@ function reconcileTool(deps) {
 						type: "integer",
 						description: "被纠正的成员行数（置回空闲）"
 					},
-					correctedStages: {
-						type: "integer",
-						description: "被暂停的流水线阶段数（只暂停，不判定通过/失败）"
-					},
 					unavailable: {
 						type: "boolean",
-						description: "true=对账不可用，成员与流水线状态保持原样（未做任何改动）"
+						description: "true=对账不可用，成员状态保持原样（未做任何改动）"
 					},
 					notice: {
 						type: "string",
@@ -8465,7 +5310,6 @@ function reconcileTool(deps) {
 					"ok",
 					"status",
 					"correctedMembers",
-					"correctedStages",
 					"unavailable",
 					"notice"
 				],
@@ -8487,7 +5331,6 @@ function reconcileTool(deps) {
 					ok: result.status === "ok",
 					status: result.status,
 					correctedMembers: result.correctedMembers,
-					correctedStages: result.correctedStages,
 					unavailable: result.status === "unavailable",
 					notice: reconcileNotice(result)
 				});
@@ -8618,31 +5461,6 @@ function leadRouteDeps() {
 	};
 }
 /**
-* 流水线状态机依赖（M12 / T2；Host 装配）：与 dispatch 工具同一组投递能力 + Lead live Agent
-* 读取（派发闸门：拿不到 = Lead 不在线，只推进台账不派发）+ 可选诊断 logger。
-* 每次事件现组一份（llm 服务可选，插件运行期才解析）。
-*/
-function pipelineDeps() {
-	const llm = pluginCtx?.get?.("llm");
-	const logger = pluginCtx?.logger;
-	return {
-		openDb,
-		gen: idGen,
-		subagents: pluginCtx?.subagents,
-		requestId: () => randomUUID(),
-		...llm === void 0 ? {} : { llm },
-		parentRoute: leadRouteOf,
-		leadAgentOf: (roomId) => {
-			try {
-				return pluginCtx?.agents?.get?.(roomId);
-			} catch {
-				return;
-			}
-		},
-		...logger === void 0 ? {} : { logger }
-	};
-}
-/**
 * live Agent 的会话工作区（M8 / D32）：`agent.session.header.cwd` 防御式读取——
 * fake ctx / 早期 Agent / 其它宿主组合里都可能没有这段（或不是字符串），一律返回 null。
 */
@@ -8756,9 +5574,7 @@ function apply(ctx) {
 		requestId: () => randomUUID(),
 		resolveLlm: () => pluginCtx?.get?.("llm"),
 		parentRoute: leadRouteOf,
-		leadAgentOf: (sessionId) => pluginCtx?.agents?.get?.(sessionId),
-		...pluginCtx?.logger === void 0 ? {} : { logger: pluginCtx.logger },
-		refreshCharter: (sessionId) => attachToLiveAgent(sessionId)
+		leadAgentOf: (sessionId) => pluginCtx?.agents?.get?.(sessionId)
 	}));
 	ctx.effect(() => registerConfigTools(ctx, {
 		openDb,
@@ -8777,7 +5593,6 @@ function apply(ctx) {
 					registry: leadScopes,
 					route: leadRouteDeps()
 				});
-				pipelineKick(agent.id, pipelineDeps()).catch((error) => warnDiagnostic("流水线 kick 异常退出", error));
 			} catch {}
 		});
 		try {
@@ -8793,7 +5608,6 @@ function apply(ctx) {
 						registry: leadScopes,
 						route: leadRouteDeps()
 					});
-					pipelineKick(agent.id, pipelineDeps()).catch((error) => warnDiagnostic("流水线 kick 异常退出", error));
 				} catch {}
 			}
 		} catch {}
@@ -8810,16 +5624,13 @@ function apply(ctx) {
 			try {
 				foldSubagentEvent(info, (db) => applySubagentStart(db, info));
 			} catch {}
-			pipelineKickAll(pipelineDeps()).catch((error) => warnDiagnostic("流水线 kick 异常退出", error));
 		});
 		const disposeEnd = ctx.on("subagent/end", (info) => {
 			try {
 				foldSubagentEvent(info, (db) => {
 					applySubagentEnd(db, info, idGen.now());
-					pipelineOnSettlement(db, info, pipelineDeps()).catch((error) => warnDiagnostic("流水线结算收口异常退出", error));
 				});
 			} catch {}
-			pipelineKickAll(pipelineDeps()).catch((error) => warnDiagnostic("流水线 kick 异常退出", error));
 		});
 		return () => {
 			disposeStart();
@@ -9080,39 +5891,14 @@ async function handleRequest(req, res) {
 				send(res, 200, listRoomMessages(db, sessionId, after));
 				return;
 			}
-			if (parts.length === 3 && parts[2] === "pipeline") {
-				if (method !== "GET") return methodNotAllowed(res, "GET");
-				send(res, 200, buildPipelineSnapshot(openDb(), decodeSegment(parts[1])));
-				return;
-			}
-			if (parts.length === 4 && parts[2] === "pipeline" && parts[3] === "control") {
-				if (method !== "POST") return methodNotAllowed(res, "POST");
-				const sessionId = decodeSegment(parts[1]);
-				const body = await readJsonBody(req);
-				const result = await controlPipeline(pipelineDeps(), {
-					roomId: sessionId,
-					body
-				});
-				if (result.action === "teardown") attachToLiveAgent(sessionId);
-				send(res, 200, result);
-				return;
-			}
-			if (parts.length === 3 && parts[2] === "rebuild") {
-				if (method !== "POST") return methodNotAllowed(res, "POST");
-				const sessionId = decodeSegment(parts[1]);
-				const roleId = (await readJsonBody(req))?.roleId;
-				if (typeof roleId !== "string" || roleId.trim() === "") throw new BadRequestError("roleId 必须是非空字符串", `请求体形如 {"roleId":"role-…"}；roleId 取 GET /teamagents/sessions/${sessionId} 的 roster 里的成员 id。`);
-				send(res, 200, rebuildMember(pipelineDeps(), {
-					roomId: sessionId,
-					roleId
-				}));
-				return;
-			}
 			if (parts.length === 3 && parts[2] === "reset-team") {
 				if (method !== "POST") return methodNotAllowed(res, "POST");
 				const sessionId = decodeSegment(parts[1]);
 				await readJsonBody(req);
-				send(res, 200, resetTeam(pipelineDeps(), sessionId));
+				send(res, 200, resetTeam(openDb(), sessionId, {
+					gen: idGen,
+					subagents: pluginCtx?.subagents
+				}));
 				return;
 			}
 			if (parts.length === 3 && parts[2] === "interrupt") {
@@ -9132,31 +5918,6 @@ async function handleRequest(req, res) {
 					if (error instanceof InterruptError && error.code === "member-not-found") throw new NotFoundError("member", roleId);
 					throw error;
 				}
-				return;
-			}
-			if (parts.length === 3 && parts[2] === "flow") {
-				const sessionId = decodeSegment(parts[1]);
-				const db = openDb();
-				if (method === "GET") {
-					const flow = loadRoomFlow(db, sessionId);
-					send(res, 200, { flow: flow === void 0 ? {
-						enabled: false,
-						roles: [],
-						requireReview: false,
-						loopState: "idle",
-						loopTask: "",
-						planReview: null
-					} : flow });
-					return;
-				}
-				if (method !== "PUT") return methodNotAllowed(res, "GET, PUT");
-				const body = await readJsonBody(req);
-				send(res, 200, { flow: updateRoomFlow(db, {
-					roomId: sessionId,
-					enabled: body?.enabled === true,
-					roles: Array.isArray(body?.roles) ? body.roles.filter((role) => typeof role === "string") : [],
-					requireReview: body?.requireReview === true
-				}) });
 				return;
 			}
 			if (parts.length === 3 && (parts[2] === "enable" || parts[2] === "disable")) {
@@ -9399,6 +6160,14 @@ function sendFailure(res, error) {
 		sendError(res, 404, `${label} ${error.id} 不存在`, `它可能已被删除；GET /teamagents/${list} 查看当前列表后再操作。`, safeLibraryState());
 		return;
 	}
+	if (error instanceof FlowGraphInvalidError) {
+		sendError(res, 400, error.issue.summary, error.issue.hint, error.graphState);
+		return;
+	}
+	if (error instanceof TeamKindImmutableError) {
+		sendError(res, 400, error.message, "要换模式请新建或复制一个任务组（复制后可改模式语义仍然成立）；现有分组保持原模式。", error.state());
+		return;
+	}
 	if (error instanceof FieldValidationError) {
 		sendError(res, 400, error.issue.summary, error.issue.hint, safeLibraryState());
 		return;
@@ -9408,17 +6177,7 @@ function sendFailure(res, error) {
 		return;
 	}
 	if (error instanceof UnknownRoleIdsError) {
-		sendError(res, 400, error.message, "先 GET /teamagents/roles 查看有效角色 id，再按期望的成员顺序提交 roleIds（或 members[].roleId）。", safeValidRolesState());
-		return;
-	}
-	if (error instanceof PipelineApiError) {
-		const parts = describePipelineApiError(error);
-		sendError(res, error.status, parts.summary, parts.hint, parts.state);
-		return;
-	}
-	if (error instanceof PipelineDataError) {
-		const parts = describePipelineDataError(error);
-		sendError(res, 400, parts.summary, parts.hint, parts.state);
+		sendError(res, 400, error.message, "先 GET /teamagents/roles 查看有效角色 id，再按期望的成员顺序提交 roleIds。", safeValidRolesState());
 		return;
 	}
 	if (error instanceof RoomError) {
@@ -9469,7 +6228,7 @@ function methodNotAllowed(res, allowed) {
 	sendError(res, 405, `不支持的方法（该端点允许：${allowed}）`, `改用 ${allowed} 里的方法访问这个端点。`, "请求未被处理，数据未改动。");
 }
 function sendNotFound(res, pathname) {
-	sendError(res, 404, `未知路由 ${pathname}`, "可用路由：/teamagents/state、/teamagents/models、/teamagents/presets、/teamagents/roles[/:id|/duplicate]、/teamagents/teams[/:id|/duplicate]、/teamagents/sessions/:sessionId[/enable|/disable|/messages|/interrupt|/pipeline|/pipeline/control|/rebuild|/reset-team]。", "请求未被处理，数据未改动。");
+	sendError(res, 404, `未知路由 ${pathname}`, "可用路由：/teamagents/state、/teamagents/models、/teamagents/presets、/teamagents/roles[/:id|/duplicate]、/teamagents/teams[/:id|/duplicate]、/teamagents/sessions/:sessionId[/enable|/disable|/messages|/interrupt|/reset-team]。", "请求未被处理，数据未改动。");
 }
 function sendError(res, status, summary, hint, state) {
 	send(res, status, { error: {

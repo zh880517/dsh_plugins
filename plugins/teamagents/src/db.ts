@@ -3,13 +3,17 @@
 // 实现，测试给确定性假件）。三段式报错的 summary/hint 由本层与校验层产出，
 // state 段（当前库状态）由路由层补。
 import {
+  FieldValidationError,
+  isFlowEdgeShape,
+  isFlowNodeShape,
   readRoleInput,
   readRolePatch,
   readTeamInput,
   readTeamPatch,
+  validateFlowGraph,
+  type FlowIssue,
   type RoleFields,
   type TeamInput,
-  type TeamMemberInput,
   type TeamPatch,
 } from './validation.js';
 
@@ -42,21 +46,57 @@ export interface IdGen {
 }
 
 /**
- * 成员会话策略（M8 引入，M24 / D80 收口为**纯分组级**设置）：
- * - `resident`（缺省）= 常驻成员：@ / 派发即答，跨任务复用同一子会话保留上下文；
- * - `task` = 单任务成员：生命周期绑定「一轮任务」——这一轮内可被反复派发、始终同一个子会话；
- *   本轮结束（流水线任务结算 / Lead 调 reset_team）才退场，下一轮重新拉起。
- * enable 时固化进房间成员快照（房间内稳定，同 D3 快照语义）。
+ * 分组二分（v1.14 / M28 / D85–D89）：`plain` = 普通任务组（手选名册，名册顺序即群内顺序）；
+ * `flow` = 流程任务组（名册由图推导，只读）。缺省 `plain`（旧分组升级后的值）。
  */
-export type RoleLifecycle = 'resident' | 'task';
+export type TeamKind = 'plain' | 'flow';
 
-/**
- * 分组级会话策略覆盖值（M13 / D60，M24 / D80 起是**唯一**的设置位置）：
- * `''` = 未覆盖（按 `resident` 生效，旧分组升级后的默认值），
- * `'task'` / `'resident'` = 该分组对这个成员的覆盖。
- * 生效值 = `lifecycleOverride || 'resident'`。
- */
-export type LifecycleOverride = '' | RoleLifecycle;
+/** 流程节点里的角色绑定：只存角色库 id（改名不影响图）；keepSession = 离开本节点后保留该角色会话 */
+export interface FlowNodeRole {
+  roleId: string;
+  keepSession: boolean;
+}
+
+/** 节点类型：start 唯一 / end ≥1 / agent 派发角色 / decision 由 Lead 选择分支 */
+export type FlowNodeType = 'start' | 'end' | 'agent' | 'decision';
+
+/** 流程节点（图内坐标是画布世界坐标，纯展示，不参与校验） */
+export interface FlowNode {
+  /** 'n_<uuid8>'：图内唯一，创建后不变 */
+  id: string;
+  type: FlowNodeType;
+  /** 展示名（默认「开始 / 结束 / Agent 节点 / 判断节点」） */
+  title: string;
+  /** 提示词（agent/decision 必填；start/end 恒空） */
+  prompt: string;
+  /** agent 必填 ≥1；decision/start/end 恒 [] */
+  roles: FlowNodeRole[];
+  position: { x: number; y: number };
+}
+
+/** 流程边（分支键同源唯一；默认出口固定 branchKey='default' 且 isDefault=true） */
+export interface FlowEdge {
+  /** 'e_<uuid8>' */
+  id: string;
+  /** 源节点 id */
+  from: string;
+  /** 目标节点 id */
+  to: string;
+  /** 同源唯一；默认出口固定 'default' */
+  branchKey: string;
+  /** 画布/状态条短文案（空 = 显示 branchKey） */
+  label?: string;
+  /** 分支说明（自然语言：什么情况走这条；多出口节点的非默认边必填） */
+  description?: string;
+  /** 每个非 end 节点恒恰一条 true */
+  isDefault?: boolean;
+}
+
+/** 流程图（`teams.graph` 的 JSON 形态；组的唯一图数据源） */
+export interface FlowGraph {
+  nodes: FlowNode[];
+  edges: FlowEdge[];
+}
 
 /** 角色（REST 契约的 JSON 形态；provider/model/reasoningEffort 为空串 = 跟随 Lead） */
 export interface Role {
@@ -92,26 +132,6 @@ export interface TeamRoleEntry {
   description: string;
   color: string;
   sort: number;
-  /**
-   * 生效的会话策略（M8 / M13 / D60；M24 / D80 收口）：`lifecycleOverride` 非空取覆盖，
-   * 否则 `resident`。选阵容时据此区分常驻 / 单任务成员（名册不是快照，enable 时才固化进房间）。
-   */
-  lifecycle: RoleLifecycle;
-  /**
-   * 分组级会话策略覆盖（M13 / D60）：`''` = 未覆盖（按常驻生效），
-   * `'task'` / `'resident'` = 本分组对这个成员的覆盖。
-   */
-  lifecycleOverride: LifecycleOverride;
-}
-
-/**
- * 分组流程声明（M26 / D82）：一组「流程角色」+ 进入循环前是否需要方案审阅。
- * 只声明角色集合，**不声明阶段顺序**——循环内顺序由 Lead 按问题编排。
- * `roles` 为空 = 无流程（归一成 `''` 落库）。
- */
-export interface FlowTemplate {
-  roles: string[];
-  requireReview: boolean;
 }
 
 /** 预分组（roles 即有序名册；不暴露 roleIds，名册就是排序本身） */
@@ -124,8 +144,10 @@ export interface Team {
    * `rooms.team_prompt`（D3），此后改分组不影响已开启房间；`duplicateTeam` 一并复制。
    */
   prompt: string;
-  /** 分组流程声明（M26 / D82）：null = 无流程（旧分组缺省）；开房时快照进房间 */
-  flowTemplate: FlowTemplate | null;
+  /** 分组二分（v1.14）：plain = 手选名册；flow = 名册由图推导。旧分组升级后恒 plain */
+  kind: TeamKind;
+  /** 流程图（flow 恒非 null；plain 恒 null）。flow 组保存时按图重写名册 */
+  graph: FlowGraph | null;
   roles: TeamRoleEntry[];
 }
 
@@ -153,6 +175,52 @@ export class SchemaTooNewError extends Error {
     readonly codeVersion: number,
   ) {
     super(`数据库 schema 版本 ${dbVersion} 高于当前插件支持的 ${codeVersion}：请升级 TeamAgents 插件后再打开。`);
+  }
+}
+
+/**
+ * 分组模式不可变（v1.14 / M28 / flow-dev-plan §0 口径#1、§1「不做模式转化」）：
+ * plain ↔ flow 互转会不可逆丢失图/名册语义，update 时一律 400 三段式。
+ * 继承 `FieldValidationError`（同库既有 400 风格）：summary/hint 在这里产出，
+ * 第三段（state）由 `state()` 统一给出——组名 + 当前模式，方便调用方直接照抄。
+ */
+export class TeamKindImmutableError extends FieldValidationError {
+  constructor(
+    readonly teamId: string,
+    readonly teamName: string,
+    readonly kind: TeamKind,
+  ) {
+    super({
+      field: 'kind',
+      summary: '两种模式不能互相转化',
+      hint: '要换模式请新建或复制一个任务组（现有分组保持原模式，模式创建后不可更改）。',
+    });
+  }
+
+  /** 三段式的 state 段（当前组名与 kind） */
+  state(): string {
+    const label = this.kind === 'flow' ? '流程任务组' : '普通任务组';
+    return `分组「${this.teamName}」（${this.teamId}）当前是${label}（kind=${this.kind}），模式创建后不可更改。`;
+  }
+}
+
+/**
+ * flow 组图校验失败（400 三段式）：summary/hint 由问题清单汇总，**state 用图自身状态**
+ * （`当前 N 节点 · M 边 · 不合法 K 处（首个：…）`），不再借用库状态文案。
+ * 继承 `FieldValidationError`：既有路由/工具错误出口与测试的 `instanceof` 判定保持兼容。
+ */
+export class FlowGraphInvalidError extends FieldValidationError {
+  constructor(
+    readonly graphIssues: readonly FlowIssue[],
+    readonly graphState: string,
+  ) {
+    const summaries = graphIssues.slice(0, 5).map((issue) => issue.summary);
+    const more = graphIssues.length > 5 ? `；还有 ${graphIssues.length - 5} 条` : '';
+    super({
+      field: 'graph',
+      summary: `流程图不合法（${graphIssues.length} 处）：${summaries.join('；')}${more}`,
+      hint: graphIssues.slice(0, 3).map((issue) => issue.hint).join('；'),
+    });
   }
 }
 
@@ -343,6 +411,25 @@ export const MIGRATIONS: readonly string[] = [
   ALTER TABLE rooms ADD COLUMN loop_task TEXT NOT NULL DEFAULT '';
   ALTER TABLE rooms ADD COLUMN plan_review TEXT NOT NULL DEFAULT '';
   `,
+  `
+  -- v13（M28 / D85–D89）：普通任务组 / 流程任务组二分；删除 loop 与 pipeline。只追加，不改历史。
+  ALTER TABLE teams ADD COLUMN kind TEXT NOT NULL DEFAULT 'plain';
+  ALTER TABLE teams ADD COLUMN graph TEXT NOT NULL DEFAULT '';
+  ALTER TABLE teams DROP COLUMN flow_template;
+
+  ALTER TABLE team_members DROP COLUMN lifecycle;
+
+  ALTER TABLE rooms ADD COLUMN flow_graph TEXT NOT NULL DEFAULT '';
+  ALTER TABLE rooms ADD COLUMN flow_run TEXT NOT NULL DEFAULT '';
+  ALTER TABLE rooms DROP COLUMN flow_decl;
+  ALTER TABLE rooms DROP COLUMN loop_state;
+  ALTER TABLE rooms DROP COLUMN loop_task;
+  ALTER TABLE rooms DROP COLUMN plan_review;
+  ALTER TABLE rooms DROP COLUMN pipeline;
+  ALTER TABLE rooms DROP COLUMN pipeline_status;
+
+  DROP TABLE IF EXISTS room_tasks;
+  `,
 ];
 
 /**
@@ -383,11 +470,6 @@ interface RoleRow {
 const ROLE_COLUMNS =
   'id, name, description, prompt, provider, model, reasoning_effort, color, sort, enabled, created_at, updated_at, agent_preset, avatar';
 
-/** `team_members.lifecycle` 原始值 → 覆盖值：只认两个生命周期字面量，其它（脏数据）按未覆盖 */
-function toLifecycleOverride(raw: string): LifecycleOverride {
-  return raw === 'task' || raw === 'resident' ? raw : '';
-}
-
 interface MemberRow {
   team_id: string;
   role_id: string;
@@ -395,8 +477,6 @@ interface MemberRow {
   name: string;
   description: string;
   color: string;
-  /** team_members.lifecycle（M13 覆盖值；'' = 未覆盖） */
-  member_lifecycle: string;
 }
 
 function toRole(row: RoleRow): Role {
@@ -418,50 +498,83 @@ function toRole(row: RoleRow): Role {
   };
 }
 
-/** `teams.flow_template` 原始值 → 模板：空串 / 坏 JSON / roles 空 → null（读路径不崩） */
-export function parseFlowTemplate(raw: string): FlowTemplate | null {
+/**
+ * `teams.graph` 原始值 → 图：`''` / 坏 JSON / 形状不符 → null（**读路径不崩**）。
+ * 调用方（toTeam）对 null 一律按 plain 降级——旧库里的脏数据不会让配置页/开房炸掉。
+ * 形状判定与写路径共用 validation.ts 的 isFlowNodeShape/isFlowEdgeShape（同一份口径）。
+ */
+export function parseFlowGraph(raw: string): FlowGraph | null {
   if (raw === '') return null;
+  let parsed: unknown;
   try {
-    const parsed = JSON.parse(raw) as { roles?: unknown; requireReview?: unknown };
-    const roles = Array.isArray(parsed.roles)
-      ? parsed.roles.filter((role): role is string => typeof role === 'string' && role !== '')
-      : [];
-    if (roles.length === 0) return null;
-    return { roles, requireReview: parsed.requireReview === true };
+    parsed = JSON.parse(raw);
   } catch {
     return null;
   }
+  if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
+  const candidate = parsed as { nodes?: unknown; edges?: unknown };
+  if (!Array.isArray(candidate.nodes) || !Array.isArray(candidate.edges)) return null;
+  if (!candidate.nodes.every(isFlowNodeShape) || !candidate.edges.every(isFlowEdgeShape)) return null;
+  return { nodes: candidate.nodes, edges: candidate.edges };
 }
 
-/** 模板 → 库列：null / 空 roles 一律 `''`（无流程） */
-export function serializeFlowTemplate(template: FlowTemplate | null): string {
-  if (template === null || template.roles.length === 0) return '';
-  return JSON.stringify({ roles: template.roles, requireReview: template.requireReview });
+/** 图 → 库列：null / 空图一律 `''`（plain 组；flow 组的空图在校验层已被拒绝） */
+export function serializeFlowGraph(graph: FlowGraph | null): string {
+  if (graph === null || graph.nodes.length === 0) return '';
+  return JSON.stringify({ nodes: graph.nodes, edges: graph.edges });
+}
+
+/**
+ * 成员推导（§2.4）：按 `nodes` 顺序、节点内 `roles` 顺序首次出现去重 → roleId[]。
+ * flow 组保存时按本结果**重写** `team_members`（顺序即名册顺序；只读）。
+ */
+export function deriveMembersFromGraph(graph: FlowGraph | null): string[] {
+  if (graph === null) return [];
+  const seen = new Set<string>();
+  const roleIds: string[] = [];
+  for (const node of graph.nodes) {
+    for (const role of node.roles) {
+      if (seen.has(role.roleId)) continue;
+      seen.add(role.roleId);
+      roleIds.push(role.roleId);
+    }
+  }
+  return roleIds;
+}
+
+/**
+ * 清掉一个成员的子会话簿记（「已重置（还未激活）」）：`child_session_id = NULL`、
+ * `member_status = 'reset'`。下一次 @/派发自然拉起全新子代理（投递矩阵见 dispatch.ts）。
+ * @returns 是否命中该成员行（未命中 = 房间/成员不存在，false）
+ */
+export function clearMemberSession(db: SqlWriter, roomId: string, roleId: string): boolean {
+  const result = db
+    .prepare("UPDATE room_members SET child_session_id = NULL, member_status = 'reset' WHERE room_id = ? AND role_id = ?")
+    .run(roomId, roleId);
+  return Number(result.changes) > 0;
 }
 
 function toTeam(
-  base: { id: string; name: string; description: string; prompt: string; flow_template: string },
+  base: { id: string; name: string; description: string; prompt: string; kind: string; graph: string },
   members: MemberRow[],
 ): Team {
+  const graph = parseFlowGraph(base.graph);
+  // 图解析失败 / 非 flow → 按 plain 读（不炸库；名册仍按 team_members 展示）
+  const kind: TeamKind = base.kind === 'flow' && graph !== null ? 'flow' : 'plain';
   return {
     id: base.id,
     name: base.name,
     description: base.description,
     prompt: base.prompt,
-    flowTemplate: parseFlowTemplate(base.flow_template),
-    roles: members.map((member) => {
-      const lifecycleOverride = toLifecycleOverride(member.member_lifecycle);
-      return {
-        roleId: member.role_id,
-        name: member.name,
-        description: member.description,
-        color: member.color,
-        sort: member.sort,
-        // 生效值 = 覆盖值 || 缺省常驻（M24 / D80：角色库不再提供生命周期默认值）
-        lifecycle: lifecycleOverride === '' ? 'resident' : lifecycleOverride,
-        lifecycleOverride,
-      };
-    }),
+    kind,
+    graph: kind === 'flow' ? graph : null,
+    roles: members.map((member) => ({
+      roleId: member.role_id,
+      name: member.name,
+      description: member.description,
+      color: member.color,
+      sort: member.sort,
+    })),
   };
 }
 
@@ -571,18 +684,18 @@ export function deleteRole(db: SqlWriter, id: string): { removedFromTeams: strin
 
 /** 分组列表（按创建顺序），roles 名册按 team_members.sort 排序 */
 export function listTeams(db: SqlDatabase): Team[] {
-  const bases = db.prepare('SELECT id, name, description, prompt, flow_template FROM teams ORDER BY created_at ASC, id ASC').all() as Array<{
+  const bases = db.prepare('SELECT id, name, description, prompt, kind, graph FROM teams ORDER BY created_at ASC, id ASC').all() as Array<{
     id: string;
     name: string;
     description: string;
     prompt: string;
-    flow_template: string;
+    kind: string;
+    graph: string;
   }>;
   if (bases.length === 0) return [];
   const members = db
     .prepare(
-      `SELECT m.team_id, m.role_id, m.sort, r.name, r.description, r.color,
-              m.lifecycle AS member_lifecycle
+      `SELECT m.team_id, m.role_id, m.sort, r.name, r.description, r.color
        FROM team_members m JOIN roles r ON r.id = m.role_id
        ORDER BY m.sort ASC, m.role_id ASC`,
     )
@@ -601,27 +714,34 @@ export function countTeams(db: SqlDatabase): number {
   return row.n;
 }
 
-function insertMembers(db: SqlWriter, teamId: string, members: readonly TeamMemberInput[]): void {
-  const insert = db.prepare('INSERT INTO team_members (team_id, role_id, sort, lifecycle) VALUES (?, ?, ?, ?)');
-  members.forEach((member, index) => insert.run(teamId, member.roleId, index, member.lifecycle));
+/** 名册行写入：数组顺序即 `team_members.sort`（flow 组按图推导的顺序；plain 组按手选顺序） */
+function insertMembers(db: SqlWriter, teamId: string, roleIds: readonly string[]): void {
+  const insert = db.prepare('INSERT INTO team_members (team_id, role_id, sort) VALUES (?, ?, ?)');
+  roleIds.forEach((roleId, index) => insert.run(teamId, roleId, index));
 }
 
 /** 读单条预分组（rooms.ts 的 enable 校验也用它：分组存在性 + 名册） */
 export function getTeam(db: SqlDatabase, id: string): Team | undefined {
-  const base = db.prepare('SELECT id, name, description, prompt, flow_template FROM teams WHERE id = ?').get(id) as
-    | { id: string; name: string; description: string; prompt: string; flow_template: string }
+  const base = db.prepare('SELECT id, name, description, prompt, kind, graph FROM teams WHERE id = ?').get(id) as
+    | { id: string; name: string; description: string; prompt: string; kind: string; graph: string }
     | undefined;
   if (base === undefined) return undefined;
   const members = db
     .prepare(
-      `SELECT m.team_id, m.role_id, m.sort, r.name, r.description, r.color,
-              m.lifecycle AS member_lifecycle
+      `SELECT m.team_id, m.role_id, m.sort, r.name, r.description, r.color
        FROM team_members m JOIN roles r ON r.id = m.role_id
        WHERE m.team_id = ?
        ORDER BY m.sort ASC, m.role_id ASC`,
     )
     .all(id) as MemberRow[];
   return toTeam(base, members);
+}
+
+/** 读 `teams.kind` 原始列（**不降级**）：未命中 → undefined；脏值按 plain（升级后缺省值） */
+function storedTeamKind(db: SqlDatabase, id: string): TeamKind | undefined {
+  const row = db.prepare('SELECT kind FROM teams WHERE id = ?').get(id) as { kind: string } | undefined;
+  if (row === undefined) return undefined;
+  return row.kind === 'flow' ? 'flow' : 'plain';
 }
 
 /** 校验 roleIds 全部存在（无效 id 汇总成 UnknownRoleIdsError；rooms.ts 手选角色模式复用） */
@@ -631,34 +751,75 @@ export function assertRolesExist(db: SqlDatabase, roleIds: readonly string[]): v
 }
 
 /**
- * 建分组：name 必填可重名；members 有序即成员顺序（重复项由校验层拒绝，
- * 无效 roleId 在这里对照角色库拒绝）。建组+成员同一事务。
- * `members` 可来自请求的 `members`（逐成员生命周期覆盖）或旧 `roleIds`（纯选择，
- * 校验层统一归一带 `lifecycle: ''`）。
+ * 保存 flow 组前的图校验（§3.1 Host 权威）：`validateFlowGraph` 非空 → 400 三段式。
+ * 角色存在性/启用态由校验器的 `role-invalid` 一并覆盖（rolesById 来自角色库）。
+ */
+function assertFlowGraphValid(db: SqlDatabase, graph: FlowGraph): void {
+  const rolesById = new Map(listRoles(db).map((role) => [role.id, role]));
+  const issues = validateFlowGraph(graph, rolesById);
+  if (issues.length === 0) return;
+  // 第三段用图自身状态（不是库状态）：问题数 + 首个问题的 state（含图规模与本类计数）
+  const graphState = `当前 ${graph.nodes.length} 节点 · ${graph.edges.length} 边 · 不合法 ${issues.length} 处（首个：${issues[0]!.state}）`;
+  throw new FlowGraphInvalidError(issues, graphState);
+}
+
+/** flow 组保存前的公共前置：空图/手选名册一律 400（流程的名册只能由图推导） */
+function assertFlowSaveShape(kind: TeamKind, graph: FlowGraph | null, hasRoleIds: boolean): void {
+  if (kind !== 'flow') return;
+  if (graph === null || graph.nodes.length === 0) {
+    throw new FieldValidationError({
+      field: 'graph',
+      summary: '流程任务组必须带非空流程图',
+      hint: '传 graph: {nodes:[…],edges:[…]}（至少一个开始节点与一个结束节点）；只想手选成员请用 kind:"plain"。',
+    });
+  }
+  if (hasRoleIds) {
+    throw new FieldValidationError({
+      field: 'roleIds',
+      summary: '流程任务组的成员由流程图推导，不能手选 roleIds',
+      hint: '从图的 agent 节点 roles 里维护成员（节点顺序即名册顺序）；要手选成员请改用 kind:"plain"。',
+    });
+  }
+}
+
+/**
+ * 建分组：name 必填可重名；建组 + 成员行同一事务。
+ * - plain：`roleIds` 有序即成员顺序（无效 roleId 在这里对照角色库拒绝）；
+ * - flow：先 `validateFlowGraph`，再按 `deriveMembersFromGraph` 重写名册（只读名册）。
  */
 export function createTeam(db: SqlWriter, input: unknown, gen: IdGen): Team {
   const fields: TeamInput = readTeamInput(input);
-  const members = fields.members;
-  assertRolesExist(db, members.map((member) => member.roleId));
+  const kind = fields.kind;
+  assertFlowSaveShape(kind, fields.graph, fields.roleIds !== undefined);
+  const graph = kind === 'flow' ? fields.graph : null;
+  let roleIds: string[];
+  if (kind === 'flow') {
+    assertFlowGraphValid(db, graph!);
+    roleIds = deriveMembersFromGraph(graph);
+  } else {
+    roleIds = fields.roleIds ?? [];
+    assertRolesExist(db, roleIds);
+  }
   const id = gen.teamId();
   const now = gen.now();
   db.transaction(() => {
     db.prepare(
-      'INSERT INTO teams (id, name, description, prompt, flow_template, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
-    ).run(id, fields.name, fields.description, fields.prompt, serializeFlowTemplate(fields.flowTemplate), now, now);
-    insertMembers(db, id, members);
+      'INSERT INTO teams (id, name, description, prompt, kind, graph, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+    ).run(id, fields.name, fields.description, fields.prompt, kind, serializeFlowGraph(graph), now, now);
+    insertMembers(db, id, roleIds);
   })();
   return getTeam(db, id)!;
 }
 
 /**
- * 部分更新分组：name/description 只改出现的字段；成员清单出现即全量替换（事务内
- * 先清后插）。空 patch 为合法 no-op。
- * 两条入口的来源由 validation.ts 保留（M13 / D60）：
- * - `patch.roleIds`（旧入口）= 纯选择/排序：**按 roleId 沿用该成员在分组里的既有覆盖**，
- *   被移除的角色连同其覆盖自然丢弃——绝不静默清空既有覆盖；
- * - `patch.members`（新入口）= 显式逐成员覆盖，含 `''` 表示清空该成员覆盖；
- * - 都不出现（仅改名等）= 沿用当前成员与覆盖。
+ * 部分更新分组：name/description/prompt/graph/roleIds 只改出现的字段；名册出现即全量替换
+ * （事务内先清后插）。空 patch 为合法 no-op。
+ * - plain：`roleIds` 有序即成员顺序（省略 = 沿用当前名册）；
+ * - flow：名册恒由 `graph` 推导（省略 graph = 沿用当前图；`roleIds` 一律 400）；
+ * - **kind 不可变**（flow-dev-plan §0 口径#1 / §1）：判定对比的是**库里 `teams.kind` 原始值**
+ *   （`storedKind`），不是读取路径降级后的有效 kind——`graph` 坏掉的 flow 组读取时虽按 plain
+ *   暴露，但原始 kind 仍是 flow：允许重传 `kind:'flow'` + 新 `graph` 修复，不允许改成 plain。
+ * - 「plain 组不许带 graph」同样按 `storedKind` 判定。
  * @returns 更新后的分组；id 不存在时 undefined（路由层转 404）
  */
 export function updateTeam(db: SqlWriter, id: string, input: unknown, gen: IdGen): Team | undefined {
@@ -666,27 +827,43 @@ export function updateTeam(db: SqlWriter, id: string, input: unknown, gen: IdGen
   const current = getTeam(db, id);
   if (current === undefined) return undefined;
   if (Object.keys(patch).length === 0) return current;
+  // 读取路径对「kind=flow 但 graph 坏」的组降级暴露为 plain；模式判定必须用未降级的原始列，
+  // 否则这种组会被误判成「plain 组」，既不能带 graph 修复、也不能重传 flow。
+  const storedKind = storedTeamKind(db, id) ?? current.kind;
+  if (patch.kind !== undefined && patch.kind !== storedKind) {
+    throw new TeamKindImmutableError(current.id, current.name, storedKind);
+  }
   const name = patch.name ?? current.name;
   const description = patch.description ?? current.description;
   // M16 / D71：团队约定与其他字段同口径——省略 = 沿用当前值（改成员/改名不会误清约定）
   const prompt = patch.prompt ?? current.prompt;
-  // roleIds 路径按 roleId 查旧覆盖；members 路径按显式值；都没给就沿用当前名册
-  const previousByRole = new Map(current.roles.map((entry) => [entry.roleId, entry.lifecycleOverride]));
-  const members: TeamMemberInput[] =
-    patch.members ??
-    (patch.roleIds !== undefined
-      ? patch.roleIds.map((roleId) => ({ roleId, lifecycle: previousByRole.get(roleId) ?? '' }))
-      : current.roles.map((entry) => ({ roleId: entry.roleId, lifecycle: entry.lifecycleOverride })));
-  assertRolesExist(db, members.map((member) => member.roleId));
-  // M26 / D82：流程模板与其它字段同口径——省略 = 沿用当前值（改成员/改名不会误清流程）
-  const flowTemplate = patch.flowTemplate !== undefined ? patch.flowTemplate : current.flowTemplate;
+  const kind = storedKind;
+  assertFlowSaveShape(kind, kind === 'flow' ? (patch.graph !== undefined ? patch.graph : current.graph) : null, patch.roleIds !== undefined);
+  let roleIds: string[];
+  let graph: FlowGraph | null;
+  if (kind === 'flow') {
+    graph = patch.graph !== undefined ? patch.graph : current.graph;
+    assertFlowGraphValid(db, graph!);
+    roleIds = deriveMembersFromGraph(graph);
+  } else {
+    if (patch.graph !== undefined && patch.graph !== null) {
+      throw new FieldValidationError({
+        field: 'graph',
+        summary: '普通任务组不能带流程图',
+        hint: '要改成流程任务组请同时传 kind:"flow" 与 graph；普通组只维护 roleIds 名册。',
+      });
+    }
+    graph = null;
+    roleIds = patch.roleIds ?? current.roles.map((entry) => entry.roleId);
+    assertRolesExist(db, roleIds);
+  }
   const now = gen.now();
   db.transaction(() => {
     db.prepare(
-      'UPDATE teams SET name = ?, description = ?, prompt = ?, flow_template = ?, updated_at = ? WHERE id = ?',
-    ).run(name, description, prompt, serializeFlowTemplate(flowTemplate), now, id);
+      'UPDATE teams SET name = ?, description = ?, prompt = ?, kind = ?, graph = ?, updated_at = ? WHERE id = ?',
+    ).run(name, description, prompt, kind, serializeFlowGraph(graph), now, id);
     db.prepare('DELETE FROM team_members WHERE team_id = ?').run(id);
-    insertMembers(db, id, members);
+    insertMembers(db, id, roleIds);
   })();
   return getTeam(db, id)!;
 }

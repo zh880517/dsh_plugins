@@ -23,7 +23,6 @@ function enabledState(
   count = 2,
   memberStatus = 'not_started',
   model = 'deepseek/glm-5',
-  lifecycle?: 'resident' | 'task',
 ): unknown {
   return {
     enabled: true,
@@ -35,7 +34,6 @@ function enabledState(
       color: 'blue',
       memberStatus,
       model,
-      ...(lifecycle === undefined ? {} : { lifecycle }),
     })),
     locked: false,
     counts: { messages: 0 },
@@ -436,26 +434,24 @@ describe('M3-2 roster 数据流（成员栏数据源）', () => {
     tracker.dispose();
   });
 
-  it('M8：成员集合不变、仅 lifecycle 改变 → 换新引用（一次性小标 / 退场文案不滞后一拍）', async () => {
+  it('成员集合不变、仅 model 改变 → 换新引用（名册行内容变化不滞后一拍）', async () => {
     const { tracker, setState } = rig();
     tracker.subscribe(() => undefined);
     tracker.setSession('s1');
-    setState(enabledState('G', 2, 'ended', 'deepseek/glm-5', 'resident'));
+    setState(enabledState('G', 2, 'ended', 'deepseek/glm-5'));
     await vi.advanceTimersByTimeAsync(0); // 翻转轮：roster 落快照
     tracker.setViewOpen(true);
     await vi.advanceTimersByTimeAsync(2000); // 稳态 state 轮（内容未变 → 沿用旧引用）
     const before = tracker.getSnapshot().roster;
-    expect(before.map((entry) => entry.lifecycle)).toEqual(['resident', 'resident']);
+    expect(before.map((entry) => entry.model)).toEqual(['deepseek/glm-5', 'deepseek/glm-5']);
 
-    // 一次探测间隙内 disable+enable 改选到生命周期不同的同名册（其余字段全同）
-    setState(enabledState('G', 2, 'ended', 'deepseek/glm-5', 'task'));
+    setState(enabledState('G', 2, 'ended', 'deepseek/glm-6'));
     await vi.advanceTimersByTimeAsync(2000);
     const after = tracker.getSnapshot().roster;
     expect(after).not.toBe(before);
-    expect(after.map((entry) => entry.lifecycle)).toEqual(['task', 'task']);
+    expect(after.map((entry) => entry.model)).toEqual(['deepseek/glm-6', 'deepseek/glm-6']);
     tracker.dispose();
   });
-
   it('页签打开态：state 与 messages 同拍 2s（两请求/拍）；关闭态不轮 state（沿用 6s 消息节奏）', async () => {
     const { tracker, calls, setState } = rig();
     tracker.subscribe(() => undefined);

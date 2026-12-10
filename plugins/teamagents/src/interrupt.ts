@@ -80,7 +80,7 @@ export function interruptMember(db: SqlWriter, input: InterruptInput, deps: Inte
   if (!STOPPABLE_STATUSES.has(member.memberStatus) || member.childSessionId === null) {
     throw new InterruptError(
       'member-not-stoppable',
-      `成员 ${member.name} 当前状态是「${memberStatusText(member.memberStatus, member.lifecycle)}」，不可停止`,
+      `成员 ${member.name} 当前状态是「${memberStatusText(member.memberStatus)}」，不可停止`,
       '只有「工作中」或「出错」的成员可停止；「未激活」成员尚未拉起，空闲成员无需停止。',
       roomState(room),
     );
@@ -125,28 +125,26 @@ export function interruptMember(db: SqlWriter, input: InterruptInput, deps: Inte
 /** 三段式 state 段：名册 + 各成员状态（照着改就能过） */
 function roomState(room: { members: readonly DispatchMember[] }): string {
   if (room.members.length === 0) return '当前名册为空。';
-  const entries = room.members
-    .map((member) => `${member.name}（${memberStatusText(member.memberStatus, member.lifecycle)}）`)
-    .join('、');
+  const entries = room.members.map((member) => `${member.name}（${memberStatusText(member.memberStatus)}）`).join('、');
   return `当前名册共 ${room.members.length} 名成员：${entries}。`;
 }
 
 /**
  * member_status 的中文标签（state 段可读性；与 dispatch.ts/mention.ts 同口径）。
- * M8/D30；M24/D80：单任务成员（快照 lifecycle='task'）的 `ended` 是「退场」（本轮任务结束，
- * 下一轮可再投递），与常驻成员的「已结束」区分。调用点都从成员快照拿 lifecycle；拿不到
- * lifecycle（如未来新增的弱形态调用）按常驻语义显示「已结束」，不猜测。
+ * v1.14 / D80 收口：会话策略已移除，`ended` 统一叫「已结束」。
  */
-function memberStatusText(status: string, lifecycle?: string): string {
+function memberStatusText(status: string): string {
   switch (status) {
     case 'not_started':
       return '未激活';
+    case 'reset':
+      return '已重置（还未激活）';
     case 'running':
       return '工作中';
     case 'idle':
       return '空闲';
     case 'ended':
-      return lifecycle === 'task' ? '已退场' : '已结束';
+      return '已结束';
     case 'error':
       return '出错';
     default:

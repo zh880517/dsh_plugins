@@ -15,6 +15,8 @@ import { registerConfigTools } from './config-tools.js';
 import { ROLE_ID_PREFIX, ROUTE_PREFIX, TEAM_ID_PREFIX } from './constants.js';
 import {
   DuplicateRoleNameError,
+  FlowGraphInvalidError,
+  TeamKindImmutableError,
   UnknownRoleIdsError,
   countRoles,
   countTeams,
@@ -39,22 +41,6 @@ import {
 } from './lead-scope.js';
 import { applySubagentEnd, applySubagentStart } from './member-status.js';
 import { foldEvent, type FoldEvent } from './project.js';
-import {
-  pipelineKick,
-  pipelineKickAll,
-  pipelineOnSettlement,
-  type PipelineDeps,
-} from './pipeline.js';
-import {
-  PipelineApiError,
-  buildPipelineSnapshot,
-  controlPipeline,
-  describePipelineApiError,
-  describePipelineDataError,
-  rebuildMember,
-  resetTeam,
-} from './pipeline-api.js';
-import { PipelineDataError } from './pipeline-tasks.js';
 import type { PreStepRouteDeps } from './route.js';
 import {
   RoomError,
@@ -66,13 +52,12 @@ import {
   listRoomMessages,
   loadLeadRoom,
   loadProjectionRoom,
-  loadRoomFlow,
   postSystemMessage,
+  resetTeam,
   resolveRoomForSession,
   roomErrorState,
   roomExists,
   setScratchDir,
-  updateRoomFlow,
 } from './rooms.js';
 import { ensureScratchDir, scratchDirFor } from './scratch.js';
 import { openDatabase, closeDatabase, databasePath, describeOpenError, displayPath, lastMigration } from './sqlite.js';
@@ -192,32 +177,6 @@ function leadRouteDeps(): PreStepRouteDeps {
       ...(llm === undefined ? {} : { llm }),
       parentRoute: leadRouteOf,
     } satisfies MemberDeliveryDeps,
-    ...(logger === undefined ? {} : { logger }),
-  };
-}
-
-/**
- * 流水线状态机依赖（M12 / T2；Host 装配）：与 dispatch 工具同一组投递能力 + Lead live Agent
- * 读取（派发闸门：拿不到 = Lead 不在线，只推进台账不派发）+ 可选诊断 logger。
- * 每次事件现组一份（llm 服务可选，插件运行期才解析）。
- */
-function pipelineDeps(): PipelineDeps {
-  const llm = pluginCtx?.get?.('llm') as LlmPreflight | undefined;
-  const logger = pluginCtx?.logger as { warn?: (message: string) => void } | undefined;
-  return {
-    openDb,
-    gen: idGen,
-    subagents: pluginCtx?.subagents as SubagentsService,
-    requestId: () => randomUUID(),
-    ...(llm === undefined ? {} : { llm }),
-    parentRoute: leadRouteOf,
-    leadAgentOf: (roomId: string) => {
-      try {
-        return pluginCtx?.agents?.get?.(roomId);
-      } catch {
-        return undefined; // Agent 表面读取失败：按 Lead 不在线处理（只记账，等 agent/created kick）
-      }
-    },
     ...(logger === undefined ? {} : { logger }),
   };
 }
@@ -357,11 +316,6 @@ export function apply(ctx: any): void {
       resolveLlm: () => pluginCtx?.get?.('llm') as LlmPreflight | undefined,
       parentRoute: leadRouteOf,
       leadAgentOf: (sessionId: string) => pluginCtx?.agents?.get?.(sessionId) as LeadAgent | undefined,
-      // M12 / T3：流水线诊断日志 + create/teardown 后重挂章程（流水线段按挂载时的定义渲染）
-      ...(pluginCtx?.logger === undefined
-        ? {}
-        : { logger: pluginCtx.logger as { warn?: (message: string) => void } }),
-      refreshCharter: (sessionId: string) => attachToLiveAgent(sessionId),
     }),
   );
 
@@ -391,9 +345,6 @@ export function apply(ctx: any): void {
       }
       try {
         attachAgentIfRoom(agent, { loadRoom: loadRoomForCharter, registry: leadScopes, route: leadRouteDeps() });
-        // M12 / T2（设计 §22.6）：agent 重新上线是流水线挂起派发的恢复挂点——attach 成功后
-        // kick 一次（仅当有 pending 阶段 + 闸门 running + auto 模式时才真的派发）。
-        void pipelineKick(agent.id, pipelineDeps()).catch((error) => warnDiagnostic('流水线 kick 异常退出', error));
       } catch {
         // 单次挂载失败（库打不开/旧段同名冲突）跳过；下次 agent/created 或 enable 再挂
       }
@@ -413,8 +364,6 @@ export function apply(ctx: any): void {
           }
           try {
             attachAgentIfRoom(agent, { loadRoom: loadRoomForCharter, registry: leadScopes, route: leadRouteDeps() });
-            // 插件后装/重启后已有 live Lead：与 agent/created 对称 kick 一次，恢复挂起派发
-            void pipelineKick(agent.id, pipelineDeps()).catch((error) => warnDiagnostic('流水线 kick 异常退出', error));
           } catch {
             // 单个 agent 挂载失败（如插件重载后旧段仍在）跳过，不拖垮启动
           }
@@ -460,25 +409,15 @@ export function apply(ctx: any): void {
       } catch {
         // 单次状态机失败（库异常/事件形态意外）跳过；下一次事件或重放口径不受影响
       }
-      // M12 / T2（设计 §22.6）：start 是「宿主子代理机制活跃」的兜底信号——容量可能刚释放，
-      // 全房间 kick 一次（幂等：仅 pending + running + auto + Lead 在线时才真的派发）。
-      void pipelineKickAll(pipelineDeps()).catch((error) => warnDiagnostic('流水线 kick 异常退出', error));
     });
     const disposeEnd = ctx.on('subagent/end', (info: unknown) => {
       try {
         foldSubagentEvent(info, (db) => {
           applySubagentEnd(db, info as { id?: unknown; stopReason?: unknown }, idGen.now());
-          // M12 / T2（设计 §22.6）：成员行状态机收口之后，同事务线程外接管阶段流转
-          // （settlement 内部单事务；auto 模式下随后 kick 派发下一阶段）。
-          void pipelineOnSettlement(db, info, pipelineDeps()).catch((error) =>
-            warnDiagnostic('流水线结算收口异常退出', error),
-          );
         });
       } catch {
         // 同上：绝不向上传播
       }
-      // 容量释放是全局事件（D52）：别的房间的成员结束也可能解开本房间的容量等待。
-      void pipelineKickAll(pipelineDeps()).catch((error) => warnDiagnostic('流水线 kick 异常退出', error));
     });
     return () => {
       disposeStart();
@@ -779,47 +718,16 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise
         send(res, 200, listRoomMessages(db, sessionId, after));
         return;
       }
-      if (parts.length === 3 && parts[2] === 'pipeline') {
-        // M12 / T3（设计 §22.8 REST）：群聊页签 2s 轮询数据源。未声明流水线恒 200
-        // `{enabled:false}`（契约 §1.1；客户端据此隐藏流水线 UI）。
-        if (method !== 'GET') return methodNotAllowed(res, 'GET');
-        send(res, 200, buildPipelineSnapshot(openDb(), decodeSegment(parts[1]!)));
-        return;
-      }
-      if (parts.length === 4 && parts[2] === 'pipeline' && parts[3] === 'control') {
-        // M12 / T3：七个 control 动作（与 teamagents_pipeline_control 同一服务函数）。
-        if (method !== 'POST') return methodNotAllowed(res, 'POST');
-        const sessionId = decodeSegment(parts[1]!);
-        const body = await readJsonBody(req);
-        const result = await controlPipeline(pipelineDeps(), { roomId: sessionId, body });
-        // M10：REST 侧 teardown 与工具侧同口径——定义删除后重挂 Lead 章程，流水线段随摘要消失
-        if (result.action === 'teardown') attachToLiveAgent(sessionId);
-        send(res, 200, result);
-        return;
-      }
-      if (parts.length === 3 && parts[2] === 'rebuild') {
-        // M12 / D58（设计 §22.7）：常驻成员重建（流水线外通用面）——interrupt（如在跑）+
-        // 行置 ended；零新状态机，下次派发自然走 startActivation 新会话。
-        if (method !== 'POST') return methodNotAllowed(res, 'POST');
-        const sessionId = decodeSegment(parts[1]!);
-        const body = (await readJsonBody(req)) as { roleId?: unknown } | null;
-        const roleId = body?.roleId;
-        if (typeof roleId !== 'string' || roleId.trim() === '') {
-          throw new BadRequestError(
-            'roleId 必须是非空字符串',
-            `请求体形如 {"roleId":"role-…"}；roleId 取 GET /teamagents/sessions/${sessionId} 的 roster 里的成员 id。`,
-          );
-        }
-        send(res, 200, rebuildMember(pipelineDeps(), { roomId: sessionId, roleId }));
-        return;
-      }
       if (parts.length === 3 && parts[2] === 'reset-team') {
-        // M12 / D59：团队重置（pipeline running 时服务层三段式拒绝；空体也走 JSON 解析
-        // 与其它 POST 同口径——坏 JSON 得到的仍是 400「请求体不是合法 JSON」）。
+        // v1.14：团队重置 = 成员全量重置（空体也走 JSON 解析，坏 JSON 仍是 400 三段式）。
         if (method !== 'POST') return methodNotAllowed(res, 'POST');
         const sessionId = decodeSegment(parts[1]!);
         await readJsonBody(req);
-        send(res, 200, resetTeam(pipelineDeps(), sessionId));
+        send(
+          res,
+          200,
+          resetTeam(openDb(), sessionId, { gen: idGen, subagents: pluginCtx?.subagents as SubagentsService | undefined }),
+        );
         return;
       }
       if (parts.length === 3 && parts[2] === 'interrupt') {
@@ -841,33 +749,6 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise
           if (error instanceof InterruptError && error.code === 'member-not-found') throw new NotFoundError('member', roleId);
           throw error;
         }
-        return;
-      }
-      // M26 / D82–D84：房间级流程设置（GET 读 / PUT 改；循环中 PUT 被拒）
-      if (parts.length === 3 && parts[2] === 'flow') {
-        const sessionId = decodeSegment(parts[1]!);
-        const db = openDb();
-        if (method === 'GET') {
-          const flow = loadRoomFlow(db, sessionId);
-          send(res, 200, {
-            flow:
-              flow === undefined
-                ? { enabled: false, roles: [], requireReview: false, loopState: 'idle', loopTask: '', planReview: null }
-                : flow,
-          });
-          return;
-        }
-        if (method !== 'PUT') return methodNotAllowed(res, 'GET, PUT');
-        const body = (await readJsonBody(req)) as {
-          enabled?: unknown;
-          roles?: unknown;
-          requireReview?: unknown;
-        } | null;
-        const enabled = body?.enabled === true;
-        const roles = Array.isArray(body?.roles) ? body.roles.filter((role): role is string => typeof role === 'string') : [];
-        const requireReview = body?.requireReview === true;
-        const flow = updateRoomFlow(db, { roomId: sessionId, enabled, roles, requireReview });
-        send(res, 200, { flow });
         return;
       }
       if (parts.length === 3 && (parts[2] === 'enable' || parts[2] === 'disable')) {
@@ -1188,6 +1069,16 @@ function sendFailure(res: ServerResponse, error: unknown): void {
     );
     return;
   }
+  if (error instanceof FlowGraphInvalidError) {
+    // flow 组图校验：第三段用图自身状态（不是库状态）
+    sendError(res, 400, error.issue.summary, error.issue.hint, error.graphState);
+    return;
+  }
+  if (error instanceof TeamKindImmutableError) {
+    // plain ↔ flow 不可互转（会不可逆丢图）：第三段给组名与当前模式
+    sendError(res, 400, error.message, '要换模式请新建或复制一个任务组（复制后可改模式语义仍然成立）；现有分组保持原模式。', error.state());
+    return;
+  }
   if (error instanceof FieldValidationError) {
     sendError(res, 400, error.issue.summary, error.issue.hint, safeLibraryState());
     return;
@@ -1207,21 +1098,9 @@ function sendFailure(res: ServerResponse, error: unknown): void {
       res,
       400,
       error.message,
-      '先 GET /teamagents/roles 查看有效角色 id，再按期望的成员顺序提交 roleIds（或 members[].roleId）。',
+      '先 GET /teamagents/roles 查看有效角色 id，再按期望的成员顺序提交 roleIds。',
       safeValidRolesState(),
     );
-    return;
-  }
-  if (error instanceof PipelineApiError) {
-    // M12 / T3：流水线控制/重置/重建的可预期失败（400/404 三段式，由服务层产出）
-    const parts = describePipelineApiError(error);
-    sendError(res, error.status, parts.summary, parts.hint, parts.state);
-    return;
-  }
-  if (error instanceof PipelineDataError) {
-    // 数据层兜底（正常路径服务层已消费；防止未来调用方裸漏产生 500）
-    const parts = describePipelineDataError(error);
-    sendError(res, 400, parts.summary, parts.hint, parts.state);
     return;
   }
   if (error instanceof RoomError) {
@@ -1299,7 +1178,7 @@ function sendNotFound(res: ServerResponse, pathname: string): void {
     res,
     404,
     `未知路由 ${pathname}`,
-    '可用路由：/teamagents/state、/teamagents/models、/teamagents/presets、/teamagents/roles[/:id|/duplicate]、/teamagents/teams[/:id|/duplicate]、/teamagents/sessions/:sessionId[/enable|/disable|/messages|/interrupt|/pipeline|/pipeline/control|/rebuild|/reset-team]。',
+    '可用路由：/teamagents/state、/teamagents/models、/teamagents/presets、/teamagents/roles[/:id|/duplicate]、/teamagents/teams[/:id|/duplicate]、/teamagents/sessions/:sessionId[/enable|/disable|/messages|/interrupt|/reset-team]。',
     '请求未被处理，数据未改动。',
   );
 }

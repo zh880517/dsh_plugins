@@ -1,9 +1,9 @@
-// 角色/预分组字段校验（纯逻辑：无运行期 db、无 node:；仅从 db.ts type-only 引 RoleLifecycle
-// ——类型在构建时擦除，浏览器侧将来也能复用）。
+// 角色/预分组字段校验与流程图校验（纯逻辑：无运行期 db、无 node:；只从 db.ts type-only 引
+// 图类型——类型在构建时擦除，浏览器侧将来也能复用）。
 // 三段式自愈的前两段在这里产出：issue.summary = 错在哪、issue.hint = 正确姿势；
-// state 段（当前状态）由路由层补——只有它知道库里现在有什么。
+// state 段（当前状态）由路由层补——只有它知道库里现在有什么。图校验的 state 段是图自身状态。
 import { DEFAULT_ROLE_COLOR, ROLE_AVATARS, ROLE_COLORS, isRoleAvatar, isRoleColor } from './constants.js';
-import type { FlowTemplate, LifecycleOverride, RoleLifecycle } from './db.js';
+import type { FlowEdge, FlowGraph, FlowNode, TeamKind } from './db.js';
 
 /** POST /teamagents/roles 收敛后的角色字段（全量、已补默认值） */
 export interface RoleFields {
@@ -22,17 +22,7 @@ export interface RoleFields {
   agentPreset: string;
 }
 
-/**
- * 预分组成员输入（M13 / D60；M24 / D80 起是会话策略的**唯一**设置位置）：`lifecycle` 三态——
- * `''` = 未覆盖（按常驻生效），`'task'` / `'resident'` = 该分组对这个成员的覆盖。
- * 空串不是合法覆盖值，只是「未覆盖」标记。
- */
-export interface TeamMemberInput {
-  roleId: string;
-  lifecycle: LifecycleOverride;
-}
-
-/** POST /teamagents/teams 收敛后的预分组字段（members 有序即成员顺序） */
+/** POST /teamagents/teams 收敛后的预分组字段（roleIds 有序即成员顺序） */
 export interface TeamInput {
   name: string;
   description: string;
@@ -41,27 +31,28 @@ export interface TeamInput {
    * `rooms.team_prompt`，再注入 Lead 与每个成员的章程；空串零注入。
    */
   prompt: string;
-  /** 分组流程声明（M26 / D82）：null = 无流程；开房时快照进房间 */
-  flowTemplate: FlowTemplate | null;
-  members: TeamMemberInput[];
+  /** 分组二分（v1.14）：缺省 plain；flow 必须带非空图、名册由图推导 */
+  kind: TeamKind;
+  /** 流程图：flow 必填；plain 恒 null（带图 → 400） */
+  graph: FlowGraph | null;
+  /** plain 组的手选名册（有序即成员顺序）；flow 组必须省略（名册由图推导） */
+  roleIds?: string[];
 }
 
 /**
- * PUT /teamagents/teams/:id 收敛后的补丁（M13 / D60）。**保留两条入口的来源**——create 时
- * 新建分组没有既有覆盖，roleIds 可以安全归一成 members；但 update 必须区分：
- * - `roleIds`（旧入口）：纯选择/排序，按 roleId **沿用分组既有覆盖**（被移除角色的覆盖随之丢弃）；
- * - `members`（新入口）：显式逐成员覆盖，出现即全量替换（`lifecycle: ''` 表示清空该成员覆盖）。
- * 两者仍二选一（同时给在校验层拒绝）。
+ * PUT /teamagents/teams/:id 收敛后的补丁（M13 / D60）。出现的键才改：
+ * - `kind` 省略 = 不改（与当前 kind 合并后判定图/名册口径）；
+ * - `graph` 省略 = 不改；`null` = 清空（仅当合并后仍是 plain 才合法）；
+ * - `roleIds` 省略 = 沿用当前名册（kind 改 flow 时一律 400——名册由图推导）。
  */
 export interface TeamPatch {
   name?: string;
   description?: string;
   /** 团队约定（M16 / D71）：省略 = 不改；`null` / 纯空白 = 置空（归一成 `''`） */
   prompt?: string;
-  /** 分组流程声明（M26 / D82）：省略 = 不改；`null` = 清空（无流程） */
-  flowTemplate?: FlowTemplate | null;
+  kind?: TeamKind;
+  graph?: FlowGraph | null;
   roleIds?: string[];
-  members?: TeamMemberInput[];
 }
 
 /** 字段校验问题：summary = 错在哪，hint = 正确姿势 */
@@ -341,162 +332,203 @@ function readRoleIds(object: Record<string, unknown>): string[] | undefined {
   return [...value];
 }
 
+// ---- 流程图（v1.14 / M28，设计 §34.4；数据层与 Client 预检共用同一份形状口径） --------------
+// Host 权威校验 = validateFlowGraph（本文件末尾）；这里的形状判定只负责「JSON 能安全进层」，
+// 语义不变量（起止/默认出口/可达性…）一律交给校验器。读路径（db.parseFlowGraph）复用同两个
+// 形状判定——坏 JSON / 形状不符一律 null，绝不让脏数据炸配置页。
+
+const FLOW_NODE_TYPES: ReadonlySet<string> = new Set(['start', 'end', 'agent', 'decision']);
+
+/** 节点形状：id/type/title/prompt/roles/position 齐备且类型正确 */
+export function isFlowNodeShape(value: unknown): value is FlowNode {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) return false;
+  const node = value as Record<string, unknown>;
+  if (typeof node.id !== 'string' || node.id === '') return false;
+  if (typeof node.type !== 'string' || !FLOW_NODE_TYPES.has(node.type)) return false;
+  if (typeof node.title !== 'string' || typeof node.prompt !== 'string') return false;
+  if (!Array.isArray(node.roles)) return false;
+  for (const entry of node.roles) {
+    if (entry === null || typeof entry !== 'object' || Array.isArray(entry)) return false;
+    const role = entry as Record<string, unknown>;
+    if (typeof role.roleId !== 'string' || role.roleId === '') return false;
+    if (typeof role.keepSession !== 'boolean') return false;
+  }
+  if (node.position === null || typeof node.position !== 'object' || Array.isArray(node.position)) return false;
+  const position = node.position as Record<string, unknown>;
+  if (typeof position.x !== 'number' || !Number.isFinite(position.x)) return false;
+  if (typeof position.y !== 'number' || !Number.isFinite(position.y)) return false;
+  return true;
+}
+
+/** 边形状：id/from/to/branchKey 必填；label/description 出现时必须是字符串、isDefault 必须是布尔 */
+export function isFlowEdgeShape(value: unknown): value is FlowEdge {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) return false;
+  const edge = value as Record<string, unknown>;
+  if (typeof edge.id !== 'string' || edge.id === '') return false;
+  if (typeof edge.from !== 'string' || edge.from === '') return false;
+  if (typeof edge.to !== 'string' || edge.to === '') return false;
+  if (typeof edge.branchKey !== 'string' || edge.branchKey === '') return false;
+  if (edge.label !== undefined && typeof edge.label !== 'string') return false;
+  if (edge.description !== undefined && typeof edge.description !== 'string') return false;
+  if (edge.isDefault !== undefined && typeof edge.isDefault !== 'boolean') return false;
+  return true;
+}
+
 /**
- * members 元素（M13 / D60；M24 / D80 起是会话策略的**唯一**入口）：`{ roleId, lifecycle? }` 形状。
- * `roleId` 非空字符串、数组内去重保序（数组顺序即成员顺序）；`lifecycle` 省略 = `''`（未覆盖，
- * 按常驻生效），出现时只认 `'' | 'task' | 'resident'` 三态，其它值（含 null）一律拒绝。
+ * 分支键格式（§8.11）：1–24 个字母 / 数字 / 下划线 / 连字符；默认出口固定 `default`。
+ * 这是形状层兜底（Host 权威），编辑器的输入框校验与它同口径。
  */
-function readMembers(object: Record<string, unknown>): TeamMemberInput[] | undefined {
-  if (!Object.hasOwn(object, 'members')) return undefined;
-  const value = object.members;
-  if (value === null) return []; // 与 roleIds:null 同口径：清空成员
-  if (!Array.isArray(value)) {
+export const FLOW_BRANCH_KEY_PATTERN = /^[A-Za-z0-9_-]{1,24}$/;
+
+/** graph 入参 → 图（形状不合法 → 400 三段式；节点/边按数组顺序保留） */
+function readFlowGraphObject(value: unknown): FlowGraph {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) {
     fail(
-      'members',
-      'members 必须是对象数组',
-      'members 传 [{roleId, lifecycle?}] 有序数组（数组顺序就是成员顺序），例如 [{"roleId":"role-…","lifecycle":"task"},{"roleId":"role-…"}]；不需要成员就传 [] 或省略。',
+      'graph',
+      `graph 必须是对象（收到 ${JSON.stringify(value)}）`,
+      'graph 传 { nodes: [...], edges: [...] }：节点形如 {id,type,title,prompt,roles,position:{x,y}}，边形如 {id,from,to,branchKey,isDefault?}。',
     );
   }
-  const seen = new Set<string>();
-  return value.map((item: unknown, index: number) => {
-    const field = `members[${index}]`;
-    if (item === null || typeof item !== 'object' || Array.isArray(item)) {
+  const raw = value as { nodes?: unknown; edges?: unknown };
+  if (!Array.isArray(raw.nodes) || !Array.isArray(raw.edges)) {
+    fail('graph', 'graph 必须带 nodes 与 edges 两个数组', 'graph 传 { nodes: [...], edges: [...] }；新建流程至少要有 1 个 start 节点与 1 个 end 节点。');
+  }
+  const nodes: FlowNode[] = [];
+  const nodeIds = new Set<string>();
+  raw.nodes.forEach((node: unknown, index: number) => {
+    if (!isFlowNodeShape(node)) {
       fail(
-        field,
-        `members 第 ${index + 1} 项不是对象`,
-        '每一项都必须是 { roleId, lifecycle? } 形状的对象，例如 {"roleId":"role-…","lifecycle":"task"}；只做选择/排序（不改已有会话策略）时用 roleIds 更省事。',
+        `graph.nodes[${index}]`,
+        `graph.nodes 第 ${index + 1} 个节点形状不合法`,
+        '节点必须是 { id, type: start|end|agent|decision, title, prompt, roles: [{roleId, keepSession}], position: {x,y} }；roles 对 start/end/decision 恒为空数组。',
       );
     }
-    const entry = item as Record<string, unknown>;
-    const roleId = entry.roleId;
-    if (typeof roleId !== 'string' || roleId === '') {
+    if (nodeIds.has(node.id)) {
       fail(
-        `${field}.roleId`,
-        `members 第 ${index + 1} 项缺少角色 id（roleId）`,
-        'members 每一项都必须带非空的 roleId 字符串（有效 id 先用 GET /teamagents/roles 或 action:list 查）。',
+        `graph.nodes[${index}].id`,
+        `节点 id「${node.id}」在图中重复`,
+        '图内节点 id 必须唯一；复制/导入节点时重新生成 id（编辑器会自动发新 id）。',
       );
     }
-    if (seen.has(roleId)) {
-      fail(`${field}.roleId`, `members 含重复角色：${roleId}`, '同一个角色在一个分组里只能出现一次；去掉重复项后按期望顺序重排提交。');
-    }
-    seen.add(roleId);
-    let lifecycle: LifecycleOverride = '';
-    if (Object.hasOwn(entry, 'lifecycle')) {
-      const raw = entry.lifecycle;
-      if (raw !== '' && raw !== 'task' && raw !== 'resident') {
-        fail(
-          `${field}.lifecycle`,
-          `members 第 ${index + 1} 项的 lifecycle 不合法（收到 ${JSON.stringify(raw)}）`,
-          'lifecycle 三态：省略或 "" = 常驻（缺省）；"task" = 单任务（本轮任务内复用会话，本轮结束退场）；"resident" = 常驻（跨轮复用）。',
-        );
-      }
-      lifecycle = raw as LifecycleOverride;
-    }
-    return { roleId, lifecycle };
+    nodeIds.add(node.id);
+    nodes.push(node);
   });
+  const edges: FlowEdge[] = [];
+  const edgeIds = new Set<string>();
+  raw.edges.forEach((edge: unknown, index: number) => {
+    if (!isFlowEdgeShape(edge)) {
+      fail(
+        `graph.edges[${index}]`,
+        `graph.edges 第 ${index + 1} 条边形状不合法`,
+        '边必须是 { id, from, to, branchKey, label?, description?, isDefault? }；默认出口固定 branchKey="default" 且 isDefault=true。',
+      );
+    }
+    if (edgeIds.has(edge.id)) {
+      fail(`graph.edges[${index}].id`, `连线 id「${edge.id}」在图中重复`, '图内连线 id 必须唯一；复制/导入连线时重新生成 id。');
+    }
+    // 悬空边：源/目标必须是图中已声明的节点（否则运行期取不到节点，图不可执行）
+    if (!nodeIds.has(edge.from)) {
+      fail(
+        `graph.edges[${index}].from`,
+        `连线引用了不存在的源节点「${edge.from}」`,
+        '连线的 from 必须是 graph.nodes 里的节点 id；先删掉这条悬空边，或先补上对应节点。',
+      );
+    }
+    if (!nodeIds.has(edge.to)) {
+      fail(
+        `graph.edges[${index}].to`,
+        `连线引用了不存在的目标节点「${edge.to}」`,
+        '连线的 to 必须是 graph.nodes 里的节点 id；先删掉这条悬空边，或先补上对应节点。',
+      );
+    }
+    // 分支键格式（§8.11）：1–24 个字母/数字/下划线/连字符；默认出口键恒为 default（I5）
+    if (!FLOW_BRANCH_KEY_PATTERN.test(edge.branchKey)) {
+      fail(
+        `graph.edges[${index}].branchKey`,
+        `分支键「${edge.branchKey}」格式不合法`,
+        'branchKey 只允许 1–24 个字母、数字、下划线或连字符（例如 pass / fail / rework_2 / branch-3）；默认出口固定 "default"。',
+      );
+    }
+    if (edge.isDefault === true && edge.branchKey !== 'default') {
+      fail(
+        `graph.edges[${index}].isDefault`,
+        `默认出口的分支键必须是 "default"（当前「${edge.branchKey}」）`,
+        '默认出口固定 branchKey="default" 且 isDefault=true；其余分支用唯一键并取消 isDefault。',
+      );
+    }
+    edgeIds.add(edge.id);
+    edges.push(edge);
+  });
+  return { nodes, edges };
 }
 
-/**
- * 团队输入里成员清单的入口判别（M13 / D60）：`roleIds`（旧，纯选择）与 `members`（新，
- * 可逐成员覆盖生命周期）**二选一**——同时给一律拒绝，避免「到底听谁」的歧义。
- * 返回判别结果而非直接拍平：updateTeam 要靠它区分「roleIds 纯选择（沿用既有覆盖）」与
- * 「members 显式覆盖（`''` = 清空）」；createTeam 没有既有覆盖，由调用方归一成 members。
- */
-type TeamMemberSource = { kind: 'members'; members: TeamMemberInput[] } | { kind: 'roleIds'; roleIds: string[] };
-
-function readTeamMemberSource(object: Record<string, unknown>): TeamMemberSource | undefined {
-  const hasMembers = Object.hasOwn(object, 'members');
-  const hasRoleIds = Object.hasOwn(object, 'roleIds');
-  if (hasMembers && hasRoleIds) {
+/** kind 入参：只认 plain / flow（省略 = undefined，由调用方补缺省/沿用当前） */
+function readTeamKind(object: Record<string, unknown>): TeamKind | undefined {
+  if (!Object.hasOwn(object, 'kind')) return undefined;
+  const value = object.kind;
+  if (value !== 'plain' && value !== 'flow') {
     fail(
-      'members',
-      'members 与 roleIds 不能同时提供',
-      '团队输入二选一：需要显式设置/清空会话策略时用 members（[{"roleId":"role-…","lifecycle":"task"}]），只做选择/排序时用 roleIds（不改已有会话策略）；两者不能同时出现。',
+      'kind',
+      `kind 必须是 plain 或 flow（收到 ${JSON.stringify(value)}）`,
+      'kind 传 "plain"（普通任务组，手选成员）或 "flow"（流程任务组，成员由图推导）；创建时省略 = plain，更新时省略 = 不改。',
     );
   }
-  if (hasMembers) return { kind: 'members', members: readMembers(object) ?? [] };
-  const roleIds = readRoleIds(object);
-  return roleIds === undefined ? undefined : { kind: 'roleIds', roleIds };
+  return value;
 }
 
-/** 流程角色集合上限（M26 / D82）：与流水线阶段数上限同量级，够表达常见分工 */
-export const FLOW_ROLE_LIMIT = 8;
-
-/**
- * 分组流程声明（M26 / D82）：`{ roles: string[], requireReview?: boolean }`。
- * - 省略字段 → undefined（不改）；`null` → null（清空流程）；
- * - `roles` 必须是 1–8 个**不重复的非空角色名**（角色名本身禁空白，见 readRoleName）；
- * - `requireReview` 省略 = false（进入循环不需要方案审阅）。
- */
-function readFlowTemplate(object: Record<string, unknown>): FlowTemplate | null | undefined {
-  if (!Object.hasOwn(object, 'flowTemplate')) return undefined;
-  const value = object.flowTemplate;
+/** graph 入参：undefined = 未出现；null = 显式清空；对象 = 形状校验后的图 */
+function readTeamGraph(object: Record<string, unknown>): FlowGraph | null | undefined {
+  if (!Object.hasOwn(object, 'graph')) return undefined;
+  const value = object.graph;
   if (value === null) return null;
-  if (typeof value !== 'object' || Array.isArray(value)) {
-    fail(
-      'flowTemplate',
-      `flowTemplate 必须是对象或 null（收到 ${JSON.stringify(value)}）`,
-      'flowTemplate 传 { roles: ["方案细化","代码开发","代码审查","测试"], requireReview: true }；null 或省略表示无流程。',
-    );
-  }
-  const raw = value as Record<string, unknown>;
-  const rolesValue = raw.roles;
-  if (!Array.isArray(rolesValue)) {
-    fail('flowTemplate.roles', 'flowTemplate.roles 必须是角色名数组', '例如 { roles: ["方案细化","代码开发","代码审查","测试"] }；空数组 = 无流程。');
-  }
-  const roles: string[] = [];
-  for (const entry of rolesValue) {
-    if (typeof entry !== 'string' || entry === '') {
-      fail('flowTemplate.roles', `flowTemplate.roles 含非字符串或空串（收到 ${JSON.stringify(entry)}）`, '每个元素必须是名册里的角色名（非空字符串），不要传 role id。');
-    }
-    if (/\s/.test(entry)) {
-      fail('flowTemplate.roles', `流程角色名「${entry}」含空白字符`, '角色名不含空白（@ 解析按空白切段）；直接写名册里的角色名。');
-    }
-    if (roles.includes(entry)) {
-      fail('flowTemplate.roles', `流程角色「${entry}」重复`, '每个角色只在 roles 里出现一次；循环内同一角色可以承担多步，不需要重复声明。');
-    }
-    roles.push(entry);
-  }
-  if (roles.length > FLOW_ROLE_LIMIT) {
-    fail('flowTemplate.roles', `流程角色最多 ${FLOW_ROLE_LIMIT} 个（收到 ${roles.length} 个）`, '流程只声明「哪些角色在循环里」；阶段顺序由 Lead 编排，不需要把每一步都列成角色。');
-  }
-  const requireReview = raw.requireReview;
-  if (requireReview !== undefined && typeof requireReview !== 'boolean') {
-    fail('flowTemplate.requireReview', 'flowTemplate.requireReview 必须是布尔值', 'true = 进入循环前必须有任务规划签发且未消费的方案审阅批准；false / 省略 = 不要求。');
-  }
-  return roles.length === 0 ? null : { roles, requireReview: requireReview === true };
+  return readFlowGraphObject(value);
 }
 
-/** POST /teamagents/teams 的请求体 → 全量字段（name 必填，members 缺省 []） */
+/** POST /teamagents/teams 的请求体 → 全量字段（name 必填；kind 缺省 plain；roleIds 缺省 []） */
 export function readTeamInput(body: unknown): TeamInput {
   const object = asObject(body);
   const name = readTeamName(object);
   if (name === undefined) {
     fail('name', '缺少分组名（name）', 'POST /teamagents/teams 的请求体必须带非空 name 字段，例如 {"name":"评审组"}。');
   }
-  // 新建分组没有既有覆盖：roleIds 归一成「全部未覆盖」的 members（与升级前行为一致）
-  const source = readTeamMemberSource(object);
-  const members =
-    source === undefined
-      ? []
-      : source.kind === 'members'
-        ? source.members
-        : source.roleIds.map((roleId) => ({ roleId, lifecycle: '' as LifecycleOverride }));
+  const kind = readTeamKind(object) ?? 'plain';
+  const graph = readTeamGraph(object);
+  const roleIds = readRoleIds(object);
+  if (kind === 'flow') {
+    if (graph === undefined || graph === null) {
+      fail(
+        'graph',
+        '流程任务组必须带流程图（graph）',
+        'flow 组传 graph: {nodes:[…],edges:[…]}（至少一个开始节点与一个结束节点）；只想手选成员请用 kind:"plain"。',
+      );
+    }
+    if (graph.nodes.length === 0) {
+      fail('graph', '流程图不能为空（至少一个开始节点与一个结束节点）', '先在编辑器里加开始/结束节点与角色节点，再保存；或者改用 kind:"plain" 手选成员。');
+    }
+    if (roleIds !== undefined) {
+      fail(
+        'roleIds',
+        '流程任务组的成员由流程图推导，不能传 roleIds',
+        '从图的 agent 节点 roles 里维护成员（节点顺序即名册顺序）；要手选成员请改用 kind:"plain"。',
+      );
+    }
+  } else if (graph !== undefined && graph !== null) {
+    fail('graph', '普通任务组不能带流程图', '要建流程任务组请传 kind:"flow" 与 graph；普通组只维护 roleIds 名册。');
+  }
   return {
     name,
     description: readText(object, 'description') ?? '',
     // M16 / D71：团队约定缺省 = 无约定（空串零注入）
     prompt: readTeamPrompt(object) ?? '',
-    // M26 / D82：流程声明缺省 = 无流程
-    flowTemplate: readFlowTemplate(object) ?? null,
-    members,
+    kind,
+    graph: kind === 'flow' ? graph! : null,
+    ...(roleIds === undefined ? {} : { roleIds }),
   };
 }
 
 /**
- * PUT /teamagents/teams/:id 的请求体 → 只读出现的键。**保留来源**：`roleIds` 原样留在
- * `patch.roleIds`（纯选择，db 层按 roleId 沿用既有覆盖），`members` 留在 `patch.members`
- * （显式覆盖，全量替换）。
+ * PUT /teamagents/teams/:id 的请求体 → 只读出现的键。kind 与当前值的一致性在 db.updateTeam
+ * 判定（模式不可互转）；这里只挡「kind 已明确为 plain 却带图」这种自相矛盾。
  */
 export function readTeamPatch(body: unknown): TeamPatch {
   const object = asObject(body);
@@ -508,12 +540,15 @@ export function readTeamPatch(body: unknown): TeamPatch {
   // M16 / D71：团队约定——省略 = 不改，null / 纯空白 = 置空（''）
   const prompt = readTeamPrompt(object);
   if (prompt !== undefined) patch.prompt = prompt;
-  // M26 / D82：流程声明——省略 = 不改，null = 清空
-  const flowTemplate = readFlowTemplate(object);
-  if (flowTemplate !== undefined) patch.flowTemplate = flowTemplate;
-  const source = readTeamMemberSource(object);
-  if (source?.kind === 'members') patch.members = source.members;
-  else if (source?.kind === 'roleIds') patch.roleIds = source.roleIds;
+  const kind = readTeamKind(object);
+  if (kind !== undefined) patch.kind = kind;
+  const graph = readTeamGraph(object);
+  if (graph !== undefined) patch.graph = graph;
+  if (kind === 'plain' && graph !== undefined && graph !== null) {
+    fail('graph', '普通任务组不能带流程图', '要改成流程任务组请同时传 kind:"flow" 与 graph；普通组只维护 roleIds 名册。');
+  }
+  const roleIds = readRoleIds(object);
+  if (roleIds !== undefined) patch.roleIds = roleIds;
   return patch;
 }
 
@@ -558,8 +593,6 @@ export function readDuplicateInput(body: unknown, kind: 'role' | 'team'): Duplic
 export interface RoomEnableInput {
   teamId?: string;
   roleIds?: string[];
-  /** M26 / D82：按分组开启时是否启用分组流程（缺省 true）；手选角色开启忽略 */
-  flow?: boolean;
 }
 
 /**
@@ -589,11 +622,7 @@ export function readRoomEnableInput(body: unknown): RoomEnableInput {
     if (typeof value !== 'string' || value.trim() === '') {
       fail('teamId', 'teamId 必须是非空字符串', 'teamId 传预分组 id；可用 id 先用 GET /teamagents/teams 查。');
     }
-    const flow = object.flow;
-    if (flow !== undefined && typeof flow !== 'boolean') {
-      fail('flow', 'flow 必须是布尔值', 'flow=true（缺省）按分组流程声明启用开发循环；flow=false 只建群不启用流程（模板仍留在分组里）。');
-    }
-    return { teamId: value, ...(flow === undefined ? {} : { flow }) };
+    return { teamId: value };
   }
   const roleIds = readRoleIds(object);
   if (roleIds === undefined || roleIds.length === 0) {
@@ -606,275 +635,281 @@ export function readRoomEnableInput(body: unknown): RoomEnableInput {
   return { roleIds };
 }
 
-// ---- 开发流水线（M12 / 设计 §22.2；数据层与工具层共用的校验与 JSON 边界） ------------------
-// 流水线定义 = 通用 stages 数组 + autoAdvance/maxAttempts；任务清单在 create 时一次性声明。
-// 三段式自愈的前两段在这里产出（issue.summary / issue.hint），state 段由工具层补。
+// ---- 流程图校验（v1.14 / M28，设计 §34.4；flow-dev-plan §3.2 的 12 行规则全覆盖） ----------
+// Host 权威：返回 FlowIssue[]（空数组 = 合法）。校验器是纯函数（不碰 db），角色信息由调用方
+// 传入（db.createTeam/updateTeam 在写入前调用；非空 → 400 三段式）。
+// Client 预检（ui/flow-logic.ts）是同一套规则的**纯逻辑镜像**，两端 code 序列由 parity 测试钉死。
 
-/** 阶段形态：work = 执行段（completed 即过），gate = 门禁段（按判定协议收口） */
-export type PipelineStageKind = 'work' | 'gate';
+/** 图规模上限（I11）：节点 ≤ 40、边 ≤ 80 */
+export const FLOW_NODE_LIMIT = 40;
+export const FLOW_EDGE_LIMIT = 80;
+/** 节点提示词上限（I9） */
+export const FLOW_PROMPT_MAX = 2000;
+/** 分支说明上限（I10） */
+export const FLOW_BRANCH_DESC_MAX = 200;
 
-/** 流水线阶段定义（rooms.pipeline JSON 的 stages[] 元素，camelCase 键同成员快照惯例） */
-export interface PipelineStage {
-  id: string;
-  role: string;
-  kind: PipelineStageKind;
-  /** 门禁失败后的回退目标（缺省 = 首个 work 段）；必须指向已声明的 work 段，防 gate→gate 环 */
-  failTo?: string;
+/** 校验问题代码（§3.2 的 12 行规则展开后的全部 code） */
+export type FlowIssueCode =
+  | 'start-count'
+  | 'start-inlet'
+  | 'end-outlet'
+  | 'no-outlet'
+  | 'no-inlet'
+  | 'branch-duplicate'
+  | 'default-count'
+  | 'role-empty'
+  | 'role-invalid'
+  | 'role-forbidden'
+  | 'unreachable'
+  | 'dead-end'
+  | 'too-large'
+  | 'self-loop'
+  | 'prompt-empty'
+  | 'prompt-forbidden'
+  | 'branch-desc-missing';
+
+/** 一条图校验问题：summary = 错在哪，hint = 正确姿势，state = 当前图状态（三段式齐备） */
+export interface FlowIssue {
+  code: FlowIssueCode;
+  nodeId?: string;
+  edgeId?: string;
+  summary: string;
+  hint: string;
+  state: string;
 }
 
-/** 流水线定义（rooms.pipeline 解析后的形态） */
-export interface PipelineDefinition {
-  stages: PipelineStage[];
-  autoAdvance: boolean;
-  maxAttempts: number;
+/** 角色校验所需的最小信息（db.listRoles 的 Role 结构兼容） */
+export interface FlowRoleInfo {
+  name: string;
+  enabled: boolean;
 }
 
-/** create 时的任务输入（detail 归一成 ''） */
-export interface PipelineTaskInput {
-  title: string;
-  detail: string;
+/** state 段里每类问题的计数标签（三段式第三段 = 当前图状态） */
+const FLOW_ISSUE_STATE_LABEL: Readonly<Record<FlowIssueCode, string>> = {
+  'start-count': '开始节点异常',
+  'start-inlet': '开始节点有入边',
+  'end-outlet': '结束节点有出边',
+  'no-outlet': '缺少出口',
+  'no-inlet': '缺少入口',
+  'branch-duplicate': '分支键重复',
+  'default-count': '默认出口异常',
+  'role-empty': '缺少角色',
+  'role-invalid': '角色无效',
+  'role-forbidden': '多余角色',
+  unreachable: '不可达',
+  'dead-end': '无法到达结束节点',
+  'too-large': '超出规模',
+  'self-loop': '自连',
+  'prompt-empty': '缺少提示词',
+  'prompt-forbidden': '多余提示词',
+  'branch-desc-missing': '缺少分支说明',
+};
+
+/** 节点展示名（标题空 = 用 id；标题不参与校验，只影响文案） */
+function nodeLabel(node: FlowNode): string {
+  const title = node.title.trim();
+  return title === '' ? node.id : title;
 }
 
-/** create 校验收敛后的全量输入（stages/tasks 已归一、role 已按名册大小写规范化） */
-export interface PipelineCreateInput extends PipelineDefinition {
-  tasks: PipelineTaskInput[];
-}
+type DraftIssue = Omit<FlowIssue, 'state'>;
 
-/** 阶段数上限（设计 §22.11：50 任务 × 6 阶段） */
-export const PIPELINE_STAGE_LIMIT = 6;
-/** 单次 create 的任务数上限 */
-export const PIPELINE_TASK_LIMIT = 50;
-/** 任务标题字符上限（进阶段简报，标题 1 行） */
-export const PIPELINE_TITLE_MAX = 80;
-/** 任务详情字符上限（简报预算：detail ≤ 30 行且 ≤ 4000 字符） */
-export const PIPELINE_DETAIL_MAX = 4000;
-/** 任务详情行数上限 */
-export const PIPELINE_DETAIL_MAX_LINES = 30;
-/** 重做轮数缺省（首做 + 2 次重做，设计 §22.7 / D49） */
-export const PIPELINE_DEFAULT_MAX_ATTEMPTS = 3;
-/** 重做轮数上限 */
-export const PIPELINE_MAX_ATTEMPTS = 5;
-/** 阶段 id 格式：小写字母开头，后续小写字母/数字/下划线，最长 16 字符 */
-export const PIPELINE_STAGE_ID_PATTERN = /^[a-z][a-z0-9_]{0,15}$/;
-
-/** 文本行数（空串 = 0 行；末行换行符不算新行） */
-function lineCount(text: string): number {
-  if (text === '') return 0;
-  const lines = text.split(/\r\n|\r|\n/);
-  if (lines.length > 1 && lines[lines.length - 1] === '') lines.pop();
-  return lines.length;
-}
-
-/** 单个阶段输入 → 归一化阶段（id 正则/唯一在 readPipelineStages 里统一检查） */
-function readPipelineStage(object: Record<string, unknown>, field: string): PipelineStage {
-  const id = object.id;
-  if (typeof id !== 'string' || !PIPELINE_STAGE_ID_PATTERN.test(id)) {
-    fail(
-      `${field}.id`,
-      `阶段 id 不合法（收到 ${JSON.stringify(id)}）`,
-      '阶段 id 必须匹配 ^[a-z][a-z0-9_]{0,15}$：小写字母开头，只能含小写字母/数字/下划线，最长 16 字符（例如 dev、review_2）。',
-    );
+/**
+ * 图校验（Host 权威，纯函数）：按 §3.2 的 code 表顺序产出问题，同 code 内按 `nodes` 顺序
+ * （自连/重复分支键等带边的再按出边数组顺序）。空数组 = 合法。
+ *
+ * 规则覆盖（§2.2 I1–I11 / §34.4）：
+ * - I1 起止：`start-count`（恰好 1 个；end ≥1 由 `dead-end` 兜底——无 end 时所有节点都到不了结束）；
+ * - I2 起止连接：`start-inlet` / `end-outlet`；
+ * - I3 出口与默认边：`no-outlet` / `default-count`（含默认边键必须为 `default`）；
+ * - I4 入口：`no-inlet`；
+ * - I5/I6 分支键：`branch-duplicate`；
+ * - I7 自连：`self-loop`；
+ * - I8 角色：`role-empty` / `role-invalid` / `role-forbidden`；
+ * - I9 提示词：`prompt-empty`（含超长）/ `prompt-forbidden`；
+ * - I10 分支说明：`branch-desc-missing`（含超长）；
+ * - I11 规模与可达性：`too-large` / `unreachable` / `dead-end`。
+ * 环与回边不受限（不产生问题）；`position` 不参与校验。
+ */
+export function validateFlowGraph(graph: FlowGraph, rolesById: ReadonlyMap<string, FlowRoleInfo>): FlowIssue[] {
+  const nodes = graph.nodes;
+  const edges = graph.edges;
+  const outgoing = new Map<string, FlowEdge[]>();
+  const incoming = new Map<string, FlowEdge[]>();
+  for (const node of nodes) {
+    outgoing.set(node.id, []);
+    incoming.set(node.id, []);
   }
-  const kind = object.kind;
-  if (kind !== 'work' && kind !== 'gate') {
-    fail(`${field}.kind`, `阶段「${id}」的 kind 必须是 work 或 gate（收到 ${JSON.stringify(kind)}）`, 'kind 传 "work"（执行段，Agent 完成即过）或 "gate"（门禁段，按末行 PIPELINE_VERDICT 判定）。');
+  for (const edge of edges) {
+    outgoing.get(edge.from)?.push(edge);
+    incoming.get(edge.to)?.push(edge);
   }
-  const role = object.role;
-  if (typeof role !== 'string' || role.trim() === '') {
-    fail(`${field}.role`, `阶段「${id}」缺少角色名（role）`, 'stage.role 传名册里的角色名（不区分大小写）；teamagents_roster 可查看名册。角色的会话策略由其生命周期决定：task＝每阶段新会话、resident＝粘滞复用。');
+  const outOf = (nodeId: string): FlowEdge[] => outgoing.get(nodeId) ?? [];
+  const inOf = (nodeId: string): FlowEdge[] => incoming.get(nodeId) ?? [];
+  const issues: DraftIssue[] = [];
+  const push = (code: FlowIssueCode, summary: string, hint: string, extra: Pick<FlowIssue, 'nodeId' | 'edgeId'> = {}): void => {
+    const issue: DraftIssue = { code, summary, hint };
+    if (extra.nodeId !== undefined) issue.nodeId = extra.nodeId;
+    if (extra.edgeId !== undefined) issue.edgeId = extra.edgeId;
+    issues.push(issue);
+  };
+
+  // 1 start-count：恰好一个开始节点
+  const starts = nodes.filter((node) => node.type === 'start');
+  if (starts.length !== 1) {
+    push('start-count', `流程必须有且只有一个开始节点（当前 ${starts.length} 个）`, '删掉多余的开始节点，或把它的类型改成 Agent/判断节点');
   }
-  let failTo: string | undefined;
-  if (Object.hasOwn(object, 'failTo') && object.failTo !== null) {
-    const value = object.failTo;
-    if (typeof value !== 'string') {
-      fail(`${field}.failTo`, `阶段「${id}」的 failTo 必须是字符串`, 'failTo 传已声明的 work 段 id（省略 = 回退到首个 work 段）；不要传 null 以外的非字符串值。');
+  // 2 start-inlet：开始节点不能有入边
+  for (const node of nodes) {
+    if (node.type !== 'start' || inOf(node.id).length === 0) continue;
+    push('start-inlet', '开始节点不能有入边', '删掉指向「开始」的连线；分支只能指向 Agent/判断/结束节点', { nodeId: node.id });
+  }
+  // 3 end-outlet：结束节点不能有出边
+  for (const node of nodes) {
+    if (node.type !== 'end' || outOf(node.id).length === 0) continue;
+    push('end-outlet', '结束节点不能有出边', '删掉从「结束」出发的连线', { nodeId: node.id });
+  }
+  // 4 no-outlet：非 end 节点至少一条出边
+  for (const node of nodes) {
+    if (node.type === 'end' || outOf(node.id).length > 0) continue;
+    push('no-outlet', `节点「${nodeLabel(node)}」缺少出口`, '给它加一条出边，并把其中一条设为默认出口', { nodeId: node.id });
+  }
+  // 5 no-inlet：非 start 节点至少一条入边
+  for (const node of nodes) {
+    if (node.type === 'start' || inOf(node.id).length > 0) continue;
+    push('no-inlet', `节点「${nodeLabel(node)}」没有入口`, '从上游节点连一条边进来', { nodeId: node.id });
+  }
+  // 6 branch-duplicate：同源 branchKey 唯一
+  for (const node of nodes) {
+    const groups = new Map<string, FlowEdge[]>();
+    for (const edge of outOf(node.id)) {
+      const bucket = groups.get(edge.branchKey);
+      if (bucket === undefined) groups.set(edge.branchKey, [edge]);
+      else bucket.push(edge);
     }
-    failTo = value;
-  }
-  return failTo === undefined ? { id, role: role.trim(), kind } : { id, role: role.trim(), kind, failTo };
-}
-
-/** stages[]：1–6 段、id 正则且唯一、role 必须在名册（大小写不敏感）、首段 work、failTo 指向 work 段 */
-function readPipelineStages(object: Record<string, unknown>, rosterNames: readonly string[]): PipelineStage[] {
-  if (!Object.hasOwn(object, 'stages')) {
-    fail('stages', '缺少 stages（流水线阶段定义）', 'stages 传 1–6 段的有序数组，例如 [{id:"dev",role:"开发者",kind:"work"},{id:"review",role:"评审者",kind:"gate",failTo:"dev"}]；首段必须是 work。');
-  }
-  const value = object.stages;
-  if (!Array.isArray(value)) {
-    fail('stages', 'stages 必须是数组', 'stages 传阶段定义数组（有序即执行顺序），首段必须是 work，共 1–6 段。');
-  }
-  if (value.length === 0 || value.length > PIPELINE_STAGE_LIMIT) {
-    fail('stages', `stages 必须包含 1–${PIPELINE_STAGE_LIMIT} 段（收到 ${value.length} 段）`, `把阶段数控制在 1–${PIPELINE_STAGE_LIMIT} 之间；典型流水线 dev → review → test → push → deploy 共 5 段。`);
-  }
-  const rosterByLower = new Map<string, string>();
-  for (const name of rosterNames) rosterByLower.set(name.trim().toLowerCase(), name.trim());
-  const stages: PipelineStage[] = [];
-  const seen = new Set<string>();
-  value.forEach((item: unknown, index: number) => {
-    const field = `stages[${index}]`;
-    if (item === null || typeof item !== 'object' || Array.isArray(item)) {
-      fail(field, `阶段 ${index + 1} 不是 JSON 对象`, 'stages 的每一项都必须是 { id, role, kind, failTo? } 形状的对象。');
+    for (const [branchKey, bucket] of groups) {
+      if (bucket.length < 2) continue;
+      push('branch-duplicate', `节点「${nodeLabel(node)}」的分支键「${branchKey}」重复（${bucket.length} 条）`, '改成 fail / rework 等唯一键', {
+        nodeId: node.id,
+        edgeId: bucket[1]!.id,
+      });
     }
-    const stage = readPipelineStage(item as Record<string, unknown>, field);
-    if (seen.has(stage.id)) {
-      fail(`${field}.id`, `阶段 id「${stage.id}」重复`, '同一流水线内阶段 id 必须唯一；给重复的段换一个 id（例如 dev_2）。');
-    }
-    seen.add(stage.id);
-    const canonical = rosterByLower.get(stage.role.toLowerCase());
-    if (canonical === undefined) {
-      fail(
-        `${field}.role`,
-        `名册里没有阶段角色「${stage.role}」`,
-        '把 stages[].role 改成名册里的角色名（不区分大小写）；teamagents_roster 可查看名册。任意生命周期的角色都可以引用：task＝每阶段新会话、resident＝粘滞复用。',
+  }
+  // 7 default-count：非 end 节点恰一条默认边，且默认边的键恒为 'default'
+  for (const node of nodes) {
+    if (node.type === 'end') continue;
+    const defaults = outOf(node.id).filter((edge) => edge.isDefault === true);
+    if (defaults.length !== 1) {
+      push(
+        'default-count',
+        defaults.length === 0 ? `节点「${nodeLabel(node)}」缺少默认出口` : `节点「${nodeLabel(node)}」有 ${defaults.length} 条默认出口`,
+        '把其中一条边的「默认出口」勾上（其余取消）',
+        { nodeId: node.id },
+      );
+    } else if (defaults[0]!.branchKey !== 'default') {
+      push(
+        'default-count',
+        `节点「${nodeLabel(node)}」的默认出口分支键必须是 default（当前「${defaults[0]!.branchKey}」）`,
+        '默认出口的键固定为 default，其余分支用 pass / fail / branch-N 等唯一键',
+        { nodeId: node.id, edgeId: defaults[0]!.id },
       );
     }
-    stages.push({ ...stage, role: canonical });
-  });
-  if (stages[0]!.kind !== 'work') {
-    fail('stages[0].kind', `首段必须是 work（收到 ${stages[0]!.kind}）`, '把第一个阶段改成 work（执行段）；gate 门禁段只能出现在 work 之后，且 failTo 必须指向已声明的 work 段。');
   }
-  stages.forEach((stage, index) => {
-    if (stage.failTo === undefined) return;
-    const target = stages.find((candidate) => candidate.id === stage.failTo);
-    if (target === undefined) {
-      fail(`stages[${index}].failTo`, `阶段「${stage.id}」的 failTo「${stage.failTo}」未在 stages 中声明`, 'failTo 必须指向本流水线已声明的阶段 id；省略 failTo = 回退到首个 work 段。');
+  // 8 role-empty / role-invalid：agent 至少一个启用角色；其他类型必须为空
+  for (const node of nodes) {
+    if (node.type !== 'agent') continue;
+    if (node.roles.length === 0) {
+      push('role-empty', `节点「${nodeLabel(node)}」没有绑定角色`, '在右侧属性面板添加角色', { nodeId: node.id });
+      continue;
     }
-    if (target.kind !== 'work') {
-      fail(`stages[${index}].failTo`, `阶段「${stage.id}」的 failTo「${stage.failTo}」不是 work 段（是 ${target.kind}）`, 'failTo 只能指向 work 执行段（防 gate→gate 死循环）；把回退目标改成 work 段 id，或省略 failTo 用首个 work 段。');
+    for (const role of node.roles) {
+      const info = rolesById.get(role.roleId);
+      if (info !== undefined && info.enabled) continue;
+      push('role-invalid', `角色「${info?.name ?? role.roleId}」不存在或已停用`, '换一个启用的角色', { nodeId: node.id });
     }
-  });
-  return stages;
-}
-
-/** tasks[]：1–50 条；title 非空 ≤80 字符；detail ≤4000 字符且 ≤30 行 */
-function readPipelineTasks(object: Record<string, unknown>): PipelineTaskInput[] {
-  if (!Object.hasOwn(object, 'tasks')) {
-    fail('tasks', '缺少 tasks（任务清单）', 'tasks 传 1–50 条任务，例如 [{title:"实现登录接口",detail:"验收口径……"}]；首条会立即激活。');
   }
-  const value = object.tasks;
-  if (!Array.isArray(value)) {
-    fail('tasks', 'tasks 必须是数组', 'tasks 传任务对象数组，按数组顺序执行（seq 1 起）。');
+  // 9 role-forbidden：decision/start/end 不能绑定角色
+  for (const node of nodes) {
+    if (node.type === 'agent' || node.roles.length === 0) continue;
+    const label = node.type === 'decision' ? '判断节点' : node.type === 'start' ? '开始节点' : '结束节点';
+    push('role-forbidden', `${label}不能绑定角色`, node.type === 'decision' ? '清空该节点的角色（判断由 Lead 选择分支）' : '清空该节点的角色', {
+      nodeId: node.id,
+    });
   }
-  if (value.length === 0 || value.length > PIPELINE_TASK_LIMIT) {
-    fail('tasks', `tasks 必须包含 1–${PIPELINE_TASK_LIMIT} 条任务（收到 ${value.length} 条）`, `一次最多声明 ${PIPELINE_TASK_LIMIT} 条任务；任务更多时拆成多批（teardown 后重建）。`);
+  // 10 unreachable / dead-end / too-large / self-loop
+  const reachable = new Set<string>();
+  const forward: string[] = starts.map((node) => node.id);
+  while (forward.length > 0) {
+    const id = forward.shift()!;
+    if (reachable.has(id)) continue;
+    reachable.add(id);
+    for (const edge of outOf(id)) forward.push(edge.to);
   }
-  return value.map((item: unknown, index: number) => {
-    const field = `tasks[${index}]`;
-    if (item === null || typeof item !== 'object' || Array.isArray(item)) {
-      fail(field, `任务 ${index + 1} 不是 JSON 对象`, 'tasks 的每一项都必须是 { title, detail? } 形状的对象。');
+  for (const node of nodes) {
+    if (reachable.has(node.id)) continue;
+    push('unreachable', `节点「${nodeLabel(node)}」从开始节点不可达`, '补一条从上游进入的边', { nodeId: node.id });
+  }
+  const ends = nodes.filter((node) => node.type === 'end');
+  const reachesEnd = new Set<string>();
+  const backward: string[] = ends.map((node) => node.id);
+  while (backward.length > 0) {
+    const id = backward.shift()!;
+    if (reachesEnd.has(id)) continue;
+    reachesEnd.add(id);
+    for (const edge of inOf(id)) backward.push(edge.from);
+  }
+  for (const node of nodes) {
+    if (reachesEnd.has(node.id)) continue;
+    push('dead-end', `节点「${nodeLabel(node)}」无法到达结束节点`, '从它连一条边到某个结束节点', { nodeId: node.id });
+  }
+  if (nodes.length > FLOW_NODE_LIMIT) {
+    push('too-large', `流程过大（${nodes.length} 节点 > ${FLOW_NODE_LIMIT}）`, '拆成多个流程任务组');
+  }
+  if (edges.length > FLOW_EDGE_LIMIT) {
+    push('too-large', `流程过大（${edges.length} 边 > ${FLOW_EDGE_LIMIT}）`, '拆成多个流程任务组');
+  }
+  for (const node of nodes) {
+    for (const edge of outOf(node.id)) {
+      if (edge.to !== node.id) continue;
+      push('self-loop', `节点「${nodeLabel(node)}」不能连到自己`, '选择其它目标', { nodeId: node.id, edgeId: edge.id });
     }
-    const task = item as Record<string, unknown>;
-    const title = task.title;
-    if (typeof title !== 'string' || title.trim() === '') {
-      fail(`${field}.title`, `任务 ${index + 1} 的标题（title）不能为空`, 'title 传非空字符串（≤80 字符），它是进度条与简报里显示的任务名。');
-    }
-    if (title.length > PIPELINE_TITLE_MAX) {
-      fail(`${field}.title`, `任务 ${index + 1} 的标题超长（${title.length} 字符 > ${PIPELINE_TITLE_MAX}）`, `title 控制在 ${PIPELINE_TITLE_MAX} 字符以内（它进进度条与阶段简报，只占 1 行）；细节写进 detail。`);
-    }
-    let detail = '';
-    if (Object.hasOwn(task, 'detail') && task.detail !== null) {
-      if (typeof task.detail !== 'string') {
-        fail(`${field}.detail`, `任务 ${index + 1} 的 detail 必须是字符串`, 'detail 传任务详情/验收口径文本；省略或 null = 无详情。');
+  }
+  // 11 prompt-empty / prompt-forbidden
+  for (const node of nodes) {
+    if (node.type === 'agent' || node.type === 'decision') {
+      if (node.prompt.trim() === '') {
+        push('prompt-empty', `节点「${nodeLabel(node)}」缺少提示词（进入时没有内容注入）`, '在右侧属性面板写清这一步要做什么、产出什么', { nodeId: node.id });
+      } else if (node.prompt.length > FLOW_PROMPT_MAX) {
+        push('prompt-empty', `节点「${nodeLabel(node)}」的提示词超长（${node.prompt.length} 字符 > ${FLOW_PROMPT_MAX}）`, '把提示词压缩到上限内；更长的材料放文档或产物文件，在提示词里写路径', { nodeId: node.id });
       }
-      detail = task.detail;
+    } else if (node.prompt !== '') {
+      push('prompt-forbidden', node.type === 'start' ? '开始节点不需要提示词' : '结束节点不需要提示词', '清空提示词', { nodeId: node.id });
     }
-    if (detail.length > PIPELINE_DETAIL_MAX) {
-      fail(`${field}.detail`, `任务 ${index + 1} 的 detail 超长（${detail.length} 字符 > ${PIPELINE_DETAIL_MAX}）`, `detail 控制在 ${PIPELINE_DETAIL_MAX} 字符以内；更长的材料放产物文件，在 detail 里写路径。`);
+  }
+  // 12 branch-desc-missing：多出口节点的非默认边必须有分支说明
+  for (const node of nodes) {
+    const out = outOf(node.id);
+    if (out.length <= 1) continue;
+    for (const edge of out) {
+      if (edge.isDefault === true) continue;
+      const description = edge.description ?? '';
+      if (description.trim() === '') {
+        push('branch-desc-missing', `节点「${nodeLabel(node)}」的分支「${edge.branchKey}」缺少说明`, '写一句「什么情况走这条」，Lead 才能判断', {
+          nodeId: node.id,
+          edgeId: edge.id,
+        });
+      } else if (description.length > FLOW_BRANCH_DESC_MAX) {
+        push('branch-desc-missing', `节点「${nodeLabel(node)}」的分支「${edge.branchKey}」说明超长（${description.length} 字符 > ${FLOW_BRANCH_DESC_MAX}）`, '把分支说明压缩成一句话（≤200 字符）', {
+          nodeId: node.id,
+          edgeId: edge.id,
+        });
+      }
     }
-    const lines = lineCount(detail);
-    if (lines > PIPELINE_DETAIL_MAX_LINES) {
-      fail(`${field}.detail`, `任务 ${index + 1} 的 detail 超行（${lines} 行 > ${PIPELINE_DETAIL_MAX_LINES} 行）`, `detail 控制在 ${PIPELINE_DETAIL_MAX_LINES} 行以内（每阶段简报的注入预算）；更长的材料放产物文件，在 detail 里写路径。`);
-    }
-    return { title, detail };
-  });
-}
-
-/** autoAdvance：布尔，缺省 true（自动推进；false = manual 模式，Lead 用 advance 驱动） */
-function readAutoAdvance(object: Record<string, unknown>): boolean {
-  if (!Object.hasOwn(object, 'autoAdvance') || object.autoAdvance === null) return true;
-  const value = object.autoAdvance;
-  if (typeof value !== 'boolean') {
-    fail('autoAdvance', 'autoAdvance 必须是布尔值', 'autoAdvance 传 true（自动推进，缺省）或 false（manual 模式，阶段由 Lead 用 pipeline_control advance 驱动）。');
   }
-  return value;
-}
 
-/** maxAttempts：整数 1–5，缺省 3（重做轮数上限，设计 §22.7 / D49） */
-function readMaxAttempts(object: Record<string, unknown>): number {
-  if (!Object.hasOwn(object, 'maxAttempts') || object.maxAttempts === null) return PIPELINE_DEFAULT_MAX_ATTEMPTS;
-  const value = object.maxAttempts;
-  if (typeof value !== 'number' || !Number.isInteger(value) || value < 1 || value > PIPELINE_MAX_ATTEMPTS) {
-    fail('maxAttempts', `maxAttempts 必须是 1–${PIPELINE_MAX_ATTEMPTS} 的整数（收到 ${JSON.stringify(value)}）`, `maxAttempts 传 1–${PIPELINE_MAX_ATTEMPTS} 的整数（缺省 ${PIPELINE_DEFAULT_MAX_ATTEMPTS}）：门禁判 fail 后回退重做的轮数上限。`);
-  }
-  return value;
-}
-
-/**
- * `teamagents_pipeline_create` 的请求体 → 收敛后的全量输入（缺省补真值）。
- * `rosterNames` = 房间成员快照的角色名清单（大小写不敏感匹配；stages[].role 归一成快照里的
- * 规范写法）。D57：**不校验生命周期**——task / resident 角色都可以被阶段引用。
- */
-export function readPipelineCreateInput(body: unknown, rosterNames: readonly string[]): PipelineCreateInput {
-  const object = asObject(body);
-  if (!Array.isArray(rosterNames) || rosterNames.length === 0) {
-    fail('roster', '房间名册为空，无法校验阶段角色', '流水线只能在已开启且名册非空的 TeamAgents 房间里声明；先 enable 房间并配置角色。');
-  }
-  return {
-    stages: readPipelineStages(object, rosterNames),
-    tasks: readPipelineTasks(object),
-    autoAdvance: readAutoAdvance(object),
-    maxAttempts: readMaxAttempts(object),
-  };
-}
-
-/**
- * rooms.pipeline 列 JSON → 流水线定义（M12 读路径的降级边界）：
- * - NULL / 空串 / 坏 JSON / 形态不对 → `null`（按「未声明流水线」处理，读路径不崩）；
- * - 缺失字段回填缺省：`autoAdvance=true`、`maxAttempts=3`、`kind` 缺省 `work`；
- * - stages 里的畸形项（非对象 / id 或 role 非空串）按条跳过；过滤后为空 → `null`。
- * 写路径（create 工具）已由 readPipelineCreateInput 校验，这里的容错只服务历史脏数据。
- */
-export function parsePipelineDefinition(raw: string | null | undefined): PipelineDefinition | null {
-  if (raw === null || raw === undefined || raw === '') return null;
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(raw) as unknown;
-  } catch {
-    return null;
-  }
-  if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
-  const object = parsed as Record<string, unknown>;
-  if (!Array.isArray(object.stages)) return null;
-  const stages: PipelineStage[] = [];
-  for (const item of object.stages) {
-    if (item === null || typeof item !== 'object' || Array.isArray(item)) continue;
-    const stage = item as Record<string, unknown>;
-    const id = typeof stage.id === 'string' ? stage.id : '';
-    const role = typeof stage.role === 'string' ? stage.role : '';
-    if (id === '' || role === '') continue;
-    const kind: PipelineStageKind = stage.kind === 'gate' ? 'gate' : 'work';
-    const failTo = typeof stage.failTo === 'string' && stage.failTo !== '' ? stage.failTo : undefined;
-    stages.push(failTo === undefined ? { id, role, kind } : { id, role, kind, failTo });
-  }
-  if (stages.length === 0) return null;
-  const autoAdvance = typeof object.autoAdvance === 'boolean' ? object.autoAdvance : true;
-  const rawMax = object.maxAttempts;
-  const maxAttempts =
-    typeof rawMax === 'number' && Number.isInteger(rawMax) && rawMax >= 1 && rawMax <= PIPELINE_MAX_ATTEMPTS
-      ? rawMax
-      : PIPELINE_DEFAULT_MAX_ATTEMPTS;
-  return { stages, autoAdvance, maxAttempts };
-}
-
-/** 流水线定义 → rooms.pipeline 列 JSON（camelCase 键；failTo 缺省时省略） */
-export function serializePipelineDefinition(definition: PipelineDefinition): string {
-  return JSON.stringify({
-    stages: definition.stages.map((stage) =>
-      stage.failTo === undefined
-        ? { id: stage.id, role: stage.role, kind: stage.kind }
-        : { id: stage.id, role: stage.role, kind: stage.kind, failTo: stage.failTo },
-    ),
-    autoAdvance: definition.autoAdvance,
-    maxAttempts: definition.maxAttempts,
-  });
+  const counts = new Map<FlowIssueCode, number>();
+  for (const issue of issues) counts.set(issue.code, (counts.get(issue.code) ?? 0) + 1);
+  return issues.map((issue) => ({
+    ...issue,
+    state: `当前 ${nodes.length} 节点 · ${edges.length} 边 · ${FLOW_ISSUE_STATE_LABEL[issue.code]} ${counts.get(issue.code) ?? 0} 处`,
+  }));
 }

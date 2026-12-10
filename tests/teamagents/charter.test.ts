@@ -103,19 +103,19 @@ describe('renderMemberCharter（§7.1 模板逐段）', () => {
 describe('M8 临时目录注入（§19.2）', () => {
   const SCRATCH = 'C:\\Users\\dev\\project\\.teamagents\\room-1';
 
-  it('Lead 章程（scratchDir 就绪）：绝对路径 + 单任务成员交接指引', () => {
+  it('Lead 章程（scratchDir 就绪）：绝对路径 + 会话复用指引', () => {
     const text = renderLeadCharter(room([member()], '评审组', SCRATCH), [member()]);
     expect(text).toContain(`本会话临时目录（全群共享，产物与中间文件都放这里）：${SCRATCH}`);
-    expect(text).toContain('单任务成员（名册里标「（单任务）」）在本轮任务内复用同一会话：');
-    expect(text).toContain('同一任务可以反复派给它（修问题、补测），上下文不丢');
-    expect(text).toContain('本轮任务结束（流水线结算或你调 teamagents_reset_team）后它才退场，下一轮重新拉起');
+    expect(text).toContain('成员的会话在任务之间保持可复用');
+    expect(text).toContain('需要换新会话时由你或用户显式重置团队');
+    expect(text).not.toContain('单任务');
     expect(text).not.toContain('一次性');
   });
 
   it('Lead 章程（scratchDir=null 未就绪）：不出现临时目录与交接指引', () => {
     const text = renderLeadCharter(room([member()]), [member()]);
     expect(text).not.toContain('本会话临时目录');
-    expect(text).not.toContain('单任务成员（名册里标「（单任务）」）');
+    expect(text).not.toContain('成员的会话在任务之间保持可复用');
   });
 
   it('成员章程（scratchDir 就绪）：临时目录段 + 收尾列产物路径约定，且在任务段之前', () => {
@@ -133,47 +133,31 @@ describe('M8 临时目录注入（§19.2）', () => {
   });
 });
 
-describe('M8 单任务成员注入（§19.1 / D29-D30；M24 / D80 改写）', () => {
-  it('Lead 章程名册：task 成员行尾标「（单任务）」，resident 不标', () => {
+describe('v1.14：会话策略已移除，名册/章程不再有单任务标注', () => {
+  it('Lead 章程名册：task 残留字段不改变名册行（旧快照里的 lifecycle 被忽略）', () => {
     const members = [
       member({ roleId: 'role-1', name: 'Dev', description: '写代码', lifecycle: 'task' }),
       member({ roleId: 'role-2', name: 'Architect', description: '把关', lifecycle: 'resident' }),
     ];
     const text = renderLeadCharter(room(members), members);
-    expect(text).toContain('- Dev：写代码（单任务）');
+    expect(text).toContain('- Dev：写代码\n');
     expect(text).toContain('- Architect：把关\n');
+    expect(text).not.toContain('（单任务）');
     expect(text).not.toContain('（一次性）');
   });
 
-  it('成员章程名册：本人与同伴的 task 行都带「（单任务）」标记', () => {
-    const members = [
-      member({ roleId: 'role-1', name: 'Dev', lifecycle: 'task' }),
-      member({ roleId: 'role-2', name: 'Architect', description: '把关', lifecycle: 'task' }),
-    ];
-    const text = renderMemberCharter(room(members), members[0]!, '干活');
-    expect(text).toContain('- Dev：写代码（单任务）');
-    expect(text).toContain('- Architect：把关（单任务）');
-  });
-
-  it('成员章程本人是 task：注入本轮复用语义行（工作方式之后、名册之前）', () => {
-    const text = renderMemberCharter(room([member({ lifecycle: 'task' })]), member({ lifecycle: 'task' }), '干活');
-    const semantics = '你是单任务成员：本轮任务内会一直复用本会话（可被反复派发，上下文保留）；本轮任务结束时退场，下一轮重新拉起。';
-    expect(text).toContain(semantics);
-    expect(text.indexOf('你是单任务成员')).toBeGreaterThan(text.indexOf('工作方式：'));
-    expect(text.indexOf('你是单任务成员')).toBeLessThan(text.indexOf('群成员名册'));
-    expect(text).not.toContain('上下文不跨任务保留'); // 旧语义不得回退
-  });
-
-  it('成员章程本人是 resident：不注入本轮复用行；名册里他人是 task 也不影响本人行', () => {
-    const members = [member({ lifecycle: 'resident' }), member({ roleId: 'role-2', name: 'Architect', lifecycle: 'task' })];
+  it('成员章程：不再注入单任务语义行，名册行不带策略标记', () => {
+    const members = [member({ lifecycle: 'task' }), member({ roleId: 'role-2', name: 'Architect', lifecycle: 'task' })];
     const text = renderMemberCharter(room(members), members[0]!, '干活');
     expect(text).not.toContain('你是单任务成员');
+    expect(text).not.toContain('（单任务）');
+    expect(text).toContain('- Dev：写代码');
+    expect(text).toContain('- Architect：');
   });
 
-  it('scratchDir + task 同时就绪：两类注入共存（成员章程）', () => {
+  it('scratchDir 就绪：临时目录段仍在（与会话策略无关）', () => {
     const SCRATCH = '/home/dev/project/.teamagents/room-1';
-    const text = renderMemberCharter(room([member({ lifecycle: 'task' })], '评审组', SCRATCH), member({ lifecycle: 'task' }), '干活');
-    expect(text).toContain('你是单任务成员');
+    const text = renderMemberCharter(room([member()], '评审组', SCRATCH), member(), '干活');
     expect(text).toContain(`本会话临时目录（临时文件与中间产物写这里）：${SCRATCH}`);
   });
 });

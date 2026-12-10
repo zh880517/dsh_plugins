@@ -33,8 +33,6 @@ import {
   type IdGen,
 } from '../../plugins/teamagents/src/db.js';
 import { duplicateTeam } from '../../plugins/teamagents/src/duplicate.js';
-import { buildStageBriefing } from '../../plugins/teamagents/src/pipeline.js';
-import type { RoomTask } from '../../plugins/teamagents/src/pipeline-tasks.js';
 import {
   enableRoom,
   getRoomState,
@@ -45,11 +43,7 @@ import {
   type RoomMemberSnapshot,
 } from '../../plugins/teamagents/src/rooms.js';
 import { NodeSqliteDb } from '../../plugins/teamagents/src/sqlite.js';
-import {
-  FieldValidationError,
-  TEAM_PROMPT_MAX,
-  type PipelineDefinition,
-} from '../../plugins/teamagents/src/validation.js';
+import { FieldValidationError, TEAM_PROMPT_MAX } from '../../plugins/teamagents/src/validation.js';
 
 function openMemoryDb(): NodeSqliteDb {
   const db = new NodeSqliteDb(':memory:');
@@ -143,24 +137,24 @@ function seedV9Database(file: string): void {
 }
 
 describe('迁移 v10（M16：teams.prompt + rooms.team_prompt，只追加）', () => {
-  it('MIGRATIONS 追加到 12 段；新库 user_version=12、迁移记录 [1..12]；两列 NOT NULL DEFAULT 空串', () => {
-    expect(MIGRATIONS).toHaveLength(12);
+  it('MIGRATIONS 追加到 13 段；新库 user_version=13、迁移记录 [1..13]；两列 NOT NULL DEFAULT 空串', () => {
+    expect(MIGRATIONS).toHaveLength(13);
     const db = openMemoryDb();
-    expect(db.userVersion()).toBe(12);
-    expect(migrationVersions(db)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
+    expect(db.userVersion()).toBe(13);
+    expect(migrationVersions(db)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]);
     expect(columnInfo(db, 'teams', 'prompt')).toEqual({ notnull: 1, dflt_value: "''" });
     expect(columnInfo(db, 'rooms', 'team_prompt')).toEqual({ notnull: 1, dflt_value: "''" });
     db.close();
   });
 
-  it('v9 库升级到 v12：既有分组/房间/成员全保留，两列由 DEFAULT 回填空串（无回填）、roles 无 lifecycle 列、重开幂等', () => {
+  it('v9 库升级到 v13：既有分组/房间/成员全保留，两列由 DEFAULT 回填空串（无回填）、roles 无 lifecycle 列、重开幂等', () => {
     const file = path.join(tmp, 'v9-upgrade.db');
     seedV9Database(file);
 
     const db = new NodeSqliteDb(file);
     migrateSchema(db);
-    expect(db.userVersion()).toBe(12);
-    expect(migrationVersions(db)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]); // v10–v12 各只追加一条记录
+    expect(db.userVersion()).toBe(13);
+    expect(migrationVersions(db)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]); // v10–v12 各只追加一条记录
 
     // 旧分组行原样保留，prompt 由 DEFAULT 回填 ''
     const team = getTeam(db, 'team-old')!;
@@ -185,8 +179,8 @@ describe('迁移 v10（M16：teams.prompt + rooms.team_prompt，只追加）', (
     // 重开幂等：再次 migrate 不重复追加迁移记录、数据不丢
     const reopened = new NodeSqliteDb(file);
     migrateSchema(reopened);
-    expect(reopened.userVersion()).toBe(12);
-    expect(migrationVersions(reopened)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
+    expect(reopened.userVersion()).toBe(13);
+    expect(migrationVersions(reopened)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]);
     expect(getTeam(reopened, 'team-old')?.prompt).toBe('');
     reopened.close();
   });
@@ -356,7 +350,6 @@ function snapshotMember(overrides: Partial<RoomMemberSnapshot> & { roleId?: stri
     reasoningEffort: overrides.reasoningEffort ?? '',
     color: overrides.color ?? 'green',
     avatar: overrides.avatar ?? '',
-    lifecycle: overrides.lifecycle ?? 'resident',
     agentPreset: overrides.agentPreset ?? '',
   };
 }
@@ -368,8 +361,51 @@ function leadRoom(overrides: Partial<LeadRoom> = {}): LeadRoom {
     scratchDir: overrides.scratchDir ?? null,
     teamPrompt: overrides.teamPrompt ?? '',
     members: overrides.members ?? [snapshotMember()],
-    pipeline: overrides.pipeline ?? null,
   };
+}
+
+/** 工具执行错误的断言：抛错且 message 含给定关键词、三段式恰好三行 */
+async function expectToolError(promise: Promise<unknown>, ...phrases: string[]): Promise<Error> {
+  const error = await promise.then(
+    () => new Error('应当抛错'),
+    (cause: unknown) => cause as Error,
+  );
+  expect(error.message).not.toBe('应当抛错');
+  expect(error.message.split('\n')).toHaveLength(3);
+  for (const phrase of phrases) expect(error.message).toContain(phrase);
+  return error;
+}
+/** 配置工具注册的捕获形态（本文件只消费 teamagents_team） */
+interface RegisteredConfigTool {
+  name: string;
+  description: string;
+  parameters: { properties: Record<string, Record<string, unknown>>; required?: string[] };
+  output: { schema: Record<string, unknown> };
+  execute: (args: Record<string, unknown>, exec?: unknown) => Promise<Record<string, any>>;
+  when: (context: { agent?: { id?: unknown } }) => boolean;
+}
+
+function mountConfigTools(deps: ConfigToolsDeps): RegisteredConfigTool[] {
+  const tools: RegisteredConfigTool[] = [];
+  const ctx = {
+    tools: {
+      register(
+        definition: Omit<RegisteredConfigTool, 'when'>,
+        options: { when: RegisteredConfigTool['when'] },
+      ) {
+        tools.push({ ...definition, when: options.when });
+        return () => {};
+      },
+    },
+  };
+  registerConfigTools(ctx as never, deps);
+  return tools;
+}
+
+function teamToolOf(tools: RegisteredConfigTool[]): RegisteredConfigTool {
+  const tool = tools.find((entry) => entry.name === 'teamagents_team');
+  if (tool === undefined) throw new Error('工具 teamagents_team 未注册');
+  return tool;
 }
 
 describe('enable 快照（M16 / D71：按分组复制 teams.prompt，手选 roleIds 为 \'\'，改分组不影响已开启房间）', () => {
@@ -483,16 +519,8 @@ describe('章程注入（M16 / D72：Lead 在「派发协议」前、成员在�
 
   it('成员章程：teamPrompt 为空串 / 缺字段 → 与 M16 前逐字一致（字符串级断言）', () => {
     expect(renderMemberCharter(leadRoom({ teamPrompt: '' }), snapshotMember(), '实现登录模块并自测')).toBe(LEGACY_MEMBER_CHARTER);
-    const legacyRoom = { sessionId: 'room-1', teamName: '评审组', scratchDir: null, members: [snapshotMember()] } as LeadRoom;
+    const legacyRoom = { sessionId: 'room-1', teamName: '评审组', scratchDir: null, teamPrompt: '', members: [snapshotMember()] } as LeadRoom;
     expect(renderMemberCharter(legacyRoom, snapshotMember(), '实现登录模块并自测')).toBe(LEGACY_MEMBER_CHARTER);
-  });
-
-  it('流水线房间：团队约定仍只出现一次（不在流水线段重复注入，D72）', () => {
-    const room = leadRoom({ teamPrompt: PROMPT, pipeline: { stages: 3, tasks: 2, autoAdvance: true } });
-    const text = renderLeadCharter(room, room.members);
-    expect(text).toContain('本房间已声明开发流水线');
-    expect(text.match(/团队约定（分组级 · Host 注入）：/g)).toHaveLength(1);
-    expect(text.indexOf('团队约定（分组级 · Host 注入）：')).toBeLessThan(text.indexOf('本房间已声明开发流水线'));
   });
 
   it('enable 后的房间（快照路径）渲染出的章程带约定；旧 v9 房间（快照为空）零注入', async () => {
@@ -519,143 +547,6 @@ describe('章程注入（M16 / D72：Lead 在「派发协议」前、成员在�
     db.close();
   });
 });
-
-describe('流水线阶段简报（M16 / D72：约定只进章程，简报两条路径都不重复注入）', () => {
-  const PIPELINE_PROMPT = '流水线约定正文\n- 每轮先对齐口径\n- 产物落到 scratch';
-  const SECTION_TITLE = '团队约定（分组级 · Host 注入）：';
-
-  /** 真房间（enable 带团队约定）→ DispatchRoom；任务行按 `RoomTask` 契约给最小合法值 */
-  async function pipelineRoom(): Promise<{ db: NodeSqliteDb; gen: IdGen; room: ReturnType<typeof loadDispatchRoom> }> {
-    const db = openMemoryDb();
-    const gen = makeIdGen();
-    const role = createRole(db, { name: 'Dev' }, gen);
-    const team = createTeam(db, { name: '流水线组', prompt: PIPELINE_PROMPT, roleIds: [role.id] }, gen);
-    await enableRoom(db, { sessionId: 'room-pipeline', teamId: team.id }, alwaysDeps(gen));
-    return { db, gen, room: loadDispatchRoom(db, 'room-pipeline') };
-  }
-
-  const definition: PipelineDefinition = {
-    stages: [
-      { id: 'dev', role: 'Dev', kind: 'work' },
-      { id: 'review', role: 'Dev', kind: 'gate', failTo: 'dev' },
-    ],
-    autoAdvance: true,
-    maxAttempts: 3,
-  };
-
-  function taskRow(): RoomTask {
-    return {
-      roomId: 'room-pipeline',
-      taskId: 'task-1',
-      seq: 1,
-      title: '实现登录接口',
-      detail: '验收：登录成功',
-      stage: 'dev',
-      stageStatus: 'running',
-      stageChild: 'child-1',
-      attempts: 1,
-      dispatchNo: 1,
-      status: 'active',
-      artifacts: [],
-      handoff: '',
-      handoffPath: null,
-      createdAt: '2026-12-03T00:00:01.0000Z',
-      updatedAt: '2026-12-03T00:00:02.0000Z',
-    };
-  }
-
-  it('fresh 首派：简报源文本不含约定段，成员章程（startActivation 首 prompt）含且只含一次', async () => {
-    const { db, room } = await pipelineRoom();
-    try {
-      if (room === undefined) throw new Error('房间未开启');
-      expect(room.teamPrompt).toBe(PIPELINE_PROMPT);
-      const stage = definition.stages[0]!;
-      const briefing = buildStageBriefing(room, definition, taskRow(), stage);
-
-      // 简报组装（pipeline.ts buildStageBriefing）= fresh 的 spawnTask/spawnContext 与 sticky 的
-      // promptText 的共同源文本：三处都不得携带约定段（约定只在章程里，避免每阶段重复占 token）
-      for (const text of [briefing.taskBody, briefing.context, briefing.promptText]) {
-        expect(text).not.toContain(SECTION_TITLE);
-        expect(text).not.toContain(PIPELINE_PROMPT);
-      }
-      // fresh 首派：deliverToMember 的首 prompt = 成员章程（dispatch.ts:440），章程里含约定（且仅一次）
-      const member = room.members[0]!;
-      const freshCharter = renderMemberCharter(
-        room,
-        member,
-        briefing.taskBody,
-        briefing.context === '' ? undefined : briefing.context,
-        briefing.taskLabel,
-      );
-      expect(freshCharter).toContain(`\n\n${SECTION_TITLE}\n${PIPELINE_PROMPT}`);
-      expect(freshCharter.match(/团队约定（分组级 · Host 注入）：/g)).toHaveLength(1);
-    } finally {
-      db.close();
-    }
-  });
-
-  it('sticky 续派：复用通道只送简报 promptText（不含约定/不含章程），不在续派里重复注入', async () => {
-    const { db, room } = await pipelineRoom();
-    try {
-      if (room === undefined) throw new Error('房间未开启');
-      // sticky 续派走 resident 成员：deliverToMember 复用分支只发 delivery.promptText
-      // （pipeline.ts:906 → dispatch.ts:420），而不是重新渲染章程 —— 约定已在首次拉起的章程里
-      const stage = definition.stages[1]!;
-      const briefing = buildStageBriefing(room, definition, taskRow(), stage);
-      expect(briefing.promptText).toContain('[流水线任务]');
-      expect(briefing.promptText).not.toContain(SECTION_TITLE);
-      expect(briefing.promptText).not.toContain(PIPELINE_PROMPT);
-      expect(briefing.promptText).not.toContain('[TeamAgents 成员章程');
-      // 对照：同一成员若重新走进章程路径，约定仍在（不会因为简报不注入而丢失）
-      const member = room.members[0]!;
-      const charter = renderMemberCharter(room, member, briefing.taskBody, undefined, briefing.taskLabel);
-      expect(charter).toContain(`${SECTION_TITLE}\n${PIPELINE_PROMPT}`);
-    } finally {
-      db.close();
-    }
-  });
-});
-
-// ———————————————— 工具面：teamagents_team 的 prompt 往返 / schema / changed ————————————————
-
-interface RegisteredTool {
-  name: string;
-  description: string;
-  parameters: Record<string, any>;
-  output: { schema: Record<string, any>; render: (args: unknown, value: unknown) => Array<{ type: 'text'; text: string }> };
-  execute: (args: unknown, exec?: unknown) => Promise<any>;
-}
-
-function mountConfigTools(deps: ConfigToolsDeps): RegisteredTool[] {
-  const tools: RegisteredTool[] = [];
-  const ctx = {
-    tools: {
-      register(definition: RegisteredTool, _options: { when: () => boolean }) {
-        tools.push(definition);
-        return () => {};
-      },
-    },
-  };
-  registerConfigTools(ctx as never, deps);
-  return tools;
-}
-
-function teamToolOf(tools: RegisteredTool[]): RegisteredTool {
-  const tool = tools.find((entry) => entry.name === 'teamagents_team');
-  if (tool === undefined) throw new Error('没有注册 teamagents_team');
-  return tool;
-}
-
-/** 工具执行错误的断言：抛错且 message 含给定关键词 */
-async function expectToolError(promise: Promise<unknown>, ...phrases: string[]): Promise<Error> {
-  const error = await promise.then(
-    () => new Error('应当抛错'),
-    (cause: unknown) => cause as Error,
-  );
-  expect(error.message).not.toBe('应当抛错');
-  for (const phrase of phrases) expect(error.message).toContain(phrase);
-  return error;
-}
 
 describe('teamagents_team 工具（M16 / D71：create/update 的 prompt、input/output schema、changed）', () => {
   it('create 带 prompt → 回执视图含全文；省略 → 空串；list 默认只给 hasPrompt（不含全文）', async () => {

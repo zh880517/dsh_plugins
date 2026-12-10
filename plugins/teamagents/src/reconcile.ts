@@ -1,35 +1,27 @@
 // 房间活性对账（M14 / D63，设计 §24.4）：用宿主 `subagents.listDescendants(roomSessionId)`
-// 做**唯一**活性兜底，解掉「漏 subagent/end 事件 → 成员行 / 流水线阶段卡 running、只能人工
-// retry」这条债务（§17 局限 10 / §22.13）。
+// 做**唯一**活性兜底，解掉「漏 subagent/end 事件 → 成员行卡 running、只能人工干预」这条债务。
 //
 // 证据口径（保守，只认强证据；不可自行放宽）：
 // - 一次列举，只认 `kind:'child'` 行的 `id` + `activity`；`kind:'diagnostic'`（坏分支诊断）
 //   忽略，未知 activity 形态也不猜。
 // - 只有 `activity === 'inactive'` 算有效证据，其口径是「**未在运行（非驻留）**」——只说明
 //   当下没有在跑的 run，不保证会话已结束、更不携带结束原因（收口按「未知结束原因」处理）：
-//   成员行 `running` 且 child 命中 → 一律置 `idle`（M24 / D80：两种会话策略同口径——对账不是
-//   用户动作，不能替用户结束一轮，所以单任务成员也不在这里退场），并播报一条 system
-//   「<名> 已失联（对账纠正）：按结束处理」。
+//   成员行 `running` 且 child 命中 → 一律置 `idle`（对账不是用户动作，不能替用户结束一轮），
+//   并播报一条 system「<名> 已失联（对账纠正）：按结束处理」。
 // - child **不在列表里**（宿主明确「缺失的 Session 被省略」）→ 不作为证据，状态不动
 //   （目录不可达 / 宿主版本差异都会造成缺失，避免误杀）。
 // - 列举抛错 / 服务缺失 / 超时 / 调用取消 → 整体 `unavailable`，**零写入**。
 // - 行不是 `running` → 不动作（对账可重复调用、幂等）。
 //
-// 流水线阶段同口径：`room_tasks` active 行且 `stage_status='running'` 且 `stage_child`
-// 命中 inactive → **只**把房间 `pipeline_status` 置 `paused` 并播报；**绝不猜 verdict**
-// （对齐 D47）：不判 pass/fail、不改 attempts、不动 room_tasks 的 stage 字段。调用方用
-// `pipeline_control retry / rebuild / skip` 继续。`pipeline_status` 已是 paused 时不重复
-// 播报、不计数（状态没变，对账幂等）。
+// v1.14（M28）：流水线已被删除，对账只剩成员行收口（不再有阶段的兜底暂停）。
 //
 // 成本纪律：每次触发 ≤1 次 `listDescendants`（读会话目录、不加载/不恢复 Agent），带 5s
 // 超时（AbortSignal）；无定时器/轮询。纯逻辑：不 import node:；数据库访问只经
 // SqlDatabase/SqlWriter；时钟由 IdGen 注入。
 import type { IdGen, SqlWriter } from './db.js';
-import { getActiveRoomTask, getPipelineStatus, setPipelineStatus } from './pipeline-tasks.js';
 import {
   loadDispatchRoom,
   markMemberInactive,
-  postPipelineSystemMessage,
   postSystemMessage,
   RoomError,
   type DispatchMember,
@@ -79,8 +71,6 @@ export interface ReconcileResult {
   readonly status: ReconcileStatus;
   /** 被纠正的成员行数（一律置回 idle） */
   readonly correctedMembers: number;
-  /** 被暂停的流水线阶段数（一房最多一个 active 任务，因此只可能是 0 或 1） */
-  readonly correctedStages: number;
   /** 被纠正的成员名（按名册顺序；播报已落库，这里供工具结果与诊断回显） */
   readonly correctedMemberNames: readonly string[];
   /** unavailable 的原因（status='ok' 时为空串）；调用方据此如实回报「仍按旧状态」 */
@@ -89,12 +79,12 @@ export interface ReconcileResult {
 
 /** 零写入的不可用结论 */
 function unavailable(reason: string): ReconcileResult {
-  return { status: 'unavailable', correctedMembers: 0, correctedStages: 0, correctedMemberNames: [], reason };
+  return { status: 'unavailable', correctedMembers: 0, correctedMemberNames: [], reason };
 }
 
 /** 零改动的成功结论（对账跑通、没有需要纠正的行） */
 function nothingToDo(): ReconcileResult {
-  return { status: 'ok', correctedMembers: 0, correctedStages: 0, correctedMemberNames: [], reason: '' };
+  return { status: 'ok', correctedMembers: 0, correctedMemberNames: [], reason: '' };
 }
 
 /**
@@ -232,21 +222,9 @@ export async function reconcileRoom(
       activities.get(member.childSessionId) === 'inactive',
   );
 
-  // 流水线阶段同口径：active 任务的 running 阶段 child 命中 inactive → 只暂停闸门。
-  const activeTask = getActiveRoomTask(db, roomId);
-  const lostStage =
-    activeTask !== undefined &&
-    activeTask.stageStatus === 'running' &&
-    activeTask.stageChild !== null &&
-    activities.get(activeTask.stageChild) === 'inactive'
-      ? activeTask
-      : undefined;
-  // 闸门已经 paused 时不再重复播报/计数（状态没变；阶段台账保持原样等人工 retry/skip）
-  const shouldPause = lostStage !== undefined && getPipelineStatus(db, roomId) !== 'paused';
+  if (lostMembers.length === 0) return nothingToDo();
 
-  if (lostMembers.length === 0 && !shouldPause) return nothingToDo();
-
-  // 单事务：成员行收口 + 系统播报 + 闸门暂停。写入前已确认证据；`markMemberInactive`
+  // 单事务：成员行收口 + 系统播报。写入前已确认证据；`markMemberInactive`
   // 带 child + running 守卫（重复调用/并发事件不覆盖新行），计数以实际落库为准。
   const outcome = db.transaction(() => {
     let correctedMembers = 0;
@@ -262,26 +240,7 @@ export async function reconcileRoom(
       correctedMemberNames.push(member.name);
       postSystemMessage(db, roomId, `${member.name} 已失联（对账纠正）：按结束处理`, deps.gen);
     }
-    let correctedStages = 0;
-    if (shouldPause && lostStage !== undefined) {
-      if (setPipelineStatus(db, roomId, 'paused')) {
-        correctedStages = 1;
-        // 成员失联是成员播报（无徽标）；流水线暂停是用户可见的流水线状态变更，
-        // 与 M12 的 6 个播报点同形状（meta.pipeline 供客户端渲染徽标 chip）。
-        postPipelineSystemMessage(db, {
-          roomId,
-          content: `${lostStage.stage} 阶段的子会话已不在运行（对账纠正），流水线已暂停`,
-          meta: {
-            taskId: lostStage.taskId,
-            seq: lostStage.seq,
-            stage: lostStage.stage,
-            round: Math.max(lostStage.attempts, 1),
-          },
-          ts: deps.gen.now(),
-        });
-      }
-    }
-    return { correctedMembers, correctedStages, correctedMemberNames };
+    return { correctedMembers, correctedMemberNames };
   })();
 
   return { status: 'ok', ...outcome, reason: '' };

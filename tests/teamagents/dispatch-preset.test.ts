@@ -102,11 +102,7 @@ async function seedPresetRoom(): Promise<Seeded> {
     db,
     {
       name: 'preset 阵容',
-      members: [
-        { roleId: bound.id, lifecycle: 'resident' },
-        { roleId: plain.id, lifecycle: '' },
-        { roleId: tasker.id, lifecycle: 'task' },
-      ],
+      roleIds: [bound.id, plain.id, tasker.id],
     },
     gen,
   );

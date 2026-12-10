@@ -259,7 +259,7 @@ describe('M8：单任务成员被停止后退场', () => {
     // 会话策略只能由预分组设置（M24 / D80：角色库已无 lifecycle）
     const team = createTeam(
       db,
-      { name: '混合阵容', members: [{ roleId: tasker.id, lifecycle: 'task' }, { roleId: resident.id, lifecycle: 'resident' }] },
+      { name: '混合阵容', roleIds: [tasker.id, resident.id] },
       gen,
     );
     const roomId = 'room-life';
@@ -280,8 +280,8 @@ describe('M8：单任务成员被停止后退场', () => {
       interruptMember(db, { sessionId: roomId, roleId: tasker.id }, { gen: makeIdGen() }),
     );
     expect(taskError.code).toBe('member-not-stoppable');
-    expect(taskError.summary).toContain('「已退场」');
-    expect(taskError.state).toContain('Tasker（已退场）');
+    expect(taskError.summary).toContain('「已结束」');
+    expect(taskError.state).toContain('Tasker（已结束）');
 
     // 常驻成员对照：ended 仍是「已结束」
     setMember(db, roomId, resident.id, 'child-helper', 'ended');
@@ -289,7 +289,7 @@ describe('M8：单任务成员被停止后退场', () => {
       interruptMember(db, { sessionId: roomId, roleId: resident.id }, { gen: makeIdGen() }),
     );
     expect(residentError.state).toContain('Helper（已结束）');
-    expect(residentError.state).toContain('Tasker（已退场）');
+    expect(residentError.state).toContain('Tasker（已结束）');
     db.close();
   });
 });

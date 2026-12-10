@@ -512,15 +512,15 @@ describe('预分组表单脏检查（P1-7）', () => {
   });
 
   // M24：表单只持有两态——旧数据（无覆盖）装载即归一成 resident；只有真正换了策略才算脏
-  it('成员会话策略：旧数据初值归一成 resident；换成单任务才算改动（旧值空串不假脏）', () => {
+  it('组成员顺序参与脏检查（v1.14：不再有会话策略字段）', () => {
     const base = teamFormValues(initial);
-    expect(base.memberLifecycles).toEqual({ 'role-a': 'resident', 'role-b': 'resident' });
-    expect(isTeamFormDirty(initial, { ...base, memberLifecycles: { ...base.memberLifecycles, 'role-a': 'task' } })).toBe(true);
-    // 旧值 '' 与 'resident' 是同一策略：写成空串不产生假脏
-    expect(isTeamFormDirty(initial, { ...base, memberLifecycles: { ...base.memberLifecycles, 'role-b': '' } })).toBe(false);
+    expect(base.memberIds).toEqual(['role-a', 'role-b']);
+    expect(base).not.toHaveProperty('memberLifecycles');
+    expect(isTeamFormDirty(initial, base)).toBe(false);
+    expect(isTeamFormDirty(initial, { ...base, memberIds: ['role-b', 'role-a'] })).toBe(true);
+    expect(isTeamFormDirty(initial, { ...base, memberIds: ['role-a'] })).toBe(true);
   });
 });
-
 describe('编辑对象切换判定（P1-7）', () => {
   it('没在编辑 / 表单没改 / 点的就是当前对象 → 直接切（不打扰）', () => {
     expect(editSwitchNeedsConfirm(undefined, 'role-b', true)).toBe(false);

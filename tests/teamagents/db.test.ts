@@ -220,77 +220,29 @@ describe('预分组 CRUD', () => {
 
     expect(team.name).toBe('评审组');
     expect(team.roles.map((entry) => entry.roleId)).toEqual([r2.id, r1.id]);
-    expect(team.roles[0]).toEqual({ roleId: r2.id, name: 'R2', description: '', color: 'green', sort: 0, lifecycle: 'resident', lifecycleOverride: '' });
-    expect(team.roles[1]).toEqual({ roleId: r1.id, name: 'R1', description: '一号', color: 'red', sort: 1, lifecycle: 'resident', lifecycleOverride: '' });
+    expect(team.roles[0]).toEqual({ roleId: r2.id, name: 'R2', description: '', color: 'green', sort: 0 });
+    expect(team.roles[1]).toEqual({ roleId: r1.id, name: 'R1', description: '一号', color: 'red', sort: 1 });
+    expect(team.kind).toBe('plain');
+    expect(team.graph).toBeNull();
 
     expect(listTeams(db)).toEqual([team]);
     expect(countTeams(db)).toBe(1);
     db.close();
   });
 
-  it('预分组名册成员不再带角色 lifecycle（M24 / D80）：角色库已无该字段，生效值只来自分组覆盖', () => {
+  it('预分组名册成员不再有 lifecycle / lifecycleOverride（v1.14）；角色库也不带该字段', () => {
     const db = openMemoryDb();
     const gen = makeIdGen();
     const first = createRole(db, { name: 'First' }, gen);
-    const second = createRole(db, { name: 'Second' }, gen);
-    const team = createTeam(db, { name: '混合组', roleIds: [first.id, second.id] }, gen);
-
-    // 未覆盖的成员一律按常驻生效（没有「角色库默认值」可跟随）
-    expect(team.roles.map((entry) => `${entry.name}:${entry.lifecycle}:${entry.lifecycleOverride}`)).toEqual([
-      'First:resident:',
-      'Second:resident:',
-    ]);
-    expect(getTeam(db, team.id)).toEqual(team);
-
-    // 角色库本身没有 lifecycle：改角色的其它字段不影响名册生效值
     updateRole(db, first.id, { agentPreset: 'cordis' }, gen);
-    expect(listTeams(db)[0]?.roles.map((entry) => entry.lifecycle)).toEqual(['resident', 'resident']);
     expect(getRole(db, first.id)).not.toHaveProperty('lifecycle');
-    db.close();
-  });
-
-  it('分组级会话策略（M24 / D80：覆盖是**唯一**来源）：members 落覆盖、listTeams/getTeam 派生生效值；省略 = 常驻', () => {
-    const db = openMemoryDb();
-    const gen = makeIdGen();
-    const resident = createRole(db, { name: 'Resident' }, gen);
-    const oneShot = createRole(db, { name: 'OneShot' }, gen);
-    const team = createTeam(
-      db,
-      {
-        name: '覆盖组',
-        members: [
-          { roleId: resident.id, lifecycle: 'task' },
-          { roleId: oneShot.id },
-        ],
-      },
-      gen,
-    );
-    expect(team.roles.map((entry) => [entry.lifecycle, entry.lifecycleOverride])).toEqual([
-      ['task', 'task'],
-      ['resident', ''],
-    ]);
-    expect(listTeams(db)[0]).toEqual(team);
+    const team = createTeam(db, { name: '混合组', roleIds: [first.id] }, gen);
+    expect(team.roles[0]).not.toHaveProperty('lifecycle');
+    expect(team.roles[0]).not.toHaveProperty('lifecycleOverride');
+    expect(team.kind).toBe('plain');
     expect(getTeam(db, team.id)).toEqual(team);
-
-    // 改成反向覆盖 / 回到跟随：生效值与覆盖值同步派生
-    const updated = updateTeam(
-      db,
-      team.id,
-      {
-        members: [
-          { roleId: resident.id },
-          { roleId: oneShot.id, lifecycle: 'resident' },
-        ],
-      },
-      gen,
-    );
-    expect(updated?.roles.map((entry) => [entry.lifecycle, entry.lifecycleOverride])).toEqual([
-      ['resident', ''],
-      ['resident', 'resident'],
-    ]);
     db.close();
   });
-
   it('分组名可重复、可含空格；roleIds 缺省为空', () => {
     const db = openMemoryDb();
     const gen = makeIdGen();
@@ -395,7 +347,7 @@ describe('迁移', () => {
     const records = second.prepare('SELECT version FROM ta_migrations ORDER BY version ASC').all() as Array<{
       version: number;
     }>;
-    expect(records.map((row) => row.version)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
+    expect(records.map((row) => row.version)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]);
     second.close();
   });
 
@@ -433,7 +385,7 @@ describe('迁移', () => {
 
     const db = new NodeSqliteDb(file);
     migrateSchema(db);
-    expect(db.userVersion()).toBe(12);
+    expect(db.userVersion()).toBe(13);
     // v1 数据原样保留（v5/v6 回填 agent_preset / avatar 空串；v11 删掉 roles.lifecycle 列）
     expect(getRole(db, 'role-keep')).toMatchObject({
       name: 'Keeper',
@@ -454,7 +406,7 @@ describe('迁移', () => {
       expect(row.n).toBe(0);
     }
     const records = db.prepare('SELECT version FROM ta_migrations ORDER BY version ASC').all() as Array<{ version: number }>;
-    expect(records.map((row) => row.version)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
+    expect(records.map((row) => row.version)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]);
     // v2 表写入读回可用（快照列 + 去重键形状）
     db.prepare(
       "INSERT INTO rooms (id, team_id, team_name, status, enabled_at, last_activity) VALUES ('s-1', NULL, NULL, 'active', 't1', 't1')",
@@ -506,7 +458,7 @@ describe('迁移', () => {
 
     const db = new NodeSqliteDb(file);
     migrateSchema(db);
-    expect(db.userVersion()).toBe(12);
+    expect(db.userVersion()).toBe(13);
     // v2 房间数据原样保留（升级不丢数据）；v4–v7 只加列：旧房间 scratch_dir 为 NULL
     const member = db.prepare('SELECT snapshot, child_session_id, child_name, member_status, dispatch_count FROM room_members WHERE room_id = ?').get('s-2') as {
       snapshot: string; child_session_id: string; child_name: string; member_status: string; dispatch_count: number;
@@ -517,12 +469,12 @@ describe('迁移', () => {
     // 索引存在且只建一次（重开幂等：v3 不重复追加记录）
     expect(childIndexColumns(db)).toEqual(['child_session_id']);
     const records = db.prepare('SELECT version FROM ta_migrations ORDER BY version ASC').all() as Array<{ version: number }>;
-    expect(records.map((row) => row.version)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
+    expect(records.map((row) => row.version)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]);
     db.close();
 
     const reopened = new NodeSqliteDb(file);
     migrateSchema(reopened); // 重开幂等
-    expect(reopened.userVersion()).toBe(12);
+    expect(reopened.userVersion()).toBe(13);
     expect(childIndexColumns(reopened)).toEqual(['child_session_id']);
     reopened.close();
   });

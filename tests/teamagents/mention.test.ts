@@ -448,11 +448,7 @@ describe('M8：member 气泡产物 artifacts 与 state 文案', () => {
       db,
       {
         name: '混合阵容',
-        members: [
-          { roleId: worker.id, lifecycle: 'task' },
-          { roleId: other.id, lifecycle: 'task' },
-          { roleId: dev.id, lifecycle: 'resident' },
-        ],
+        roleIds: [worker.id, other.id, dev.id],
       },
       gen,
     );
@@ -466,7 +462,7 @@ describe('M8：member 气泡产物 artifacts 与 state 文案', () => {
       mentionInRoom(db, mentionInput('child-worker', 'Nobody'), depsOf(fakeSubagents(), db)),
       'member-not-found',
     );
-    expect(error.state).toContain('OtherTasker（已退场）');
+    expect(error.state).toContain('OtherTasker（已结束）');
     expect(error.state).toContain('Dev（已结束）');
     expect(error.state).toContain('Worker（工作中）'); // M24 / D80 中文标签
     db.close();
