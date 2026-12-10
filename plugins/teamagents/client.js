@@ -171,8 +171,138 @@ var ZH = {
 	"flow.editor.ready": "就绪",
 	"flow.editor.save": "保存",
 	"flow.editor.loading": "读取流程图…",
-	"flow.editor.placeholder": "流程编辑器（M28-5）",
 	"flow.editor.graphBrokenHint": "用一份合法的流程图重新保存即可修复（模式创建后不可更改，不能改成普通任务组）。",
+	"flow.editor.tag": "流程图",
+	"flow.editor.undo": "撤销",
+	"flow.editor.redo": "重做",
+	"flow.editor.validate": "校验",
+	"flow.editor.autoLayout": "自动布局",
+	"flow.editor.saved": "已保存",
+	"flow.editor.validating": "校验中…",
+	"flow.editor.saving": "保存中…",
+	"flow.editor.saveBlocked": "校验未通过 · 保存已阻止",
+	"flow.editor.savedToast": "流程已保存（{nodes} 节点 · {edges} 分支，成员：{members}）",
+	"flow.editor.saveFailed": "保存失败",
+	"flow.editor.saveFailedHint": "画布内容没有改动；按提示修好后再试一次。",
+	"flow.editor.nameMissing": "请填写分组名称",
+	"flow.editor.meta": "{nodes} 节点 · {edges} 分支",
+	"flow.editor.nodeDisabled": "流程过大，不能再加节点（节点 ≤40、边 ≤80）",
+	"flow.editor.empty": "画布还是空的：从左侧节点库添加「开始」与后续节点，拖右侧圆点连线。",
+	"flow.editor.zoomIn": "放大",
+	"flow.editor.zoomOut": "缩小",
+	"flow.editor.zoom": "缩放",
+	"flow.editor.zoomReset": "重置缩放（100%）",
+	"flow.editor.library": "节点库",
+	"flow.library.start": "开始",
+	"flow.library.agent": "Agent 节点",
+	"flow.library.decision": "判断节点",
+	"flow.library.end": "结束",
+	"flow.library.startExists": "已有开始节点",
+	"flow.library.existing": "已存在",
+	"flow.library.rules": "图规则：开始只有出口，结束只有入口；其它节点入、出口都要有；每个节点恰有 1 条默认出口（虚线）",
+	"flow.library.hint": "点击在画布中心添加；也可拖入画布，或双击空白处选择类型。",
+	"flow.library.tag.agent": "角色",
+	"flow.library.tag.decision": "Lead 选",
+	"flow.library.connHint": "连线完成后自动命名 pass / fail / branch-N；节点的第一条出边自动成为默认出口。",
+	"flow.library.multiHint": "入边可多条（多个节点汇入同一步）；一条分支只连一个目标。",
+	"flow.node.title": "标题",
+	"flow.node.panelTitle": "节点",
+	"flow.node.type": "类型",
+	"flow.node.prompt": "提示词",
+	"flow.node.roles": "角色",
+	"flow.node.outlets": "出口",
+	"flow.node.inlets": "入口",
+	"flow.node.danger": "危险区",
+	"flow.node.promptPlaceholder": "这一步要做什么、产出什么、判据是什么（进入节点时注入）",
+	"flow.node.promptHint": "必填：进入节点时注入本节点角色与 Lead（status 回执）",
+	"flow.node.promptRequired": "提示词必填：不写保存会被拦",
+	"flow.node.promptCount": "{count} / {max} 字符",
+	"flow.node.titleRequired": "标题不能为空",
+	"flow.node.keepSession": "保留会话",
+	"flow.node.keepSessionHint": "开＝离开本节点后复用该角色会话；关＝离开即重置（默认关）",
+	"flow.node.parallelHint": "并行派发；全部结算后本节点才完成",
+	"flow.node.noRoles": "该节点还没有角色；至少添加 1 个",
+	"flow.node.noRolesHint": "点「＋ 添加角色」从角色库选一个启用的角色。",
+	"flow.node.decisionHint": "判断节点不派发角色，进入后由 Lead 选择走哪条分支",
+	"flow.node.addRole": "＋ 添加角色",
+	"flow.node.addRoleEmpty": "没有可添加的启用角色",
+	"flow.node.addOutlet": "＋ 添加出口",
+	"flow.node.addOutletHint": "与画布拖拽等价；连好后在「边属性」里改分支键与显示文案。",
+	"flow.node.addOutletEmpty": "没有可连的目标",
+	"flow.node.noOutlets": "该节点还没有出口；至少加一条并设为默认出口",
+	"flow.node.noInlets": "该节点还没有入口；从上游连一条边进来",
+	"flow.node.removeRole": "移除",
+	"flow.node.changeType": "改类型",
+	"flow.node.typeChangeConfirm": "改类型会清空角色与不兼容的连线（{count} 条）",
+	"flow.node.delete": "删除节点",
+	"flow.node.deleteConfirm": "删除节点「{title}」？与它相连的 {count} 条连线一并删除",
+	"flow.node.selectedMulti": "已选 {count} 个节点",
+	"flow.node.deleteMulti": "删除所选节点",
+	"flow.node.multiHint": "多选只支持整组拖动与删除；角色请在单个节点的属性里改。",
+	"flow.node.startReadonly": "开始节点只读：只能有出口",
+	"flow.node.endReadonly": "结束节点只读：只能有入口",
+	"flow.node.type.agent": "Agent 节点",
+	"flow.node.type.decision": "判断节点",
+	"flow.node.type.start": "开始",
+	"flow.node.type.end": "结束",
+	"flow.group.title": "组信息",
+	"flow.inspector.label": "流程属性面板",
+	"flow.group.name": "名称",
+	"flow.group.description": "身份描述",
+	"flow.group.members": "成员（由节点角色自动生成）",
+	"flow.group.membersEmpty": "还没有成员：给 Agent 节点添加角色后自动生成。",
+	"flow.group.hint": "成员由节点角色自动生成，无需单独配置",
+	"flow.edge.connection": "连接",
+	"flow.edge.panelTitle": "边",
+	"flow.edge.branchKey": "分支键",
+	"flow.edge.branchKeyHint": "分支键是 Lead 调 decide 时传的值：teamagents_flow_run({action:'decide', branch:'{key}'})",
+	"flow.edge.label": "显示文案",
+	"flow.edge.labelHint": "只影响画布与状态条展示，不参与匹配",
+	"flow.edge.labelPlaceholder": "如：未通过",
+	"flow.edge.description": "分支说明",
+	"flow.edge.descriptionPlaceholder": "什么情况走这条（如：测试通过且无 Critical）",
+	"flow.edge.descriptionRequired": "写一句分支说明，Lead 才能判断",
+	"flow.edge.descriptionTooLong": "分支说明超长（{count} / {max} 字符）",
+	"flow.edge.descriptionHint": "必填（多出口节点的非默认边）：Lead 读这段说明 + 成员产出后选择。",
+	"flow.edge.default": "默认出口",
+	"flow.edge.defaultBadge": "默认",
+	"flow.edge.defaultFixed": "默认出口的分支键固定为 default，不能改",
+	"flow.edge.defaultOwned": "本节点已有默认出口：{label} → {target}（虚线）",
+	"flow.edge.defaultNone": "本节点当前没有默认出口，保存前必须选一条。",
+	"flow.edge.defaultToast": "已把「{label}」设为默认出口",
+	"flow.edge.branchKeyConflict": "分支键「{key}」在本节点内已存在，改成 fail / rework 等唯一键",
+	"flow.edge.branchKeyEmpty": "分支键不能为空",
+	"flow.edge.branchKeyFormat": "分支键只能用字母、数字、下划线或短横线（1–24 字符）",
+	"flow.edge.uniqueHint": "同源唯一：同一节点内的分支键不可重复",
+	"flow.edge.missingEdge": "连线不存在（可能已被删除），请刷新后重试",
+	"flow.edge.reconnect": "重新连接",
+	"flow.edge.delete": "删除边",
+	"flow.connect.armed": "正在连线 · Esc 取消",
+	"flow.connect.reconnecting": "正在重新连接 · Esc 取消",
+	"flow.connect.dropOk": "可连接 · 松开完成",
+	"flow.connect.dropBad": "不可连接：{reason}",
+	"flow.connect.selfLoop": "节点不能连到自己",
+	"flow.connect.endSource": "结束节点不能有出口",
+	"flow.connect.startTarget": "开始节点不能有入口",
+	"flow.connect.tooLarge": "流程过大（节点 ≤40、边 ≤80）",
+	"flow.connect.missingNode": "节点不存在（可能已被删除），请刷新后重试",
+	"flow.connect.help": "连线方式：① 从节点右侧锚点按下，拖到目标节点松开；② 选中节点 → 右侧「出口」→＋ 添加出口（键盘可达）",
+	"flow.connect.legend": "拖右侧圆点连线 · 空格拖拽平移 · 滚轮缩放",
+	"flow.canvas.label": "流程画布，{nodes} 个节点，{edges} 条连线",
+	"flow.canvas.nodeLabel": "{title}，{type}，{count} 个角色",
+	"flow.node.agentMeta": "{count} 个角色 · {names}",
+	"flow.node.decisionMeta": "Lead 选择分支",
+	"flow.node.noRoleMeta": "未添加角色",
+	"flow.canvas.edgeInvalid.duplicate": "重复",
+	"flow.canvas.edgeInvalid.defaultMissing": "未设默认",
+	"flow.canvas.legend.branch": "分支",
+	"flow.canvas.legend.default": "默认出口",
+	"flow.canvas.legend.invalid": "校验问题",
+	"flow.canvas.invalid": "有校验问题",
+	"flow.validate.ok": "校验通过（{nodes} 节点 · {edges} 分支）",
+	"flow.validate.title": "流程还有 {count} 处不合法",
+	"flow.validate.more": "还有 {count} 条",
+	"flow.validate.hint": "画布上已把问题节点/边标红；点条目可定位",
 	"hero.option.label": "角色群组",
 	"hero.probing": "读取房间状态…",
 	"hero.probeRetry": "重试读取房间状态",
@@ -405,8 +535,138 @@ var EN = {
 	"flow.editor.ready": "Ready",
 	"flow.editor.save": "Save",
 	"flow.editor.loading": "Loading flow chart…",
-	"flow.editor.placeholder": "Flow editor (M28-5)",
 	"flow.editor.graphBrokenHint": "Saving a valid flow chart again repairs it (the mode cannot change after creation, so it cannot become a plain group).",
+	"flow.editor.tag": "Flow chart",
+	"flow.editor.undo": "Undo",
+	"flow.editor.redo": "Redo",
+	"flow.editor.validate": "Validate",
+	"flow.editor.autoLayout": "Auto layout",
+	"flow.editor.saved": "Saved",
+	"flow.editor.validating": "Validating…",
+	"flow.editor.saving": "Saving…",
+	"flow.editor.saveBlocked": "Validation failed · save blocked",
+	"flow.editor.savedToast": "Flow chart saved ({nodes} nodes · {edges} branches, members: {members})",
+	"flow.editor.saveFailed": "Save failed",
+	"flow.editor.saveFailedHint": "The canvas is untouched; fix the issue below and try again.",
+	"flow.editor.nameMissing": "Enter a group name",
+	"flow.editor.meta": "{nodes} nodes · {edges} branches",
+	"flow.editor.nodeDisabled": "Flow is too large to add nodes (nodes ≤40, edges ≤80)",
+	"flow.editor.empty": "The canvas is empty: add a Start node and the following steps from the library, then drag the right-side dot to connect.",
+	"flow.editor.zoomIn": "Zoom in",
+	"flow.editor.zoomOut": "Zoom out",
+	"flow.editor.zoom": "Zoom",
+	"flow.editor.zoomReset": "Reset zoom (100%)",
+	"flow.editor.library": "Node library",
+	"flow.library.start": "Start",
+	"flow.library.agent": "Agent node",
+	"flow.library.decision": "Decision node",
+	"flow.library.end": "End",
+	"flow.library.startExists": "A start node already exists",
+	"flow.library.existing": "Exists",
+	"flow.library.rules": "Graph rules: Start has only outlets, End only inlets; every other node needs both; each node has exactly one default outlet (dashed).",
+	"flow.library.hint": "Click to add at the canvas center; you can also drag it in, or double-click empty space to pick a type.",
+	"flow.library.tag.agent": "Roles",
+	"flow.library.tag.decision": "Lead picks",
+	"flow.library.connHint": "New edges are named pass / fail / branch-N automatically; the first outlet of a node becomes the default outlet.",
+	"flow.library.multiHint": "Inlets can be many (several nodes can converge); each branch points at exactly one target.",
+	"flow.node.title": "Title",
+	"flow.node.panelTitle": "Node",
+	"flow.node.type": "Type",
+	"flow.node.prompt": "Prompt",
+	"flow.node.roles": "Roles",
+	"flow.node.outlets": "Outlets",
+	"flow.node.inlets": "Inlets",
+	"flow.node.danger": "Danger zone",
+	"flow.node.promptPlaceholder": "What this step must do, what it produces, and the acceptance criteria (injected when the node is entered)",
+	"flow.node.promptHint": "Required: injected into this step’s roles and the Lead (status receipt) when the node is entered.",
+	"flow.node.promptRequired": "Prompt is required: saving is blocked without it",
+	"flow.node.promptCount": "{count} / {max} characters",
+	"flow.node.titleRequired": "Title cannot be empty",
+	"flow.node.keepSession": "Keep session",
+	"flow.node.keepSessionHint": "On = reuse this role’s session after leaving the node; off = reset on leave (default off).",
+	"flow.node.parallelHint": "Dispatched in parallel; the node completes only after every role settles.",
+	"flow.node.noRoles": "This node has no roles yet; add at least one",
+	"flow.node.noRolesHint": "Click “＋ Add role” and pick an enabled role from the library.",
+	"flow.node.decisionHint": "Decision nodes dispatch no roles; after entering, the Lead picks which branch to take.",
+	"flow.node.addRole": "＋ Add role",
+	"flow.node.addRoleEmpty": "No enabled roles to add",
+	"flow.node.addOutlet": "＋ Add outlet",
+	"flow.node.addOutletHint": "Equivalent to dragging on the canvas; edit the branch key and label in the edge panel afterwards.",
+	"flow.node.addOutletEmpty": "No connectable targets",
+	"flow.node.noOutlets": "This node has no outlets yet; add at least one and make it the default outlet",
+	"flow.node.noInlets": "This node has no inlets yet; connect one from an upstream node",
+	"flow.node.removeRole": "Remove",
+	"flow.node.changeType": "Change type",
+	"flow.node.typeChangeConfirm": "Changing the type clears roles and incompatible connections ({count})",
+	"flow.node.delete": "Delete node",
+	"flow.node.deleteConfirm": "Delete node “{title}”? Its {count} connections are deleted too.",
+	"flow.node.selectedMulti": "{count} nodes selected",
+	"flow.node.deleteMulti": "Delete selected nodes",
+	"flow.node.multiHint": "Multi-selection only supports group dragging and deletion; edit roles on a single node.",
+	"flow.node.startReadonly": "Start node is read-only: outlets only",
+	"flow.node.endReadonly": "End node is read-only: inlets only",
+	"flow.node.type.agent": "Agent node",
+	"flow.node.type.decision": "Decision node",
+	"flow.node.type.start": "Start",
+	"flow.node.type.end": "End",
+	"flow.group.title": "Group info",
+	"flow.inspector.label": "Flow properties",
+	"flow.group.name": "Name",
+	"flow.group.description": "Identity description",
+	"flow.group.members": "Members (derived from node roles)",
+	"flow.group.membersEmpty": "No members yet: add roles to Agent nodes and they appear here automatically.",
+	"flow.group.hint": "Members are derived from node roles automatically; there is nothing to configure separately.",
+	"flow.edge.connection": "Connection",
+	"flow.edge.panelTitle": "Edge",
+	"flow.edge.branchKey": "Branch key",
+	"flow.edge.branchKeyHint": "The branch key is the value the Lead passes to decide: teamagents_flow_run({action:'decide', branch:'{key}'})",
+	"flow.edge.label": "Display label",
+	"flow.edge.labelHint": "Only affects the canvas and status bar; it is not matched.",
+	"flow.edge.labelPlaceholder": "e.g. Failed",
+	"flow.edge.description": "Branch description",
+	"flow.edge.descriptionPlaceholder": "When does this branch run? (e.g. tests pass with no Critical findings)",
+	"flow.edge.descriptionRequired": "Write one sentence so the Lead can decide",
+	"flow.edge.descriptionTooLong": "Branch description is too long ({count} / {max} characters)",
+	"flow.edge.descriptionHint": "Required for non-default edges of multi-outlet nodes: the Lead reads this plus the member output.",
+	"flow.edge.default": "Default outlet",
+	"flow.edge.defaultBadge": "Default",
+	"flow.edge.defaultFixed": "The default outlet’s branch key is fixed to default",
+	"flow.edge.defaultOwned": "This node already has a default outlet: {label} → {target} (dashed)",
+	"flow.edge.defaultNone": "This node has no default outlet yet; pick one before saving.",
+	"flow.edge.defaultToast": "Set “{label}” as the default outlet",
+	"flow.edge.branchKeyConflict": "Branch key “{key}” already exists on this node; use a unique key such as fail / rework",
+	"flow.edge.branchKeyEmpty": "Branch key cannot be empty",
+	"flow.edge.branchKeyFormat": "Branch keys may only use letters, digits, underscores or dashes (1–24 characters)",
+	"flow.edge.uniqueHint": "Unique per node: branch keys on the same node cannot repeat.",
+	"flow.edge.missingEdge": "The edge no longer exists (it may have been deleted); refresh and try again",
+	"flow.edge.reconnect": "Reconnect",
+	"flow.edge.delete": "Delete edge",
+	"flow.connect.armed": "Connecting · Esc to cancel",
+	"flow.connect.reconnecting": "Reconnecting · Esc to cancel",
+	"flow.connect.dropOk": "Connectable · release to finish",
+	"flow.connect.dropBad": "Not connectable: {reason}",
+	"flow.connect.selfLoop": "A node cannot connect to itself",
+	"flow.connect.endSource": "End nodes cannot have outlets",
+	"flow.connect.startTarget": "Start nodes cannot have inlets",
+	"flow.connect.tooLarge": "Flow is too large (nodes ≤40, edges ≤80)",
+	"flow.connect.missingNode": "The node no longer exists (it may have been deleted); refresh and try again",
+	"flow.connect.help": "Two ways to connect: ① drag from the node’s right-side anchor onto a target node; ② select a node → “Outlets” on the right → ＋ Add outlet (keyboard accessible)",
+	"flow.connect.legend": "Drag the right-side dot to connect · hold Space to pan · scroll to zoom",
+	"flow.canvas.label": "Flow canvas, {nodes} nodes, {edges} connections",
+	"flow.canvas.nodeLabel": "{title}, {type}, {count} roles",
+	"flow.node.agentMeta": "{count} roles · {names}",
+	"flow.node.decisionMeta": "Lead picks the branch",
+	"flow.node.noRoleMeta": "No roles yet",
+	"flow.canvas.edgeInvalid.duplicate": "duplicate",
+	"flow.canvas.edgeInvalid.defaultMissing": "no default",
+	"flow.canvas.legend.branch": "Branch",
+	"flow.canvas.legend.default": "Default outlet",
+	"flow.canvas.legend.invalid": "Validation issue",
+	"flow.canvas.invalid": "Has validation issues",
+	"flow.validate.ok": "Validation passed ({nodes} nodes · {edges} branches)",
+	"flow.validate.title": "The flow has {count} invalid parts",
+	"flow.validate.more": "{count} more",
+	"flow.validate.hint": "Invalid nodes/edges are marked red on the canvas; click an item to locate it.",
 	"hero.option.label": "Role group",
 	"hero.probing": "Checking room…",
 	"hero.probeRetry": "Retry reading room state",
@@ -1195,9 +1455,11 @@ button.ta-md-mention:focus-visible{outline:2px solid var(--dsw-alias-brand-prima
   overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 
 
-/* ---- M28-4 配置页二分（普通 / 流程两区块）+ 普通组表单 + 流程编辑器壳 ----
+/* == flow-ui == */
+/* ---- M28-4 配置页二分（普通 / 流程两区块）+ 普通组表单 + 流程编辑器（M28-5 画布 / 面板 / banner） ----
    取色只用 DSH token + color-mix（亮暗两套主题共用一份规则，不写色值字面量、不建二层变量）。
-   两区块各自标题 + 右侧新建按钮；流程卡片徽标行（N 节点 · M 分支 / 被 N 个房间使用）。 */
+   两区块各自标题 + 右侧新建按钮；流程卡片徽标行（N 节点 · M 分支 / 被 N 个房间使用）。
+   M28-6 状态条契约（本里程碑尚未渲染）：.ta-flow-bar[data-tone="running"] 用 --dsw-alias-state-success-primary。 */
 .ta-groups{display:flex;flex-direction:column;gap:16px}
 .ta-group-section{display:flex;flex-direction:column;gap:8px;min-width:0}
 /* 区块标题后的口径说明（次要文字，窄屏整体换行） */
@@ -1215,23 +1477,263 @@ button.ta-md-mention:focus-visible{outline:2px solid var(--dsw-alias-brand-prima
 /* 坏图的 flow 组：徽标位报异常（红色描边，与 enabled/disabled 徽标不撞色） */
 .ta-badge[data-kind="flow-broken"]{color:var(--dsw-alias-state-error-primary);
   border-color:var(--dsw-alias-state-error-primary)}
-/* 列表装载骨架（§7.4：2 行；不做扫光动效，避免与 prefers-reduced-motion 打架） */
+/* 列表装载骨架（§7.4：2 行；不做扫光动效，避免与 reduced-motion 偏好打架） */
 .ta-group-skeleton{display:flex;flex-direction:column;gap:8px;min-width:0}
 .ta-skeleton-row{height:56px;flex:none;border:1px solid var(--dsw-alias-border-l1);
   border-radius:var(--dsw-radius-md, 12px);
   background:color-mix(in srgb, var(--dsw-alias-label-tertiary) 10%, transparent)}
-/* 流程编辑器：整页替换 .ta-layout（页头保留），工具条 + body 占位（M28-5 换成画布） */
+
+/* ---- 流程编辑器（§8.2 布局）：整页替换 .ta-layout（页头保留）
+   工具条 / banner（整行）/ body（节点库 176px · 画布自适应 · inspector 330px）
+   窄屏 <980px：inspector 变底部抽屉（由编辑器按 matchMedia 挂 data-compact） ---- */
 .ta-editor-page{display:flex;flex-direction:column;gap:10px;flex:1 1 auto;min-height:0;padding-top:14px}
-.ta-flow-editor{display:flex;flex-direction:column;gap:10px;flex:1 1 auto;min-height:0}
+.ta-flow-editor{position:relative;display:flex;flex-direction:column;gap:10px;flex:1 1 auto;min-height:0}
 .ta-flow-toolbar{display:flex;align-items:center;gap:8px;flex-wrap:wrap;flex:none}
 .ta-flow-name{width:auto;flex:0 1 320px;min-width:160px}
-.ta-flow-status{margin-left:auto;flex:none;font-size:10.5px;line-height:1.4;
+.ta-flow-name[data-invalid="true"]{border-color:var(--dsw-alias-state-error-primary)}
+.ta-flow-meta{margin-left:auto;flex:none;font-size:10.5px;line-height:1.4;
   color:var(--dsw-alias-label-tertiary);white-space:nowrap}
-.ta-flow-body{display:flex;align-items:center;justify-content:center;flex:1 1 auto;min-height:240px;
-  border:1px dashed var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-md, 12px);
+.ta-flow-toolbar-status{flex:none;font-size:10.5px;line-height:1.4;
+  color:var(--dsw-alias-label-tertiary);white-space:nowrap}
+.ta-flow-toolbar-status[data-tone="error"]{color:var(--dsw-alias-state-error-primary);font-weight:600}
+.ta-flow-toolbar-status[data-tone="connecting"]{color:var(--dsw-alias-state-business-primary);font-weight:600}
+.ta-flow-toolbar-status[data-tone="ok"]{color:var(--dsw-alias-state-success-primary)}
+.ta-flow-toolbar-status[data-tone="busy"]{color:var(--dsw-alias-label-secondary)}
+.ta-flow-toolbar-error{flex:none;font-size:10.5px;line-height:1.4;color:var(--dsw-alias-state-error-primary);font-weight:600}
+/* 连线方式说明（§8.8 / §15-07 顶部那一行；窄屏折行） */
+.ta-flow-help{margin:0;font-size:10.5px;line-height:1.5;color:var(--dsw-alias-label-tertiary);
+  word-break:break-word}
+.ta-flow-zoom{display:flex;align-items:center;gap:4px;flex:none}
+.ta-flow-zoom-value{min-width:44px;text-align:center;font-size:10.5px;line-height:1.4;
+  color:var(--dsw-alias-label-secondary);font-variant-numeric:tabular-nums}
+.ta-flow-body{display:flex;align-items:stretch;gap:0;flex:1 1 auto;min-height:360px;
+  border:1px solid var(--dsw-alias-border-l1);border-radius:var(--dsw-radius-md, 12px);
+  overflow:hidden;background:var(--dsw-alias-bg-base)}
+.ta-flow-editor[data-compact="true"] .ta-flow-body{flex-direction:column;min-height:0}
+.ta-flow-editor[data-compact="true"] .ta-flow-canvas{min-height:320px}
+/* 左：节点库（固定 176px；窄屏变横向一行） */
+.ta-flow-library{display:flex;flex-direction:column;gap:6px;width:176px;flex:none;
+  overflow-y:auto;padding:10px;border-right:1px solid var(--dsw-alias-border-l1);
   background:var(--dsw-alias-bg-layer-1)}
-.ta-flow-empty{margin:0;padding:24px;font-size:12px;line-height:1.5;
-  color:var(--dsw-alias-label-tertiary);text-align:center}
+.ta-flow-editor[data-compact="true"] .ta-flow-library{width:auto;flex-direction:row;flex-wrap:wrap;
+  align-items:center;border-right:none;border-bottom:1px solid var(--dsw-alias-border-l1);overflow:visible}
+.ta-flow-library-title{margin:0 0 2px;font-size:10.5px;font-weight:600;line-height:1.4;
+  color:var(--dsw-alias-label-tertiary);letter-spacing:.02em}
+.ta-flow-libitem{display:flex;align-items:center;gap:6px;padding:6px 8px;
+  border:1px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-sm, 8px);
+  background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-primary);
+  font-family:inherit;font-size:11.5px;line-height:1.3;text-align:left;cursor:grab}
+.ta-flow-libitem:hover:not(:disabled){border-color:var(--dsw-alias-state-business-primary);
+  background:var(--dsw-alias-interactive-bg-hover)}
+.ta-flow-libitem:disabled{opacity:.45;cursor:default}
+.ta-flow-libitem-icon{width:9px;height:9px;flex:none;border-radius:50%;
+  border:1.5px solid var(--dsw-alias-label-tertiary);box-sizing:border-box}
+.ta-flow-libitem-icon[data-type="agent"]{background:color-mix(in srgb, var(--dsw-alias-state-business-primary) 60%, transparent);
+  border-color:var(--dsw-alias-state-business-primary)}
+.ta-flow-libitem-icon[data-type="decision"]{border-color:var(--dsw-alias-state-business-primary);
+  background:transparent}
+.ta-flow-libitem-icon[data-type="end"]{background:var(--dsw-alias-label-tertiary);
+  border-color:var(--dsw-alias-label-tertiary)}
+.ta-flow-libitem-label{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ta-flow-libitem-tag{flex:none;font-size:9.5px;line-height:1.3;color:var(--dsw-alias-label-tertiary)}
+.ta-flow-library-hint,.ta-flow-library-rules{margin:0;font-size:10px;line-height:1.5;
+  color:var(--dsw-alias-label-tertiary);word-break:break-word}
+.ta-flow-library-hint{margin-top:4px;color:var(--dsw-alias-label-secondary)}
+/* 中：画布（世界层 transform；网格底用 token 派生的点阵） */
+.ta-flow-canvas{position:relative;flex:1 1 auto;min-width:0;overflow:hidden;touch-action:none;
+  background-color:var(--dsw-alias-bg-base);cursor:default;outline:none;
+  background-image:radial-gradient(circle, color-mix(in srgb, var(--dsw-alias-label-tertiary) 40%, transparent) 1px, transparent 1px);
+  background-size:24px 24px}
+.ta-flow-canvas[data-space="true"]{cursor:grab}
+.ta-flow-canvas[data-space="true"]:active{cursor:grabbing}
+.ta-flow-canvas[data-connected="true"]{cursor:crosshair}
+.ta-flow-canvas:focus-visible{outline:2px solid var(--dsw-alias-state-business-primary);outline-offset:-2px}
+.ta-flow-world{position:absolute;left:0;top:0;transform-origin:0 0;will-change:transform}
+.ta-flow-edges{position:absolute;left:0;top:0;overflow:visible;pointer-events:none}
+.ta-flow-edge{pointer-events:none}
+.ta-flow-edge-hit{pointer-events:stroke;cursor:pointer}
+.ta-flow-edge-label{position:absolute;transform:translate(-50%,-50%);padding:2px 8px;
+  border:1px solid var(--dsw-alias-border-l2);border-radius:999px;background:var(--dsw-alias-bg-base);
+  color:var(--dsw-alias-label-secondary);font-size:10.5px;line-height:1.35;white-space:nowrap;
+  cursor:pointer;user-select:none}
+.ta-flow-edge-label[data-default="true"]{border-style:dashed}
+.ta-flow-edge-label[data-selected="true"]{border-color:var(--dsw-alias-state-business-primary);
+  color:var(--dsw-alias-state-business-primary);font-weight:600}
+.ta-flow-edge-label[data-invalid="true"]{border-color:var(--dsw-alias-state-error-primary);
+  color:var(--dsw-alias-state-error-primary)}
+.ta-flow-edge-flag{margin-left:4px;font-size:9.5px;color:var(--dsw-alias-state-error-primary)}
+.ta-flow-edge-default{margin-left:4px;font-size:9px;color:var(--dsw-alias-label-tertiary)}
+.ta-flow-edge-handle{position:absolute;width:12px;height:12px;padding:0;box-sizing:border-box;
+  border-radius:50%;border:2px solid var(--dsw-alias-bg-base);
+  background:var(--dsw-alias-state-business-primary);cursor:crosshair}
+.ta-flow-edge-input{position:absolute;transform:translate(-50%,-50%);width:120px;padding:2px 6px;
+  box-sizing:border-box;border:1px solid var(--dsw-alias-state-business-primary);
+  border-radius:var(--dsw-radius-sm, 8px);background:var(--dsw-alias-bg-layer-1);
+  color:var(--dsw-alias-label-primary);font-family:inherit;font-size:10.5px;line-height:1.35}
+.ta-flow-node{position:absolute;box-sizing:border-box;display:flex;flex-direction:column;
+  justify-content:center;gap:3px;padding:8px 12px;border:1px solid var(--dsw-alias-border-l3);
+  border-radius:var(--dsw-radius-md, 12px);background:var(--dsw-alias-bg-layer-1);
+  color:var(--dsw-alias-label-primary);cursor:grab;user-select:none;z-index:2}
+.ta-flow-node[data-kind="start"],.ta-flow-node[data-kind="end"]{border-radius:999px;align-items:center;text-align:center}
+.ta-flow-node[data-kind="decision"]{border-style:dashed}
+.ta-flow-node:hover{border-color:var(--dsw-alias-state-business-primary)}
+.ta-flow-node:active{z-index:3;cursor:grabbing}
+.ta-flow-node[data-selected="true"]{border-color:var(--dsw-alias-state-business-primary);
+  box-shadow:0 0 0 2px color-mix(in srgb, var(--dsw-alias-state-business-primary) 34%, transparent)}
+.ta-flow-node[data-multi="true"]{border-color:var(--dsw-alias-state-business-primary);border-style:dashed}
+.ta-flow-node[data-invalid="true"]{border-color:var(--dsw-alias-state-error-primary);
+  box-shadow:0 0 0 1px color-mix(in srgb, var(--dsw-alias-state-error-primary) 45%, transparent)}
+.ta-flow-node[data-src="true"]{border-color:var(--dsw-alias-state-business-primary);
+  box-shadow:0 0 0 2px color-mix(in srgb, var(--dsw-alias-state-business-primary) 45%, transparent)}
+.ta-flow-node[data-drop="ok"]{border-color:var(--dsw-alias-state-success-primary);
+  box-shadow:0 0 0 2px color-mix(in srgb, var(--dsw-alias-state-success-primary) 45%, transparent)}
+.ta-flow-node[data-drop="bad"]{border-color:var(--dsw-alias-state-error-primary);
+  box-shadow:0 0 0 2px color-mix(in srgb, var(--dsw-alias-state-error-primary) 45%, transparent)}
+.ta-flow-node-head{display:flex;align-items:baseline;gap:6px;min-width:0}
+.ta-flow-node[data-kind="start"] .ta-flow-node-head,.ta-flow-node[data-kind="end"] .ta-flow-node-head{justify-content:center}
+.ta-flow-node-title{font-size:12px;font-weight:600;line-height:1.3;overflow:hidden;
+  text-overflow:ellipsis;white-space:nowrap}
+.ta-flow-node-type{flex:none;font-size:9.5px;font-weight:400;line-height:1.3;color:var(--dsw-alias-label-tertiary)}
+.ta-flow-node-meta{font-size:10px;line-height:1.35;color:var(--dsw-alias-label-secondary);
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ta-flow-node-flag{position:absolute;left:-7px;top:-7px;display:flex;align-items:center;justify-content:center;
+  width:16px;height:16px;border-radius:50%;font-size:10px;font-weight:700;
+  background:var(--dsw-alias-state-error-primary);color:var(--dsw-alias-label-on-color)}
+.ta-flow-anchor{position:absolute;right:-6px;top:50%;width:12px;height:12px;margin-top:-6px;padding:0;
+  box-sizing:border-box;border-radius:50%;border:2px solid var(--dsw-alias-bg-base);
+  background:var(--dsw-alias-border-l3);cursor:crosshair;opacity:0}
+.ta-flow-node:hover .ta-flow-anchor,.ta-flow-node[data-selected="true"] .ta-flow-anchor,
+.ta-flow-node[data-src="true"] .ta-flow-anchor{opacity:1}
+.ta-flow-node[data-src="true"] .ta-flow-anchor{background:var(--dsw-alias-state-business-primary);
+  transform:scale(1.35)}
+.ta-flow-drop{position:absolute;left:50%;top:calc(100% + 8px);transform:translateX(-50%);
+  padding:2px 8px;border-radius:999px;border:1px solid var(--dsw-alias-border-l2);
+  background:var(--dsw-alias-bg-layer-2);color:var(--dsw-alias-label-primary);
+  font-size:10px;line-height:1.35;white-space:nowrap}
+.ta-flow-node[data-drop="ok"] .ta-flow-drop{border-color:var(--dsw-alias-state-success-primary);
+  color:var(--dsw-alias-state-success-primary)}
+.ta-flow-node[data-drop="bad"] .ta-flow-drop{border-color:var(--dsw-alias-state-error-primary);
+  color:var(--dsw-alias-state-error-primary)}
+.ta-flow-marquee{position:absolute;border:1px dashed var(--dsw-alias-state-business-primary);
+  border-radius:var(--dsw-radius-sm, 8px);
+  background:color-mix(in srgb, var(--dsw-alias-state-business-primary) 12%, transparent)}
+.ta-flow-canvas-hint{position:absolute;left:50%;top:10px;transform:translateX(-50%);padding:3px 10px;
+  border-radius:999px;background:var(--dsw-alias-tooltip-bg);color:var(--dsw-alias-label-on-color);
+  font-size:10.5px;line-height:1.4;white-space:nowrap;pointer-events:none}
+.ta-flow-legend{position:absolute;left:12px;bottom:10px;display:flex;align-items:center;
+  gap:12px;flex-wrap:wrap;padding:4px 8px;border:1px solid var(--dsw-alias-border-l1);
+  border-radius:var(--dsw-radius-sm, 8px);background:var(--dsw-alias-bg-base);
+  font-size:10px;line-height:1.4;color:var(--dsw-alias-label-secondary);pointer-events:none}
+.ta-flow-legend-item{display:inline-flex;align-items:center;gap:4px}
+.ta-flow-legend-line{width:18px;height:0;border-top:2px solid var(--dsw-alias-border-l3)}
+.ta-flow-legend-line[data-kind="default"]{border-top-style:dashed}
+.ta-flow-legend-line[data-kind="invalid"]{border-top-color:var(--dsw-alias-state-error-primary)}
+.ta-flow-legend-hint{color:var(--dsw-alias-label-tertiary)}
+.ta-flow-empty{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);max-width:360px;
+  margin:0;padding:0 24px;font-size:12px;line-height:1.6;color:var(--dsw-alias-label-tertiary);
+  text-align:center;pointer-events:none}
+.ta-flow-addmenu{position:absolute;z-index:8;display:flex;flex-direction:column;gap:2px;
+  min-width:140px;padding:6px;border:1px solid var(--dsw-alias-border-l2);
+  border-radius:var(--dsw-radius-md, 12px);background:var(--dsw-alias-bg-layer-1);
+  box-shadow:0 6px 18px rgb(0 0 0 / 35%)}
+.ta-flow-addmenu-title{margin:0 0 2px;padding:0 6px;font-size:10px;line-height:1.4;
+  color:var(--dsw-alias-label-tertiary)}
+.ta-flow-addmenu-item{padding:4px 8px;border:none;border-radius:var(--dsw-radius-sm, 8px);
+  background:transparent;color:var(--dsw-alias-label-primary);font-family:inherit;
+  font-size:11.5px;line-height:1.35;text-align:left;cursor:pointer}
+.ta-flow-addmenu-item:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover-solid)}
+.ta-flow-addmenu-item:disabled{opacity:.45;cursor:default}
+/* 右：属性面板（组信息 / 节点 / 边 / 多选互斥；固定 330px） */
+.ta-flow-inspector{display:flex;flex-direction:column;gap:10px;width:330px;flex:none;min-height:0;
+  overflow-y:auto;padding:10px;border-left:1px solid var(--dsw-alias-border-l1);
+  background:var(--dsw-alias-bg-layer-1)}
+.ta-flow-inspector[data-compact="true"]{width:auto;max-height:46vh;border-left:none;
+  border-top:1px solid var(--dsw-alias-border-l1)}
+.ta-flow-group{display:flex;flex-direction:column;gap:8px;min-width:0;padding:10px;
+  border:1px solid var(--dsw-alias-border-l1);border-radius:var(--dsw-radius-md, 12px);
+  background:var(--dsw-alias-bg-base)}
+.ta-flow-group-head{display:flex;align-items:center;gap:8px;min-width:0}
+.ta-flow-group-head .ta-badge{margin-left:auto}
+.ta-flow-group-title{margin:0;font-size:11.5px;font-weight:600;line-height:1.4;
+  color:var(--dsw-alias-label-primary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+details.ta-flow-group > summary.ta-flow-group-title{list-style:none;cursor:pointer}
+details.ta-flow-group > summary.ta-flow-group-title::-webkit-details-marker{display:none}
+details.ta-flow-group > summary.ta-flow-group-title::before{content:"▸ ";color:var(--dsw-alias-label-tertiary)}
+details.ta-flow-group[open] > summary.ta-flow-group-title::before{content:"▾ "}
+.ta-flow-group-members{display:flex;flex-direction:column;gap:4px;min-width:0}
+.ta-flow-chips{display:flex;align-items:center;gap:4px;flex-wrap:wrap;min-width:0}
+.ta-flow-inline{display:flex;align-items:center;gap:6px;flex-wrap:wrap;min-width:0}
+.ta-flow-readonly{display:inline-block;min-width:0;padding:3px 8px;border:1px solid var(--dsw-alias-border-l1);
+  border-radius:var(--dsw-radius-sm, 8px);background:var(--dsw-alias-bg-layer-2);
+  color:var(--dsw-alias-label-secondary);font-size:11.5px;line-height:1.4;word-break:break-all}
+.ta-flow-mono{font-family:ui-monospace,Menlo,Consolas,monospace}
+.ta-flow-count{text-align:right;font-variant-numeric:tabular-nums}
+.ta-flow-role-row{display:flex;align-items:center;gap:6px;min-width:0;padding:4px 6px;
+  border:1px solid var(--dsw-alias-border-l1);border-radius:var(--dsw-radius-sm, 8px);
+  background:var(--dsw-alias-bg-layer-1)}
+.ta-flow-role-name{flex:1;min-width:0;font-size:11.5px;line-height:1.35;
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ta-flow-switch{display:inline-flex;align-items:center;gap:4px;flex:none;font-size:10.5px;
+  line-height:1.3;color:var(--dsw-alias-label-secondary);cursor:pointer;white-space:nowrap}
+.ta-flow-switch input{margin:0;accent-color:var(--dsw-alias-brand-primary)}
+.ta-flow-outlet{display:flex;align-items:center;gap:6px;min-width:0;padding:4px 6px;
+  border:1px solid var(--dsw-alias-border-l1);border-radius:var(--dsw-radius-sm, 8px);
+  background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-primary);
+  font-family:inherit;font-size:11px;line-height:1.35;text-align:left;cursor:pointer}
+.ta-flow-outlet:hover{border-color:var(--dsw-alias-state-business-primary)}
+.ta-flow-outlet-key{flex:none;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:10.5px;
+  color:var(--dsw-alias-state-business-primary)}
+.ta-flow-outlet[data-default="true"] .ta-flow-outlet-key{color:var(--dsw-alias-label-secondary)}
+.ta-flow-outlet-arrow{flex:none;color:var(--dsw-alias-label-tertiary)}
+.ta-flow-outlet-target{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ta-flow-badge-default{border-style:dashed;color:var(--dsw-alias-state-business-primary)}
+.ta-flow-menu{display:inline-block;min-width:0}
+.ta-flow-menu > summary{display:inline-flex;align-items:center;gap:4px;list-style:none;cursor:pointer}
+.ta-flow-menu > summary::-webkit-details-marker{display:none}
+.ta-flow-menu > summary::after{content:"▾";font-size:9px;color:var(--dsw-alias-label-tertiary)}
+.ta-flow-menu[open] > summary{border-color:var(--dsw-alias-state-business-primary);
+  color:var(--dsw-alias-state-business-primary)}
+.ta-flow-menu-list{display:flex;flex-direction:column;gap:2px;max-height:200px;overflow-y:auto;
+  list-style:none;margin:4px 0 0;padding:4px;border:1px solid var(--dsw-alias-border-l2);
+  border-radius:var(--dsw-radius-sm, 8px);background:var(--dsw-alias-bg-layer-1)}
+.ta-flow-menu-item{padding:3px 6px;border:none;border-radius:var(--dsw-radius-sm, 8px);
+  background:transparent;color:var(--dsw-alias-label-primary);font-family:inherit;
+  font-size:11px;line-height:1.35;text-align:left;cursor:pointer}
+.ta-flow-menu-item:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover-solid)}
+.ta-flow-menu-item:disabled{opacity:.45;cursor:default}
+.ta-flow-menu-empty{padding:3px 6px;font-size:10.5px;line-height:1.4;color:var(--dsw-alias-label-tertiary)}
+.ta-flow-note{margin:0;padding:6px 8px;border-left:2px solid var(--dsw-alias-state-business-primary);
+  border-radius:var(--dsw-radius-sm, 8px);font-size:10.5px;line-height:1.5;
+  color:var(--dsw-alias-label-secondary);
+  background:color-mix(in srgb, var(--dsw-alias-state-business-primary) 8%, transparent)}
+.ta-flow-radio{display:flex;align-items:center;gap:6px;font-size:11.5px;line-height:1.4;
+  color:var(--dsw-alias-label-primary);cursor:pointer}
+.ta-flow-radio input{margin:0;accent-color:var(--dsw-alias-state-business-primary)}
+.ta-flow-danger{display:flex;align-items:center;justify-content:space-between;gap:8px;
+  padding-top:6px;border-top:1px dashed var(--dsw-alias-border-l2)}
+/* 校验 banner（§8.13 / §3.3）：整行、常驻到下次改图或再次校验；role=alert */
+.ta-flow-banner{display:flex;flex-direction:column;gap:6px;flex:none;padding:10px 12px;
+  border:1px solid var(--dsw-alias-state-error-primary);border-radius:var(--dsw-radius-md, 12px);
+  background:color-mix(in srgb, var(--dsw-alias-state-error-primary) 8%, var(--dsw-alias-bg-layer-1))}
+.ta-flow-banner-title{margin:0;font-size:11.5px;font-weight:600;line-height:1.4;
+  color:var(--dsw-alias-state-error-primary)}
+.ta-flow-banner-list{display:flex;flex-direction:column;gap:4px;list-style:none;margin:0;padding:0}
+.ta-flow-banner-item{display:block;width:100%;padding:3px 4px;border:none;
+  border-radius:var(--dsw-radius-sm, 8px);background:transparent;color:var(--dsw-alias-label-primary);
+  font-family:inherit;font-size:11px;line-height:1.5;text-align:left;cursor:pointer}
+.ta-flow-banner-item:hover{background:var(--dsw-alias-interactive-bg-hover)}
+.ta-flow-banner-item::before{content:"• ";color:var(--dsw-alias-state-error-primary)}
+.ta-flow-banner-summary{font-weight:600}
+.ta-flow-banner-hint{color:var(--dsw-alias-label-secondary)}
+.ta-flow-banner-state{display:block;font-size:10px;line-height:1.4;color:var(--dsw-alias-label-tertiary)}
+.ta-flow-banner-more{margin:0;font-size:10.5px;line-height:1.4;color:var(--dsw-alias-label-secondary)}
+.ta-flow-banner-foot{margin:0;font-size:10.5px;line-height:1.45;color:var(--dsw-alias-label-tertiary)}
+.ta-flow-banner[data-kind="save-error"] .ta-flow-banner-title{color:var(--dsw-alias-state-error-primary)}
+.ta-flow-toast{position:absolute;left:50%;bottom:28px;transform:translateX(-50%);z-index:9;
+  max-width:80%;overflow:hidden;padding:6px 14px;border-radius:var(--dsw-radius-md, 12px);
+  background:var(--dsw-alias-toast-bg);color:var(--dsw-alias-label-on-color);
+  font-size:11.5px;line-height:1.4;white-space:nowrap;text-overflow:ellipsis;
+  box-shadow:0 8px 24px rgb(0 0 0 / 35%);pointer-events:none}
 /* 编辑器装载骨架：一条工具条占位 + 画布块（与就绪后的布局同高，避免跳动） */
 .ta-flow-skeleton{display:flex;flex-direction:column;gap:10px;flex:1 1 auto;min-height:0}
 .ta-flow-skeleton-bar{height:26px;width:220px;flex:none;border-radius:var(--dsw-radius-sm, 8px);
@@ -1239,6 +1741,7 @@ button.ta-md-mention:focus-visible{outline:2px solid var(--dsw-alias-brand-prima
 .ta-flow-skeleton-body{flex:1 1 auto;min-height:240px;border:1px dashed var(--dsw-alias-border-l2);
   border-radius:var(--dsw-radius-md, 12px);
   background:color-mix(in srgb, var(--dsw-alias-label-tertiary) 6%, transparent)}
+/* == /flow-ui == */
 
 
 /* ---- M17：composer overlay 契约下的底部净空 ----
@@ -2137,62 +2640,3308 @@ function LoadingState({ text }) {
 		"aria-hidden": "true"
 	}), /* @__PURE__ */ react.createElement("span", null, text));
 }
+/** 提示词 / 分支说明上限（与 Host 同值；输入框 maxlength 与校验同口径） */
+var FLOW_PROMPT_MAX = 2e3;
+/** 默认出口的固定分支键（I5） */
+var DEFAULT_BRANCH_KEY = "default";
+/**
+* 分支键格式（§8.11 / Host 形状层同口径的**客户端镜像**）：
+* 字母/数字/下划线/短横线，1–24 字符——它是 `decide` 的参数名，不能带空格与中文。
+*/
+var BRANCH_KEY_PATTERN = /^[A-Za-z0-9_-]{1,24}$/;
+/** 分支键不合法的展示文案（面板即时红字用） */
+var BRANCH_KEY_FORMAT_MESSAGE = "分支键只能用字母、数字、下划线或短横线（1–24 字符）";
+/** 分支键是否合法（Host 形状层 `BRANCH_KEY` 的镜像，见 flow-dev-plan §8.11） */
+function isValidBranchKey(key) {
+	return BRANCH_KEY_PATTERN.test(key);
+}
+/**
+* 图深拷贝（§8.14 撤销快照 / connect/delete 的不可变结果都经它）：
+* 用 `structuredClone(graph)`——图是纯 JSON 结构，快照与返回值都不与入参共享任何
+* roles/position/edges 引用（回滚与「改副本不影响源图」都依赖这一点）。
+*/
+function cloneGraph(graph) {
+	return structuredClone(graph);
+}
+function cloneEdge(edge) {
+	const copy = {
+		id: edge.id,
+		from: edge.from,
+		to: edge.to,
+		branchKey: edge.branchKey
+	};
+	if (edge.label !== void 0) copy.label = edge.label;
+	if (edge.description !== void 0) copy.description = edge.description;
+	if (edge.isDefault !== void 0) copy.isDefault = edge.isDefault;
+	return copy;
+}
+/** 节点的展示名（标题空 = id；只影响文案） */
+function nodeLabel(node) {
+	const title = node.title.trim();
+	return title === "" ? node.id : title;
+}
+function nodeById(graph, nodeId) {
+	return graph.nodes.find((node) => node.id === nodeId);
+}
+function outgoingOf(graph, nodeId) {
+	return graph.edges.filter((edge) => edge.from === nodeId);
+}
+/** 图内最小可用 id：`<prefix>_<n>`（确定性；跳过已占用序号） */
+function nextId(prefix, usedIds) {
+	const used = new Set(usedIds);
+	for (let n = 1;; n += 1) {
+		const candidate = `${prefix}_${n}`;
+		if (!used.has(candidate)) return candidate;
+	}
+}
+/** 新节点 id（导入/新建节点用；确定性，便于测试） */
+function nextNodeId(graph) {
+	return nextId("n", graph.nodes.map((node) => node.id));
+}
+/** 新边 id（同上） */
+function nextEdgeId(graph) {
+	return nextId("e", graph.edges.map((edge) => edge.id));
+}
+/**
+* 拒绝原因 → 展示文案（§10 的 i18n 键；EN 界面不再漏中文）。
+* 纯映射，不读 DOM / 时钟；`message` 只作为测试与旧调用方的兜底。
+*/
+function rejectionText(rejection, t) {
+	switch (rejection.reason) {
+		case "self-loop": return t("flow.connect.selfLoop");
+		case "end-source": return t("flow.connect.endSource");
+		case "start-target": return t("flow.connect.startTarget");
+		case "duplicate-branch": return t("flow.edge.branchKeyConflict", { key: rejection.key ?? "" });
+		case "too-large": return t("flow.connect.tooLarge");
+		case "missing-node": return t("flow.connect.missingNode");
+	}
+}
+/**
+* 可连判定（纯函数，顺序执行、首个失败即返回；§8.8 表）：
+* 1. `self-loop` 不能连自己；2. `end-source` 结束节点不能有出口；
+* 3. `start-target` 开始节点不能有入口；4. `duplicate-branch` 同源分支键唯一；
+* 5. `too-large` 节点 ≤40 / 边 ≤80。
+* @param branchKey - 可选：为「重命名/显式指定分支键」的场景校验；缺省按自动命名的下一个键。
+*/
+function canConnect(graph, from, to, branchKey) {
+	const fromNode = nodeById(graph, from);
+	const toNode = nodeById(graph, to);
+	if (fromNode === void 0 || toNode === void 0) return {
+		ok: false,
+		reason: "missing-node",
+		message: "节点不存在（可能已被删除），请刷新后重试"
+	};
+	if (from === to) return {
+		ok: false,
+		reason: "self-loop",
+		message: "节点不能连到自己"
+	};
+	if (fromNode.type === "end") return {
+		ok: false,
+		reason: "end-source",
+		message: "结束节点不能有出口"
+	};
+	if (toNode.type === "start") return {
+		ok: false,
+		reason: "start-target",
+		message: "开始节点不能有入口"
+	};
+	const proposed = branchKey ?? nextBranchKey(graph, from);
+	if (outgoingOf(graph, from).some((edge) => edge.branchKey === proposed)) return {
+		ok: false,
+		reason: "duplicate-branch",
+		key: proposed,
+		message: `分支键「${proposed}」在本节点内已存在`
+	};
+	if (graph.nodes.length > 40 || graph.edges.length >= 80) return {
+		ok: false,
+		reason: "too-large",
+		message: `流程过大（节点 ≤40、边 ≤80）`
+	};
+	return { ok: true };
+}
+/**
+* 自动分支键（§8.8）：源节点首条出边 = `default`；其后 `pass`、`fail`、`branch-3`…，
+* 跳过已占用的键（与默认出口固定键不冲突——`default` 只由首条边占用）。
+*/
+function nextBranchKey(graph, from) {
+	const out = outgoingOf(graph, from);
+	if (out.length === 0) return DEFAULT_BRANCH_KEY;
+	const used = new Set(out.map((edge) => edge.branchKey));
+	if (!used.has("pass")) return "pass";
+	if (!used.has("fail")) return "fail";
+	for (let n = 3;; n += 1) {
+		const candidate = `branch-${n}`;
+		if (!used.has(candidate)) return candidate;
+	}
+}
+/**
+* 加边（§8.8 / §8.9）：通过 canConnect 后按自动命名建边；源节点此前 0 条出边时新边自动成为
+* **默认出口**（`isDefault=true` / `branchKey='default'`），否则 `isDefault=false` + 自动键。
+* 返回新图（绝不改入参）；被拒绝时原样返回 rejection（不产生半个历史）。
+*/
+function connectNodes(graph, from, to) {
+	const check = canConnect(graph, from, to);
+	if (!check.ok) return check;
+	const first = outgoingOf(graph, from).length === 0;
+	const edge = {
+		id: nextEdgeId(graph),
+		from,
+		to,
+		branchKey: first ? DEFAULT_BRANCH_KEY : nextBranchKey(graph, from),
+		isDefault: first
+	};
+	return {
+		ok: true,
+		graph: cloneGraph({
+			nodes: graph.nodes,
+			edges: [...graph.edges, edge]
+		}),
+		edge
+	};
+}
+/**
+* 重连（§8.8「重连只改 to 不新增边」）：只把该边的 `to` 改到新目标；
+* 不做分支键/规模校验（边数不变），但目标不能是 start、不能是自己（仍按 §8.8 1–3 判）。
+*/
+function reconnectEdge(graph, edgeId, to) {
+	const edge = graph.edges.find((entry) => entry.id === edgeId);
+	if (edge === void 0) return {
+		ok: false,
+		reason: "missing-node",
+		message: "连线不存在（可能已被删除），请刷新后重试"
+	};
+	const fromNode = nodeById(graph, edge.from);
+	const toNode = nodeById(graph, to);
+	if (fromNode === void 0 || toNode === void 0) return {
+		ok: false,
+		reason: "missing-node",
+		message: "节点不存在（可能已被删除），请刷新后重试"
+	};
+	if (edge.from === to) return {
+		ok: false,
+		reason: "self-loop",
+		message: "节点不能连到自己"
+	};
+	if (fromNode.type === "end") return {
+		ok: false,
+		reason: "end-source",
+		message: "结束节点不能有出口"
+	};
+	if (toNode.type === "start") return {
+		ok: false,
+		reason: "start-target",
+		message: "开始节点不能有入口"
+	};
+	const nextEdge = {
+		...cloneEdge(edge),
+		to
+	};
+	return {
+		ok: true,
+		graph: cloneGraph({
+			nodes: graph.nodes,
+			edges: graph.edges.map((entry) => entry.id === edgeId ? nextEdge : entry)
+		}),
+		edge: nextEdge
+	};
+}
+/**
+* 删边 + 默认出口兜底（§8.9）：删的是默认边且源还有其他出边 → 出边数组第一条改
+* `isDefault=true` / `branchKey='default'`，旧 key 保留在 `label`（原本无 label 才写），
+* 并给出 toast「已把「X」设为默认出口」。源最后一条出边 → 直接删（校验会报缺出口）。
+*/
+function deleteEdge(graph, edgeId) {
+	const edge = graph.edges.find((entry) => entry.id === edgeId);
+	if (edge === void 0) return {
+		graph: cloneGraph(graph),
+		promoted: null
+	};
+	const remaining = graph.edges.filter((entry) => entry.id !== edgeId);
+	if (edge.isDefault !== true) return {
+		graph: cloneGraph({
+			nodes: graph.nodes,
+			edges: remaining
+		}),
+		promoted: null
+	};
+	const siblings = remaining.filter((entry) => entry.from === edge.from);
+	if (siblings.length === 0) return {
+		graph: cloneGraph({
+			nodes: graph.nodes,
+			edges: remaining
+		}),
+		promoted: null
+	};
+	const promotedEdge = siblings[0];
+	const oldKey = promotedEdge.branchKey;
+	const label = promotedEdge.label ?? (oldKey === "default" ? "" : oldKey);
+	const promoted = {
+		...cloneEdge(promotedEdge),
+		branchKey: DEFAULT_BRANCH_KEY,
+		isDefault: true
+	};
+	if (label !== "") promoted.label = label;
+	else delete promoted.label;
+	return {
+		graph: cloneGraph({
+			nodes: graph.nodes,
+			edges: remaining.map((entry) => entry.id === promotedEdge.id ? promoted : entry)
+		}),
+		promoted: {
+			edgeId: promotedEdge.id,
+			message: `已把「${label === "" ? promotedEdge.to : label}」设为默认出口`
+		}
+	};
+}
+/**
+* 设为默认出口（边属性面板，§8.9）：该边 `isDefault=true` / `branchKey='default'`；同源其他边
+* `isDefault=false`，原默认边的新键 = 它原来的 `label`（**仅当 label 满足分支键格式**）或
+* `fail` / `branch-3`…（同源唯一）。中文 label 直接当键会造出非法 `branchKey`，所以回退。
+*/
+function setEdgeDefault(graph, edgeId) {
+	const target = graph.edges.find((entry) => entry.id === edgeId);
+	if (target === void 0) return cloneGraph(graph);
+	const siblings = graph.edges.filter((entry) => entry.from === target.from);
+	const used = new Set(siblings.filter((entry) => entry.id !== edgeId).map((entry) => entry.branchKey));
+	used.delete(DEFAULT_BRANCH_KEY);
+	let fallback = 0;
+	const demotedKeys = /* @__PURE__ */ new Map();
+	for (const sibling of siblings) {
+		if (sibling.id === edgeId || sibling.isDefault !== true) continue;
+		let key = (sibling.label ?? "").trim();
+		if (key === "" || key === "default" || !isValidBranchKey(key) || used.has(key)) key = "";
+		while (key === "") {
+			const candidate = fallback === 0 ? "fail" : `branch-${fallback + 2}`;
+			fallback += 1;
+			if (!used.has(candidate) && candidate !== "default") key = candidate;
+		}
+		used.add(key);
+		demotedKeys.set(sibling.id, key);
+	}
+	return cloneGraph({
+		nodes: graph.nodes,
+		edges: graph.edges.map((entry) => {
+			if (entry.id === edgeId) return {
+				...cloneEdge(entry),
+				branchKey: DEFAULT_BRANCH_KEY,
+				isDefault: true
+			};
+			const demoted = demotedKeys.get(entry.id);
+			if (demoted === void 0) return entry;
+			return {
+				...cloneEdge(entry),
+				branchKey: demoted,
+				isDefault: false
+			};
+		})
+	});
+}
+/**
+* 分支键的即时判定（边属性面板的「红框 + 文案」，§8.11）：返回 null = 可提交。
+* 判定顺序与 `setEdgeBranchKey` 完全一致（面板与写入不打架）：
+* 空值 → 默认边只读 → 占用 `default` → 格式非法 → 同源重复。
+*/
+function branchKeyIssue(graph, edgeId, branchKey) {
+	const target = graph.edges.find((entry) => entry.id === edgeId);
+	if (target === void 0) return { code: "missing-edge" };
+	const key = branchKey.trim();
+	if (key === "") return { code: "empty" };
+	if (target.isDefault === true) return key === "default" ? null : { code: "default-fixed" };
+	if (key === "default") return { code: "default-fixed" };
+	if (!isValidBranchKey(key)) return { code: "format" };
+	if (graph.edges.some((entry) => entry.id !== edgeId && entry.from === target.from && entry.branchKey === key)) return {
+		code: "duplicate",
+		key
+	};
+	return null;
+}
+/** 分支键问题 → 中文兜底（`setEdgeBranchKey` 的 message 用；展示层走 `branchKeyIssueText`） */
+function branchKeyMessage(issue) {
+	switch (issue.code) {
+		case "missing-edge": return "连线不存在（可能已被删除），请刷新后重试";
+		case "empty": return "分支键不能为空";
+		case "default-fixed": return "默认出口的键固定为 default";
+		case "format": return BRANCH_KEY_FORMAT_MESSAGE;
+		case "duplicate": return `分支键「${issue.key ?? ""}」在本节点内已存在`;
+	}
+}
+/** 分支键问题 → 展示文案（§10 的 i18n 键；面板红框与 toast 共用） */
+function branchKeyIssueText(issue, t) {
+	switch (issue.code) {
+		case "missing-edge": return t("flow.edge.missingEdge");
+		case "empty": return t("flow.edge.branchKeyEmpty");
+		case "default-fixed": return t("flow.edge.defaultFixed");
+		case "format": return t("flow.edge.branchKeyFormat");
+		case "duplicate": return t("flow.edge.branchKeyConflict", { key: issue.key ?? "" });
+	}
+}
+/**
+* 改分支键（边属性面板，§8.9）：同源唯一；默认出口的键固定为 `default`；非默认边也不能占用
+* `default`（否则会与默认出口的不变式冲突）。空键**与格式非法**（`[A-Za-z0-9_-]{1,24}`）都拒绝。
+*/
+function setEdgeBranchKey(graph, edgeId, branchKey) {
+	const issue = branchKeyIssue(graph, edgeId, branchKey);
+	if (issue !== null) return {
+		ok: false,
+		message: branchKeyMessage(issue),
+		issue
+	};
+	const key = branchKey.trim();
+	return {
+		ok: true,
+		graph: cloneGraph({
+			nodes: graph.nodes,
+			edges: graph.edges.map((entry) => entry.id === edgeId ? {
+				...cloneEdge(entry),
+				branchKey: key
+			} : entry)
+		})
+	};
+}
+/**
+* 改节点类型（§8.9 / §8.10）：改为 `end` → 删除其所有出边（提示会删 N 条）；
+* 其它类型不自动补边（校验会提示缺出口）。同时按 I8/I9 清空不兼容字段：
+* 非 agent 清空 `roles`；start/end 清空 `prompt`。
+*/
+function changeNodeType(graph, nodeId, type) {
+	const node = nodeById(graph, nodeId);
+	if (node === void 0) return {
+		graph: cloneGraph(graph),
+		removedEdges: 0
+	};
+	const removed = type === "end" ? graph.edges.filter((edge) => edge.from === nodeId) : [];
+	const nextNode = {
+		...node,
+		type,
+		roles: type === "agent" ? node.roles.map((role) => ({ ...role })) : [],
+		prompt: type === "start" || type === "end" ? "" : node.prompt,
+		position: {
+			x: node.position.x,
+			y: node.position.y
+		}
+	};
+	return {
+		graph: cloneGraph({
+			nodes: graph.nodes.map((entry) => entry.id === nodeId ? nextNode : entry),
+			edges: removed.length === 0 ? graph.edges : graph.edges.filter((edge) => edge.from !== nodeId)
+		}),
+		removedEdges: removed.length
+	};
+}
+var FLOW_ISSUE_STATE_LABEL = {
+	"start-count": "开始节点异常",
+	"start-inlet": "开始节点有入边",
+	"end-outlet": "结束节点有出边",
+	"no-outlet": "缺少出口",
+	"no-inlet": "缺少入口",
+	"branch-duplicate": "分支键重复",
+	"default-count": "默认出口异常",
+	"role-empty": "缺少角色",
+	"role-invalid": "角色无效",
+	"role-forbidden": "多余角色",
+	unreachable: "不可达",
+	"dead-end": "无法到达结束节点",
+	"too-large": "超出规模",
+	"self-loop": "自连",
+	"prompt-empty": "缺少提示词",
+	"prompt-forbidden": "多余提示词",
+	"branch-desc-missing": "缺少分支说明"
+};
+/**
+* 图校验（Client 预检）：与 Host `validateFlowGraph` 同一套规则、同一顺序
+* （code 表顺序 → 同 code 内按 `nodes` 顺序；自连/分支键按出边数组顺序）。
+* `roleIds` = **启用中**的角色 id 清单（不在清单里的角色引用报 `role-invalid`）。
+*/
+function validateGraph(graph, roleIds) {
+	const nodes = graph.nodes;
+	const edges = graph.edges;
+	const knownRoles = new Set(roleIds);
+	const outgoing = /* @__PURE__ */ new Map();
+	const incoming = /* @__PURE__ */ new Map();
+	for (const node of nodes) {
+		outgoing.set(node.id, []);
+		incoming.set(node.id, []);
+	}
+	for (const edge of edges) {
+		outgoing.get(edge.from)?.push(edge);
+		incoming.get(edge.to)?.push(edge);
+	}
+	const outOf = (nodeId) => outgoing.get(nodeId) ?? [];
+	const inOf = (nodeId) => incoming.get(nodeId) ?? [];
+	const issues = [];
+	const push = (code, summary, hint, extra = {}) => {
+		const issue = {
+			code,
+			summary,
+			hint
+		};
+		if (extra.nodeId !== void 0) issue.nodeId = extra.nodeId;
+		if (extra.edgeId !== void 0) issue.edgeId = extra.edgeId;
+		issues.push(issue);
+	};
+	const starts = nodes.filter((node) => node.type === "start");
+	if (starts.length !== 1) push("start-count", `流程必须有且只有一个开始节点（当前 ${starts.length} 个）`, "删掉多余的开始节点，或把它的类型改成 Agent/判断节点");
+	for (const node of nodes) {
+		if (node.type !== "start" || inOf(node.id).length === 0) continue;
+		push("start-inlet", "开始节点不能有入边", "删掉指向「开始」的连线；分支只能指向 Agent/判断/结束节点", { nodeId: node.id });
+	}
+	for (const node of nodes) {
+		if (node.type !== "end" || outOf(node.id).length === 0) continue;
+		push("end-outlet", "结束节点不能有出边", "删掉从「结束」出发的连线", { nodeId: node.id });
+	}
+	for (const node of nodes) {
+		if (node.type === "end" || outOf(node.id).length > 0) continue;
+		push("no-outlet", `节点「${nodeLabel(node)}」缺少出口`, "给它加一条出边，并把其中一条设为默认出口", { nodeId: node.id });
+	}
+	for (const node of nodes) {
+		if (node.type === "start" || inOf(node.id).length > 0) continue;
+		push("no-inlet", `节点「${nodeLabel(node)}」没有入口`, "从上游节点连一条边进来", { nodeId: node.id });
+	}
+	for (const node of nodes) {
+		const groups = /* @__PURE__ */ new Map();
+		for (const edge of outOf(node.id)) {
+			const bucket = groups.get(edge.branchKey);
+			if (bucket === void 0) groups.set(edge.branchKey, [edge]);
+			else bucket.push(edge);
+		}
+		for (const [branchKey, bucket] of groups) {
+			if (bucket.length < 2) continue;
+			push("branch-duplicate", `节点「${nodeLabel(node)}」的分支键「${branchKey}」重复（${bucket.length} 条）`, "改成 fail / rework 等唯一键", {
+				nodeId: node.id,
+				edgeId: bucket[1].id
+			});
+		}
+	}
+	for (const node of nodes) {
+		if (node.type === "end") continue;
+		const defaults = outOf(node.id).filter((edge) => edge.isDefault === true);
+		if (defaults.length !== 1) push("default-count", defaults.length === 0 ? `节点「${nodeLabel(node)}」缺少默认出口` : `节点「${nodeLabel(node)}」有 ${defaults.length} 条默认出口`, "把其中一条边的「默认出口」勾上（其余取消）", { nodeId: node.id });
+		else if (defaults[0].branchKey !== "default") push("default-count", `节点「${nodeLabel(node)}」的默认出口分支键必须是 default（当前「${defaults[0].branchKey}」）`, "默认出口的键固定为 default，其余分支用 pass / fail / branch-N 等唯一键", {
+			nodeId: node.id,
+			edgeId: defaults[0].id
+		});
+	}
+	for (const node of nodes) {
+		if (node.type !== "agent") continue;
+		if (node.roles.length === 0) {
+			push("role-empty", `节点「${nodeLabel(node)}」没有绑定角色`, "在右侧属性面板添加角色", { nodeId: node.id });
+			continue;
+		}
+		for (const role of node.roles) {
+			if (knownRoles.has(role.roleId)) continue;
+			push("role-invalid", `角色「${role.roleId}」不存在或已停用`, "换一个启用的角色", { nodeId: node.id });
+		}
+	}
+	for (const node of nodes) {
+		if (node.type === "agent" || node.roles.length === 0) continue;
+		push("role-forbidden", `${node.type === "decision" ? "判断节点" : node.type === "start" ? "开始节点" : "结束节点"}不能绑定角色`, node.type === "decision" ? "清空该节点的角色（判断由 Lead 选择分支）" : "清空该节点的角色", { nodeId: node.id });
+	}
+	const reachable = /* @__PURE__ */ new Set();
+	const forward = starts.map((node) => node.id);
+	while (forward.length > 0) {
+		const id = forward.shift();
+		if (reachable.has(id)) continue;
+		reachable.add(id);
+		for (const edge of outOf(id)) forward.push(edge.to);
+	}
+	for (const node of nodes) {
+		if (reachable.has(node.id)) continue;
+		push("unreachable", `节点「${nodeLabel(node)}」从开始节点不可达`, "补一条从上游进入的边", { nodeId: node.id });
+	}
+	const ends = nodes.filter((node) => node.type === "end");
+	const reachesEnd = /* @__PURE__ */ new Set();
+	const backward = ends.map((node) => node.id);
+	while (backward.length > 0) {
+		const id = backward.shift();
+		if (reachesEnd.has(id)) continue;
+		reachesEnd.add(id);
+		for (const edge of inOf(id)) backward.push(edge.from);
+	}
+	for (const node of nodes) {
+		if (reachesEnd.has(node.id)) continue;
+		push("dead-end", `节点「${nodeLabel(node)}」无法到达结束节点`, "从它连一条边到某个结束节点", { nodeId: node.id });
+	}
+	if (nodes.length > 40) push("too-large", `流程过大（${nodes.length} 节点 > 40）`, "拆成多个流程任务组");
+	if (edges.length > 80) push("too-large", `流程过大（${edges.length} 边 > 80）`, "拆成多个流程任务组");
+	for (const node of nodes) for (const edge of outOf(node.id)) {
+		if (edge.to !== node.id) continue;
+		push("self-loop", `节点「${nodeLabel(node)}」不能连到自己`, "选择其它目标", {
+			nodeId: node.id,
+			edgeId: edge.id
+		});
+	}
+	for (const node of nodes) if (node.type === "agent" || node.type === "decision") {
+		if (node.prompt.trim() === "") push("prompt-empty", `节点「${nodeLabel(node)}」缺少提示词（进入时没有内容注入）`, "在右侧属性面板写清这一步要做什么、产出什么", { nodeId: node.id });
+		else if (node.prompt.length > 2e3) push("prompt-empty", `节点「${nodeLabel(node)}」的提示词超长（${node.prompt.length} 字符 > ${FLOW_PROMPT_MAX}）`, "把提示词压缩到上限内；更长的材料放文档或产物文件，在提示词里写路径", { nodeId: node.id });
+	} else if (node.prompt !== "") push("prompt-forbidden", node.type === "start" ? "开始节点不需要提示词" : "结束节点不需要提示词", "清空提示词", { nodeId: node.id });
+	for (const node of nodes) {
+		const out = outOf(node.id);
+		if (out.length <= 1) continue;
+		for (const edge of out) {
+			if (edge.isDefault === true) continue;
+			const description = edge.description ?? "";
+			if (description.trim() === "") push("branch-desc-missing", `节点「${nodeLabel(node)}」的分支「${edge.branchKey}」缺少说明`, "写一句「什么情况走这条」，Lead 才能判断", {
+				nodeId: node.id,
+				edgeId: edge.id
+			});
+			else if (description.length > 200) push("branch-desc-missing", `节点「${nodeLabel(node)}」的分支「${edge.branchKey}」说明超长（${description.length} 字符 > 200）`, "把分支说明压缩成一句话（≤200 字符）", {
+				nodeId: node.id,
+				edgeId: edge.id
+			});
+		}
+	}
+	const counts = /* @__PURE__ */ new Map();
+	for (const issue of issues) counts.set(issue.code, (counts.get(issue.code) ?? 0) + 1);
+	return issues.map((issue) => ({
+		...issue,
+		state: `当前 ${nodes.length} 节点 · ${edges.length} 边 · ${FLOW_ISSUE_STATE_LABEL[issue.code]} ${counts.get(issue.code) ?? 0} 处`
+	}));
+}
+/**
+* 自动布局（§8.16）：从所有 start 做 BFS 求最短层号；环上未被访问的节点追加到
+* `maxDepth+1` 列（同为 nodes 数组顺序）。列内顺序 = `nodes` 数组顺序，坐标
+* `x = 40 + depth*260`、`y = 40 + i*110`。**确定性**：同一图两次结果逐字段相同；
+* 只改 `position`，节点/边对象其余字段原样（返回新图）。
+*/
+function autoLayout(graph) {
+	const depths = /* @__PURE__ */ new Map();
+	const queue = [];
+	for (const node of graph.nodes) {
+		if (node.type !== "start") continue;
+		depths.set(node.id, 0);
+		queue.push(node.id);
+	}
+	while (queue.length > 0) {
+		const id = queue.shift();
+		const depth = depths.get(id);
+		for (const edge of outgoingOf(graph, id)) {
+			if (depths.has(edge.to)) continue;
+			depths.set(edge.to, depth + 1);
+			queue.push(edge.to);
+		}
+	}
+	let maxDepth = 0;
+	for (const depth of depths.values()) maxDepth = Math.max(maxDepth, depth);
+	const fallbackDepth = depths.size === 0 ? 1 : maxDepth + 1;
+	const columns = /* @__PURE__ */ new Map();
+	for (const node of graph.nodes) {
+		const depth = depths.get(node.id) ?? fallbackDepth;
+		const column = columns.get(depth);
+		if (column === void 0) columns.set(depth, [node]);
+		else column.push(node);
+	}
+	const positions = /* @__PURE__ */ new Map();
+	for (const [depth, column] of columns) column.forEach((node, index) => {
+		positions.set(node.id, {
+			x: 40 + depth * 260,
+			y: 40 + index * 110
+		});
+	});
+	return {
+		nodes: graph.nodes.map((node) => {
+			const position = positions.get(node.id) ?? node.position;
+			return {
+				...node,
+				roles: node.roles.map((role) => ({ ...role })),
+				position: {
+					x: position.x,
+					y: position.y
+				}
+			};
+		}),
+		edges: graph.edges.map((edge) => cloneEdge(edge))
+	};
+}
+function createHistory() {
+	return {
+		past: [],
+		future: []
+	};
+}
+/**
+* 压一条历史（§8.14：每次 `applyGraph` 压 `cloneGraph(graph)`；容量 50、超出丢最旧）：
+* 新快照入 `past` 尾、清空 `future`（新的编辑分叉后旧 redo 作废）。
+*/
+function recordHistory(history, current) {
+	const past = [...history.past, cloneGraph(current)];
+	if (past.length > 50) past.splice(0, past.length - 50);
+	return {
+		past,
+		future: []
+	};
+}
+/** 撤销：把当前图压入 `future`，弹出 `past` 尾作为新当前图；无可撤销 → null */
+function undoHistory(history, current) {
+	if (history.past.length === 0) return null;
+	const past = history.past.slice(0, -1);
+	const graph = history.past[history.past.length - 1];
+	return {
+		history: {
+			past,
+			future: [...history.future, cloneGraph(current)]
+		},
+		graph: cloneGraph(graph)
+	};
+}
+/** 重做：与 undo 对称（当前图入 `past` 尾，弹出 `future` 尾）；无可重做 → null */
+function redoHistory(history, current) {
+	if (history.future.length === 0) return null;
+	const future = history.future.slice(0, -1);
+	const graph = history.future[history.future.length - 1];
+	const past = [...history.past, cloneGraph(current)];
+	if (past.length > 50) past.splice(0, past.length - 50);
+	return {
+		history: {
+			past,
+			future
+		},
+		graph: cloneGraph(graph)
+	};
+}
+/** 世界层尺寸（§8.2：world = 0..4000 × 0..3000，节点 position 夹在其中） */
+var WORLD_WIDTH = 4e3;
+var WORLD_HEIGHT = 3e3;
+/** 缩放范围与每档倍率（§8.5：0.1–2.0、×1.1） */
+var ZOOM_MIN = .1;
+var ZOOM_STEP = 1.1;
+function clampZoom(zoom) {
+	return Math.min(2, Math.max(ZOOM_MIN, zoom));
+}
+/** 屏幕坐标 → 世界坐标（容器内坐标，不含页面偏移） */
+function screenToWorld(view, screenX, screenY) {
+	return {
+		x: (screenX - view.x) / view.zoom,
+		y: (screenY - view.y) / view.zoom
+	};
+}
+/** 世界坐标 → 屏幕坐标 */
+function worldToScreen(view, worldX, worldY) {
+	return {
+		x: worldX * view.zoom + view.x,
+		y: worldY * view.zoom + view.y
+	};
+}
+/**
+* 以指针为锚缩放（§8.5）：`pan' = p - (p - pan) * (zoom'/zoom)`。
+* @param anchor - 相对画布容器的屏幕坐标（缩放后该点下的世界坐标不变）
+*/
+function zoomViewportAt(view, nextZoom, anchor) {
+	const zoom = clampZoom(nextZoom);
+	const ratio = zoom / view.zoom;
+	return {
+		x: anchor.x - (anchor.x - view.x) * ratio,
+		y: anchor.y - (anchor.y - view.y) * ratio,
+		zoom
+	};
+}
+/** 节点包围盒（世界坐标） */
+function nodeBox(node) {
+	return {
+		x1: node.position.x,
+		y1: node.position.y,
+		x2: node.position.x + 168,
+		y2: node.position.y + 64
+	};
+}
+/** 按包围盒 + 80px 边距取景（§8.5）；空图 = zoom 1、pan 居中 */
+function fitViewport(nodes, size, padding = 80) {
+	if (nodes.length === 0) return {
+		x: size.width / 2,
+		y: size.height / 2,
+		zoom: 1
+	};
+	let minX = Infinity;
+	let minY = Infinity;
+	let maxX = -Infinity;
+	let maxY = -Infinity;
+	for (const node of nodes) {
+		const box = nodeBox(node);
+		minX = Math.min(minX, box.x1);
+		minY = Math.min(minY, box.y1);
+		maxX = Math.max(maxX, box.x2);
+		maxY = Math.max(maxY, box.y2);
+	}
+	const width = Math.max(1, maxX - minX);
+	const height = Math.max(1, maxY - minY);
+	const availableWidth = Math.max(1, size.width - padding * 2);
+	const availableHeight = Math.max(1, size.height - padding * 2);
+	const zoom = clampZoom(Math.min(availableWidth / width, availableHeight / height));
+	return {
+		x: size.width / 2 - (minX + maxX) / 2 * zoom,
+		y: size.height / 2 - (minY + maxY) / 2 * zoom,
+		zoom
+	};
+}
+/** 吸附到 8px 网格（§8.7；grid ≤ 0 = 不吸附，Alt 拖拽用） */
+function snapValue(value, grid = 8) {
+	if (grid <= 0) return Math.round(value);
+	return Math.round(value / grid) * grid;
+}
+/** 节点位置夹在世界层内（§8.7：0..4000 / 0..3000） */
+function clampNodePosition(position) {
+	return {
+		x: Math.min(3832, Math.max(0, position.x)),
+		y: Math.min(2936, Math.max(0, position.y))
+	};
+}
+/** 矩形是否与节点包围盒相交（框选：世界坐标矩形 ∩ 节点盒，§8.6） */
+function rectHitsNode(rect, node) {
+	const box = nodeBox(node);
+	const left = Math.min(rect.x1, rect.x2);
+	const right = Math.max(rect.x1, rect.x2);
+	const top = Math.min(rect.y1, rect.y2);
+	const bottom = Math.max(rect.y1, rect.y2);
+	return box.x2 >= left && box.x1 <= right && box.y2 >= top && box.y1 <= bottom;
+}
+/** 框选命中的节点 id（保持 `nodes` 数组顺序，便于测试与撤销稳定） */
+function nodesInRect(graph, rect) {
+	return graph.nodes.filter((node) => rectHitsNode(rect, node)).map((node) => node.id);
+}
+/** 世界坐标点落在哪个节点内（键盘连线落点用；落在空白 → null） */
+function nodeAtPoint(graph, point) {
+	for (const node of graph.nodes) {
+		const box = nodeBox(node);
+		if (point.x >= box.x1 && point.x <= box.x2 && point.y >= box.y1 && point.y <= box.y2) return node.id;
+	}
+	return null;
+}
+/** 边的控制点计算（源 = 右锚点、目标 = 左锚点） */
+function edgeGeometry(fromNode, toNode) {
+	const x1 = fromNode.position.x + 168;
+	const y1 = fromNode.position.y + 32;
+	const x2 = toNode.position.x;
+	const y2 = toNode.position.y + 32;
+	const back = x2 < x1 + 24;
+	let c1x;
+	let c1y;
+	let c2x;
+	let c2y;
+	if (back) {
+		c1x = x1 + 80;
+		c1y = y1 + 80;
+		c2x = x2 - 80;
+		c2y = y2 + 80;
+	} else {
+		const bend = Math.max(48, (x2 - x1) * .5);
+		c1x = x1 + bend;
+		c1y = y1;
+		c2x = x2 - bend;
+		c2y = y2;
+	}
+	return {
+		x1,
+		y1,
+		c1x,
+		c1y,
+		c2x,
+		c2y,
+		x2,
+		y2,
+		midX: (x1 + 3 * c1x + 3 * c2x + x2) / 8,
+		midY: (y1 + 3 * c1y + 3 * c2y + y2) / 8,
+		back
+	};
+}
+/** 几何 → SVG path（`d` 属性；3 次贝塞尔） */
+function edgePath(geometry) {
+	return `M ${geometry.x1} ${geometry.y1} C ${geometry.c1x} ${geometry.c1y} ${geometry.c2x} ${geometry.c2y} ${geometry.x2} ${geometry.y2}`;
+}
+/** 节点中心的连线锚点（右 = 出口、左 = 入口；重连圆点与连线预览用） */
+function nodeOutletAnchor(node) {
+	return {
+		x: node.position.x + 168,
+		y: node.position.y + 32
+	};
+}
+function nodeInletAnchor(node) {
+	return {
+		x: node.position.x,
+		y: node.position.y + 32
+	};
+}
+/** 加节点被拒 → 展示文案 */
+function addNodeRejectionText(code, t) {
+	return code === "too-large" ? t("flow.connect.tooLarge") : t("flow.library.startExists");
+}
+/**
+* 加节点（§8.4）：id = `n_<n>`（图内唯一）、位置吸附 8px 并夹在世界层内；
+* `start` 唯一、节点数 ≤40（超限拒绝并提示）。
+*/
+function addNode(graph, type, title, position) {
+	if (graph.nodes.length >= 40) return {
+		ok: false,
+		code: "too-large",
+		message: `流程过大（节点 ≤40、边 ≤80）`
+	};
+	if (type === "start" && graph.nodes.some((node) => node.type === "start")) return {
+		ok: false,
+		code: "start-exists",
+		message: "已有开始节点"
+	};
+	const node = {
+		id: nextNodeId(graph),
+		type,
+		title,
+		prompt: "",
+		roles: [],
+		position: clampNodePosition({
+			x: snapValue(position.x),
+			y: snapValue(position.y)
+		})
+	};
+	return {
+		ok: true,
+		graph: cloneGraph({
+			nodes: [...graph.nodes, node],
+			edges: graph.edges
+		}),
+		node
+	};
+}
+/** 改节点字段（浅合并；roles/position 深拷贝，保证与入参不共享引用） */
+function patchNode(graph, nodeId, patch) {
+	return cloneGraph({
+		nodes: graph.nodes.map((node) => node.id === nodeId ? {
+			...node,
+			...patch
+		} : node),
+		edges: graph.edges
+	});
+}
+/** 改边字段（分支键 / 默认走专用函数，这里只处理 label / description / to 之外的展示字段） */
+function patchEdge(graph, edgeId, patch) {
+	return cloneGraph({
+		nodes: graph.nodes,
+		edges: graph.edges.map((edge) => edge.id === edgeId ? {
+			...cloneEdge(edge),
+			...patch
+		} : edge)
+	});
+}
+/** 批量改节点位置（拖动整组位移；位置一律夹进世界层） */
+function moveNodes(graph, positions) {
+	return cloneGraph({
+		nodes: graph.nodes.map((node) => {
+			const position = positions.get(node.id);
+			if (position === void 0) return node;
+			return {
+				...node,
+				position: clampNodePosition(position)
+			};
+		}),
+		edges: graph.edges
+	});
+}
+/** 多选/选中对象的存在性过滤（撤销、重做、删除后清空，§8.14）：保持原顺序，剔除已不存在的 id */
+function pruneExistingIds(ids, graph) {
+	const alive = new Set(graph.nodes.map((node) => node.id));
+	return ids.filter((id) => alive.has(id));
+}
+/** 批量删节点 + 所有相连边（一条历史；返回删掉的边数用于确认文案） */ function deleteNodes(graph, nodeIds) {
+	const ids = new Set(nodeIds);
+	const removedEdges = graph.edges.filter((edge) => ids.has(edge.from) || ids.has(edge.to)).length;
+	return {
+		graph: cloneGraph({
+			nodes: graph.nodes.filter((node) => !ids.has(node.id)),
+			edges: graph.edges.filter((edge) => !ids.has(edge.from) && !ids.has(edge.to))
+		}),
+		removedEdges
+	};
+}
+/** 节点角色操作：加（去重）/ 删 / 改保留会话（全走不可变图） */
+function addNodeRole(graph, nodeId, roleId) {
+	const node = nodeById(graph, nodeId);
+	if (node === void 0 || node.roles.some((role) => role.roleId === roleId)) return cloneGraph(graph);
+	return patchNode(graph, nodeId, { roles: [...node.roles.map((role) => ({ ...role })), {
+		roleId,
+		keepSession: false
+	}] });
+}
+function removeNodeRole(graph, nodeId, roleId) {
+	const node = nodeById(graph, nodeId);
+	if (node === void 0) return cloneGraph(graph);
+	return patchNode(graph, nodeId, { roles: node.roles.filter((role) => role.roleId !== roleId).map((role) => ({ ...role })) });
+}
+function setNodeRoleKeepSession(graph, nodeId, roleId, keepSession) {
+	const node = nodeById(graph, nodeId);
+	if (node === void 0) return cloneGraph(graph);
+	return patchNode(graph, nodeId, { roles: node.roles.map((role) => role.roleId === roleId ? {
+		...role,
+		keepSession
+	} : { ...role }) });
+}
+/** 成员推导（Host `deriveMembersFromGraph` 的客户端镜像，§2.4）：按 nodes 顺序、roles 顺序首次出现去重 */
+function deriveRoleIds(graph) {
+	const seen = /* @__PURE__ */ new Set();
+	const roleIds = [];
+	for (const node of graph.nodes) for (const role of node.roles) {
+		if (seen.has(role.roleId)) continue;
+		seen.add(role.roleId);
+		roleIds.push(role.roleId);
+	}
+	return roleIds;
+}
+/**
+* 图的规范化签名（脏检查用）：只包含影响保存结果的字段，`undefined`/`''` 归一，
+* 与对象属性顺序无关——撤销回初始状态后 dirty 必须回到 false。
+*/
+function graphSignature(graph) {
+	return JSON.stringify({
+		nodes: graph.nodes.map((node) => [
+			node.id,
+			node.type,
+			node.title,
+			node.prompt,
+			node.position.x,
+			node.position.y,
+			node.roles.map((role) => [role.roleId, role.keepSession === true])
+		]),
+		edges: graph.edges.map((edge) => [
+			edge.id,
+			edge.from,
+			edge.to,
+			edge.branchKey,
+			edge.label ?? "",
+			edge.description ?? "",
+			edge.isDefault === true
+		])
+	});
+}
+function invalidMarks(issues) {
+	const nodes = /* @__PURE__ */ new Set();
+	const edges = /* @__PURE__ */ new Set();
+	for (const issue of issues) {
+		if (issue.nodeId !== void 0) nodes.add(issue.nodeId);
+		if (issue.edgeId !== void 0) edges.add(issue.edgeId);
+	}
+	return {
+		nodes,
+		edges
+	};
+}
+/**
+* 分支说明是否缺失（§8.11 / I10）：多出口节点的**非默认边**必填。
+* 返回 null = 合规；否则返回面板要展示的红字（界面直接内联判定，未导出为公共 API）。
+*/
+//#endregion
+//#region
+/** 缺省取色：`currentColor` 不是色值字面量，SSR/测试环境没有 document 时也不至于崩 */
+var DEFAULT_COLORS = {
+	accent: "currentColor",
+	error: "currentColor",
+	line: "currentColor"
+};
+/** 边上的问题徽标文案（§3.3：问题边红色描边 + 原因徽标） */
+function edgeIssueBadge(issueCodes, t) {
+	if (issueCodes.includes("branch-duplicate")) return t("flow.canvas.edgeInvalid.duplicate");
+	if (issueCodes.includes("default-count")) return t("flow.canvas.edgeInvalid.defaultMissing");
+	if (issueCodes.length > 0) return t("flow.canvas.invalid");
+	return null;
+}
+/** 箭头三角（目标端；方向取最后一段控制线的切线） */
+function arrowPoints(x, y, fromX, fromY) {
+	const angle = Math.atan2(y - fromY, x - fromX);
+	const size = 7;
+	const spread = .42;
+	return `${x},${y} ${x - size * Math.cos(angle - spread)},${y - size * Math.sin(angle - spread)} ${x - size * Math.cos(angle + spread)},${y - size * Math.sin(angle + spread)}`;
+}
+/** 边显示文案（§8.11：空 = 显示分支键；默认边显示「默认」徽标） */
+function edgeLabelText(edge, t) {
+	const label = (edge.label ?? "").trim();
+	if (label !== "") return label;
+	if (edge.isDefault === true) return t("flow.edge.defaultBadge");
+	return edge.branchKey;
+}
+/** 两个世界坐标之间的虚线预览（新连线/重连共用；不参与默认边判定） */
+function previewPath(from, to) {
+	const bend = Math.max(48, (to.x - from.x) * .5);
+	return edgePath({
+		x1: from.x,
+		y1: from.y,
+		c1x: from.x + bend,
+		c1y: from.y,
+		c2x: to.x - bend,
+		c2y: to.y,
+		x2: to.x,
+		y2: to.y,
+		midX: 0,
+		midY: 0,
+		back: false
+	});
+}
+/**
+* 纯展示画布：`screen = world * zoom + pan` 由 world 层的 transform 表达；
+* 世界层内按 z 序依次是 svg 边 → 边文案/连线预览 → 节点 → 框选 → 重连圆点。
+* 所有交互回调都是可选的（渲染测试只关心标记结构时不必提供）。
+*/
+function FlowCanvasView(props) {
+	const { t, graph, selection, multi, connect, marquee, view } = props;
+	const colors = props.colors ?? DEFAULT_COLORS;
+	const invalidNodes = react.useMemo(() => new Set(props.invalidNodes ?? []), [props.invalidNodes]);
+	const invalidEdges = react.useMemo(() => new Set(props.invalidEdges ?? []), [props.invalidEdges]);
+	const nodeById = new Map(graph.nodes.map((node) => [node.id, node]));
+	const multiSet = new Set(multi);
+	const roleName = props.roleName ?? ((roleId) => roleId);
+	const connectNode = connect === null ? void 0 : nodeById.get(connect.from);
+	const connectEdge = connect !== null && connect.fromEdge !== null ? graph.edges.find((edge) => edge.id === connect.fromEdge) : void 0;
+	const previewSource = connectEdge === void 0 ? connectNode : nodeById.get(connectEdge.from);
+	const previewStart = connect === null || previewSource === void 0 ? null : nodeOutletAnchor(previewSource);
+	const previewTarget = connect === null || connect.target === null ? void 0 : nodeById.get(connect.target);
+	const previewEnd = connect === null ? null : previewTarget === void 0 ? connect.cursor : nodeInletAnchor(previewTarget);
+	const nodeMeta = (node) => {
+		if (node.type === "agent") {
+			if (node.roles.length === 0) return t("flow.node.noRoleMeta");
+			const names = node.roles.map((role) => roleName(role.roleId)).join("、");
+			return t("flow.node.agentMeta", {
+				count: node.roles.length,
+				names
+			});
+		}
+		if (node.type === "decision") return t("flow.node.decisionMeta");
+		return "";
+	};
+	const dropBadge = connect !== null && connect.drop !== null && connect.target !== null ? connect.drop === "ok" ? t("flow.connect.dropOk") : t("flow.connect.dropBad", { reason: connect.reason ?? "" }) : null;
+	return /* @__PURE__ */ react.createElement("div", {
+		className: "ta-flow-canvas",
+		ref: props.rootRef,
+		role: "application",
+		tabIndex: 0,
+		"aria-label": t("flow.canvas.label", {
+			nodes: graph.nodes.length,
+			edges: graph.edges.length
+		}),
+		"data-space": props.spacePan === true,
+		"data-connected": connect !== null,
+		"data-theme-bump": props.themeBump ?? 0,
+		onPointerDown: props.onBackgroundPointerDown,
+		onPointerMove: props.onPointerMove,
+		onPointerUp: props.onPointerUp,
+		onPointerCancel: props.onPointerCancel,
+		onDoubleClick: props.onBackgroundDoubleClick,
+		onDragOver: props.onDragOver,
+		onDrop: props.onDrop,
+		onContextMenu: (event) => {
+			if (connect === null) return;
+			event.preventDefault();
+			props.onConnectCancel?.();
+		}
+	}, /* @__PURE__ */ react.createElement("div", {
+		className: "ta-flow-world",
+		style: { transform: `translate(${view.x}px, ${view.y}px) scale(${view.zoom})` }
+	}, /* @__PURE__ */ react.createElement("svg", {
+		className: "ta-flow-edges",
+		width: WORLD_WIDTH,
+		height: WORLD_HEIGHT,
+		"aria-hidden": "true",
+		focusable: "false"
+	}, graph.edges.map((edge) => {
+		const fromNode = nodeById.get(edge.from);
+		const toNode = nodeById.get(edge.to);
+		if (fromNode === void 0 || toNode === void 0) return null;
+		const geometry = edgeGeometry(fromNode, toNode);
+		const selected = selection !== null && selection.kind === "edge" && selection.id === edge.id;
+		const invalid = invalidEdges.has(edge.id);
+		const stroke = invalid ? colors.error : selected || edge.isDefault === true ? colors.accent : colors.line;
+		return /* @__PURE__ */ react.createElement("g", {
+			key: edge.id,
+			"data-edge-id": edge.id,
+			"data-default": edge.isDefault === true,
+			"data-selected": selected,
+			"data-invalid": invalid
+		}, /* @__PURE__ */ react.createElement("path", {
+			className: "ta-flow-edge",
+			d: edgePath(geometry),
+			fill: "none",
+			stroke,
+			strokeWidth: selected ? 3 : 2,
+			strokeLinecap: "round",
+			strokeDasharray: edge.isDefault === true ? "7 5" : void 0,
+			vectorEffect: "non-scaling-stroke"
+		}), /* @__PURE__ */ react.createElement("polygon", {
+			points: arrowPoints(geometry.x2, geometry.y2, geometry.c2x, geometry.c2y),
+			fill: stroke
+		}), /* @__PURE__ */ react.createElement("path", {
+			className: "ta-flow-edge-hit",
+			"data-edge-hit": edge.id,
+			d: edgePath(geometry),
+			fill: "none",
+			stroke: "transparent",
+			strokeWidth: 12,
+			vectorEffect: "non-scaling-stroke",
+			onPointerDown: (event) => props.onEdgePointerDown?.(edge.id, event),
+			onDoubleClick: () => props.onEdgeDoubleClick?.(edge.id)
+		}));
+	}), connect !== null && previewStart !== null && previewEnd !== null && /* @__PURE__ */ react.createElement("g", {
+		className: "ta-flow-preview",
+		"data-drop": connect.drop ?? "none"
+	}, /* @__PURE__ */ react.createElement("path", {
+		d: previewPath(previewStart, previewEnd),
+		fill: "none",
+		stroke: connect.drop === "bad" ? colors.error : colors.accent,
+		strokeWidth: 2,
+		strokeDasharray: "6 5"
+	}), /* @__PURE__ */ react.createElement("circle", {
+		cx: previewEnd.x,
+		cy: previewEnd.y,
+		r: 5,
+		fill: connect.drop === "bad" ? colors.error : colors.accent
+	}))), graph.edges.map((edge) => {
+		const fromNode = nodeById.get(edge.from);
+		const toNode = nodeById.get(edge.to);
+		if (fromNode === void 0 || toNode === void 0) return null;
+		const geometry = edgeGeometry(fromNode, toNode);
+		const selected = selection !== null && selection.kind === "edge" && selection.id === edge.id;
+		const invalid = invalidEdges.has(edge.id);
+		const editing = props.editingEdge === edge.id;
+		const badge = invalid ? edgeIssueBadge(props.edgeIssues?.[edge.id] ?? [], t) : null;
+		return /* @__PURE__ */ react.createElement(react.Fragment, { key: edge.id }, editing ? /* @__PURE__ */ react.createElement("input", {
+			className: "ta-flow-edge-input",
+			style: {
+				left: geometry.midX,
+				top: geometry.midY
+			},
+			defaultValue: props.editingLabel ?? edge.label ?? "",
+			"aria-label": t("flow.edge.label"),
+			autoFocus: true,
+			onChange: (event) => props.onInlineLabelChange?.(event.target.value),
+			onKeyDown: (event) => {
+				if (event.key === "Enter") {
+					event.preventDefault();
+					props.onInlineLabelCommit?.();
+				} else if (event.key === "Escape") {
+					event.preventDefault();
+					props.onInlineLabelCancel?.();
+				}
+			},
+			onBlur: () => props.onInlineLabelCommit?.()
+		}) : /* @__PURE__ */ react.createElement("span", {
+			className: "ta-flow-edge-label",
+			"data-default": edge.isDefault === true,
+			"data-selected": selected,
+			"data-invalid": invalid,
+			"data-edge-label": edge.id,
+			style: {
+				left: geometry.midX,
+				top: geometry.midY
+			},
+			title: edgeLabelText(edge, t),
+			onPointerDown: (event) => props.onEdgePointerDown?.(edge.id, event)
+		}, edgeLabelText(edge, t), edge.isDefault === true && (edge.label ?? "").trim() !== "" && /* @__PURE__ */ react.createElement("span", { className: "ta-flow-edge-default" }, t("flow.edge.defaultBadge")), badge !== null && /* @__PURE__ */ react.createElement("span", { className: "ta-flow-edge-flag" }, badge)), selected && /* @__PURE__ */ react.createElement("button", {
+			type: "button",
+			className: "ta-flow-edge-handle",
+			"data-end": "to",
+			style: {
+				left: geometry.x2 - 6,
+				top: geometry.y2 - 6
+			},
+			"aria-label": t("flow.edge.reconnect"),
+			title: t("flow.edge.reconnect"),
+			tabIndex: -1,
+			onPointerDown: (event) => props.onEdgeHandlePointerDown?.(edge.id, event)
+		}));
+	}), graph.nodes.map((node) => {
+		const selected = selection !== null && selection.kind === "node" && selection.id === node.id;
+		const isSource = connect !== null && connect.from === node.id;
+		const isDropTarget = connect !== null && connect.target === node.id;
+		return /* @__PURE__ */ react.createElement("div", {
+			key: node.id,
+			className: "ta-flow-node",
+			"data-node-id": node.id,
+			"data-kind": node.type,
+			"data-selected": selected,
+			"data-multi": multiSet.has(node.id),
+			"data-invalid": invalidNodes.has(node.id),
+			"data-src": isSource,
+			"data-drop": isDropTarget ? connect.drop ?? void 0 : void 0,
+			role: "button",
+			tabIndex: 0,
+			"aria-label": t("flow.canvas.nodeLabel", {
+				title: nodeLabel(node),
+				type: t(`flow.node.type.${node.type}`),
+				count: node.roles.length
+			}),
+			style: {
+				left: node.position.x,
+				top: node.position.y,
+				width: 168,
+				height: 64
+			},
+			onPointerDown: (event) => props.onNodePointerDown?.(node.id, event),
+			onKeyDown: (event) => props.onNodeKeyDown?.(node.id, event)
+		}, /* @__PURE__ */ react.createElement("span", { className: "ta-flow-node-head" }, /* @__PURE__ */ react.createElement("span", { className: "ta-flow-node-title" }, nodeLabel(node)), /* @__PURE__ */ react.createElement("span", { className: "ta-flow-node-type" }, t(`flow.node.type.${node.type}`))), nodeMeta(node) !== "" && /* @__PURE__ */ react.createElement("span", { className: "ta-flow-node-meta" }, nodeMeta(node)), invalidNodes.has(node.id) && /* @__PURE__ */ react.createElement("span", {
+			className: "ta-flow-node-flag",
+			"aria-hidden": "true"
+		}, "!"), node.type !== "end" && /* @__PURE__ */ react.createElement("button", {
+			type: "button",
+			className: "ta-flow-anchor",
+			"data-side": "out",
+			"aria-label": t("flow.node.addOutlet"),
+			title: t("flow.node.addOutlet"),
+			tabIndex: -1,
+			onPointerDown: (event) => props.onAnchorPointerDown?.(node.id, event)
+		}), isDropTarget && connect.drop !== null && /* @__PURE__ */ react.createElement("span", { className: "ta-flow-drop" }, dropBadge));
+	}), marquee !== null && /* @__PURE__ */ react.createElement("div", {
+		className: "ta-flow-marquee",
+		"data-active": "true",
+		style: {
+			left: Math.min(marquee.x1, marquee.x2),
+			top: Math.min(marquee.y1, marquee.y2),
+			width: Math.abs(marquee.x2 - marquee.x1),
+			height: Math.abs(marquee.y2 - marquee.y1)
+		}
+	})), graph.nodes.length === 0 && /* @__PURE__ */ react.createElement("p", { className: "ta-flow-empty" }, t("flow.editor.empty")), /* @__PURE__ */ react.createElement("div", {
+		className: "ta-flow-legend",
+		"aria-hidden": "true"
+	}, /* @__PURE__ */ react.createElement("span", { className: "ta-flow-legend-item" }, /* @__PURE__ */ react.createElement("span", {
+		className: "ta-flow-legend-line",
+		"data-kind": "branch"
+	}), t("flow.canvas.legend.branch")), /* @__PURE__ */ react.createElement("span", { className: "ta-flow-legend-item" }, /* @__PURE__ */ react.createElement("span", {
+		className: "ta-flow-legend-line",
+		"data-kind": "default"
+	}), t("flow.canvas.legend.default")), /* @__PURE__ */ react.createElement("span", { className: "ta-flow-legend-item" }, /* @__PURE__ */ react.createElement("span", {
+		className: "ta-flow-legend-line",
+		"data-kind": "invalid"
+	}), t("flow.canvas.legend.invalid")), /* @__PURE__ */ react.createElement("span", { className: "ta-flow-legend-hint" }, t("flow.connect.legend"))), connect !== null && /* @__PURE__ */ react.createElement("div", {
+		className: "ta-flow-canvas-hint",
+		role: "status"
+	}, connect.fromEdge !== null ? t("flow.connect.reconnecting") : t("flow.connect.armed")), props.addMenu !== null && props.addMenu !== void 0 && /* @__PURE__ */ react.createElement("div", {
+		className: "ta-flow-addmenu",
+		style: {
+			left: props.addMenu.x,
+			top: props.addMenu.y
+		},
+		role: "menu"
+	}, /* @__PURE__ */ react.createElement("p", { className: "ta-flow-addmenu-title" }, t("flow.editor.library")), FLOW_LIBRARY_TYPES.map((type) => {
+		const disabled = type === "start" && graph.nodes.some((node) => node.type === "start");
+		return /* @__PURE__ */ react.createElement("button", {
+			key: type,
+			type: "button",
+			role: "menuitem",
+			className: "ta-flow-addmenu-item",
+			disabled,
+			title: disabled ? t("flow.library.startExists") : "",
+			onClick: () => props.onAddMenuPick?.(type)
+		}, t(`flow.library.${type}`));
+	})));
+}
+/** 节点类型数据（HTML5 drag 的 dataTransfer 里是字符串，落点前先验一次） */
+var FLOW_NODE_TYPE_VALUES = [
+	"start",
+	"agent",
+	"decision",
+	"end"
+];
+function isFlowNodeType(value) {
+	return FLOW_NODE_TYPE_VALUES.includes(value);
+}
+/** 命中的 `.ta-flow-node`（`elementFromPoint` 最近节点；连线落点判定用） */
+function nodeIdFromPoint(clientX, clientY) {
+	if (typeof document === "undefined" || typeof document.elementFromPoint !== "function") return null;
+	const element = document.elementFromPoint(clientX, clientY);
+	if (element === null) return null;
+	const node = element.closest?.(".ta-flow-node");
+	if (node === null || node === void 0) return null;
+	const id = node.getAttribute("data-node-id");
+	return id === null || id === "" ? null : id;
+}
+/** 指针按下时该不该进平移模式（R5 可测纯函数：空格按住 / 中键 → pan，其余 → default） */
+function pointerPanMode(input) {
+	return input.spacePan || input.button === 1 ? "pan" : "default";
+}
+/** 当前主题下的画布取色（§11.4：只有 SVG 需要；节点 DOM 走 CSS token） */
+function readFlowCanvasColors() {
+	if (typeof document === "undefined" || typeof getComputedStyle !== "function") return DEFAULT_COLORS;
+	const style = getComputedStyle(document.body);
+	const read = (name, fallback) => {
+		const value = style.getPropertyValue(name).trim();
+		return value === "" ? fallback : value;
+	};
+	return {
+		accent: read("--dsw-alias-state-business-primary", DEFAULT_COLORS.accent),
+		error: read("--dsw-alias-state-error-primary", DEFAULT_COLORS.error),
+		line: read("--dsw-alias-border-l3", DEFAULT_COLORS.line)
+	};
+}
+/**
+* 交互容器：指针捕获 / rAF 节流 / 滚轮缩放 / 空格平移 / 连线落点 / 主题换色。
+* 画布内部不做图运算——位移与选中都经由 props 回给编辑器，编辑器再走 `flow-logic` 的纯函数。
+*/
+function FlowCanvas(props) {
+	const rootRef = react.useRef(null);
+	const pointerRef = react.useRef(null);
+	const [spacePan, setSpacePan] = react.useState(false);
+	/** 主题代次：`MutationObserver` 监听到 body[data-ds-dark-theme] 变化就 +1，重取 SVG 真值并重绘 */
+	const [themeBump, setThemeBump] = react.useState(0);
+	const colors = react.useMemo(() => readFlowCanvasColors(), [themeBump]);
+	const latest = react.useRef(props);
+	react.useEffect(() => {
+		latest.current = props;
+	});
+	react.useEffect(() => {
+		setThemeBump((value) => value + 1);
+		if (typeof MutationObserver === "undefined" || typeof document === "undefined") return void 0;
+		const observer = new MutationObserver(() => setThemeBump((value) => value + 1));
+		observer.observe(document.body, {
+			attributes: true,
+			attributeFilter: ["data-ds-dark-theme"]
+		});
+		return () => observer.disconnect();
+	}, []);
+	react.useEffect(() => {
+		const element = rootRef.current;
+		if (element === null) return void 0;
+		const onWheel = (event) => {
+			event.preventDefault();
+			const rect = element.getBoundingClientRect();
+			const anchor = {
+				x: event.clientX - rect.left,
+				y: event.clientY - rect.top
+			};
+			latest.current.onZoom(event.deltaY < 0 ? ZOOM_STEP : 1 / ZOOM_STEP, anchor);
+		};
+		element.addEventListener("wheel", onWheel, { passive: false });
+		return () => element.removeEventListener("wheel", onWheel);
+	}, []);
+	react.useEffect(() => {
+		const isTyping = (target) => {
+			if (target === null || !(target instanceof HTMLElement)) return false;
+			const tag = target.tagName;
+			return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || target.isContentEditable;
+		};
+		const down = (event) => {
+			if (event.code !== "Space" || event.repeat || isTyping(event.target)) return;
+			event.preventDefault();
+			setSpacePan(true);
+		};
+		const up = (event) => {
+			if (event.code !== "Space") return;
+			setSpacePan(false);
+		};
+		window.addEventListener("keydown", down);
+		window.addEventListener("keyup", up);
+		return () => {
+			window.removeEventListener("keydown", down);
+			window.removeEventListener("keyup", up);
+		};
+	}, []);
+	const localPoint = (event) => {
+		const element = rootRef.current;
+		if (element === null) return {
+			x: 0,
+			y: 0
+		};
+		const rect = element.getBoundingClientRect();
+		return {
+			x: event.clientX - rect.left,
+			y: event.clientY - rect.top
+		};
+	};
+	const capture = (event) => {
+		const element = rootRef.current;
+		if (element === null) return;
+		try {
+			element.setPointerCapture(event.pointerId);
+		} catch {}
+	};
+	const begin = (mode, event, nodeId = null) => {
+		const local = localPoint(event);
+		pointerRef.current = {
+			mode,
+			pointerId: event.pointerId,
+			startX: local.x,
+			startY: local.y,
+			lastX: local.x,
+			lastY: local.y,
+			worldStart: screenToWorld(props.view, local.x, local.y),
+			nodeId,
+			moved: false,
+			far: false,
+			frame: null,
+			pendingDx: 0,
+			pendingDy: 0,
+			snap: !event.altKey
+		};
+		capture(event);
+	};
+	/** rAF 节流的拖动上报（§8.20：每帧最多一次 setState） */
+	const queueDrag = (pointer, dx, dy) => {
+		pointer.pendingDx = dx;
+		pointer.pendingDy = dy;
+		if (pointer.frame !== null) return;
+		const flush = () => {
+			pointer.frame = null;
+			if (pointerRef.current !== pointer || pointer.mode !== "node") return;
+			latest.current.onDragNodes(pointer.pendingDx, pointer.pendingDy, pointer.snap);
+		};
+		pointer.frame = typeof requestAnimationFrame === "function" ? requestAnimationFrame(flush) : (flush(), null);
+	};
+	const onPointerDown = (event) => {
+		if (event.button === 1 || spacePan) {
+			event.preventDefault();
+			begin("pan", event);
+			return;
+		}
+		if (event.button !== 0) return;
+		const onObject = event.target?.closest?.(".ta-flow-node, .ta-flow-edge-hit, .ta-flow-edge-label, .ta-flow-edge-input, .ta-flow-anchor, .ta-flow-edge-handle, .ta-flow-addmenu");
+		if (onObject !== null && onObject !== void 0) return;
+		props.onSelectBackground();
+		begin("marquee", event);
+	};
+	/** 空格/中键优先：节点、边、锚点上的按下也要能平移（P2-2，否则 stopPropagation 吞掉） */
+	const panIfSpace = (event) => {
+		if (pointerPanMode({
+			spacePan,
+			button: event.button
+		}) !== "pan") return false;
+		event.preventDefault();
+		event.stopPropagation();
+		begin("pan", event);
+		return true;
+	};
+	const onNodePointerDown = (nodeId, event) => {
+		if (panIfSpace(event)) return;
+		if (event.button !== 0) return;
+		const target = event.target;
+		if (target !== null && target.closest(".ta-flow-anchor") !== null) return;
+		event.stopPropagation();
+		const flushed = props.onSelectNode(nodeId);
+		props.onBeginNodeDrag(nodeId, flushed);
+		begin("node", event, nodeId);
+	};
+	const onAnchorPointerDown = (nodeId, event) => {
+		if (panIfSpace(event)) return;
+		if (event.button !== 0) return;
+		event.preventDefault();
+		event.stopPropagation();
+		props.onConnectStart(nodeId);
+		begin("connect", event, nodeId);
+	};
+	const onEdgePointerDown = (edgeId, event) => {
+		if (panIfSpace(event)) return;
+		if (event.button !== 0) return;
+		event.stopPropagation();
+		props.onSelectEdge(edgeId);
+	};
+	const onEdgeHandlePointerDown = (edgeId, event) => {
+		if (panIfSpace(event)) return;
+		if (event.button !== 0) return;
+		event.preventDefault();
+		event.stopPropagation();
+		props.onEdgeHandleDown(edgeId);
+		begin("connect", event);
+	};
+	const onPointerMove = (event) => {
+		const pointer = pointerRef.current;
+		const local = localPoint(event);
+		if (pointer === null) {
+			if (props.connect !== null) props.onConnectMove(screenToWorld(props.view, local.x, local.y), nodeIdFromPoint(event.clientX, event.clientY));
+			return;
+		}
+		const dx = local.x - pointer.startX;
+		const dy = local.y - pointer.startY;
+		const distance = Math.hypot(dx, dy);
+		if (distance >= 1) pointer.moved = true;
+		if (distance >= 4) pointer.far = true;
+		if (pointer.mode === "pan") props.onPan(local.x - pointer.lastX, local.y - pointer.lastY);
+		else if (pointer.mode === "node") queueDrag(pointer, dx / props.view.zoom, dy / props.view.zoom);
+		else if (pointer.mode === "marquee" && pointer.far) {
+			const world = screenToWorld(props.view, local.x, local.y);
+			props.onMarqueeChange({
+				x1: pointer.worldStart.x,
+				y1: pointer.worldStart.y,
+				x2: world.x,
+				y2: world.y
+			});
+		} else if (pointer.mode === "connect") props.onConnectMove(screenToWorld(props.view, local.x, local.y), nodeIdFromPoint(event.clientX, event.clientY));
+		pointer.lastX = local.x;
+		pointer.lastY = local.y;
+	};
+	const finish = (event, cancelled) => {
+		const pointer = pointerRef.current;
+		if (pointer === null) return;
+		pointerRef.current = null;
+		if (pointer.frame !== null && typeof cancelAnimationFrame === "function") cancelAnimationFrame(pointer.frame);
+		const element = rootRef.current;
+		if (element !== null && typeof element.hasPointerCapture === "function" && element.hasPointerCapture(pointer.pointerId)) element.releasePointerCapture(pointer.pointerId);
+		if (pointer.mode === "node") props.onEndNodeDrag(pointer.moved && !cancelled);
+		else if (pointer.mode === "marquee") {
+			const local = localPoint(event);
+			const world = screenToWorld(props.view, local.x, local.y);
+			const rect = {
+				x1: pointer.worldStart.x,
+				y1: pointer.worldStart.y,
+				x2: world.x,
+				y2: world.y
+			};
+			props.onMarqueeChange(null);
+			if (!cancelled && pointer.far) props.onMarqueeEnd(rect);
+		} else if (pointer.mode === "connect") {
+			if (cancelled) props.onConnectCancel();
+			else props.onConnectDrop(nodeIdFromPoint(event.clientX, event.clientY));
+		}
+	};
+	const onDoubleClick = (event) => {
+		const target = event.target;
+		const label = target?.closest?.(".ta-flow-edge-label");
+		if (label !== null && label !== void 0) {
+			const id = label.getAttribute("data-edge-label");
+			if (id !== null && id !== "") props.onEdgeDoubleClick(id);
+			return;
+		}
+		const edgeHit = target?.closest?.(".ta-flow-edge, .ta-flow-edge-hit, .ta-flow-edge-handle, .ta-flow-addmenu");
+		if (edgeHit !== null && edgeHit !== void 0) return;
+		const node = target?.closest?.(".ta-flow-node");
+		if (node !== null && node !== void 0) return;
+		props.onDoubleClickBackground(event);
+	};
+	const onDragOver = (event) => {
+		event.preventDefault();
+	};
+	const onDrop = (event) => {
+		event.preventDefault();
+		const raw = event.dataTransfer.getData("application/x-ta-flow-node") || event.dataTransfer.getData("text/plain");
+		if (!isFlowNodeType(raw)) return;
+		const local = localPoint(event);
+		latest.current.onDropNode(raw, screenToWorld(props.view, local.x, local.y));
+	};
+	return /* @__PURE__ */ react.createElement(FlowCanvasView, {
+		...props,
+		rootRef: (element) => {
+			rootRef.current = element;
+			if (props.canvasRef !== void 0) props.canvasRef.current = element;
+		},
+		colors,
+		themeBump,
+		spacePan,
+		onNodePointerDown,
+		onNodeKeyDown: props.onNodeKeyDown,
+		onAnchorPointerDown,
+		onEdgePointerDown,
+		onEdgeHandlePointerDown,
+		onBackgroundPointerDown: onPointerDown,
+		onPointerMove,
+		onPointerUp: (event) => finish(event, false),
+		onPointerCancel: (event) => finish(event, true),
+		onBackgroundDoubleClick: onDoubleClick,
+		onConnectCancel: props.onConnectCancel,
+		onDragOver,
+		onDrop
+	});
+}
+/** 节点库条目类型（顺序 = §8.4 表：开始 / Agent / 判断 / 结束） */
+var FLOW_LIBRARY_TYPES = [
+	"start",
+	"agent",
+	"decision",
+	"end"
+];
+/** 节点库（纯展示；`start` 已存在时置灰 + tooltip） */
+function FlowLibraryView(props) {
+	const hasStart = props.graph.nodes.some((node) => node.type === "start");
+	const full = props.graph.nodes.length >= 40;
+	return /* @__PURE__ */ react.createElement("div", { className: "ta-flow-library" }, /* @__PURE__ */ react.createElement("p", { className: "ta-flow-library-title" }, props.t("flow.editor.library")), FLOW_LIBRARY_TYPES.map((type) => {
+		const disabled = full || type === "start" && hasStart;
+		const title = type === "start" && hasStart ? props.t("flow.library.startExists") : full ? props.t("flow.editor.nodeDisabled") : "";
+		return /* @__PURE__ */ react.createElement("button", {
+			key: type,
+			type: "button",
+			className: "ta-flow-libitem",
+			"data-type": type,
+			disabled,
+			title,
+			draggable: !disabled,
+			onDragStart: (event) => {
+				event.dataTransfer.setData("application/x-ta-flow-node", type);
+				event.dataTransfer.setData("text/plain", type);
+				event.dataTransfer.effectAllowed = "move";
+			},
+			onClick: () => props.onAdd(type)
+		}, /* @__PURE__ */ react.createElement("span", {
+			className: "ta-flow-libitem-icon",
+			"data-type": type,
+			"aria-hidden": "true"
+		}), /* @__PURE__ */ react.createElement("span", { className: "ta-flow-libitem-label" }, props.t(`flow.library.${type}`)), type === "agent" && /* @__PURE__ */ react.createElement("span", { className: "ta-flow-libitem-tag" }, props.t("flow.library.tag.agent")), type === "decision" && /* @__PURE__ */ react.createElement("span", { className: "ta-flow-libitem-tag" }, props.t("flow.library.tag.decision")), type === "start" && hasStart && /* @__PURE__ */ react.createElement("span", { className: "ta-flow-libitem-tag" }, props.t("flow.library.existing")));
+	}), /* @__PURE__ */ react.createElement("p", { className: "ta-flow-library-hint" }, props.t("flow.library.hint")), /* @__PURE__ */ react.createElement("p", { className: "ta-flow-library-rules" }, props.t("flow.library.rules")), /* @__PURE__ */ react.createElement("p", { className: "ta-flow-library-rules" }, props.t("flow.library.connHint")), /* @__PURE__ */ react.createElement("p", { className: "ta-flow-library-rules" }, props.t("flow.library.multiHint")));
+}
+//#endregion
+//#region
+var TEAM_PROMPT_MAX = 4e3;
+var NODE_TITLE_MAX = 40;
+var EDGE_LABEL_MAX = 40;
+/** 字段外壳（label 包住控件，读屏与点击都成立） */
+function Field(props) {
+	return /* @__PURE__ */ react.createElement("label", { className: "ta-field" }, /* @__PURE__ */ react.createElement("span", { className: "ta-field-label" }, props.label), props.children, props.count !== void 0 && /* @__PURE__ */ react.createElement("span", { className: "ta-field-hint ta-flow-count" }, props.count), props.hint !== void 0 && props.hint !== "" && /* @__PURE__ */ react.createElement("span", { className: "ta-field-hint" }, props.hint), props.error !== void 0 && props.error !== null && props.error !== "" && /* @__PURE__ */ react.createElement("span", { className: "ta-field-error" }, /* @__PURE__ */ react.createElement("span", { className: "ta-field-error-summary" }, props.error)));
+}
+/** 只读一行（连接 / 类型） */
+function ReadonlyLine({ text, mono }) {
+	return /* @__PURE__ */ react.createElement("span", { className: mono === true ? "ta-flow-readonly ta-flow-mono" : "ta-flow-readonly" }, text);
+}
+/** 组信息面板（§8.12）：名称 / 身份描述 / 团队约定 + 只读成员 chips + 使用提示 */
+function GroupPanel(props) {
+	const { t } = props;
+	const roleNames = new Map(props.roles.map((role) => [role.id, role.name]));
+	const members = deriveRoleIds(props.graph);
+	const body = /* @__PURE__ */ react.createElement(react.Fragment, null, /* @__PURE__ */ react.createElement(Field, { label: t("flow.group.name") }, /* @__PURE__ */ react.createElement("input", {
+		className: "ta-input",
+		value: props.name,
+		"aria-label": t("flow.group.name"),
+		maxLength: 60,
+		onChange: (event) => props.onChange?.("name", event.target.value)
+	})), /* @__PURE__ */ react.createElement(Field, {
+		label: t("flow.group.description"),
+		hint: t("team.description.hint")
+	}, /* @__PURE__ */ react.createElement("input", {
+		className: "ta-input",
+		value: props.description,
+		"aria-label": t("flow.group.description"),
+		maxLength: 200,
+		onChange: (event) => props.onChange?.("description", event.target.value)
+	})), /* @__PURE__ */ react.createElement(Field, {
+		label: t("team.prompt"),
+		count: t("team.prompt.count", {
+			count: props.prompt.length,
+			max: TEAM_PROMPT_MAX
+		})
+	}, /* @__PURE__ */ react.createElement("textarea", {
+		className: "ta-textarea",
+		rows: 4,
+		value: props.prompt,
+		"aria-label": t("team.prompt"),
+		maxLength: TEAM_PROMPT_MAX,
+		onChange: (event) => props.onChange?.("prompt", event.target.value)
+	})), /* @__PURE__ */ react.createElement("div", { className: "ta-flow-group-members" }, /* @__PURE__ */ react.createElement("span", { className: "ta-field-label" }, t("flow.group.members")), members.length === 0 ? /* @__PURE__ */ react.createElement("p", { className: "ta-field-hint" }, t("flow.group.membersEmpty")) : /* @__PURE__ */ react.createElement("span", { className: "ta-flow-chips" }, members.map((roleId) => /* @__PURE__ */ react.createElement("span", {
+		key: roleId,
+		className: "ta-badge",
+		"data-kind": "member"
+	}, roleNames.get(roleId) ?? roleId))), /* @__PURE__ */ react.createElement("p", { className: "ta-field-hint" }, t("flow.group.hint")), props.usedByRooms > 0 && /* @__PURE__ */ react.createElement("p", { className: "ta-field-hint" }, t("groups.usedBy", { count: props.usedByRooms }))));
+	if (props.collapsed === true) return /* @__PURE__ */ react.createElement("details", {
+		className: "ta-flow-group",
+		"data-kind": "group",
+		"data-collapsed": "true"
+	}, /* @__PURE__ */ react.createElement("summary", { className: "ta-flow-group-title" }, t("flow.group.title")), body);
+	return /* @__PURE__ */ react.createElement("section", {
+		className: "ta-flow-group",
+		"data-kind": "group"
+	}, /* @__PURE__ */ react.createElement("h3", { className: "ta-flow-group-title" }, t("flow.group.title")), body);
+}
+/** 出口行（点击 = 选中该边） */
+function OutletRow(props) {
+	const { edge, t } = props;
+	return /* @__PURE__ */ react.createElement("button", {
+		type: "button",
+		className: "ta-flow-outlet",
+		"data-default": edge.isDefault === true,
+		onClick: () => props.onSelect?.({
+			kind: "edge",
+			id: edge.id
+		})
+	}, /* @__PURE__ */ react.createElement("span", { className: "ta-flow-outlet-key" }, edge.isDefault === true ? t("flow.edge.defaultBadge") : edge.branchKey), /* @__PURE__ */ react.createElement("span", {
+		className: "ta-flow-outlet-arrow",
+		"aria-hidden": "true"
+	}, "→"), /* @__PURE__ */ react.createElement("span", { className: "ta-flow-outlet-target" }, props.targetTitle), edge.isDefault === true && /* @__PURE__ */ react.createElement("span", { className: "ta-badge ta-flow-badge-default" }, t("flow.edge.defaultBadge")));
+}
+/** 节点面板（§8.10）：标题 / 类型 / 提示词 / 角色 / 出口 / 危险区 */
+function NodePanel(props) {
+	const { t, node, graph } = props;
+	const title = props.drafts.title ?? node.title;
+	const prompt = props.drafts.prompt ?? node.prompt;
+	const typeLabel = t(`flow.node.type.${node.type}`);
+	const roleNames = new Map(props.roles.map((role) => [role.id, role.name]));
+	const availableRoles = props.roles.filter((role) => role.enabled).filter((role) => !node.roles.some((entry) => entry.roleId === role.id));
+	const outlets = graph.edges.filter((edge) => edge.from === node.id);
+	const inlets = graph.edges.filter((edge) => edge.to === node.id);
+	const targets = graph.nodes.filter((entry) => entry.id !== node.id && entry.type !== "start");
+	const promptError = (node.type === "agent" || node.type === "decision") && prompt.trim() === "" ? t("flow.node.promptRequired") : null;
+	return /* @__PURE__ */ react.createElement("section", {
+		className: "ta-flow-group",
+		"data-kind": "node",
+		"data-node": node.id
+	}, /* @__PURE__ */ react.createElement("header", { className: "ta-flow-group-head" }, /* @__PURE__ */ react.createElement("h3", { className: "ta-flow-group-title" }, `${t("flow.node.panelTitle")} · ${nodeLabel(node)}`), /* @__PURE__ */ react.createElement("span", {
+		className: "ta-badge",
+		"data-kind": `node-${node.type}`
+	}, typeLabel)), /* @__PURE__ */ react.createElement(Field, {
+		label: t("flow.node.title"),
+		error: title.trim() === "" ? t("flow.node.titleRequired") : null
+	}, /* @__PURE__ */ react.createElement("input", {
+		className: "ta-input",
+		value: title,
+		"aria-label": t("flow.node.title"),
+		maxLength: NODE_TITLE_MAX,
+		onChange: (event) => props.onFieldChange?.(node.id, "title", event.target.value),
+		onBlur: () => props.onFieldBlur?.(node.id, "title")
+	})), /* @__PURE__ */ react.createElement("div", { className: "ta-field" }, /* @__PURE__ */ react.createElement("span", { className: "ta-field-label" }, t("flow.node.type")), /* @__PURE__ */ react.createElement("div", { className: "ta-flow-inline" }, /* @__PURE__ */ react.createElement(ReadonlyLine, { text: typeLabel }), /* @__PURE__ */ react.createElement("details", {
+		className: "ta-flow-menu",
+		"data-kind": "node-type"
+	}, /* @__PURE__ */ react.createElement("summary", { className: "ta-btn ta-btn-mini" }, t("flow.node.changeType")), /* @__PURE__ */ react.createElement("ul", { className: "ta-flow-menu-list" }, [
+		"agent",
+		"decision",
+		"start",
+		"end"
+	].filter((type) => type !== node.type).map((type) => /* @__PURE__ */ react.createElement("li", { key: type }, /* @__PURE__ */ react.createElement("button", {
+		type: "button",
+		className: "ta-flow-menu-item",
+		onClick: () => props.onTypeChange?.(node.id, type)
+	}, t(`flow.node.type.${type}`)))))))), (node.type === "agent" || node.type === "decision") && /* @__PURE__ */ react.createElement(Field, {
+		label: t("flow.node.prompt"),
+		hint: t("flow.node.promptHint"),
+		error: promptError,
+		count: t("flow.node.promptCount", {
+			count: prompt.length,
+			max: 2e3
+		})
+	}, /* @__PURE__ */ react.createElement("textarea", {
+		className: "ta-textarea",
+		rows: 4,
+		value: prompt,
+		"aria-label": t("flow.node.prompt"),
+		"data-invalid": promptError !== null,
+		placeholder: t("flow.node.promptPlaceholder"),
+		maxLength: 2e3,
+		onChange: (event) => props.onFieldChange?.(node.id, "prompt", event.target.value),
+		onBlur: () => props.onFieldBlur?.(node.id, "prompt")
+	})), node.type === "agent" && /* @__PURE__ */ react.createElement("div", {
+		className: "ta-field",
+		"data-kind": "roles"
+	}, /* @__PURE__ */ react.createElement("span", { className: "ta-field-label" }, t("flow.node.roles")), node.roles.length === 0 ? /* @__PURE__ */ react.createElement(react.Fragment, null, /* @__PURE__ */ react.createElement("p", { className: "ta-field-error" }, /* @__PURE__ */ react.createElement("span", { className: "ta-field-error-summary" }, t("flow.node.noRoles"))), /* @__PURE__ */ react.createElement("p", { className: "ta-field-hint" }, t("flow.node.noRolesHint"))) : node.roles.map((role) => /* @__PURE__ */ react.createElement("div", {
+		key: role.roleId,
+		className: "ta-flow-role-row"
+	}, /* @__PURE__ */ react.createElement("span", { className: "ta-flow-role-name" }, roleNames.get(role.roleId) ?? role.roleId), /* @__PURE__ */ react.createElement("label", { className: "ta-flow-switch" }, /* @__PURE__ */ react.createElement("input", {
+		type: "checkbox",
+		checked: role.keepSession,
+		onChange: (event) => props.onRoleKeepSession?.(node.id, role.roleId, event.target.checked)
+	}), /* @__PURE__ */ react.createElement("span", null, t("flow.node.keepSession"))), /* @__PURE__ */ react.createElement("button", {
+		type: "button",
+		className: "ta-btn ta-btn-mini",
+		onClick: () => props.onRoleRemove?.(node.id, role.roleId)
+	}, t("flow.node.removeRole")))), /* @__PURE__ */ react.createElement("p", { className: "ta-field-hint" }, t("flow.node.parallelHint")), /* @__PURE__ */ react.createElement("details", {
+		className: "ta-flow-menu",
+		"data-kind": "add-role"
+	}, /* @__PURE__ */ react.createElement("summary", { className: "ta-btn ta-btn-mini" }, t("flow.node.addRole")), /* @__PURE__ */ react.createElement("ul", { className: "ta-flow-menu-list" }, availableRoles.length === 0 && /* @__PURE__ */ react.createElement("li", { className: "ta-flow-menu-empty" }, t("flow.node.addRoleEmpty")), availableRoles.map((role) => /* @__PURE__ */ react.createElement("li", { key: role.id }, /* @__PURE__ */ react.createElement("button", {
+		type: "button",
+		className: "ta-flow-menu-item",
+		onClick: () => props.onRoleAdd?.(node.id, role.id)
+	}, role.name))))), /* @__PURE__ */ react.createElement("p", { className: "ta-field-hint" }, t("flow.node.keepSessionHint"))), node.type === "decision" && /* @__PURE__ */ react.createElement("p", {
+		className: "ta-flow-note",
+		"data-kind": "decision"
+	}, t("flow.node.decisionHint")), node.type === "start" && /* @__PURE__ */ react.createElement("p", {
+		className: "ta-field-hint",
+		"data-kind": "start-readonly"
+	}, t("flow.node.startReadonly")), node.type === "end" && /* @__PURE__ */ react.createElement("p", {
+		className: "ta-field-hint",
+		"data-kind": "end-readonly"
+	}, t("flow.node.endReadonly")), node.type !== "end" && /* @__PURE__ */ react.createElement("div", {
+		className: "ta-field",
+		"data-kind": "outlets"
+	}, /* @__PURE__ */ react.createElement("span", { className: "ta-field-label" }, t("flow.node.outlets")), outlets.length === 0 ? /* @__PURE__ */ react.createElement("p", { className: "ta-field-error" }, /* @__PURE__ */ react.createElement("span", { className: "ta-field-error-summary" }, t("flow.node.noOutlets"))) : outlets.map((edge) => {
+		const target = graph.nodes.find((entry) => entry.id === edge.to);
+		return /* @__PURE__ */ react.createElement(OutletRow, {
+			key: edge.id,
+			t,
+			edge,
+			targetTitle: target === void 0 ? edge.to : nodeLabel(target),
+			onSelect: props.onSelect
+		});
+	}), node.type !== "start" ? /* @__PURE__ */ react.createElement("details", {
+		className: "ta-flow-menu",
+		"data-kind": "add-outlet"
+	}, /* @__PURE__ */ react.createElement("summary", { className: "ta-btn ta-btn-mini" }, t("flow.node.addOutlet")), /* @__PURE__ */ react.createElement("ul", { className: "ta-flow-menu-list" }, targets.length === 0 && /* @__PURE__ */ react.createElement("li", { className: "ta-flow-menu-empty" }, t("flow.node.addOutletEmpty")), targets.map((target) => {
+		const check = canConnect(graph, node.id, target.id);
+		return /* @__PURE__ */ react.createElement("li", { key: target.id }, /* @__PURE__ */ react.createElement("button", {
+			type: "button",
+			className: "ta-flow-menu-item",
+			disabled: !check.ok,
+			title: check.ok ? "" : rejectionText(check, t),
+			onClick: () => props.onOutletAdd?.(node.id, target.id)
+		}, nodeLabel(target)));
+	})), /* @__PURE__ */ react.createElement("p", { className: "ta-field-hint" }, t("flow.node.addOutletHint"))) : null), node.type === "end" && /* @__PURE__ */ react.createElement("div", {
+		className: "ta-field",
+		"data-kind": "inlets"
+	}, /* @__PURE__ */ react.createElement("span", { className: "ta-field-label" }, t("flow.node.inlets")), inlets.length === 0 ? /* @__PURE__ */ react.createElement("p", { className: "ta-field-hint" }, t("flow.node.noInlets")) : inlets.map((edge) => {
+		const source = graph.nodes.find((entry) => entry.id === edge.from);
+		return /* @__PURE__ */ react.createElement(OutletRow, {
+			key: edge.id,
+			t,
+			edge,
+			targetTitle: source === void 0 ? edge.from : nodeLabel(source),
+			onSelect: props.onSelect
+		});
+	})), /* @__PURE__ */ react.createElement("div", {
+		className: "ta-flow-danger",
+		"data-kind": "danger"
+	}, /* @__PURE__ */ react.createElement("span", { className: "ta-field-label" }, t("flow.node.danger")), /* @__PURE__ */ react.createElement("button", {
+		type: "button",
+		className: "ta-btn ta-btn-danger",
+		onClick: () => props.onDelete?.(node.id)
+	}, t("flow.node.delete"))));
+}
+/** 边面板（§8.11）：连接 / 分支键 / 显示文案 / 分支说明 / 默认出口 / 重连 / 删除 */
+function EdgePanel(props) {
+	const { t, graph, edge } = props;
+	const fromNode = graph.nodes.find((node) => node.id === edge.from);
+	const toNode = graph.nodes.find((node) => node.id === edge.to);
+	const fromTitle = fromNode === void 0 ? edge.from : nodeLabel(fromNode);
+	const toTitle = toNode === void 0 ? edge.to : nodeLabel(toNode);
+	const branchKey = props.drafts.branchKey ?? edge.branchKey;
+	const label = props.drafts.label ?? edge.label ?? "";
+	const description = props.drafts.description ?? edge.description ?? "";
+	const outlets = graph.edges.filter((entry) => entry.from === edge.from);
+	const needsDescription = edge.isDefault !== true && outlets.length > 1;
+	const keyIssue = branchKeyIssue(graph, edge.id, branchKey);
+	const keyIssueText = keyIssue === null ? null : branchKeyIssueText(keyIssue, t);
+	const descriptionIssue = needsDescription && description.trim() === "" ? t("flow.edge.descriptionRequired") : description.length > 200 ? t("flow.edge.descriptionTooLong", {
+		count: description.length,
+		max: 200
+	}) : null;
+	const currentDefault = outlets.find((entry) => entry.isDefault === true && entry.id !== edge.id);
+	const defaultTarget = currentDefault === void 0 ? void 0 : graph.nodes.find((node) => node.id === currentDefault.to);
+	return /* @__PURE__ */ react.createElement("section", {
+		className: "ta-flow-group",
+		"data-kind": "edge",
+		"data-edge": edge.id
+	}, /* @__PURE__ */ react.createElement("header", { className: "ta-flow-group-head" }, /* @__PURE__ */ react.createElement("h3", { className: "ta-flow-group-title" }, `${t("flow.edge.panelTitle")} · ${fromTitle} → ${toTitle}`), /* @__PURE__ */ react.createElement("span", {
+		className: "ta-badge",
+		"data-kind": "edge"
+	}, edge.isDefault === true ? t("flow.edge.defaultBadge") : edge.branchKey)), /* @__PURE__ */ react.createElement("div", { className: "ta-field" }, /* @__PURE__ */ react.createElement("span", { className: "ta-field-label" }, t("flow.edge.connection")), /* @__PURE__ */ react.createElement(ReadonlyLine, { text: `${fromTitle} → ${toTitle}` })), /* @__PURE__ */ react.createElement(Field, {
+		label: t("flow.edge.branchKey"),
+		hint: edge.isDefault === true ? t("flow.edge.defaultFixed") : t("flow.edge.branchKeyHint", { key: branchKey.trim() === "" ? DEFAULT_BRANCH_KEY : branchKey.trim() }),
+		error: keyIssueText
+	}, /* @__PURE__ */ react.createElement("input", {
+		className: "ta-input ta-flow-mono",
+		value: branchKey,
+		"aria-label": t("flow.edge.branchKey"),
+		"data-invalid": keyIssue !== null,
+		readOnly: edge.isDefault === true,
+		maxLength: 24,
+		onChange: (event) => props.onFieldChange?.(edge.id, "branchKey", event.target.value),
+		onBlur: () => props.onFieldBlur?.(edge.id, "branchKey")
+	})), /* @__PURE__ */ react.createElement(Field, {
+		label: t("flow.edge.label"),
+		hint: t("flow.edge.labelHint")
+	}, /* @__PURE__ */ react.createElement("input", {
+		className: "ta-input",
+		value: label,
+		"aria-label": t("flow.edge.label"),
+		placeholder: t("flow.edge.labelPlaceholder"),
+		maxLength: EDGE_LABEL_MAX,
+		onChange: (event) => props.onFieldChange?.(edge.id, "label", event.target.value),
+		onBlur: () => props.onFieldBlur?.(edge.id, "label")
+	})), /* @__PURE__ */ react.createElement(Field, {
+		label: t("flow.edge.description"),
+		hint: t("flow.edge.descriptionHint"),
+		error: descriptionIssue
+	}, /* @__PURE__ */ react.createElement("textarea", {
+		className: "ta-textarea",
+		rows: 3,
+		value: description,
+		"aria-label": t("flow.edge.description"),
+		"data-invalid": descriptionIssue !== null,
+		placeholder: t("flow.edge.descriptionPlaceholder"),
+		maxLength: 200,
+		onChange: (event) => props.onFieldChange?.(edge.id, "description", event.target.value),
+		onBlur: () => props.onFieldBlur?.(edge.id, "description")
+	})), /* @__PURE__ */ react.createElement("div", {
+		className: "ta-field",
+		"data-kind": "edge-default"
+	}, /* @__PURE__ */ react.createElement("span", { className: "ta-field-label" }, t("flow.edge.default")), /* @__PURE__ */ react.createElement("label", { className: "ta-flow-radio" }, /* @__PURE__ */ react.createElement("input", {
+		type: "radio",
+		name: "ta-flow-edge-default",
+		checked: edge.isDefault === true,
+		onChange: () => props.onSetDefault?.(edge.id)
+	}), /* @__PURE__ */ react.createElement("span", null, t("flow.edge.default"))), currentDefault !== void 0 ? /* @__PURE__ */ react.createElement("p", { className: "ta-field-hint" }, t("flow.edge.defaultOwned", {
+		label: currentDefault.label?.trim() || currentDefault.branchKey,
+		target: defaultTarget === void 0 ? currentDefault.to : nodeLabel(defaultTarget)
+	})) : edge.isDefault !== true ? /* @__PURE__ */ react.createElement("p", { className: "ta-field-error" }, /* @__PURE__ */ react.createElement("span", { className: "ta-field-error-summary" }, t("flow.edge.defaultNone"))) : null, /* @__PURE__ */ react.createElement("p", { className: "ta-field-hint" }, t("flow.edge.uniqueHint"))), /* @__PURE__ */ react.createElement("div", { className: "ta-flow-inline" }, /* @__PURE__ */ react.createElement("button", {
+		type: "button",
+		className: "ta-btn",
+		onClick: () => props.onReconnect?.(edge.id)
+	}, t("flow.edge.reconnect")), /* @__PURE__ */ react.createElement("button", {
+		type: "button",
+		className: "ta-btn ta-btn-danger",
+		onClick: () => props.onDelete?.(edge.id)
+	}, t("flow.edge.delete"))));
+}
+/**
+* 属性面板（§8.10–§8.13）：多选 → 节点 → 边 → 组信息，四态互斥；
+* 选中对象时把「组信息」折到下方（`<details>`，默认收起）。
+*/
+function FlowInspectorView(props) {
+	const { t, graph, selection, multi } = props;
+	const drafts = props.drafts ?? {};
+	const selectedNode = selection !== null && selection.kind === "node" ? graph.nodes.find((node) => node.id === selection.id) : void 0;
+	const selectedEdge = selection !== null && selection.kind === "edge" ? graph.edges.find((edge) => edge.id === selection.id) : void 0;
+	const group = /* @__PURE__ */ react.createElement(GroupPanel, {
+		t,
+		graph,
+		roles: props.roles,
+		name: props.name,
+		description: props.description,
+		prompt: props.prompt,
+		usedByRooms: props.usedByRooms ?? 0,
+		collapsed: selection !== null && multi.length <= 1,
+		onChange: props.onGroupChange
+	});
+	let body;
+	let showGroup = true;
+	if (multi.length > 1) {
+		body = /* @__PURE__ */ react.createElement("section", {
+			className: "ta-flow-group",
+			"data-kind": "multi"
+		}, /* @__PURE__ */ react.createElement("h3", { className: "ta-flow-group-title" }, t("flow.node.selectedMulti", { count: multi.length })), /* @__PURE__ */ react.createElement("p", { className: "ta-field-hint" }, t("flow.node.multiHint")), /* @__PURE__ */ react.createElement("button", {
+			type: "button",
+			className: "ta-btn ta-btn-danger",
+			onClick: () => props.onMultiDelete?.()
+		}, t("flow.node.deleteMulti")));
+		showGroup = false;
+	} else if (selectedNode !== void 0) body = /* @__PURE__ */ react.createElement(NodePanel, {
+		t,
+		graph,
+		roles: props.roles,
+		node: selectedNode,
+		drafts,
+		onSelect: props.onSelect,
+		onFieldChange: props.onNodeFieldChange,
+		onFieldBlur: props.onNodeFieldBlur,
+		onTypeChange: props.onNodeTypeChange,
+		onRoleAdd: props.onNodeRoleAdd,
+		onRoleRemove: props.onNodeRoleRemove,
+		onRoleKeepSession: props.onNodeRoleKeepSession,
+		onOutletAdd: props.onNodeOutletAdd,
+		onDelete: props.onNodeDelete
+	});
+	else if (selectedEdge !== void 0) body = /* @__PURE__ */ react.createElement(EdgePanel, {
+		t,
+		graph,
+		edge: selectedEdge,
+		drafts,
+		onFieldChange: props.onEdgeFieldChange,
+		onFieldBlur: props.onEdgeFieldBlur,
+		onSetDefault: props.onEdgeSetDefault,
+		onReconnect: props.onEdgeReconnect,
+		onDelete: props.onEdgeDelete
+	});
+	else {
+		body = group;
+		showGroup = false;
+	}
+	return /* @__PURE__ */ react.createElement("aside", {
+		className: "ta-flow-inspector",
+		"data-compact": props.compact === true,
+		"aria-label": t("flow.inspector.label")
+	}, body, showGroup && group);
+}
 //#endregion
 //#region
 /**
-* 流程编辑器外壳（M28-4）：
-* - 工具条：`← 返回` + 名称输入 + 状态字「就绪」+ 「保存」（恒禁用，M28-5 接）；
-* - body：一句占位文案（M28-5 换成画布 / 左栏 / 右面板）；
-* - 返回：名称有未保存改动 → `ConfirmDialog`（`form.discard.*`），否则直接 `onClose`。
-*
-* 名称输入是脏检查的**唯一来源**（M28-5 把图/描述/约定也纳入同一判定：`applyGraph` 后置脏）。
+* 保存时的 `kind` 判定（§8.1 / M28-4 审查项）：库里的原始模式优先。
+* 坏图组的 `GET /teams/:id` 会把 `kind` 降级成 `plain`，但 `storedKind:'flow'` 才是事实——
+* 用降级值保存会把流程组写成普通组（丢图），所以这里只认 `storedKind`。
+* 旧 Host 没有 `storedKind` 字段时退回 `team.kind`（缺省 flow：本编辑器只服务流程组）。
+*/
+function flowSubmitKind(storedKind, teamKind) {
+	if (storedKind === "flow") return "flow";
+	if (storedKind === "plain") return "plain";
+	return teamKind === "plain" ? "plain" : "flow";
+}
+/** 组装保存草稿（纯函数；`kind` 的口径集中在 `flowSubmitKind`） */
+function buildFlowDraft(input) {
+	return {
+		name: input.name.trim(),
+		description: input.description,
+		prompt: input.prompt,
+		kind: flowSubmitKind(input.storedKind, input.teamKind),
+		graph: input.graph
+	};
+}
+function flowSaveBlockers(input) {
+	const graphBroken = typeof input.graphError === "string" && input.graphError !== "";
+	const nameMissing = input.name.trim() === "";
+	const issues = graphBroken ? [] : validateGraph(input.graph, input.roleIds);
+	return {
+		nameMissing,
+		issues,
+		graphBroken,
+		blocked: nameMissing || graphBroken || issues.length > 0
+	};
+}
+/**
+* 保存目标判定（P1-1）：有 `savedTeamId`（通常是 create 回执的 id）就 PUT 它；
+* edit 态退到 `teamId`；create 且从未保存过才是 POST。绝不能每次保存都 POST（Host 允许重名）。
+*/
+function flowPersistTarget(input) {
+	const id = input.savedTeamId ?? (input.mode === "edit" ? input.teamId : null);
+	if (id !== null) return {
+		action: "update",
+		id
+	};
+	return input.mode === "create" ? { action: "create" } : { action: "blocked" };
+}
+/** 保存成功后的 id 记忆（P1-1）：create 回执的 id 优先，其余沿用旧值 */
+function flowRememberTeamId(savedTeamId, createdTeamId) {
+	return createdTeamId ?? savedTeamId;
+}
+/** 新建态：空图 + 一个放在世界中心的 `start`（§8.1） */
+function createStartGraph(startTitle) {
+	const result = addNode({
+		nodes: [],
+		edges: []
+	}, "start", startTitle, {
+		x: WORLD_WIDTH / 2 - 84,
+		y: WORLD_HEIGHT / 2 - 32
+	});
+	return result.ok ? result.graph : {
+		nodes: [],
+		edges: []
+	};
+}
+/** 打开编辑器时的初始图（§8.1：create → 空图 + start；edit → team.graph；坏图 → 空图） */
+function initialEditorGraph(input) {
+	const graph = input.team?.graph;
+	if (graph !== null && graph !== void 0) return cloneGraph(graph);
+	if (input.mode === "create") return createStartGraph(input.startTitle);
+	return {
+		nodes: [],
+		edges: []
+	};
+}
+/** 选中对象在图中是否还存在（撤销 / 删除后清空） */
+function selectionAlive(selection, graph) {
+	if (selection === null) return null;
+	if (selection.kind === "node") return graph.nodes.some((node) => node.id === selection.id) ? selection : null;
+	return graph.edges.some((edge) => edge.id === selection.id) ? selection : null;
+}
+/** 把面板草稿落进图（保存前同步提交；返回新图，绝不改入参） */
+function applyInspectorDrafts(graph, selection, drafts) {
+	if (selection === null) return graph;
+	if (selection.kind === "node") {
+		const node = graph.nodes.find((entry) => entry.id === selection.id);
+		if (node === void 0) return graph;
+		let next = graph;
+		if (drafts.title !== void 0) {
+			const title = drafts.title.trim() === "" ? node.title : drafts.title.slice(0, 40);
+			if (title !== node.title) next = patchNode(next, node.id, { title });
+		}
+		if (drafts.prompt !== void 0) {
+			const prompt = drafts.prompt.slice(0, 2e3);
+			if (prompt !== node.prompt) next = patchNode(next, node.id, { prompt });
+		}
+		return next;
+	}
+	const edge = graph.edges.find((entry) => entry.id === selection.id);
+	if (edge === void 0) return graph;
+	let next = graph;
+	if (drafts.label !== void 0) {
+		const label = drafts.label.slice(0, 40);
+		if (label !== (edge.label ?? "")) next = patchEdge(next, edge.id, { label });
+	}
+	if (drafts.description !== void 0) {
+		const description = drafts.description.slice(0, 200);
+		if (description !== (edge.description ?? "")) next = patchEdge(next, edge.id, { description });
+	}
+	if (drafts.branchKey !== void 0) {
+		const result = setEdgeBranchKey(next, edge.id, drafts.branchKey);
+		if (result.ok) next = result.graph;
+	}
+	return next;
+}
+/**
+* 切换选中/保存前的草稿落盘（P1-2）：把当前对象的未失焦草稿经 `applyInspectorDrafts` 落图。
+* 返回落盘后的图与「是否真的变了」——调用方据此决定压不压历史（编辑器里走 `applyGraph`）。
+*/
+function flushDraftsFor(graph, selection, drafts) {
+	const next = applyInspectorDrafts(graph, selection, drafts);
+	return {
+		graph: next,
+		changed: next !== graph
+	};
+}
+/** 工具条（§8.3 的 7 组：返回 / 名称 / 保存·撤销·重做 / 校验·自动布局 / 右：状态字 + 缩放） */
+function FlowToolbarView(props) {
+	const { t } = props;
+	let status = t("flow.editor.ready");
+	let tone = "idle";
+	if (props.connect !== null) {
+		status = props.connect.fromEdge !== null ? t("flow.connect.reconnecting") : t("flow.connect.armed");
+		tone = "connecting";
+	} else if (props.phase === "saving") {
+		status = t("flow.editor.saving");
+		tone = "busy";
+	} else if (props.phase === "validating") {
+		status = t("flow.editor.validating");
+		tone = "busy";
+	} else if (props.saveBlocked === true) {
+		status = t("flow.editor.saveBlocked");
+		tone = "error";
+	} else if (props.justSaved === true) {
+		status = t("flow.editor.saved");
+		tone = "ok";
+	}
+	const saveDisabled = props.phase === "saving" || props.graphBroken === true || props.canPersist === false || props.name.trim() === "";
+	return /* @__PURE__ */ react.createElement("div", { className: "ta-flow-toolbar" }, /* @__PURE__ */ react.createElement("button", {
+		type: "button",
+		className: "ta-btn",
+		disabled: props.phase === "saving",
+		onClick: props.onBack
+	}, t("flow.editor.back")), /* @__PURE__ */ react.createElement("input", {
+		ref: props.nameInputRef,
+		className: "ta-input ta-flow-name",
+		value: props.name,
+		placeholder: t("flow.editor.namePlaceholder"),
+		"aria-label": t("flow.editor.name"),
+		"aria-invalid": props.nameMissing === true,
+		"data-invalid": props.nameMissing === true,
+		maxLength: 60,
+		onChange: (event) => props.onNameChange(event.target.value)
+	}), /* @__PURE__ */ react.createElement("span", {
+		className: "ta-badge",
+		"data-kind": "flow"
+	}, t("flow.editor.tag")), props.nameMissing === true && /* @__PURE__ */ react.createElement("span", {
+		className: "ta-flow-toolbar-error",
+		role: "alert"
+	}, t("flow.editor.nameMissing")), /* @__PURE__ */ react.createElement("button", {
+		type: "button",
+		className: "ta-btn ta-btn-primary",
+		disabled: saveDisabled,
+		title: props.graphBroken === true ? t("groups.flow.broken") : "",
+		onClick: props.onSave
+	}, t("flow.editor.save")), /* @__PURE__ */ react.createElement("button", {
+		type: "button",
+		className: "ta-btn",
+		disabled: !props.canUndo,
+		onClick: props.onUndo
+	}, t("flow.editor.undo")), /* @__PURE__ */ react.createElement("button", {
+		type: "button",
+		className: "ta-btn",
+		disabled: !props.canRedo,
+		onClick: props.onRedo
+	}, t("flow.editor.redo")), /* @__PURE__ */ react.createElement("button", {
+		type: "button",
+		className: "ta-btn",
+		onClick: props.onValidate
+	}, t("flow.editor.validate")), /* @__PURE__ */ react.createElement("button", {
+		type: "button",
+		className: "ta-btn",
+		disabled: !props.canAutoLayout,
+		onClick: props.onAutoLayout
+	}, t("flow.editor.autoLayout")), /* @__PURE__ */ react.createElement("span", { className: "ta-flow-meta" }, t("flow.editor.meta", {
+		nodes: props.nodeCount,
+		edges: props.edgeCount
+	})), /* @__PURE__ */ react.createElement("span", {
+		className: "ta-flow-toolbar-status",
+		"data-tone": tone,
+		role: "status"
+	}, status), /* @__PURE__ */ react.createElement("div", {
+		className: "ta-flow-zoom",
+		role: "group",
+		"aria-label": t("flow.editor.zoom")
+	}, /* @__PURE__ */ react.createElement("button", {
+		type: "button",
+		className: "ta-btn ta-btn-mini",
+		"aria-label": t("flow.editor.zoomOut"),
+		onClick: props.onZoomOut
+	}, "−"), /* @__PURE__ */ react.createElement("span", { className: "ta-flow-zoom-value" }, Math.round(props.zoom * 100), "%"), /* @__PURE__ */ react.createElement("button", {
+		type: "button",
+		className: "ta-btn ta-btn-mini",
+		"aria-label": t("flow.editor.zoomIn"),
+		onClick: props.onZoomIn
+	}, "+"), /* @__PURE__ */ react.createElement("button", {
+		type: "button",
+		className: "ta-btn ta-btn-mini",
+		onClick: props.onZoomReset,
+		"aria-label": t("flow.editor.zoomReset")
+	}, "100%")));
+}
+/** 校验 banner：标题「流程还有 N 处不合法」+ ≤5 条三段式 + 「还有 N 条」+ 底部提示 */
+function FlowBannerView(props) {
+	const { t, issues } = props;
+	if (issues.length === 0) return /* @__PURE__ */ react.createElement(react.Fragment, null);
+	const shown = issues.slice(0, 5);
+	const more = issues.length - shown.length;
+	return /* @__PURE__ */ react.createElement("div", {
+		className: "ta-flow-banner",
+		role: "alert"
+	}, /* @__PURE__ */ react.createElement("p", { className: "ta-flow-banner-title" }, t("flow.validate.title", { count: issues.length })), /* @__PURE__ */ react.createElement("ul", { className: "ta-flow-banner-list" }, shown.map((issue, index) => /* @__PURE__ */ react.createElement("li", { key: `${issue.code}-${issue.nodeId ?? ""}-${issue.edgeId ?? ""}-${index}` }, /* @__PURE__ */ react.createElement("button", {
+		type: "button",
+		className: "ta-flow-banner-item",
+		onClick: () => props.onLocate?.(issue)
+	}, /* @__PURE__ */ react.createElement("strong", { className: "ta-flow-banner-summary" }, issue.summary), /* @__PURE__ */ react.createElement("span", { className: "ta-flow-banner-hint" }, " —— ", issue.hint), /* @__PURE__ */ react.createElement("span", { className: "ta-flow-banner-state" }, issue.state))))), more > 0 && /* @__PURE__ */ react.createElement("p", { className: "ta-flow-banner-more" }, t("flow.validate.more", { count: more })), /* @__PURE__ */ react.createElement("p", { className: "ta-flow-banner-foot" }, t("flow.validate.hint")));
+}
+var isTypingTarget = (target) => {
+	if (target === null || !(target instanceof HTMLElement)) return false;
+	const tag = target.tagName;
+	return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || target.isContentEditable;
+};
+/**
+* 流程编辑器（整页）：状态、历史、保存与键盘；画布与面板分别是 `FlowCanvas` / `FlowInspectorView`。
 */
 function FlowEditor(props) {
-	const { t, team } = props;
-	/** 组名（新建 = 空串）；M28-5 的组信息面板与工具条共用同一份状态 */
-	const [name, setName] = react.useState(team?.name ?? "");
-	/** 等确认的关闭（有未保存改动时） */
-	const [pendingClose, setPendingClose] = react.useState(false);
-	const initialName = team?.name ?? "";
-	const dirty = name.trim() !== initialName.trim();
-	/** 返回：脏则先确认（复用既有 discard 文案），不脏直接回列表 */
+	const { t, team, mode } = props;
+	const graphBroken = typeof props.graphError === "string" && props.graphError !== "";
+	const teamId = team?.id ?? null;
+	/** create 保存成功后的 id（P1-1）：记住它，后续保存一律 PUT，不再 POST 出第二条同名组 */
+	const [savedTeamId, setSavedTeamId] = react.useState(teamId);
+	const canPersist = mode === "create" || (savedTeamId ?? (mode === "edit" ? teamId : null)) !== null;
+	const [editor, setEditor] = react.useState(() => {
+		const graph = initialEditorGraph({
+			mode,
+			team,
+			startTitle: t("flow.library.start")
+		});
+		return {
+			name: team?.name ?? "",
+			description: team?.description ?? "",
+			prompt: team?.prompt ?? "",
+			graph,
+			history: createHistory(),
+			selection: null,
+			view: {
+				x: 0,
+				y: 0,
+				zoom: 1
+			},
+			issues: [],
+			phase: "ready",
+			notice: null
+		};
+	});
+	const [multi, setMulti] = react.useState([]);
+	const [connect, setConnect] = react.useState(null);
+	const [marquee, setMarquee] = react.useState(null);
+	const [drafts, setDrafts] = react.useState({});
+	const [editing, setEditing] = react.useState(null);
+	const [addMenu, setAddMenu] = react.useState(null);
+	const [confirm, setConfirm] = react.useState(null);
+	const [saveBlocked, setSaveBlocked] = react.useState(false);
+	const [justSaved, setJustSaved] = react.useState(false);
+	const [saveError, setSaveError] = react.useState(null);
+	const [nameMissing, setNameMissing] = react.useState(false);
+	const [compact, setCompact] = react.useState(false);
+	const canvasRef = react.useRef(null);
+	const nameRef = react.useRef(null);
+	const dragRef = react.useRef(null);
+	const nudgeRef = react.useRef(null);
+	/** 图编辑代次：异步校验回来时图已变，就不能把旧 issue 贴回 banner */
+	const editSeqRef = react.useRef(0);
+	/** 已保存快照（脏检查的基线：撤销回基线也会变干净） */
+	const savedRef = react.useRef({
+		name: (team?.name ?? "").trim(),
+		description: team?.description ?? "",
+		prompt: team?.prompt ?? "",
+		signature: graphSignature(initialEditorGraph({
+			mode,
+			team,
+			startTitle: t("flow.library.start")
+		}))
+	});
+	const dirty = editor.name.trim() !== savedRef.current.name || editor.description !== savedRef.current.description || editor.prompt !== savedRef.current.prompt || graphSignature(applyInspectorDrafts(editor.graph, editor.selection, drafts)) !== savedRef.current.signature;
+	const roleName = react.useCallback((roleId) => props.roles.find((role) => role.id === roleId)?.name ?? roleId, [props.roles]);
+	const enabledRoleIds = react.useMemo(() => props.roles.filter((role) => role.enabled).map((role) => role.id), [props.roles]);
+	const measure = react.useCallback(() => {
+		const element = canvasRef.current;
+		if (element === null) return {
+			width: 0,
+			height: 0
+		};
+		const rect = element.getBoundingClientRect();
+		return {
+			width: rect.width,
+			height: rect.height
+		};
+	}, []);
+	const fitTo = react.useCallback((nodes) => {
+		const size = measure();
+		if (size.width <= 0 || size.height <= 0) return;
+		setEditor((prev) => ({
+			...prev,
+			view: fitViewport(nodes, size)
+		}));
+	}, [measure]);
+	/** 打开后按图取景（§8.5 初始：有图 → fitView(全图)；空图 → zoom 1、pan 居中） */
+	react.useEffect(() => {
+		fitTo(editor.graph.nodes);
+	}, []);
+	/** 窄屏（<980px）：inspector 变底部抽屉（§8.2 `data-compact`） */
+	react.useEffect(() => {
+		if (typeof window === "undefined" || typeof window.matchMedia !== "function") return void 0;
+		const query = window.matchMedia("(max-width: 979px)");
+		const sync = () => setCompact(query.matches);
+		sync();
+		query.addEventListener?.("change", sync);
+		return () => query.removeEventListener?.("change", sync);
+	}, []);
+	/** toast（校验通过 / 已保存 / 兜底提示）3s 自动清（§8.3） */
+	react.useEffect(() => {
+		if (editor.notice === null) return void 0;
+		const timer = setTimeout(() => {
+			setJustSaved(false);
+			setEditor((prev) => prev.notice === null ? prev : {
+				...prev,
+				notice: null
+			});
+		}, 3e3);
+		return () => clearTimeout(timer);
+	}, [editor.notice]);
+	/** 一次性提示（同一处 setEditor 入口，避免每个回调各写一遍） */
+	const flash = react.useCallback((notice) => {
+		setEditor((prev) => ({
+			...prev,
+			notice
+		}));
+	}, []);
+	/**
+	* 图修改的唯一入口（§8.1）：写图、压历史（`record !== false`）、清 `issues`，
+	* 草稿与多选一并清理；`selection` 指向不存在的对象时清空（§8.14）。
+	*/
+	const applyGraph = react.useCallback((next, options) => {
+		editSeqRef.current += 1;
+		setEditor((prev) => ({
+			...prev,
+			graph: next,
+			history: options?.record === false ? prev.history : recordHistory(prev.history, prev.graph),
+			issues: [],
+			selection: selectionAlive(prev.selection, next),
+			phase: prev.phase === "saving" ? prev.phase : "ready"
+		}));
+		setDrafts({});
+		setSaveBlocked(false);
+		setSaveError(null);
+		setJustSaved(false);
+	}, []);
+	/**
+	* 草稿落盘（P1-2 / R4）：切换选中、保存、以及所有 mutation 入口之前先把「未失焦」的字段写回图。
+	* 默认压一条历史；`{record:false}` 供撤销/重做用（先落图再撤销，不能造成两步撤销）。
+	*/
+	const flushDrafts = (options) => {
+		const { graph: next, changed } = flushDraftsFor(editor.graph, editor.selection, drafts);
+		if (changed) applyGraph(next, { record: options?.record !== false });
+		else if (Object.keys(drafts).length > 0) setDrafts({});
+		return next;
+	};
+	const selectNode = (nodeId) => {
+		const flushed = flushDrafts();
+		setMulti((prev) => prev.includes(nodeId) ? prev : []);
+		setEditor((prev) => ({
+			...prev,
+			selection: {
+				kind: "node",
+				id: nodeId
+			}
+		}));
+		setDrafts({});
+		setEditing(null);
+		setAddMenu(null);
+		return flushed;
+	};
+	const selectEdge = (edgeId) => {
+		flushDrafts();
+		setEditor((prev) => ({
+			...prev,
+			selection: {
+				kind: "edge",
+				id: edgeId
+			}
+		}));
+		setMulti([]);
+		setDrafts({});
+		setEditing(null);
+		setAddMenu(null);
+	};
+	const selectBackground = () => {
+		flushDrafts();
+		setEditor((prev) => prev.selection === null ? prev : {
+			...prev,
+			selection: null
+		});
+		setMulti([]);
+		setDrafts({});
+		setEditing(null);
+		setAddMenu(null);
+	};
+	const zoomBy = (factor, anchor) => {
+		const size = measure();
+		const point = anchor ?? {
+			x: size.width / 2,
+			y: size.height / 2
+		};
+		setEditor((prev) => ({
+			...prev,
+			view: zoomViewportAt(prev.view, prev.view.zoom * factor, point)
+		}));
+	};
+	const panBy = (dx, dy) => {
+		setEditor((prev) => ({
+			...prev,
+			view: {
+				...prev.view,
+				x: prev.view.x + dx,
+				y: prev.view.y + dy
+			}
+		}));
+	};
+	const zoomReset = () => {
+		const size = measure();
+		setEditor((prev) => ({
+			...prev,
+			view: zoomViewportAt(prev.view, 1, {
+				x: size.width / 2,
+				y: size.height / 2
+			})
+		}));
+	};
+	const beginNodeDrag = (nodeId, preGraph) => {
+		const ids = multi.includes(nodeId) ? [...multi] : [nodeId];
+		const start = /* @__PURE__ */ new Map();
+		for (const id of ids) {
+			const node = preGraph.nodes.find((entry) => entry.id === id);
+			if (node !== void 0) start.set(id, {
+				x: node.position.x,
+				y: node.position.y
+			});
+		}
+		dragRef.current = {
+			primary: nodeId,
+			ids,
+			start,
+			preGraph: cloneGraph(preGraph)
+		};
+	};
+	const dragNodes = (dx, dy, snap) => {
+		const session = dragRef.current;
+		if (session === null) return;
+		const primaryStart = session.start.get(session.primary);
+		if (primaryStart === void 0) return;
+		const snapped = snap ? {
+			x: snapValue(primaryStart.x + dx),
+			y: snapValue(primaryStart.y + dy)
+		} : {
+			x: Math.round(primaryStart.x + dx),
+			y: Math.round(primaryStart.y + dy)
+		};
+		const offsetX = snapped.x - primaryStart.x;
+		const offsetY = snapped.y - primaryStart.y;
+		const positions = /* @__PURE__ */ new Map();
+		for (const id of session.ids) {
+			const start = session.start.get(id);
+			if (start === void 0) continue;
+			positions.set(id, {
+				x: start.x + offsetX,
+				y: start.y + offsetY
+			});
+		}
+		applyGraph(moveNodes(session.preGraph, positions), { record: false });
+	};
+	const endNodeDrag = (moved) => {
+		const session = dragRef.current;
+		dragRef.current = null;
+		if (!moved || session === null) return;
+		setEditor((prev) => ({
+			...prev,
+			history: recordHistory(prev.history, session.preGraph),
+			issues: []
+		}));
+	};
+	const marqueeEnd = (rect) => {
+		const ids = nodesInRect(editor.graph, rect);
+		if (ids.length === 0) {
+			setMulti([]);
+			return;
+		}
+		if (ids.length === 1) {
+			setMulti([]);
+			selectNode(ids[0]);
+			return;
+		}
+		setMulti(ids);
+		setEditor((prev) => ({
+			...prev,
+			selection: null
+		}));
+		setDrafts({});
+	};
+	const startConnect = (from) => {
+		flushDrafts();
+		const node = editor.graph.nodes.find((entry) => entry.id === from);
+		if (node === void 0) return;
+		setEditor((prev) => ({
+			...prev,
+			selection: {
+				kind: "node",
+				id: from
+			}
+		}));
+		setMulti([]);
+		setDrafts({});
+		setConnect({
+			from,
+			fromEdge: null,
+			cursor: nodeOutletAnchor(node),
+			target: null,
+			drop: null,
+			reason: null
+		});
+	};
+	const startReconnect = (edgeId) => {
+		flushDrafts();
+		const edge = editor.graph.edges.find((entry) => entry.id === edgeId);
+		if (edge === void 0) return;
+		const target = editor.graph.nodes.find((entry) => entry.id === edge.to);
+		setEditor((prev) => ({
+			...prev,
+			selection: {
+				kind: "edge",
+				id: edgeId
+			}
+		}));
+		setDrafts({});
+		setConnect({
+			from: edge.from,
+			fromEdge: edgeId,
+			cursor: target === void 0 ? {
+				x: 0,
+				y: 0
+			} : nodeInletAnchor(target),
+			target: null,
+			drop: null,
+			reason: null
+		});
+	};
+	const connectMove = (world, target) => {
+		setConnect((prev) => {
+			if (prev === null) return prev;
+			if (target === null) return {
+				...prev,
+				cursor: world,
+				target: null,
+				drop: null,
+				reason: null
+			};
+			const check = prev.fromEdge === null ? canConnect(editor.graph, prev.from, target) : reconnectEdge(editor.graph, prev.fromEdge, target);
+			return {
+				...prev,
+				cursor: world,
+				target,
+				drop: check.ok ? "ok" : "bad",
+				reason: check.ok ? null : rejectionText(check, t)
+			};
+		});
+	};
+	const connectDrop = (target) => {
+		const session = connect;
+		setConnect(null);
+		if (session === null || target === null) return;
+		const graph = flushDrafts();
+		if (session.fromEdge !== null) {
+			const result = reconnectEdge(graph, session.fromEdge, target);
+			if (!result.ok) {
+				flash(rejectionText(result, t));
+				return;
+			}
+			applyGraph(result.graph);
+			selectEdge(session.fromEdge);
+			return;
+		}
+		const result = connectNodes(graph, session.from, target);
+		if (!result.ok) {
+			flash(rejectionText(result, t));
+			return;
+		}
+		applyGraph(result.graph);
+		selectEdge(result.edge.id);
+	};
+	const addNodeAt = (type, position) => {
+		const result = addNode(flushDrafts(), type, t(`flow.library.${type}`), {
+			x: position.x - 84,
+			y: position.y - 32
+		});
+		if (!result.ok) {
+			flash(addNodeRejectionText(result.code, t));
+			return;
+		}
+		applyGraph(result.graph);
+		setEditor((prev) => ({
+			...prev,
+			selection: {
+				kind: "node",
+				id: result.node.id
+			}
+		}));
+		setMulti([]);
+		const size = measure();
+		const box = nodeBox(result.node);
+		const topLeft = worldToScreen(editor.view, box.x1, box.y1);
+		const bottomRight = worldToScreen(editor.view, box.x2, box.y2);
+		if (size.width > 0 && (topLeft.x < 0 || topLeft.y < 0 || bottomRight.x > size.width || bottomRight.y > size.height)) fitTo([result.node]);
+	};
+	const addNodeAtCenter = (type) => {
+		const size = measure();
+		addNodeAt(type, screenToWorld(editor.view, size.width / 2, size.height / 2));
+	};
+	const addNodeAtMenu = (type) => {
+		const menu = addMenu;
+		setAddMenu(null);
+		if (menu !== null) addNodeAt(type, menu.world);
+	};
+	const removeEdge = (edgeId) => {
+		const result = deleteEdge(flushDrafts(), edgeId);
+		applyGraph(result.graph);
+		setEditor((prev) => ({
+			...prev,
+			selection: null
+		}));
+		if (result.promoted !== null) {
+			const promoted = result.graph.edges.find((entry) => entry.id === result.promoted?.edgeId);
+			const label = promoted?.label?.trim() || promoted?.branchKey || "";
+			flash(t("flow.edge.defaultToast", { label }));
+		}
+	};
+	const removeNodes = (nodeIds) => {
+		const result = deleteNodes(flushDrafts(), nodeIds);
+		applyGraph(result.graph);
+		setEditor((prev) => ({
+			...prev,
+			selection: null
+		}));
+		setMulti([]);
+		setEditing(null);
+	};
+	const requestDeleteNode = (nodeId) => {
+		const graph = flushDrafts();
+		const node = graph.nodes.find((entry) => entry.id === nodeId);
+		if (node === void 0) return;
+		const edges = graph.edges.filter((edge) => edge.from === nodeId || edge.to === nodeId).length;
+		if (edges > 0 || node.roles.length > 0) {
+			setConfirm({
+				kind: "node",
+				nodeId,
+				title: nodeLabel(node),
+				edges
+			});
+			return;
+		}
+		removeNodes([nodeId]);
+	};
+	const requestDeleteSelection = () => {
+		if (multi.length > 1) {
+			removeNodes(multi);
+			return;
+		}
+		if (editor.selection === null) return;
+		if (editor.selection.kind === "node") requestDeleteNode(editor.selection.id);
+		else removeEdge(editor.selection.id);
+	};
+	const undo = () => {
+		const current = flushDrafts({ record: false });
+		const result = undoHistory(editor.history, current);
+		if (result === null) return;
+		editSeqRef.current += 1;
+		setEditor((prev) => ({
+			...prev,
+			graph: result.graph,
+			history: result.history,
+			issues: [],
+			selection: selectionAlive(prev.selection, result.graph),
+			notice: null
+		}));
+		setMulti((prev) => pruneExistingIds(prev, result.graph));
+		setDrafts({});
+		setSaveBlocked(false);
+		setJustSaved(false);
+	};
+	const redo = () => {
+		const current = flushDrafts({ record: false });
+		const result = redoHistory(editor.history, current);
+		if (result === null) return;
+		editSeqRef.current += 1;
+		setEditor((prev) => ({
+			...prev,
+			graph: result.graph,
+			history: result.history,
+			issues: [],
+			selection: selectionAlive(prev.selection, result.graph),
+			notice: null
+		}));
+		setMulti((prev) => pruneExistingIds(prev, result.graph));
+		setDrafts({});
+		setSaveBlocked(false);
+		setJustSaved(false);
+	};
+	const nodeFieldBlur = (nodeId, field) => {
+		const node = editor.graph.nodes.find((entry) => entry.id === nodeId);
+		if (node === void 0) return;
+		const draft = field === "title" ? drafts.title : drafts.prompt;
+		if (draft === void 0) return;
+		if (field === "title") {
+			const title = draft.trim() === "" ? node.title : draft.slice(0, 40);
+			if (title === node.title) {
+				setDrafts({});
+				return;
+			}
+			applyGraph(patchNode(editor.graph, nodeId, { title }));
+			return;
+		}
+		const prompt = draft.slice(0, 2e3);
+		if (prompt === node.prompt) {
+			setDrafts({});
+			return;
+		}
+		applyGraph(patchNode(editor.graph, nodeId, { prompt }));
+	};
+	const edgeFieldBlur = (edgeId, field) => {
+		const edge = editor.graph.edges.find((entry) => entry.id === edgeId);
+		if (edge === void 0) return;
+		const draft = field === "branchKey" ? drafts.branchKey : field === "label" ? drafts.label : drafts.description;
+		if (draft === void 0) return;
+		if (field === "branchKey") {
+			const result = setEdgeBranchKey(editor.graph, edgeId, draft);
+			if (!result.ok) {
+				flash(branchKeyIssueText(result.issue, t));
+				setDrafts({});
+				return;
+			}
+			if (result.graph.edges.find((entry) => entry.id === edgeId)?.branchKey === edge.branchKey) {
+				setDrafts({});
+				return;
+			}
+			applyGraph(result.graph);
+			return;
+		}
+		if (field === "label") {
+			const label = draft.slice(0, 40);
+			if (label === (edge.label ?? "")) {
+				setDrafts({});
+				return;
+			}
+			applyGraph(patchEdge(editor.graph, edgeId, { label }));
+			return;
+		}
+		const description = draft.slice(0, 200);
+		if (description === (edge.description ?? "")) {
+			setDrafts({});
+			return;
+		}
+		applyGraph(patchEdge(editor.graph, edgeId, { description }));
+	};
+	const requestNodeTypeChange = (nodeId, type) => {
+		const graph = flushDrafts();
+		const node = graph.nodes.find((entry) => entry.id === nodeId);
+		if (node === void 0 || node.type === type) return;
+		const removedEdges = type === "end" ? graph.edges.filter((edge) => edge.from === nodeId).length : 0;
+		const clearedRoles = type === "agent" ? 0 : node.roles.length;
+		if (removedEdges > 0 || clearedRoles > 0) {
+			setConfirm({
+				kind: "type",
+				nodeId,
+				type,
+				affected: removedEdges
+			});
+			return;
+		}
+		applyGraph(changeNodeType(graph, nodeId, type).graph);
+	};
+	const confirmTypeChange = (nodeId, type) => {
+		const graph = flushDrafts();
+		applyGraph(changeNodeType(graph, nodeId, type).graph);
+	};
+	const setDefaultEdge = (edgeId) => {
+		const graph = flushDrafts();
+		const edge = graph.edges.find((entry) => entry.id === edgeId);
+		if (edge === void 0) return;
+		applyGraph(setEdgeDefault(graph, edgeId));
+		flash(t("flow.edge.defaultToast", { label: edge.label?.trim() || edge.branchKey }));
+	};
+	const startInlineEdit = (edgeId) => {
+		const edge = editor.graph.edges.find((entry) => entry.id === edgeId);
+		if (edge === void 0) return;
+		selectEdge(edgeId);
+		setEditing({
+			edgeId,
+			value: edge.label ?? ""
+		});
+	};
+	const commitInlineEdit = () => {
+		if (editing === null) return;
+		const edge = editor.graph.edges.find((entry) => entry.id === editing.edgeId);
+		const value = editing.value.slice(0, 40);
+		setEditing(null);
+		if (edge === void 0 || value === (edge.label ?? "")) return;
+		applyGraph(patchEdge(editor.graph, editing.edgeId, { label: value }));
+	};
+	const validate = () => {
+		const graph = flushDrafts();
+		setSaveBlocked(false);
+		setSaveError(null);
+		setJustSaved(false);
+		setEditor((prev) => ({
+			...prev,
+			phase: "validating"
+		}));
+		const seq = editSeqRef.current;
+		window.setTimeout(() => {
+			if (seq !== editSeqRef.current) return;
+			const issues = validateGraph(graph, enabledRoleIds);
+			setEditor((prev) => ({
+				...prev,
+				issues,
+				phase: "ready"
+			}));
+			if (issues.length === 0) flash(t("flow.validate.ok", {
+				nodes: graph.nodes.length,
+				edges: graph.edges.length
+			}));
+		}, 0);
+	};
+	const runAutoLayout = () => {
+		const graph = flushDrafts();
+		if (graph.nodes.length < 2) return;
+		const next = autoLayout(graph);
+		applyGraph(next);
+		fitTo(next.nodes);
+	};
+	const locateIssue = (issue) => {
+		if (issue.edgeId !== void 0) {
+			const edge = editor.graph.edges.find((entry) => entry.id === issue.edgeId);
+			if (edge !== void 0) {
+				selectEdge(edge.id);
+				const from = editor.graph.nodes.find((node) => node.id === edge.from);
+				const to = editor.graph.nodes.find((node) => node.id === edge.to);
+				fitTo([from, to].filter((node) => node !== void 0));
+				return;
+			}
+		}
+		if (issue.nodeId !== void 0) {
+			const node = editor.graph.nodes.find((entry) => entry.id === issue.nodeId);
+			if (node !== void 0) {
+				selectNode(node.id);
+				fitTo([node]);
+			}
+		}
+	};
+	const save = async () => {
+		if (editor.phase === "saving") return;
+		const target = flowPersistTarget({
+			mode,
+			teamId,
+			savedTeamId
+		});
+		if (target.action === "blocked") return;
+		const graph = flushDrafts();
+		const check = flowSaveBlockers({
+			name: editor.name,
+			graph,
+			roleIds: enabledRoleIds,
+			graphError: props.graphError
+		});
+		setNameMissing(check.nameMissing);
+		if (check.blocked) {
+			setEditor((prev) => ({
+				...prev,
+				issues: check.issues,
+				phase: "ready"
+			}));
+			setSaveBlocked(true);
+			if (check.nameMissing) nameRef.current?.focus();
+			return;
+		}
+		setEditor((prev) => ({
+			...prev,
+			phase: "saving",
+			issues: [],
+			notice: null
+		}));
+		setSaveError(null);
+		const draft = buildFlowDraft({
+			name: editor.name,
+			description: editor.description,
+			prompt: editor.prompt,
+			graph,
+			storedKind: props.storedKind,
+			teamKind: team?.kind
+		});
+		const result = target.action === "create" ? await props.api.createFlowTeam(draft) : await props.api.updateFlowTeam(target.id, draft);
+		if (!result.ok) {
+			setSaveError(classifyTaError(result.error));
+			setSaveBlocked(true);
+			setEditor((prev) => ({
+				...prev,
+				phase: "error"
+			}));
+			return;
+		}
+		if (target.action === "create") setSavedTeamId(flowRememberTeamId(savedTeamId, result.teamId));
+		savedRef.current = {
+			name: editor.name.trim(),
+			description: editor.description,
+			prompt: editor.prompt,
+			signature: graphSignature(graph)
+		};
+		setEditor((prev) => ({
+			...prev,
+			phase: "ready",
+			issues: [],
+			notice: t("flow.editor.savedToast", {
+				nodes: graph.nodes.length,
+				edges: graph.edges.length,
+				members: deriveRoleIds(graph).map(roleName).join("、") || "—"
+			})
+		}));
+		setSaveBlocked(false);
+		setJustSaved(true);
+		setDrafts({});
+		props.onSaved();
+	};
 	const requestClose = () => {
+		if (editor.phase === "saving") return;
 		if (dirty) {
-			setPendingClose(true);
+			setConfirm({ kind: "close" });
 			return;
 		}
 		props.onClose();
 	};
+	react.useEffect(() => {
+		const onKeyDown = (event) => {
+			if (event.defaultPrevented) return;
+			const modifier = event.ctrlKey || event.metaKey;
+			if (modifier && (event.key === "s" || event.key === "S")) {
+				event.preventDefault();
+				save();
+				return;
+			}
+			if (isTypingTarget(event.target)) {
+				if (event.key === "Escape") {
+					setEditing(null);
+					setAddMenu(null);
+				}
+				return;
+			}
+			if (modifier && (event.key === "z" || event.key === "Z")) {
+				event.preventDefault();
+				if (event.shiftKey) redo();
+				else undo();
+				return;
+			}
+			if (modifier && (event.key === "y" || event.key === "Y")) {
+				event.preventDefault();
+				redo();
+				return;
+			}
+			if (event.key === "Escape") {
+				if (connect !== null) {
+					setConnect(null);
+					return;
+				}
+				if (addMenu !== null) {
+					setAddMenu(null);
+					return;
+				}
+				if (multi.length > 0) {
+					setMulti([]);
+					return;
+				}
+				selectBackground();
+				return;
+			}
+			if (event.key === "Delete" || event.key === "Backspace") {
+				if (editor.selection !== null || multi.length > 0) {
+					event.preventDefault();
+					requestDeleteSelection();
+				}
+				return;
+			}
+			if (event.key === "F2" && editor.selection !== null && editor.selection.kind === "edge") {
+				event.preventDefault();
+				startInlineEdit(editor.selection.id);
+				return;
+			}
+			if (event.key === "Enter" && editor.selection !== null && editor.selection.kind === "edge" && connect === null) {
+				event.preventDefault();
+				startReconnect(editor.selection.id);
+				return;
+			}
+			if (event.key === "Enter" && connect !== null) {
+				event.preventDefault();
+				connectDrop(nodeAtPoint(editor.graph, connect.cursor) ?? connect.target);
+				return;
+			}
+			if (event.key === "+" || event.key === "=") {
+				event.preventDefault();
+				zoomBy(1.1);
+				return;
+			}
+			if (event.key === "-") {
+				event.preventDefault();
+				zoomBy(1 / 1.1);
+				return;
+			}
+			if (event.key === "0") {
+				event.preventDefault();
+				zoomReset();
+				return;
+			}
+			if (event.key.startsWith("Arrow") && connect !== null) {
+				const step = event.shiftKey ? 40 : 8;
+				const dx = event.key === "ArrowLeft" ? -step : event.key === "ArrowRight" ? step : 0;
+				const dy = event.key === "ArrowUp" ? -step : event.key === "ArrowDown" ? step : 0;
+				if (dx === 0 && dy === 0) return;
+				event.preventDefault();
+				const cursor = {
+					x: connect.cursor.x + dx,
+					y: connect.cursor.y + dy
+				};
+				connectMove(cursor, nodeAtPoint(editor.graph, cursor));
+				return;
+			}
+			if (event.key.startsWith("Arrow") && editor.selection !== null && editor.selection.kind === "node") {
+				const step = event.shiftKey ? 8 : 1;
+				const dx = event.key === "ArrowLeft" ? -step : event.key === "ArrowRight" ? step : 0;
+				const dy = event.key === "ArrowUp" ? -step : event.key === "ArrowDown" ? step : 0;
+				if (dx === 0 && dy === 0) return;
+				event.preventDefault();
+				const nodeId = editor.selection.id;
+				const graph = flushDrafts();
+				const node = graph.nodes.find((entry) => entry.id === nodeId);
+				if (node === void 0) return;
+				const last = nudgeRef.current;
+				const merge = last !== null && last.nodeId === nodeId && Date.now() - last.at < 300;
+				nudgeRef.current = {
+					nodeId,
+					at: Date.now()
+				};
+				const nextPosition = {
+					x: node.position.x + dx,
+					y: node.position.y + dy
+				};
+				const next = moveNodes(graph, /* @__PURE__ */ new Map([[nodeId, nextPosition]]));
+				applyGraph(next, { record: !merge });
+			}
+		};
+		window.addEventListener("keydown", onKeyDown);
+		return () => window.removeEventListener("keydown", onKeyDown);
+	});
+	const marks = invalidMarks(editor.issues);
+	const edgeIssues = {};
+	for (const issue of editor.issues) {
+		if (issue.edgeId === void 0) continue;
+		const bucket = edgeIssues[issue.edgeId] ?? [];
+		bucket.push(issue.code);
+		edgeIssues[issue.edgeId] = bucket;
+	}
+	const canUndo = editor.history.past.length > 0;
+	const canRedo = editor.history.future.length > 0;
 	return /* @__PURE__ */ react.createElement("div", {
 		className: "ta-flow-editor",
-		"data-mode": props.mode
-	}, /* @__PURE__ */ react.createElement("div", { className: "ta-flow-toolbar" }, /* @__PURE__ */ react.createElement("button", {
-		type: "button",
-		className: "ta-btn",
-		onClick: requestClose
-	}, t("flow.editor.back")), /* @__PURE__ */ react.createElement("input", {
-		className: "ta-input ta-flow-name",
-		value: name,
-		placeholder: t("flow.editor.namePlaceholder"),
-		"aria-label": t("flow.editor.name"),
-		onChange: (event) => setName(event.target.value)
-	}), /* @__PURE__ */ react.createElement("span", {
-		className: "ta-flow-status",
-		role: "status"
-	}, t("flow.editor.ready")), /* @__PURE__ */ react.createElement("button", {
-		type: "button",
-		className: "ta-btn ta-btn-primary",
-		disabled: true
-	}, t("flow.editor.save"))), /* @__PURE__ */ react.createElement("div", { className: "ta-flow-body" }, /* @__PURE__ */ react.createElement("p", { className: "ta-flow-empty" }, t("flow.editor.placeholder"))), pendingClose && /* @__PURE__ */ react.createElement(ConfirmDialog, {
-		title: t("form.discard.title"),
-		body: t("form.discard.body"),
-		confirmLabel: t("form.discard.confirm"),
-		cancelLabel: t("form.discard.cancel"),
-		onConfirm: () => {
-			setPendingClose(false);
-			props.onClose();
+		"data-mode": mode,
+		"data-compact": compact
+	}, /* @__PURE__ */ react.createElement(FlowToolbarView, {
+		t,
+		name: editor.name,
+		nameMissing,
+		phase: editor.phase,
+		saveBlocked,
+		justSaved,
+		connect,
+		graphBroken,
+		canPersist,
+		canUndo,
+		canRedo,
+		canAutoLayout: editor.graph.nodes.length >= 2,
+		zoom: editor.view.zoom,
+		nodeCount: editor.graph.nodes.length,
+		edgeCount: editor.graph.edges.length,
+		nameInputRef: nameRef,
+		onBack: requestClose,
+		onNameChange: (value) => {
+			setNameMissing(false);
+			setEditor((prev) => ({
+				...prev,
+				name: value
+			}));
 		},
-		onCancel: () => setPendingClose(false)
+		onSave: () => {
+			save();
+		},
+		onUndo: undo,
+		onRedo: redo,
+		onValidate: validate,
+		onAutoLayout: runAutoLayout,
+		onZoomIn: () => zoomBy(1.1),
+		onZoomOut: () => zoomBy(1 / 1.1),
+		onZoomReset: zoomReset
+	}), editor.issues.length > 0 && /* @__PURE__ */ react.createElement(FlowBannerView, {
+		t,
+		issues: editor.issues,
+		onLocate: locateIssue
+	}), saveError !== null && /* @__PURE__ */ react.createElement("div", {
+		className: "ta-flow-banner",
+		"data-kind": "save-error"
+	}, /* @__PURE__ */ react.createElement("p", { className: "ta-flow-banner-title" }, t("flow.editor.saveFailed")), /* @__PURE__ */ react.createElement(ErrorBanner, {
+		view: saveError,
+		t
+	}), /* @__PURE__ */ react.createElement("p", { className: "ta-flow-banner-foot" }, t("flow.editor.saveFailedHint"))), /* @__PURE__ */ react.createElement("p", { className: "ta-flow-help" }, t("flow.connect.help")), /* @__PURE__ */ react.createElement("div", { className: "ta-flow-body" }, /* @__PURE__ */ react.createElement(FlowLibraryView, {
+		t,
+		graph: editor.graph,
+		onAdd: addNodeAtCenter
+	}), /* @__PURE__ */ react.createElement(FlowCanvas, {
+		t,
+		graph: editor.graph,
+		selection: editor.selection,
+		multi,
+		connect,
+		marquee,
+		view: editor.view,
+		invalidNodes: [...marks.nodes],
+		invalidEdges: [...marks.edges],
+		edgeIssues,
+		roleName,
+		editingEdge: editing === null ? null : editing.edgeId,
+		editingLabel: editing === null ? "" : editing.value,
+		canvasRef,
+		onZoom: zoomBy,
+		onPan: panBy,
+		onSelectNode: selectNode,
+		onSelectEdge: selectEdge,
+		onSelectBackground: selectBackground,
+		onBeginNodeDrag: beginNodeDrag,
+		onDragNodes: dragNodes,
+		onEndNodeDrag: endNodeDrag,
+		onMarqueeChange: setMarquee,
+		onMarqueeEnd: marqueeEnd,
+		onConnectStart: startConnect,
+		onConnectMove: connectMove,
+		onConnectDrop: connectDrop,
+		onConnectCancel: () => setConnect(null),
+		onDoubleClickBackground: (event) => {
+			const element = canvasRef.current;
+			const rect = element === null ? null : element.getBoundingClientRect();
+			const screen = {
+				x: event.clientX - (rect === null ? 0 : rect.left),
+				y: event.clientY - (rect === null ? 0 : rect.top)
+			};
+			setAddMenu({
+				x: screen.x,
+				y: screen.y,
+				world: screenToWorld(editor.view, screen.x, screen.y)
+			});
+		},
+		onEdgeDoubleClick: startInlineEdit,
+		onEdgeHandleDown: startReconnect,
+		onNodeKeyDown: (nodeId, event) => {
+			if (event.key === "Enter") {
+				event.preventDefault();
+				event.stopPropagation();
+				selectNode(nodeId);
+			} else if (event.key === "Delete" || event.key === "Backspace") {
+				event.preventDefault();
+				event.stopPropagation();
+				if (multi.length > 1) requestDeleteSelection();
+				else requestDeleteNode(nodeId);
+			}
+		},
+		onInlineLabelChange: (value) => setEditing((prev) => prev === null ? prev : {
+			...prev,
+			value
+		}),
+		onInlineLabelCommit: commitInlineEdit,
+		onInlineLabelCancel: () => setEditing(null),
+		addMenu: addMenu === null ? null : {
+			x: addMenu.x,
+			y: addMenu.y
+		},
+		onAddMenuPick: addNodeAtMenu,
+		onDropNode: addNodeAt
+	}), /* @__PURE__ */ react.createElement(FlowInspectorView, {
+		t,
+		graph: editor.graph,
+		roles: props.roles,
+		name: editor.name,
+		description: editor.description,
+		prompt: editor.prompt,
+		selection: editor.selection,
+		multi,
+		drafts,
+		usedByRooms: props.usedByRooms ?? 0,
+		compact,
+		onGroupChange: (field, value) => setEditor((prev) => field === "name" ? {
+			...prev,
+			name: value
+		} : field === "description" ? {
+			...prev,
+			description: value
+		} : {
+			...prev,
+			prompt: value
+		}),
+		onSelect: (selection) => {
+			if (selection.kind === "node") selectNode(selection.id);
+			else selectEdge(selection.id);
+		},
+		onNodeFieldChange: (_nodeId, field, value) => setDrafts((prev) => field === "title" ? {
+			...prev,
+			title: value
+		} : {
+			...prev,
+			prompt: value
+		}),
+		onNodeFieldBlur: nodeFieldBlur,
+		onNodeTypeChange: requestNodeTypeChange,
+		onNodeRoleAdd: (nodeId, roleId) => applyGraph(addNodeRole(flushDrafts(), nodeId, roleId)),
+		onNodeRoleRemove: (nodeId, roleId) => applyGraph(removeNodeRole(flushDrafts(), nodeId, roleId)),
+		onNodeRoleKeepSession: (nodeId, roleId, keepSession) => applyGraph(setNodeRoleKeepSession(flushDrafts(), nodeId, roleId, keepSession)),
+		onNodeOutletAdd: (nodeId, targetId) => {
+			const result = connectNodes(flushDrafts(), nodeId, targetId);
+			if (!result.ok) {
+				flash(rejectionText(result, t));
+				return;
+			}
+			applyGraph(result.graph);
+			setEditor((prev) => ({
+				...prev,
+				selection: {
+					kind: "edge",
+					id: result.edge.id
+				}
+			}));
+		},
+		onNodeDelete: requestDeleteNode,
+		onMultiDelete: () => removeNodes(multi),
+		onEdgeFieldChange: (_edgeId, field, value) => setDrafts((prev) => field === "branchKey" ? {
+			...prev,
+			branchKey: value
+		} : field === "label" ? {
+			...prev,
+			label: value
+		} : {
+			...prev,
+			description: value
+		}),
+		onEdgeFieldBlur: edgeFieldBlur,
+		onEdgeSetDefault: setDefaultEdge,
+		onEdgeReconnect: startReconnect,
+		onEdgeDelete: removeEdge
+	})), editor.notice !== null && /* @__PURE__ */ react.createElement("div", {
+		className: "ta-flow-toast",
+		role: "status"
+	}, editor.notice), confirm !== null && /* @__PURE__ */ react.createElement(ConfirmDialog, {
+		title: confirm.kind === "node" ? t("flow.node.delete") : confirm.kind === "type" ? t("flow.node.changeType") : t("form.discard.title"),
+		body: confirm.kind === "node" ? t("flow.node.deleteConfirm", {
+			title: confirm.title,
+			count: confirm.edges
+		}) : confirm.kind === "type" ? t("flow.node.typeChangeConfirm", { count: confirm.affected }) : t("form.discard.body"),
+		confirmLabel: confirm.kind === "close" ? t("form.discard.confirm") : confirm.kind === "node" ? t("flow.node.delete") : t("flow.node.changeType"),
+		cancelLabel: confirm.kind === "close" ? t("form.discard.cancel") : t("form.cancel"),
+		onConfirm: () => {
+			const pending = confirm;
+			setConfirm(null);
+			if (pending.kind === "close") {
+				props.onClose();
+				return;
+			}
+			if (pending.kind === "node") {
+				removeNodes([pending.nodeId]);
+				return;
+			}
+			confirmTypeChange(pending.nodeId, pending.type);
+		},
+		onCancel: () => setConfirm(null)
 	}));
 }
 /**
@@ -3757,27 +7506,50 @@ function TeamAgentsConfigPage(props) {
 	}, [load]);
 	/**
 	* 流程编辑器的写入口（§8.1 的 `api`）：`POST/PUT /teams` 带 `kind:'flow'` + graph。
-	* M28-4 只做接线（编辑器壳没有保存按钮），M28-5 的保存直接调这两个方法。
+	* P1-1：create 的回执必须把 `team.id` 带回来，编辑器保存成功后切到 PUT 同一 id
+	* （否则「新建 → 保存 → 再保存」会 POST 出第二条同名流程组）。
 	*/
 	const flowApi = react.useMemo(() => {
-		const mutate = async (suffix, method, body) => {
+		const createFlowTeam = async (draft) => {
 			try {
-				await taJson(suffix, {
-					method,
-					body
+				const response = await taJson("/teams", {
+					method: "POST",
+					body: draft
 				});
+				await load(false);
+				const id = response?.team?.id;
+				return {
+					ok: true,
+					teamId: typeof id === "string" && id !== "" ? id : null
+				};
 			} catch (error) {
 				return {
 					ok: false,
 					error
 				};
 			}
-			await load(false);
-			return { ok: true };
+		};
+		const updateFlowTeam = async (id, draft) => {
+			try {
+				await taJson(`/teams/${encodeURIComponent(id)}`, {
+					method: "PUT",
+					body: draft
+				});
+				await load(false);
+				return {
+					ok: true,
+					teamId: id
+				};
+			} catch (error) {
+				return {
+					ok: false,
+					error
+				};
+			}
 		};
 		return {
-			createFlowTeam: (draft) => mutate("/teams", "POST", draft),
-			updateFlowTeam: (id, draft) => mutate(`/teams/${encodeURIComponent(id)}`, "PUT", draft)
+			createFlowTeam,
+			updateFlowTeam
 		};
 	}, [load]);
 	/** 编辑器的图坏了（detail 只有 graphError）：空画布 + 顶部红色 banner（§7.4） */
@@ -3805,7 +7577,10 @@ function TeamAgentsConfigPage(props) {
 		mode: editor.mode,
 		api: flowApi,
 		onClose: closeEditor,
-		onSaved: () => void load(false)
+		onSaved: () => void load(false),
+		storedKind: editorTeam?.storedKind ?? editorTeam?.kind,
+		graphError: editorGraphError,
+		usedByRooms: editorTeam?.usedByRooms ?? 0
 	})) : /* @__PURE__ */ react.createElement(react.Fragment, null, phase === "failed" && /* @__PURE__ */ react.createElement("div", { className: "ta-phase-error" }, /* @__PURE__ */ react.createElement(ErrorBanner, {
 		view: classifyTaError(loadError),
 		t

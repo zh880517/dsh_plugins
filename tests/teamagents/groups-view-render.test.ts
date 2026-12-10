@@ -10,7 +10,7 @@
 // ④ 普通组表单精简——四字段、无会话策略/lifecycle/流程勾选、团队约定 6 行 + 4000 计数、
 //    名称 ≤60 / 描述 ≤200 的即时超长文案、**成员允许为空**；
 // ⑤ 列表骨架 2 行（§7.4）；
-// ⑥ 流程编辑器壳（M28-4 最小壳）+ 两条接线：新建 → create、编辑流程图 → edit(teamId)；
+// ⑥ 流程编辑器接线（M28-5 契约交接：返回脏检查的确认弹层仍在；编辑器本体见 flow-editor-render.test.ts）；
 // ⑦ i18n：新增 key 中英双侧、占位符齐平，旧 `teams.*` 视图键已删除而 hero 共用键仍在。
 //
 // 手法同既有渲染测试：renderToStaticMarkup + 真字典 t（不引入 jsdom，JSX 一律 React.createElement）。
@@ -43,7 +43,6 @@ import {
   TeamForm,
   type TeamListRow,
 } from '../../plugins/teamagents/src/ui/groups-view.js';
-import { FlowEditor } from '../../plugins/teamagents/src/ui/flow-editor.js';
 
 function tr(locale: 'zh' | 'en' = 'zh'): Translate {
   return (key, params) => interpolate(TEXTS[locale][key] ?? key, params);
@@ -482,8 +481,20 @@ describe('普通任务组表单（§7.3 精简）', () => {
         roles: [member('role-a', 'Reviewer', 0), member('role-b', 'Dev', 1)],
       }),
     );
-    // 首行上移 + 末行下移 + pendingAdd 空时的「添加」按钮 = 3 处禁用
-    expect(html.match(/disabled=""/g)?.length).toBe(3);
+    // 逐条断言首行「上移」/ 末行「下移」/ 未选角色时的「添加」各自禁用。
+    // （这里不再断言「整表恰好 N 个 disabled 控件」——那是 M28-4 里程碑范围标记，M28-5 起编辑器
+    //   自己有大量 disabled 控件，全表计数的契约已迁到 flow-editor-render.test.ts 的显式断言。）
+    const tagOf = (label: string): string[] =>
+      [...html.matchAll(new RegExp(`<button[^>]*title="${label}"[^>]*>`, 'g'))].map((match) => match[0]);
+    const upTags = tagOf('上移');
+    const downTags = tagOf('下移');
+    expect(upTags).toHaveLength(2);
+    expect(downTags).toHaveLength(2);
+    expect(upTags[0]).toContain('disabled=""');
+    expect(upTags[1]).not.toContain('disabled');
+    expect(downTags[0]).not.toContain('disabled');
+    expect(downTags[1]).toContain('disabled=""');
+    expect([...html.matchAll(/<button[^>]*disabled=""[^>]*>添加<\/button>/g)]).toHaveLength(1);
     expect(html).toContain('value="role-c"');
     expect(html).not.toContain('value="role-a"');
     expect(html).not.toContain('value="role-b"');
@@ -645,54 +656,16 @@ describe('flow 组复制：POST /teams/duplicate（图深拷贝，绝不落成�
   });
 });
 
-describe('流程编辑器壳（M28-4 最小壳）', () => {
-  function editorProps(team?: Team): Parameters<typeof FlowEditor>[0] {
-    return {
-      t: tr(),
-      roles: ROLES,
-      ...(team === undefined ? {} : { team }),
-      mode: team === undefined ? 'create' : 'edit',
-      api: { createFlowTeam: async () => ({ ok: true }), updateFlowTeam: async () => ({ ok: true }) },
-      onClose: () => undefined,
-      onSaved: () => undefined,
-    };
-  }
-
-  it('工具条「← 返回」+ 名称 + 状态字 +「保存」禁用；body 是 M28-5 占位（没有画布/节点/校验）', () => {
-    const html = render(React.createElement(FlowEditor, editorProps(flowTeam())));
-    expect(html).toContain('← 返回');
-    expect(html).toContain('value="标准开发循环"');
-    expect(html).toContain('就绪');
-    // §7.4：装载失败时「保存」禁用——本里程碑编辑器壳没有保存逻辑，保存按钮恒禁用（M28-5 接）
-    const saveAt = html.indexOf('>保存<');
-    expect(saveAt).toBeGreaterThan(-1);
-    expect(html.slice(Math.max(0, saveAt - 200), saveAt)).toContain('disabled');
-    expect(html).toContain('流程编辑器（M28-5）');
-    // 本里程碑不实现画布/节点/连线/校验/撤销
-    expect(html).not.toContain('ta-flow-canvas');
-    expect(html).not.toContain('ta-flow-node');
-    expect(html).not.toContain('自动布局');
-    expect(html).not.toContain('撤销');
-    expect(html).not.toContain('校验');
-  });
-
-  it('新建态：无 team 时名称空、占位文案走 en 字典', () => {
-    const zh = render(React.createElement(FlowEditor, editorProps()));
-    expect(zh).toContain('placeholder="未命名流程任务组"');
-    const en = render(React.createElement(FlowEditor, { ...editorProps(), t: tr('en') }));
-    expect(en).toContain('← Back');
-    expect(en).toContain('Flow editor (M28-5)');
-  });
-
-  it('返回脏检查接线：dirty 时先弹「放弃未保存的修改？」（源码护栏，无 DOM 渲染器）', () => {
+describe('流程编辑器接线（M28-5 契约交接）', () => {
+  it('返回脏检查的「放弃未保存的修改？」确认仍在（源码护栏，无 DOM 渲染器；细节见 flow-editor-render）', () => {
     const src = fs.readFileSync(
       path.resolve(import.meta.dirname, '..', '..', 'plugins', 'teamagents', 'src', 'ui', 'flow-editor.tsx'),
       'utf8',
     );
-    expect(src).toContain('const dirty = name.trim() !== initialName.trim()');
+    expect(src).toContain('const dirty =');
     expect(src).toContain('if (dirty) {');
-    expect(src).toContain('setPendingClose(true)');
-    expect(src).toContain("title={t('form.discard.title')}");
+    expect(src).toContain('setConfirm({ kind: \'close\' })');
+    expect(src).toContain("t('form.discard.title')");
     expect(src).toContain('onConfirm={() => {');
   });
 });
@@ -722,7 +695,6 @@ describe('M28-4 文案（zh / en 双字典）', () => {
     'flow.editor.back',
     'flow.editor.ready',
     'flow.editor.save',
-    'flow.editor.placeholder',
     'flow.editor.graphBrokenHint',
     'nav.groups',
     'team.nameError.too-long.summary',

@@ -294,6 +294,73 @@ describe('撤销历史（§8.14：快照栈、容量 50）', () => {
   });
 });
 
+describe('分支键格式镜像（M28-5 补齐）：中文 / 空格 / 超长一律拒绝', () => {
+  function branching(): FlowGraph {
+    return {
+      nodes: [node('n1', 'start'), node('n2', 'agent'), node('n3', 'agent'), node('n4', 'agent')],
+      edges: [
+        edge('e1', 'n1', 'n2'),
+        edge('e2', 'n1', 'n3', { branchKey: 'pass', isDefault: false }),
+        edge('e3', 'n1', 'n4', { branchKey: 'fail', isDefault: false }),
+      ],
+    };
+  }
+
+  it('setEdgeBranchKey：中文 key / 含空格 / 超长（>24）都被拒并给格式文案；合法键通过', () => {
+    const graph = branching();
+    for (const key of ['中文键', 'has space', 'a'.repeat(25), 'emoji😀']) {
+      const rejected = setEdgeBranchKey(graph, 'e2', key);
+      expect(rejected, key).toMatchObject({ ok: false, message: '分支键只能用字母、数字、下划线或短横线（1–24 字符）' });
+    }
+    const ok = setEdgeBranchKey(graph, 'e2', 'a_b-9');
+    expect(ok.ok).toBe(true);
+    if (!ok.ok) throw new Error('unreachable');
+    expect(ok.graph.edges.find((entry) => entry.id === 'e2')!.branchKey).toBe('a_b-9');
+  });
+
+  it('setEdgeDefault：原默认边的 label 合法才留作键；中文 / 超长 label 回退 fail / branch-N', () => {
+    // label 合法（retry）→ 保留为分支键（既有行为，显式钉住）
+    const validLabel: FlowGraph = {
+      nodes: [node('n1', 'start'), node('n2', 'agent'), node('n3', 'agent')],
+      edges: [edge('e1', 'n1', 'n2', { label: 'retry' }), edge('e2', 'n1', 'n3', { branchKey: 'pass', isDefault: false })],
+    };
+    expect(setEdgeDefault(validLabel, 'e2').edges.find((entry) => entry.id === 'e1')!.branchKey).toBe('retry');
+
+    // 中文 label（「重试」）不能当键：fail 未占用 → 回退 fail
+    const chineseLabel: FlowGraph = {
+      nodes: [node('n1', 'start'), node('n2', 'agent'), node('n3', 'agent')],
+      edges: [edge('e1', 'n1', 'n2', { label: '重试' }), edge('e2', 'n1', 'n3', { branchKey: 'pass', isDefault: false })],
+    };
+    const chinese = setEdgeDefault(chineseLabel, 'e2').edges.find((entry) => entry.id === 'e1')!;
+    expect(chinese).toMatchObject({ branchKey: 'fail', isDefault: false });
+
+    // fail 已被占用 → branch-3；label 本身不合法（含空格）
+    const occupied: FlowGraph = {
+      nodes: [node('n1', 'start'), node('n2', 'agent'), node('n3', 'agent'), node('n4', 'agent')],
+      edges: [
+        edge('e1', 'n1', 'n2', { label: 'two words' }),
+        edge('e2', 'n1', 'n3', { branchKey: 'pass', isDefault: false }),
+        edge('e3', 'n1', 'n4', { branchKey: 'fail', isDefault: false }),
+      ],
+    };
+    expect(setEdgeDefault(occupied, 'e2').edges.find((entry) => entry.id === 'e1')!.branchKey).toBe('branch-3');
+
+    // 超长（25 字符）label 同样回退
+    const tooLong: FlowGraph = {
+      nodes: [node('n1', 'start'), node('n2', 'agent'), node('n3', 'agent')],
+      edges: [edge('e1', 'n1', 'n2', { label: 'a'.repeat(25) }), edge('e2', 'n1', 'n3', { branchKey: 'pass', isDefault: false })],
+    };
+    expect(setEdgeDefault(tooLong, 'e2').edges.find((entry) => entry.id === 'e1')!.branchKey).toBe('fail');
+
+    // 任何情况下都不会造出非法 branchKey（同源每条边都满足格式）
+    for (const graph of [validLabel, chineseLabel, occupied, tooLong]) {
+      for (const entry of setEdgeDefault(graph, 'e2').edges) {
+        expect(entry.branchKey).toMatch(/^[A-Za-z0-9_-]{1,24}$/);
+      }
+    }
+  });
+});
+
 describe('确定性（同一输入两次结果一致）', () => {
   it('connectNodes / reconnectEdge 返回的图与入参不共享引用（改结果不影响源图）', () => {
     const graph = chain();

@@ -24,7 +24,7 @@ import {
   type RoleDraft,
 } from './logic.js';
 import { taJson } from './ta-fetch.js';
-import { FlowEditor, FlowEditorSkeleton, type FlowEditorApi } from './flow-editor.js';
+import { FlowEditor, FlowEditorSkeleton, type FlowEditorApi, type FlowSaveApiResult, type FlowTeamDraft } from './flow-editor.js';
 import { GroupsSkeleton, GroupsView, isFlowGraphBroken, type TeamListRow } from './groups-view.js';
 import { RolesView } from './roles-view.js';
 import { ConfirmDialog, ErrorBanner, LoadingState } from './widgets.js';
@@ -297,22 +297,30 @@ export function TeamAgentsConfigPage(props: { t: Translate }): React.ReactElemen
 
   /**
    * 流程编辑器的写入口（§8.1 的 `api`）：`POST/PUT /teams` 带 `kind:'flow'` + graph。
-   * M28-4 只做接线（编辑器壳没有保存按钮），M28-5 的保存直接调这两个方法。
+   * P1-1：create 的回执必须把 `team.id` 带回来，编辑器保存成功后切到 PUT 同一 id
+   * （否则「新建 → 保存 → 再保存」会 POST 出第二条同名流程组）。
    */
   const flowApi = React.useMemo<FlowEditorApi>(() => {
-    const mutate = async (suffix: string, method: string, body: unknown): Promise<ApiResult> => {
+    const createFlowTeam = async (draft: FlowTeamDraft): Promise<FlowSaveApiResult> => {
       try {
-        await taJson(suffix, { method, body });
+        const response = await taJson<{ team?: { id?: unknown } }>('/teams', { method: 'POST', body: draft });
+        await load(false);
+        const id = response?.team?.id;
+        return { ok: true, teamId: typeof id === 'string' && id !== '' ? id : null };
       } catch (error) {
         return { ok: false, error };
       }
-      await load(false);
-      return { ok: true };
     };
-    return {
-      createFlowTeam: (draft) => mutate('/teams', 'POST', draft),
-      updateFlowTeam: (id, draft) => mutate(`/teams/${encodeURIComponent(id)}`, 'PUT', draft),
+    const updateFlowTeam = async (id: string, draft: FlowTeamDraft): Promise<FlowSaveApiResult> => {
+      try {
+        await taJson(`/teams/${encodeURIComponent(id)}`, { method: 'PUT', body: draft });
+        await load(false);
+        return { ok: true, teamId: id };
+      } catch (error) {
+        return { ok: false, error };
+      }
     };
+    return { createFlowTeam, updateFlowTeam };
   }, [load]);
 
   /** 编辑器的图坏了（detail 只有 graphError）：空画布 + 顶部红色 banner（§7.4） */
@@ -371,6 +379,10 @@ export function TeamAgentsConfigPage(props: { t: Translate }): React.ReactElemen
               api={flowApi}
               onClose={closeEditor}
               onSaved={() => void load(false)}
+              // M28-5：库里的原始模式优先（坏图组保存仍必须是 flow）；graphError 非空 → 保存禁用
+              storedKind={editorTeam?.storedKind ?? editorTeam?.kind}
+              graphError={editorGraphError}
+              usedByRooms={editorTeam?.usedByRooms ?? 0}
             />
           )}
         </div>

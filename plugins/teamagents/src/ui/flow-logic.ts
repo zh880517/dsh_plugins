@@ -9,6 +9,7 @@
 // - 全部函数不碰 DOM / fetch / 时钟 / 随机数：同样的输入恒得同样的输出（自动布局与命名
 //   都已确定性化，方便直测与撤销快照）。
 import type { FlowEdge, FlowGraph, FlowNode, FlowNodeType } from '../db.js';
+import type { Translate } from './i18n.js';
 
 /** 图规模上限（与 Host validation.FLOW_NODE_LIMIT / FLOW_EDGE_LIMIT 同值） */
 export const FLOW_NODE_LIMIT = 40;
@@ -19,6 +20,20 @@ export const FLOW_BRANCH_DESC_MAX = 200;
 
 /** 默认出口的固定分支键（I5） */
 export const DEFAULT_BRANCH_KEY = 'default';
+
+/**
+ * 分支键格式（§8.11 / Host 形状层同口径的**客户端镜像**）：
+ * 字母/数字/下划线/短横线，1–24 字符——它是 `decide` 的参数名，不能带空格与中文。
+ */
+export const BRANCH_KEY_PATTERN = /^[A-Za-z0-9_-]{1,24}$/;
+
+/** 分支键不合法的展示文案（面板即时红字用） */
+export const BRANCH_KEY_FORMAT_MESSAGE = '分支键只能用字母、数字、下划线或短横线（1–24 字符）';
+
+/** 分支键是否合法（Host 形状层 `BRANCH_KEY` 的镜像，见 flow-dev-plan §8.11） */
+export function isValidBranchKey(key: string): boolean {
+  return BRANCH_KEY_PATTERN.test(key);
+}
 
 /** 撤销快照栈容量（§8.14） */
 export const FLOW_HISTORY_LIMIT = 50;
@@ -78,15 +93,38 @@ export function nextEdgeId(graph: FlowGraph): string {
 /** 可连判定的拒绝原因（§8.8 五种 + 防御性的节点缺失） */
 export type ConnectRejectReason = 'self-loop' | 'end-source' | 'start-target' | 'duplicate-branch' | 'too-large' | 'missing-node';
 
-/** 拒绝结果：reason 供 UI 选徽标/置灰原因，message 是直接展示的一句话 */
+/** 拒绝结果：reason 供 UI 选徽标/置灰原因，message 是中文兜底（展示层用 `rejectionText` 走 i18n） */
 export interface ConnectRejection {
   ok: false;
   reason: ConnectRejectReason;
   message: string;
+  /** `duplicate-branch` 时冲突的分支键（i18n 插值用） */
+  key?: string;
 }
 
 export type ConnectCheck = { ok: true } | ConnectRejection;
 export type ConnectResult = ({ ok: true; graph: FlowGraph; edge: FlowEdge }) | ConnectRejection;
+
+/**
+ * 拒绝原因 → 展示文案（§10 的 i18n 键；EN 界面不再漏中文）。
+ * 纯映射，不读 DOM / 时钟；`message` 只作为测试与旧调用方的兜底。
+ */
+export function rejectionText(rejection: ConnectRejection, t: Translate): string {
+  switch (rejection.reason) {
+    case 'self-loop':
+      return t('flow.connect.selfLoop');
+    case 'end-source':
+      return t('flow.connect.endSource');
+    case 'start-target':
+      return t('flow.connect.startTarget');
+    case 'duplicate-branch':
+      return t('flow.edge.branchKeyConflict', { key: rejection.key ?? '' });
+    case 'too-large':
+      return t('flow.connect.tooLarge');
+    case 'missing-node':
+      return t('flow.connect.missingNode');
+  }
+}
 
 /**
  * 可连判定（纯函数，顺序执行、首个失败即返回；§8.8 表）：
@@ -108,7 +146,12 @@ export function canConnect(graph: FlowGraph, from: string, to: string, branchKey
   if (toNode.type === 'start') return { ok: false, reason: 'start-target', message: '开始节点不能有入口' };
   const proposed = branchKey ?? nextBranchKey(graph, from);
   if (outgoingOf(graph, from).some((edge) => edge.branchKey === proposed)) {
-    return { ok: false, reason: 'duplicate-branch', message: `分支键「${proposed}」在本节点内已存在` };
+    return {
+      ok: false,
+      reason: 'duplicate-branch',
+      key: proposed,
+      message: `分支键「${proposed}」在本节点内已存在`,
+    };
   }
   if (graph.nodes.length > FLOW_NODE_LIMIT || graph.edges.length >= FLOW_EDGE_LIMIT) {
     return { ok: false, reason: 'too-large', message: `流程过大（节点 ≤${FLOW_NODE_LIMIT}、边 ≤${FLOW_EDGE_LIMIT}）` };
@@ -216,7 +259,8 @@ export function deleteEdge(graph: FlowGraph, edgeId: string): DeleteEdgeResult {
 
 /**
  * 设为默认出口（边属性面板，§8.9）：该边 `isDefault=true` / `branchKey='default'`；同源其他边
- * `isDefault=false`，原默认边的新键 = 它原来的 `label`（非空）或 `fail` / `branch-3`…（同源唯一）。
+ * `isDefault=false`，原默认边的新键 = 它原来的 `label`（**仅当 label 满足分支键格式**）或
+ * `fail` / `branch-3`…（同源唯一）。中文 label 直接当键会造出非法 `branchKey`，所以回退。
  */
 export function setEdgeDefault(graph: FlowGraph, edgeId: string): FlowGraph {
   const target = graph.edges.find((entry) => entry.id === edgeId);
@@ -230,7 +274,8 @@ export function setEdgeDefault(graph: FlowGraph, edgeId: string): FlowGraph {
     if (sibling.id === edgeId || sibling.isDefault !== true) continue;
     const label = (sibling.label ?? '').trim();
     let key = label;
-    if (key === '' || key === DEFAULT_BRANCH_KEY || used.has(key)) key = '';
+    // label 只有满足 `[A-Za-z0-9_-]{1,24}` 才能原样留作分支键（中文/空格/超长一律回退）
+    if (key === '' || key === DEFAULT_BRANCH_KEY || !isValidBranchKey(key) || used.has(key)) key = '';
     while (key === '') {
       const candidate = fallback === 0 ? 'fail' : `branch-${fallback + 2}`;
       fallback += 1;
@@ -253,25 +298,78 @@ export function setEdgeDefault(graph: FlowGraph, edgeId: string): FlowGraph {
   });
 }
 
-/** 改分支键结果：拒绝时带一句话（同源唯一 + 默认键固定） */
-export type BranchKeyResult = { ok: true; graph: FlowGraph } | { ok: false; message: string };
+/** 改分支键结果：拒绝时带一句话（同源唯一 + 默认键固定 + 格式非法） */
+export type BranchKeyResult = { ok: true; graph: FlowGraph } | { ok: false; message: string; issue: BranchKeyIssue };
+
+/** 分支键的拒绝类别（展示层按 code 走 i18n，不直接显示中文 message） */
+export type BranchKeyIssueCode = 'missing-edge' | 'empty' | 'default-fixed' | 'format' | 'duplicate';
+
+/** 一条分支键问题（`key` 只在 duplicate 时给，用于插值） */
+export interface BranchKeyIssue {
+  code: BranchKeyIssueCode;
+  key?: string;
+}
+
+/**
+ * 分支键的即时判定（边属性面板的「红框 + 文案」，§8.11）：返回 null = 可提交。
+ * 判定顺序与 `setEdgeBranchKey` 完全一致（面板与写入不打架）：
+ * 空值 → 默认边只读 → 占用 `default` → 格式非法 → 同源重复。
+ */
+export function branchKeyIssue(graph: FlowGraph, edgeId: string, branchKey: string): BranchKeyIssue | null {
+  const target = graph.edges.find((entry) => entry.id === edgeId);
+  if (target === undefined) return { code: 'missing-edge' };
+  const key = branchKey.trim();
+  if (key === '') return { code: 'empty' };
+  if (target.isDefault === true) {
+    return key === DEFAULT_BRANCH_KEY ? null : { code: 'default-fixed' };
+  }
+  if (key === DEFAULT_BRANCH_KEY) return { code: 'default-fixed' };
+  if (!isValidBranchKey(key)) return { code: 'format' };
+  const duplicate = graph.edges.some((entry) => entry.id !== edgeId && entry.from === target.from && entry.branchKey === key);
+  if (duplicate) return { code: 'duplicate', key };
+  return null;
+}
+
+/** 分支键问题 → 中文兜底（`setEdgeBranchKey` 的 message 用；展示层走 `branchKeyIssueText`） */
+export function branchKeyMessage(issue: BranchKeyIssue): string {
+  switch (issue.code) {
+    case 'missing-edge':
+      return '连线不存在（可能已被删除），请刷新后重试';
+    case 'empty':
+      return '分支键不能为空';
+    case 'default-fixed':
+      return '默认出口的键固定为 default';
+    case 'format':
+      return BRANCH_KEY_FORMAT_MESSAGE;
+    case 'duplicate':
+      return `分支键「${issue.key ?? ''}」在本节点内已存在`;
+  }
+}
+
+/** 分支键问题 → 展示文案（§10 的 i18n 键；面板红框与 toast 共用） */
+export function branchKeyIssueText(issue: BranchKeyIssue, t: Translate): string {
+  switch (issue.code) {
+    case 'missing-edge':
+      return t('flow.edge.missingEdge');
+    case 'empty':
+      return t('flow.edge.branchKeyEmpty');
+    case 'default-fixed':
+      return t('flow.edge.defaultFixed');
+    case 'format':
+      return t('flow.edge.branchKeyFormat');
+    case 'duplicate':
+      return t('flow.edge.branchKeyConflict', { key: issue.key ?? '' });
+  }
+}
 
 /**
  * 改分支键（边属性面板，§8.9）：同源唯一；默认出口的键固定为 `default`；非默认边也不能占用
- * `default`（否则会与默认出口的不变式冲突）。空键拒绝。
+ * `default`（否则会与默认出口的不变式冲突）。空键**与格式非法**（`[A-Za-z0-9_-]{1,24}`）都拒绝。
  */
 export function setEdgeBranchKey(graph: FlowGraph, edgeId: string, branchKey: string): BranchKeyResult {
-  const target = graph.edges.find((entry) => entry.id === edgeId);
-  if (target === undefined) return { ok: false, message: '连线不存在（可能已被删除），请刷新后重试' };
+  const issue = branchKeyIssue(graph, edgeId, branchKey);
+  if (issue !== null) return { ok: false, message: branchKeyMessage(issue), issue };
   const key = branchKey.trim();
-  if (key === '') return { ok: false, message: '分支键不能为空' };
-  if (target.isDefault === true) {
-    if (key !== DEFAULT_BRANCH_KEY) return { ok: false, message: '默认出口的键固定为 default' };
-    return { ok: true, graph: cloneGraph(graph) };
-  }
-  if (key === DEFAULT_BRANCH_KEY) return { ok: false, message: '默认出口的键固定为 default' };
-  const duplicate = graph.edges.some((entry) => entry.id !== edgeId && entry.from === target.from && entry.branchKey === key);
-  if (duplicate) return { ok: false, message: `分支键「${key}」在本节点内已存在` };
   return {
     ok: true,
     graph: cloneGraph({
@@ -638,3 +736,381 @@ export function redoHistory(history: FlowHistoryState, current: FlowGraph): { hi
   if (past.length > FLOW_HISTORY_LIMIT) past.splice(0, past.length - FLOW_HISTORY_LIMIT);
   return { history: { past, future }, graph: cloneGraph(graph) };
 }
+
+// ———————— §8.5 / §8.7 画布几何（纯函数：编辑器的取景、拖动吸附、框选、连线预览都走这里） ————————
+
+/** 节点视觉尺寸（世界坐标 px；CSS `.ta-flow-node` 必须与这里同值） */
+export const NODE_WIDTH = 168;
+export const NODE_HEIGHT = 64;
+/** 世界层尺寸（§8.2：world = 0..4000 × 0..3000，节点 position 夹在其中） */
+export const WORLD_WIDTH = 4000;
+export const WORLD_HEIGHT = 3000;
+/** 拖动吸附步长（§8.7；按 Alt 关闭） */
+export const GRID_SIZE = 8;
+/** fitView 边距（§8.5：包围盒 + 80px） */
+export const FIT_PADDING = 80;
+/** 缩放范围与每档倍率（§8.5：0.1–2.0、×1.1） */
+export const ZOOM_MIN = 0.1;
+export const ZOOM_MAX = 2;
+export const ZOOM_STEP = 1.1;
+
+/** 视口（`screen = world * zoom + pan`；§8.5） */
+export interface FlowViewport {
+  x: number;
+  y: number;
+  zoom: number;
+}
+
+/** 世界坐标点 */
+export interface FlowPoint {
+  x: number;
+  y: number;
+}
+
+/** 世界坐标矩形（左上 + 右下；框选用） */
+export interface FlowRect {
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+}
+
+/** 画布容器尺寸（fitView 用；从 getBoundingClientRect 来） */
+export interface FlowViewportSize {
+  width: number;
+  height: number;
+}
+
+export function clampZoom(zoom: number): number {
+  return Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, zoom));
+}
+
+/** 屏幕坐标 → 世界坐标（容器内坐标，不含页面偏移） */
+export function screenToWorld(view: FlowViewport, screenX: number, screenY: number): FlowPoint {
+  return { x: (screenX - view.x) / view.zoom, y: (screenY - view.y) / view.zoom };
+}
+
+/** 世界坐标 → 屏幕坐标 */
+export function worldToScreen(view: FlowViewport, worldX: number, worldY: number): FlowPoint {
+  return { x: worldX * view.zoom + view.x, y: worldY * view.zoom + view.y };
+}
+
+/**
+ * 以指针为锚缩放（§8.5）：`pan' = p - (p - pan) * (zoom'/zoom)`。
+ * @param anchor - 相对画布容器的屏幕坐标（缩放后该点下的世界坐标不变）
+ */
+export function zoomViewportAt(view: FlowViewport, nextZoom: number, anchor: FlowPoint): FlowViewport {
+  const zoom = clampZoom(nextZoom);
+  const ratio = zoom / view.zoom;
+  return { x: anchor.x - (anchor.x - view.x) * ratio, y: anchor.y - (anchor.y - view.y) * ratio, zoom };
+}
+
+/** 节点包围盒（世界坐标） */
+export function nodeBox(node: FlowNode): FlowRect {
+  return { x1: node.position.x, y1: node.position.y, x2: node.position.x + NODE_WIDTH, y2: node.position.y + NODE_HEIGHT };
+}
+
+/** 按包围盒 + 80px 边距取景（§8.5）；空图 = zoom 1、pan 居中 */
+export function fitViewport(nodes: readonly FlowNode[], size: FlowViewportSize, padding = FIT_PADDING): FlowViewport {
+  if (nodes.length === 0) return { x: size.width / 2, y: size.height / 2, zoom: 1 };
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  for (const node of nodes) {
+    const box = nodeBox(node);
+    minX = Math.min(minX, box.x1);
+    minY = Math.min(minY, box.y1);
+    maxX = Math.max(maxX, box.x2);
+    maxY = Math.max(maxY, box.y2);
+  }
+  const width = Math.max(1, maxX - minX);
+  const height = Math.max(1, maxY - minY);
+  const availableWidth = Math.max(1, size.width - padding * 2);
+  const availableHeight = Math.max(1, size.height - padding * 2);
+  const zoom = clampZoom(Math.min(availableWidth / width, availableHeight / height));
+  return {
+    x: size.width / 2 - ((minX + maxX) / 2) * zoom,
+    y: size.height / 2 - ((minY + maxY) / 2) * zoom,
+    zoom,
+  };
+}
+
+/** 吸附到 8px 网格（§8.7；grid ≤ 0 = 不吸附，Alt 拖拽用） */
+export function snapValue(value: number, grid = GRID_SIZE): number {
+  if (grid <= 0) return Math.round(value);
+  return Math.round(value / grid) * grid;
+}
+
+/** 节点位置夹在世界层内（§8.7：0..4000 / 0..3000） */
+export function clampNodePosition(position: FlowPoint): FlowPoint {
+  return {
+    x: Math.min(WORLD_WIDTH - NODE_WIDTH, Math.max(0, position.x)),
+    y: Math.min(WORLD_HEIGHT - NODE_HEIGHT, Math.max(0, position.y)),
+  };
+}
+
+/** 矩形是否与节点包围盒相交（框选：世界坐标矩形 ∩ 节点盒，§8.6） */
+export function rectHitsNode(rect: FlowRect, node: FlowNode): boolean {
+  const box = nodeBox(node);
+  const left = Math.min(rect.x1, rect.x2);
+  const right = Math.max(rect.x1, rect.x2);
+  const top = Math.min(rect.y1, rect.y2);
+  const bottom = Math.max(rect.y1, rect.y2);
+  return box.x2 >= left && box.x1 <= right && box.y2 >= top && box.y1 <= bottom;
+}
+
+/** 框选命中的节点 id（保持 `nodes` 数组顺序，便于测试与撤销稳定） */
+export function nodesInRect(graph: FlowGraph, rect: FlowRect): string[] {
+  return graph.nodes.filter((node) => rectHitsNode(rect, node)).map((node) => node.id);
+}
+
+/** 世界坐标点落在哪个节点内（键盘连线落点用；落在空白 → null） */
+export function nodeAtPoint(graph: FlowGraph, point: FlowPoint): string | null {
+  for (const node of graph.nodes) {
+    const box = nodeBox(node);
+    if (point.x >= box.x1 && point.x <= box.x2 && point.y >= box.y1 && point.y <= box.y2) return node.id;
+  }
+  return null;
+}
+
+/** 一条边的三次贝塞尔几何（§8.20：`M sx,sy C c1 c2 tx,ty`；回边 c1/c2 外扩 80px 绕行） */
+export interface FlowEdgeGeometry {
+  x1: number;
+  y1: number;
+  c1x: number;
+  c1y: number;
+  c2x: number;
+  c2y: number;
+  x2: number;
+  y2: number;
+  /** 曲线中点（t=0.5 的取值；显示文案定位用） */
+  midX: number;
+  midY: number;
+  /** 是否为回边（目标在源左侧：走外扩绕行） */
+  back: boolean;
+}
+
+/** 边的控制点计算（源 = 右锚点、目标 = 左锚点） */
+export function edgeGeometry(fromNode: FlowNode, toNode: FlowNode): FlowEdgeGeometry {
+  const x1 = fromNode.position.x + NODE_WIDTH;
+  const y1 = fromNode.position.y + NODE_HEIGHT / 2;
+  const x2 = toNode.position.x;
+  const y2 = toNode.position.y + NODE_HEIGHT / 2;
+  const back = x2 < x1 + 24;
+  let c1x: number;
+  let c1y: number;
+  let c2x: number;
+  let c2y: number;
+  if (back) {
+    // 回边：控制点向右/向下外扩 80px，绕开节点列
+    c1x = x1 + 80;
+    c1y = y1 + 80;
+    c2x = x2 - 80;
+    c2y = y2 + 80;
+  } else {
+    const bend = Math.max(48, (x2 - x1) * 0.5);
+    c1x = x1 + bend;
+    c1y = y1;
+    c2x = x2 - bend;
+    c2y = y2;
+  }
+  return {
+    x1,
+    y1,
+    c1x,
+    c1y,
+    c2x,
+    c2y,
+    x2,
+    y2,
+    midX: (x1 + 3 * c1x + 3 * c2x + x2) / 8,
+    midY: (y1 + 3 * c1y + 3 * c2y + y2) / 8,
+    back,
+  };
+}
+
+/** 几何 → SVG path（`d` 属性；3 次贝塞尔） */
+export function edgePath(geometry: FlowEdgeGeometry): string {
+  return `M ${geometry.x1} ${geometry.y1} C ${geometry.c1x} ${geometry.c1y} ${geometry.c2x} ${geometry.c2y} ${geometry.x2} ${geometry.y2}`;
+}
+
+/** 节点中心的连线锚点（右 = 出口、左 = 入口；重连圆点与连线预览用） */
+export function nodeOutletAnchor(node: FlowNode): FlowPoint {
+  return { x: node.position.x + NODE_WIDTH, y: node.position.y + NODE_HEIGHT / 2 };
+}
+
+export function nodeInletAnchor(node: FlowNode): FlowPoint {
+  return { x: node.position.x, y: node.position.y + NODE_HEIGHT / 2 };
+}
+
+// ———————— §8.4 / §8.10 图编辑操作（不可变；编辑器 applyGraph 的输入） ————————
+
+/** 加节点失败类别（展示层按 code 走 i18n） */
+export type AddNodeRejectCode = 'too-large' | 'start-exists';
+
+/** 加节点结果：满员 / 已有 start 时拒绝并给类别 + 中文兜底 */
+export type AddNodeResult =
+  | { ok: true; graph: FlowGraph; node: FlowNode }
+  | { ok: false; code: AddNodeRejectCode; message: string };
+
+/** 加节点被拒 → 展示文案 */
+export function addNodeRejectionText(code: AddNodeRejectCode, t: Translate): string {
+  return code === 'too-large' ? t('flow.connect.tooLarge') : t('flow.library.startExists');
+}
+
+/**
+ * 加节点（§8.4）：id = `n_<n>`（图内唯一）、位置吸附 8px 并夹在世界层内；
+ * `start` 唯一、节点数 ≤40（超限拒绝并提示）。
+ */
+export function addNode(graph: FlowGraph, type: FlowNodeType, title: string, position: FlowPoint): AddNodeResult {
+  if (graph.nodes.length >= FLOW_NODE_LIMIT) {
+    return { ok: false, code: 'too-large', message: `流程过大（节点 ≤${FLOW_NODE_LIMIT}、边 ≤${FLOW_EDGE_LIMIT}）` };
+  }
+  if (type === 'start' && graph.nodes.some((node) => node.type === 'start')) {
+    return { ok: false, code: 'start-exists', message: '已有开始节点' };
+  }
+  const node: FlowNode = {
+    id: nextNodeId(graph),
+    type,
+    title,
+    prompt: '',
+    roles: [],
+    position: clampNodePosition({ x: snapValue(position.x), y: snapValue(position.y) }),
+  };
+  return { ok: true, graph: cloneGraph({ nodes: [...graph.nodes, node], edges: graph.edges }), node };
+}
+
+/** 改节点字段（浅合并；roles/position 深拷贝，保证与入参不共享引用） */
+export function patchNode(
+  graph: FlowGraph,
+  nodeId: string,
+  patch: Partial<Pick<FlowNode, 'title' | 'prompt' | 'roles' | 'position'>>,
+): FlowGraph {
+  return cloneGraph({
+    nodes: graph.nodes.map((node) => (node.id === nodeId ? { ...node, ...patch } : node)),
+    edges: graph.edges,
+  });
+}
+
+/** 改边字段（分支键 / 默认走专用函数，这里只处理 label / description / to 之外的展示字段） */
+export function patchEdge(graph: FlowGraph, edgeId: string, patch: Partial<Pick<FlowEdge, 'label' | 'description'>>): FlowGraph {
+  return cloneGraph({
+    nodes: graph.nodes,
+    edges: graph.edges.map((edge) => (edge.id === edgeId ? { ...cloneEdge(edge), ...patch } : edge)),
+  });
+}
+
+/** 批量改节点位置（拖动整组位移；位置一律夹进世界层） */
+export function moveNodes(graph: FlowGraph, positions: ReadonlyMap<string, FlowPoint>): FlowGraph {
+  return cloneGraph({
+    nodes: graph.nodes.map((node) => {
+      const position = positions.get(node.id);
+      if (position === undefined) return node;
+      return { ...node, position: clampNodePosition(position) };
+    }),
+    edges: graph.edges,
+  });
+}
+
+/** 多选/选中对象的存在性过滤（撤销、重做、删除后清空，§8.14）：保持原顺序，剔除已不存在的 id */
+export function pruneExistingIds(ids: readonly string[], graph: FlowGraph): string[] {
+  const alive = new Set(graph.nodes.map((node) => node.id));
+  return ids.filter((id) => alive.has(id));
+}
+
+/** 批量删节点 + 所有相连边（一条历史；返回删掉的边数用于确认文案） */export function deleteNodes(graph: FlowGraph, nodeIds: readonly string[]): { graph: FlowGraph; removedEdges: number } {
+  const ids = new Set(nodeIds);
+  const removedEdges = graph.edges.filter((edge) => ids.has(edge.from) || ids.has(edge.to)).length;
+  return {
+    graph: cloneGraph({
+      nodes: graph.nodes.filter((node) => !ids.has(node.id)),
+      edges: graph.edges.filter((edge) => !ids.has(edge.from) && !ids.has(edge.to)),
+    }),
+    removedEdges,
+  };
+}
+
+/** 节点角色操作：加（去重）/ 删 / 改保留会话（全走不可变图） */
+export function addNodeRole(graph: FlowGraph, nodeId: string, roleId: string): FlowGraph {
+  const node = nodeById(graph, nodeId);
+  if (node === undefined || node.roles.some((role) => role.roleId === roleId)) return cloneGraph(graph);
+  return patchNode(graph, nodeId, { roles: [...node.roles.map((role) => ({ ...role })), { roleId, keepSession: false }] });
+}
+
+export function removeNodeRole(graph: FlowGraph, nodeId: string, roleId: string): FlowGraph {
+  const node = nodeById(graph, nodeId);
+  if (node === undefined) return cloneGraph(graph);
+  return patchNode(graph, nodeId, { roles: node.roles.filter((role) => role.roleId !== roleId).map((role) => ({ ...role })) });
+}
+
+export function setNodeRoleKeepSession(graph: FlowGraph, nodeId: string, roleId: string, keepSession: boolean): FlowGraph {
+  const node = nodeById(graph, nodeId);
+  if (node === undefined) return cloneGraph(graph);
+  return patchNode(graph, nodeId, {
+    roles: node.roles.map((role) => (role.roleId === roleId ? { ...role, keepSession } : { ...role })),
+  });
+}
+
+/** 成员推导（Host `deriveMembersFromGraph` 的客户端镜像，§2.4）：按 nodes 顺序、roles 顺序首次出现去重 */
+export function deriveRoleIds(graph: FlowGraph): string[] {
+  const seen = new Set<string>();
+  const roleIds: string[] = [];
+  for (const node of graph.nodes) {
+    for (const role of node.roles) {
+      if (seen.has(role.roleId)) continue;
+      seen.add(role.roleId);
+      roleIds.push(role.roleId);
+    }
+  }
+  return roleIds;
+}
+
+/**
+ * 图的规范化签名（脏检查用）：只包含影响保存结果的字段，`undefined`/`''` 归一，
+ * 与对象属性顺序无关——撤销回初始状态后 dirty 必须回到 false。
+ */
+export function graphSignature(graph: FlowGraph): string {
+  return JSON.stringify({
+    nodes: graph.nodes.map((node) => [
+      node.id,
+      node.type,
+      node.title,
+      node.prompt,
+      node.position.x,
+      node.position.y,
+      node.roles.map((role) => [role.roleId, role.keepSession === true]),
+    ]),
+    edges: graph.edges.map((edge) => [
+      edge.id,
+      edge.from,
+      edge.to,
+      edge.branchKey,
+      edge.label ?? '',
+      edge.description ?? '',
+      edge.isDefault === true,
+    ]),
+  });
+}
+
+/** 校验结果 → 画布标红索引（`data-invalid` 节点 / 边） */
+export interface FlowInvalidMarks {
+  nodes: ReadonlySet<string>;
+  edges: ReadonlySet<string>;
+}
+
+export function invalidMarks(issues: readonly FlowIssue[]): FlowInvalidMarks {
+  const nodes = new Set<string>();
+  const edges = new Set<string>();
+  for (const issue of issues) {
+    if (issue.nodeId !== undefined) nodes.add(issue.nodeId);
+    if (issue.edgeId !== undefined) edges.add(issue.edgeId);
+  }
+  return { nodes, edges };
+}
+
+/**
+ * 分支说明是否缺失（§8.11 / I10）：多出口节点的**非默认边**必填。
+ * 返回 null = 合规；否则返回面板要展示的红字（界面直接内联判定，未导出为公共 API）。
+ */
+
