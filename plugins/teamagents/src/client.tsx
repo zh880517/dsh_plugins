@@ -29,8 +29,9 @@ import { TeamAgentsConfigPage } from './ui/config-page.js';
 import { HeroOption } from './ui/hero-option.js';
 import { TeamChatView } from './ui/chat-view.js';
 import { MentionDock } from './ui/mention-dock.js';
-import { createTaHeroApi, createTaMemberApi, createTaRoomApi, type HeroRoomApi } from './ui/room-api.js';
-import type { MemberInterruptApi } from './ui/room-logic.js';
+import { createTaFlowApi, createTaHeroApi, createTaMemberApi, createTaResetTeamApi, createTaRoomApi, type HeroRoomApi } from './ui/room-api.js';
+import type { MemberInterruptApi, ResetTeamApi } from './ui/room-logic.js';
+import type { FlowStopApi } from './ui/flow-status.js';
 import { createRoomTracker, type RoomTracker } from './ui/room-store.js';
 
 /** 需要的 Client 服务；缺任一服务时插件根不激活（DSH 约定）。 */
@@ -103,6 +104,10 @@ export function apply(
     tracker?: RoomTracker;
     heroApi?: HeroRoomApi;
     memberApi?: MemberInterruptApi;
+    /** 流程运行 IO（状态条「结束流程」；M28-6 替代原 pipelineApi） */
+    flowApi?: FlowStopApi;
+    /** 团队重置 IO（成员栏头部按钮） */
+    resetTeamApi?: ResetTeamApi;
   },
 ): void {
   // 先注册字典再 bind：切语言时槽位重渲染，thunk 会重新读。
@@ -113,6 +118,8 @@ export function apply(
   const tracker = deps?.tracker ?? createRoomTracker({ api: createTaRoomApi() });
   const heroApi = deps?.heroApi ?? createTaHeroApi();
   const memberApi = deps?.memberApi ?? createTaMemberApi();
+  const flowApi = deps?.flowApi ?? createTaFlowApi();
+  const resetTeamApi = deps?.resetTeamApi ?? createTaResetTeamApi();
 
   ctx.effect(() => () => {
     tracker.dispose();
@@ -147,6 +154,8 @@ export function apply(
                   inputActions={props.inputActions}
                   useInput={typeof props.useInput === 'function' ? props.useInput : undefined}
                   memberApi={memberApi}
+                  flowApi={flowApi}
+                  resetTeamApi={resetTeamApi}
                 />
               ),
             ),

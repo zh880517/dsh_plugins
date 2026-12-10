@@ -15,6 +15,7 @@
 // - 连续失败 3 轮（parse 失败按失败计——一轮内任一请求失败即算失败轮；两请求都成功才复位）
 //   才向视图暴露 ErrorBanner；messages 404 不算失败——按「房间已被外部 disable」对齐状态。
 // 会话身份：sessionId 由 header utilities 槽的捕获组件写入（kinemesh SessionCapture 同款）。
+import type { RoomFlowView } from '../flow.js';
 import {
   mergeMessages,
   parseMessagesPage,
@@ -60,6 +61,13 @@ export interface RoomTrackerSnapshot {
    */
   roster: readonly MemberBarEntry[];
   locked: boolean;
+  /**
+   * 房间流程视图（M28-6 / §9.9）：顶部状态条的数据源，**随每一次 state 轮更新**（不新增轮询）。
+   * 结构与上一轮完全一致时沿用旧引用（状态条子树不因 6s/2s 轮询白重渲染）；内容一变就换引用
+   * 驱动重渲染——节点推进会改 `nodeStatus/nodeId/nodeStartedAt/visitCounts`，这些字段必须
+   * 参与变更检测，否则状态条永远停在上一拍。
+   */
+  flow: RoomFlowView;
   /** 累积群消息（客户端缓冲上限见 room-logic.MESSAGE_BUFFER_LIMIT） */
   messages: readonly RoomMessage[];
   /** 轮询游标 */
@@ -105,6 +113,7 @@ export function createRoomTracker(options: RoomTrackerOptions): RoomTracker {
     memberCount: 0,
     roster: [],
     locked: false,
+    flow: { kind: 'plain' },
     messages: [],
     lastSeq: 0,
     initialLoaded: false,
@@ -182,10 +191,26 @@ export function createRoomTracker(options: RoomTrackerOptions): RoomTracker {
     });
   };
 
+  /**
+   * flow 内容比对（M28-6）：状态条数据源随 state 轮更新，但结构没变时沿用旧引用——
+   * 2s/6s 轮询不白重渲染状态条子树。逐字段深比而非只比引用：Host 每轮都给新对象，
+   * 引用比较恒「有变化」，等于没做变更检测。`outputs` 也在结构里（成员产出变化同样要重渲染）。
+   */
+  const sameFlow = (left: RoomFlowView, right: RoomFlowView): boolean => {
+    if (left === right) return true;
+    if (left.kind !== right.kind) return false;
+    if (left.kind === 'plain') return true;
+    return JSON.stringify(left) === JSON.stringify(right);
+  };
+
   const applyRoomState = (sessionId: string, parsed: RoomState): void => {
     if (state.sessionId !== sessionId) return; // 迟到响应：会话已切走，丢弃
     if (parsed.enabled) {
       const rosterCount = parsed.roster.length;
+      // 状态条数据源（M28-6）：与上一轮结构相同就沿用旧引用，变了才换引用。
+      // 注意 flow 必须**进每次 publish**——applyRoomState 走的是 patch 合并，漏掉它的分支
+      // 会把上一拍的 flow 一直留在快照里（节点推进不重渲染）。
+      const flow = sameFlow(state.flow, parsed.flow) ? state.flow : parsed.flow;
       if (!state.enabled) {
         // 新开启（或本会话首见开启）：游标归零重拉全量；本轮直接补拉首屏消息
         //（wake 置位——本探测轮结束后马上跟进，不用等下一档节奏）
@@ -195,6 +220,7 @@ export function createRoomTracker(options: RoomTrackerOptions): RoomTracker {
           memberCount: rosterCount,
           roster: parsed.roster,
           locked: parsed.locked,
+          flow,
           messages: [],
           lastSeq: 0,
           initialLoaded: false,
@@ -216,13 +242,16 @@ export function createRoomTracker(options: RoomTrackerOptions): RoomTracker {
             memberCount: rosterCount,
             roster,
             locked: parsed.locked,
+            flow,
             messages: [],
             lastSeq: 0,
             initialLoaded: false,
           });
           return;
         }
-        publish({ teamName: parsed.teamName, memberCount: rosterCount, roster, locked: parsed.locked });
+        // 静默轮不打扰订阅者（M28-6：flow 与 roster 一样参与变更检测——节点推进必须 publish）
+        if (roster === state.roster && flow === state.flow && parsed.locked === state.locked) return;
+        publish({ teamName: parsed.teamName, memberCount: rosterCount, roster, locked: parsed.locked, flow });
       }
     } else if (state.enabled) {
       // 外部 disable（另一窗口等）：房间面整体复位
@@ -232,6 +261,7 @@ export function createRoomTracker(options: RoomTrackerOptions): RoomTracker {
         memberCount: 0,
         roster: [],
         locked: false,
+        flow: { kind: 'plain' },
         messages: [],
         lastSeq: 0,
         initialLoaded: false,
@@ -314,6 +344,7 @@ export function createRoomTracker(options: RoomTrackerOptions): RoomTracker {
         memberCount: 0,
         roster: [],
         locked: false,
+        flow: { kind: 'plain' },
         messages: [],
         lastSeq: 0,
         initialLoaded: false,
@@ -384,6 +415,7 @@ export function createRoomTracker(options: RoomTrackerOptions): RoomTracker {
         memberCount: 0,
         roster: [],
         locked: false,
+        flow: { kind: 'plain' },
         messages: [],
         lastSeq: 0,
         initialLoaded: false,

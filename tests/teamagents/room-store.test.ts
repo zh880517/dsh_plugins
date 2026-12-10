@@ -23,8 +23,9 @@ function enabledState(
   count = 2,
   memberStatus = 'not_started',
   model = 'deepseek/glm-5',
+  flow?: unknown,
 ): unknown {
-  return {
+  const body: Record<string, unknown> = {
     enabled: true,
     teamName,
     roster: Array.from({ length: count }, (_, i) => ({
@@ -37,6 +38,40 @@ function enabledState(
     })),
     locked: false,
     counts: { messages: 0 },
+  };
+  if (flow !== undefined) body.flow = flow;
+  return body;
+}
+
+/** 流程房间视图（§6.4 最小合法形状；状态条数据源） */
+function flowView(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+  return {
+    kind: 'flow',
+    groupName: '标准开发循环',
+    graphOk: true,
+    graphError: null,
+    nodeId: 'n1',
+    nodeTitle: '代码开发',
+    nodeIndex: 1,
+    nodeCount: 2,
+    nodeStatus: 'running',
+    nodeStartedAt: '2026-12-10T00:00:00.000Z',
+    startedAt: '2026-12-10T00:00:00.000Z',
+    endedAt: null,
+    endReason: null,
+    nodePrompt: '实现状态条',
+    roles: [{ roleId: 'role-1', name: 'Role1', keepSession: true, memberStatus: 'running' }],
+    branches: [],
+    outputs: [],
+    nodeOrder: [
+      { id: 'n1', title: '代码开发' },
+      { id: 'n2', title: '结束' },
+    ],
+    visitCounts: { n1: 1 },
+    loopCount: 0,
+    pending: false,
+    task: 'T1',
+    ...overrides,
   };
 }
 
@@ -566,6 +601,174 @@ describe('M3-2 roster 数据流（成员栏数据源）', () => {
     await vi.advanceTimersByTimeAsync(2000);
     const after = calls.filter((call) => call.kind === 'state').length;
     expect(after).toBeGreaterThanOrEqual(baseline + 2); // 回拨后仍每 2s 一拍
+    tracker.dispose();
+  });
+});
+
+// ———————————————— M28-6：房间 flow 快照数据流（顶部状态条数据源，§9.9） ————————————————
+
+describe('M28-6 flow 快照随 state 轮更新（状态条数据源）', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('翻转轮把 flow 落进快照（不新增轮询：仍是那一次 state 请求）', async () => {
+    const { tracker, calls, setState } = rig();
+    tracker.subscribe(() => undefined);
+    tracker.setSession('s1');
+    setState(enabledState('G', 2, 'running', 'deepseek/glm-5', flowView()));
+    await vi.advanceTimersByTimeAsync(0);
+    const snapshot = tracker.getSnapshot();
+    expect(snapshot.flow.kind).toBe('flow');
+    expect(snapshot.flow.kind === 'flow' ? snapshot.flow.nodeId : null).toBe('n1');
+    expect(snapshot.flow.kind === 'flow' ? snapshot.flow.nodeStatus : null).toBe('running');
+    // 只发了 state + messages 两个请求（flow 搭 state 轮的车）
+    expect(calls.filter((call) => call.kind === 'state')).toHaveLength(1);
+    tracker.dispose();
+  });
+
+  it('节点推进（roster 不变、flow 变）必须 publish：订阅者拿到新 flow 且换引用', async () => {
+    const { tracker, setState } = rig();
+    const seen: string[] = [];
+    tracker.subscribe(() => {
+      const flow = tracker.getSnapshot().flow;
+      seen.push(flow.kind === 'flow' ? `${flow.nodeId}:${flow.nodeStatus}` : 'plain');
+    });
+    tracker.setSession('s1');
+    setState(enabledState('G', 2, 'running', 'deepseek/glm-5', flowView()));
+    await vi.advanceTimersByTimeAsync(0); // 翻转轮：n1 running
+    tracker.setViewOpen(true);
+    await vi.advanceTimersByTimeAsync(2000); // 稳态轮（内容未变）
+    const before = tracker.getSnapshot().flow;
+
+    // 节点推进：roster/teamName/memberCount/locked 全不变，只有 flow 变
+    setState(
+      enabledState(
+        'G',
+        2,
+        'running',
+        'deepseek/glm-5',
+        flowView({
+          nodeId: 'n2',
+          nodeTitle: '结束',
+          nodeIndex: 2,
+          nodeStatus: 'ended',
+          endReason: 'end-node',
+          endedAt: '2026-12-10T00:00:09.000Z',
+          visitCounts: { n1: 1, n2: 1 },
+        }),
+      ),
+    );
+    await vi.advanceTimersByTimeAsync(2000);
+    const after = tracker.getSnapshot().flow;
+    expect(after).not.toBe(before); // 换引用 → 状态条重渲染
+    expect(after.kind === 'flow' ? after.nodeId : null).toBe('n2');
+    expect(after.kind === 'flow' ? after.nodeStatus : null).toBe('ended');
+    expect(seen.at(-1)).toBe('n2:ended'); // 订阅者确实被通知了（不是只改了对象）
+    // roster 引用没变（成员栏不跟着闪）
+    expect(tracker.getSnapshot().roster).toBe(tracker.getSnapshot().roster);
+    tracker.dispose();
+  });
+
+  it('flow 结构没变的稳态轮：沿用旧引用（变更检测生效，不白重渲染状态条子树）', async () => {
+    const { tracker, setState } = rig();
+    tracker.subscribe(() => undefined);
+    tracker.setSession('s1');
+    setState(enabledState('G', 2, 'running', 'deepseek/glm-5', flowView()));
+    await vi.advanceTimersByTimeAsync(0);
+    tracker.setViewOpen(true);
+    const first = tracker.getSnapshot().flow;
+    await vi.advanceTimersByTimeAsync(2000);
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(tracker.getSnapshot().flow).toBe(first);
+    tracker.dispose();
+  });
+
+  it('flow 解析容错：畸形 / 缺核心字段 / kind 不对 → 快照里是 plain（房间面不受影响）', async () => {
+    const badFlows: unknown[] = [
+      undefined, // 旧 Host 没有 flow 字段
+      null,
+      { kind: 'loop' },
+      { kind: 'flow' }, // 缺全部核心字段
+      { kind: 'flow', groupName: 'G', graphOk: 'yes' }, // 类型不对
+      { ...flowView(), nodeStatus: 'paused-ish' }, // 八态词表外的状态
+      { ...flowView(), nodeOrder: 'nope' },
+      { ...flowView(), visitCounts: [] },
+      { ...flowView(), roles: null },
+    ];
+    for (const bad of badFlows) {
+      const { tracker, setState } = rig();
+      tracker.subscribe(() => undefined);
+      tracker.setSession('s1');
+      setState(enabledState('G', 2, 'running', 'deepseek/glm-5', bad as unknown));
+      await vi.advanceTimersByTimeAsync(0);
+      const snapshot = tracker.getSnapshot();
+      expect(snapshot.enabled, JSON.stringify(bad)).toBe(true);
+      expect(snapshot.flow, JSON.stringify(bad)).toEqual({ kind: 'plain' });
+      expect(snapshot.roster).toHaveLength(2); // 名册照常解析
+      tracker.dispose();
+    }
+  });
+
+  it('坏行容错：roles / nodeOrder 里的坏条目按条跳过，flow 仍是 flow', async () => {
+    const { tracker, setState } = rig();
+    tracker.subscribe(() => undefined);
+    tracker.setSession('s1');
+    setState(
+      enabledState(
+        'G',
+        1,
+        'running',
+        '',
+        flowView({
+          roles: [{ roleId: 'r1', name: 'Dev', keepSession: true, memberStatus: 'running' }, null, { name: 1 }],
+          nodeOrder: [{ id: 'n1', title: '开始' }, { id: 2, title: '坏行' }],
+        }),
+      ),
+    );
+    await vi.advanceTimersByTimeAsync(0);
+    const flow = tracker.getSnapshot().flow;
+    expect(flow.kind).toBe('flow');
+    expect(flow.kind === 'flow' ? flow.roles.length : -1).toBe(1);
+    expect(flow.kind === 'flow' ? flow.nodeOrder.length : -1).toBe(1);
+    tracker.dispose();
+  });
+
+  it('房间复位（外部 disable / 会话切换 / messages 404）→ flow 回到 plain', async () => {
+    const { tracker, setState, messagesImpl } = rig();
+    tracker.subscribe(() => undefined);
+    tracker.setSession('s1');
+    setState(enabledState('G', 2, 'running', 'deepseek/glm-5', flowView()));
+    tracker.setViewOpen(true);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(tracker.getSnapshot().flow.kind).toBe('flow');
+
+    // 外部 disable：下一拍 state 轮看到 → 房间面整体复位
+    setState({ enabled: false });
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(tracker.getSnapshot().flow).toEqual({ kind: 'plain' });
+
+    // 重新开启后再切会话：flow 也不带到下一个房间
+    setState(enabledState('G', 2, 'running', 'deepseek/glm-5', flowView()));
+    await vi.advanceTimersByTimeAsync(6000);
+    expect(tracker.getSnapshot().flow.kind).toBe('flow');
+    setState({ enabled: false }); // 新会话未开启（不再把 flow 带过去）
+    tracker.setSession('s2');
+    await vi.advanceTimersByTimeAsync(0);
+    expect(tracker.getSnapshot().flow).toEqual({ kind: 'plain' });
+
+    // messages 404（房间被外部删掉）同样复位
+    setState(enabledState('G', 2, 'running', 'deepseek/glm-5', flowView()));
+    tracker.refresh(); // 立即探测（不等 6s 节奏）
+    await vi.advanceTimersByTimeAsync(0);
+    expect(tracker.getSnapshot().flow.kind).toBe('flow');
+    messagesImpl(() => Promise.reject(new TaHttpError(404, NO_TRIPLE)));
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(tracker.getSnapshot().flow).toEqual({ kind: 'plain' });
     tracker.dispose();
   });
 });

@@ -30,6 +30,8 @@ import * as React from 'react';
 import { RoleAvatar } from './avatar.js';
 import type { Translate } from './i18n.js';
 import { insertMentionTokens, readDraft, type MentionInsertOutcome } from './mention-insert.js';
+import { OverlayLayer } from './overlay.js';
+import { ConfirmDialog } from './widgets.js';
 import {
   applyInterruptOutcome,
   beginInterrupt,
@@ -41,12 +43,15 @@ import {
   optimisticMemberStatus,
   pruneSettledEnded,
   requestMemberInterrupt,
+  requestResetTeam,
+  resetTeamNoticeText,
   stoppableStatus,
   type MemberBarEntry,
   type MemberDisplayStatus,
   type MemberInteractions,
   type MemberInterruptApi,
   type MemberStatus,
+  type ResetTeamApi,
   type RoomMessage,
 } from './room-logic.js';
 
@@ -55,6 +60,152 @@ type SessionRunningHook = (selector: (state: unknown) => unknown) => unknown;
 
 /** 行内插入失败文案的自动清除时长（P1-2：3s 后消失，不长期占位） */
 export const INSERT_ERROR_CLEAR_MS = 3000;
+
+/** 重置团队成功提示的自动清除时长（与进度条/成员栏提示同档） */
+export const RESET_TEAM_NOTICE_CLEAR_MS = 3000;
+
+/**
+ * 「重置团队」按钮的纯视图（M28-6 / §4；静态渲染直测）：确认弹层由容器持有，这里只摆按钮
+ * 与两行反馈。`busy` 时按钮 disabled（防双击），成功提示 3s 自动清（容器负责计时）。
+ */
+export function ResetTeamButtonView(props: {
+  t: Translate;
+  busy?: boolean;
+  error?: string | null;
+  notice?: string | null;
+  onOpen: () => void;
+}): React.ReactElement {
+  const { t } = props;
+  const error = props.error ?? null;
+  const notice = props.notice ?? null;
+  return (
+    <div className="ta-memberbar-reset">
+      <button
+        type="button"
+        className="ta-btn ta-btn-mini ta-btn-ghost-danger ta-memberbar-reset-btn"
+        disabled={props.busy === true}
+        title={t('members.resetTeam')}
+        aria-label={t('members.resetTeam')}
+        onClick={props.onOpen}
+      >
+        {props.busy === true ? t('members.resetTeam.busy') : t('members.resetTeam')}
+      </button>
+      {error !== null && (
+        <p className="ta-memberbar-reset-error" role="alert" title={error}>
+          {error}
+        </p>
+      )}
+      {notice !== null && (
+        <p className="ta-memberbar-reset-notice" role="status" title={notice}>
+          {notice}
+        </p>
+      )}
+    </div>
+  );
+}
+
+/**
+ * 「重置团队」按钮（M28-6 / §4；D59 的房间级动作，对**所有**房间可用）：
+ * M28-1 删 `pipeline-bar.tsx` 时把它连带删掉了，但它不是流水线能力——§34.7 要求成员栏行为
+ * 与旧版一致，所以按旧口径放回成员栏头部（设计 §22.9 允许放成员栏头部；那样流水线未声明时
+ * 也照样可达）。
+ *
+ * 交互与成员栏停止按钮同口径：确认弹层 → POST `/sessions/:id/reset-team`（REST 自 v1.13 起
+ * 就在）→ 成功 onChanged()（RoomTracker.refresh 对齐名册，群内「本轮结束」system 随下一拍
+ * 轮询落地）+ 本地计数提示；失败给行内三段式（不弹窗、不阻塞其余操作）；切会话丢弃迟到 resolve。
+ */
+export function ResetTeamButton(props: {
+  t: Translate;
+  sessionId: string | undefined;
+  /** 重置 IO（client.tsx 注入；缺席时按钮不渲染——静态渲染/降级宿主） */
+  api?: ResetTeamApi;
+  /** 重置成功后的通知（chat-view 接 RoomTracker.refresh） */
+  onChanged?: () => void;
+}): React.ReactElement | null {
+  const { t } = props;
+  const [busy, setBusy] = React.useState(false);
+  const [error, setError] = React.useState<string | null>(null);
+  const [notice, setNotice] = React.useState<string | null>(null);
+  const [confirming, setConfirming] = React.useState(false);
+  const busyRef = React.useRef(false);
+  const sessionRef = React.useRef<string | undefined>(props.sessionId);
+  sessionRef.current = props.sessionId;
+
+  // 成功提示 3s 自动清（新提示重新计时）
+  React.useEffect(() => {
+    if (notice === null) return;
+    const timer = setTimeout(() => {
+      setNotice(null);
+    }, RESET_TEAM_NOTICE_CLEAR_MS);
+    return () => {
+      clearTimeout(timer);
+    };
+  }, [notice]);
+
+  // 切房间：在飞/错误/提示/确认弹层都不带到下一个房间
+  React.useEffect(() => {
+    busyRef.current = false;
+    setBusy(false);
+    setError(null);
+    setNotice(null);
+    setConfirming(false);
+  }, [props.sessionId]);
+
+  const start = React.useCallback(() => {
+    const api = props.api;
+    const sessionId = props.sessionId;
+    if (api === undefined || sessionId === undefined || busyRef.current) return;
+    busyRef.current = true;
+    setBusy(true);
+    setError(null);
+    setNotice(null);
+    void (async () => {
+      const outcome = await requestResetTeam(api, sessionId, t);
+      busyRef.current = false;
+      if (sessionRef.current !== sessionId) return; // 迟到 resolve：会话已切走
+      setBusy(false);
+      if (outcome.kind === 'failed') {
+        setError(outcome.message);
+        return;
+      }
+      setNotice(resetTeamNoticeText(outcome.receipt, t));
+      props.onChanged?.();
+    })();
+  }, [props.api, props.onChanged, props.sessionId, t]);
+
+  if (props.api === undefined || props.sessionId === undefined) return null;
+  return (
+    <>
+      <ResetTeamButtonView
+        t={t}
+        busy={busy}
+        error={error}
+        notice={notice}
+        onOpen={() => {
+          setConfirming(true);
+        }}
+      />
+      {confirming && (
+        <OverlayLayer>
+          <ConfirmDialog
+            title={t('members.resetTeam.title')}
+            body={t('members.resetTeam.body')}
+            confirmLabel={t('members.resetTeam.confirm')}
+            cancelLabel={t('members.resetTeam.cancel')}
+            busy={busy}
+            onCancel={() => {
+              setConfirming(false);
+            }}
+            onConfirm={() => {
+              setConfirming(false);
+              start();
+            }}
+          />
+        </OverlayLayer>
+      )}
+    </>
+  );
+}
 
 /**
  * 成员栏行点击插入失败的**行内**错误（P1-2）：key = 名册行的 roleId，Lead 置顶行固定 'Lead'。
@@ -279,6 +430,8 @@ export function TeamMemberBar(props: {
   useInput?: unknown;
   /** 成员操作 IO（生产 = client.tsx 的 createTaMemberApi；缺席时停止按钮不显示） */
   api?: MemberInterruptApi;
+  /** 团队重置 IO（生产 = client.tsx 的 createTaResetTeamApi；缺席时「重置团队」按钮不渲染） */
+  resetApi?: ResetTeamApi;
   /** 停止成功后的通知（chat-view 接 RoomTracker.refresh：状态与「已停止」system 随轮询对齐） */
   onChanged?: () => void;
 }): React.ReactElement {
@@ -370,6 +523,14 @@ export function TeamMemberBar(props: {
       interactions={interactions}
       insertError={insertError}
       onChanged={props.onChanged}
+      resetButton={
+        <ResetTeamButton
+          t={props.t}
+          sessionId={props.sessionId}
+          api={props.resetApi}
+          onChanged={props.onChanged}
+        />
+      }
     />
   );
 }
@@ -392,6 +553,8 @@ export function MemberBarView(props: {
   insertError?: MemberInsertError | null;
   /** 房间级动作成功后的通知（chat-view 接 RoomTracker.refresh） */
   onChanged?: () => void;
+  /** 头部右侧的房间级动作（M28-6：「重置团队」按钮；缺省不渲染） */
+  resetButton?: React.ReactNode;
 }): React.ReactElement {
   const interactions = props.interactions ?? EMPTY_MEMBER_INTERACTIONS;
   const insertError = props.insertError ?? null;
@@ -433,6 +596,8 @@ export function MemberBarView(props: {
         <span className="ta-memberbar-count" title={props.t('members.count.title', { count: props.roster.length })}>
           {props.roster.length}
         </span>
+        {/* M28-6 / §4：房间级「重置团队」（成员栏头部，流水线未声明时也照样可达） */}
+        {props.resetButton}
         <button
           type="button"
           className="ta-btn ta-btn-mini ta-memberbar-toggle"

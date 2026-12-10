@@ -100,7 +100,7 @@ describe('§11.6-⑤ 状态条 running 用 success（M28-6 前 skip-free）', ()
   });
 });
 
-describe('§11.5 类名契约：编辑器状态字改名，别撞 M28-6 的房间状态条', () => {
+describe('§11.5 类名契约：编辑器状态字用 .ta-flow-toolbar-status，房间状态条用 .ta-flow-status', () => {
   const required = [
     '.ta-flow-editor',
     '.ta-flow-toolbar',
@@ -127,8 +127,20 @@ describe('§11.5 类名契约：编辑器状态字改名，别撞 M28-6 的房�
     for (const name of required) expect(section, name).toContain(name);
   });
 
-  it('编辑器状态字用 .ta-flow-toolbar-status（不再占用 M28-6 的 .ta-flow-status）', () => {
+  // M28-5 写这条时房间状态条还不存在，用的形式是「段内不许出现 .ta-flow-status」；M28-6 把
+  // §11.5 的状态条类名写进同一段后那条否定断言必然变红。真正的约束是「`.ta-flow-status` 只属于
+  // 房间状态条」——所以改成**逐条规则**检查：凡是选择器里出现 `.ta-flow-status` 的规则，选择器
+  // 必须同时含 `.ta-flow-bar`（编辑器/其它组件不可能把规则挂到状态条根节点下）。
+  it('`.ta-flow-status` 的每条规则都挂在 `.ta-flow-bar` 作用域下（编辑器不占用房间状态条类名）', () => {
     expect(section).toContain('.ta-flow-toolbar-status');
-    expect(section).not.toMatch(/\.ta-flow-status\b/);
+    const rules = withoutComments(section);
+    // 扁平样式表：按 `选择器{声明}` 切（@media 里的内层规则同样能切出来）
+    const selectors = [...rules.matchAll(/([^{}]+)\{([^{}]*)\}/g)].map((match) => match[1]!.trim());
+    const statusSelectors = selectors.filter((selector) => /\.ta-flow-status\b/.test(selector));
+    // 状态字规则确实存在（否则这条断言会因「一条都没有」假通过）
+    expect(statusSelectors.length).toBeGreaterThan(0);
+    for (const selector of statusSelectors) {
+      expect(selector).toContain('.ta-flow-bar');
+    }
   });
 });

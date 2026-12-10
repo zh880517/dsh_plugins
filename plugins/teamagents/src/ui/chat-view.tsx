@@ -30,8 +30,10 @@ import { ErrorBanner, LoadingState, NoticeLine } from './widgets.js';
 import { RoleAvatar } from './avatar.js';
 import type { Translate } from './i18n.js';
 import { classifyTaError } from './logic.js';
-import { pollErrorVisible, type MemberInterruptApi, type RoomMessage } from './room-logic.js';
+import { pollErrorVisible, type MemberInterruptApi, type ResetTeamApi, type RoomMessage } from './room-logic.js';
 import { TeamMemberBar } from './member-bar.js';
+import { FlowStatusBar } from './flow-status-bar.js';
+import type { FlowStopApi } from './flow-status.js';
 import { createMentionLookup, resolveMentionTarget, scanMentionTokens, type MentionLookup, type MentionTarget } from './mention-logic.js';
 import { MemberCardDialog, MentionChip } from './mention-view.js';
 import { OverlayLayer } from './overlay.js';
@@ -542,6 +544,8 @@ export function MessageBubble(props: {
  *   与 composer.dock 是同一份 per-session 对象，不需要跨槽位桥接）
  * @param props.useInput - 槽位 standardProps 的输入快照 selector 桥（读草稿供退化追加）
  * @param props.memberApi - 成员操作 IO（停止按钮；client.tsx 注入，缺省时按钮不显示）
+ * @param props.flowApi - 流程运行 IO（状态条的「结束流程」；缺省时按钮置灰，M28-6）
+ * @param props.resetTeamApi - 团队重置 IO（成员栏头部按钮；缺省时按钮不渲染，M28-6）
  */
 export function TeamChatView(props: {
   t: Translate;
@@ -551,6 +555,8 @@ export function TeamChatView(props: {
   inputActions?: unknown;
   useInput?: unknown;
   memberApi?: MemberInterruptApi;
+  flowApi?: FlowStopApi;
+  resetTeamApi?: ResetTeamApi;
 }): React.ReactElement {
   const { t, tracker } = props;
   // getSnapshot 兼作 getServerSnapshot：快照恒可同步读取，静态渲染（renderToStaticMarkup）
@@ -668,6 +674,14 @@ export function TeamChatView(props: {
     <div className="ta-chat" data-conversation-composer-overlay="">
       <Styles />
       <div className="ta-chat-main">
+        {/* M28-6：房间顶部节点执行状态条（只在流程任务组渲染；位置 = .ta-chat-main 顶部，§9.9） */}
+        <FlowStatusBar
+          t={t}
+          sessionId={props.sessionId}
+          flow={snapshot.flow}
+          api={props.flowApi}
+          onChanged={onMemberChanged}
+        />
         {/* P1-11：路径复制结果（成功/失败都出这一行，3s 自清） */}
         {toast !== null && (
           <div className="ta-chat-notice">
@@ -717,6 +731,7 @@ export function TeamChatView(props: {
         inputActions={props.inputActions}
         useInput={props.useInput}
         api={props.memberApi}
+        resetApi={props.resetTeamApi}
         onChanged={onMemberChanged}
       />
       {card !== null && cardTarget !== null && (

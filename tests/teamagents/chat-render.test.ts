@@ -12,6 +12,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 
 import { TEXTS, interpolate, type Translate } from '../../plugins/teamagents/src/ui/i18n.js';
+import * as chatView from '../../plugins/teamagents/src/ui/chat-view.js';
 import {
   ArtifactChips,
   LIKELY_LONG_CHARS,
@@ -55,6 +56,8 @@ function fakeTracker(snapshot: Partial<RoomTrackerSnapshot>): RoomTracker {
     memberCount: 2,
     roster: [],
     locked: false,
+    // M28-6：状态条数据源（普通任务组 = plain，状态条整块不渲染）
+    flow: { kind: 'plain' },
     messages: [],
     lastSeq: 0,
     initialLoaded: true,
@@ -899,6 +902,102 @@ describe('M28-0 气泡 Markdown 扩展（MessageContent）', () => {
     );
     expect(inline).toContain('<em class="ta-md-em">可按此收口</em>');
     expect(inline).toContain('<del class="ta-md-del">旧口径作废</del>');
+  });
+});
+
+// ———————————————— M28-6：房间顶部节点执行状态条接线（§9.9） ————————————————
+//
+// 3 条关键断言（§13「chat-render（改）」行）：状态条在消息流上方；没有 pipeline 组件；
+// 普通房间不渲染状态条。样式表里有同名类名，断言前统一剔除 `<style>`。
+
+/** 流程房间的最小快照（§6.4；够状态条渲染「执行中」即可） */
+function flowSnapshot(): RoomTrackerSnapshot['flow'] {
+  return {
+    kind: 'flow',
+    groupName: '标准开发循环',
+    graphOk: true,
+    graphError: null,
+    nodeId: 'n2',
+    nodeTitle: '代码开发',
+    nodeIndex: 2,
+    nodeCount: 3,
+    nodeStatus: 'running',
+    nodeStartedAt: '2026-12-10T00:00:00.000Z',
+    startedAt: '2026-12-10T00:00:00.000Z',
+    endedAt: null,
+    endReason: null,
+    nodePrompt: '',
+    roles: [{ roleId: 'r1', name: '代码开发', keepSession: true, memberStatus: 'running' }],
+    branches: [],
+    outputs: [],
+    nodeOrder: [
+      { id: 'n1', title: '方案细化' },
+      { id: 'n2', title: '代码开发' },
+      { id: 'n3', title: '结束' },
+    ],
+    visitCounts: { n1: 1, n2: 1 },
+    loopCount: 0,
+    pending: false,
+    task: '实现 M28-6',
+  };
+}
+
+/** 去掉 <style> 后的页签 HTML（样式表里有 ta-flow-* / ta-chat-* 类名，会污染结构断言） */
+function chatHtml(snapshot: Partial<RoomTrackerSnapshot> = {}): string {
+  return renderToStaticMarkup(
+    React.createElement(TeamChatView, { t: tr(), sessionId: 'session-1', tracker: fakeTracker(snapshot) }),
+  ).replace(/<style>[\s\S]*?<\/style>/g, '');
+}
+
+describe('M28-6 顶部节点执行状态条接线', () => {
+  it('流程房间：状态条渲染在消息流上方（.ta-chat-main 顶部，错误横幅之前）', () => {
+    const html = chatHtml({
+      flow: flowSnapshot(),
+      failureCount: 3,
+      lastError: TRIPLE_ERROR,
+      messages: [message({ seq: 1, kind: 'user' })],
+    });
+    expect(html).toContain('class="ta-flow-bar"');
+    expect(html).toContain('标准开发循环');
+    expect(html).toContain('第 2/3 步 · 代码开发');
+    expect(html).toContain('执行中');
+    // 位置：状态条 → 错误横幅 → 消息流
+    const bar = html.indexOf('ta-flow-bar');
+    expect(bar).toBeGreaterThan(-1);
+    expect(bar).toBeLessThan(html.indexOf('ta-chat-error'));
+    expect(bar).toBeLessThan(html.indexOf('ta-chat-stream'));
+    expect(bar).toBeLessThan(html.indexOf('class="ta-bubble ta-bubble-user"'));
+  });
+
+  it('普通任务组房间：不渲染状态条（不留空占位）', () => {
+    const html = chatHtml({ messages: [message({ seq: 1, kind: 'user' })] });
+    expect(html).not.toContain('ta-flow-bar');
+    expect(html).not.toContain('ta-flow-folded');
+    expect(html).not.toContain('标准开发循环');
+    // 消息流照常
+    expect(html).toContain('class="ta-chat-stream"');
+  });
+
+  it('坏图房间：红色 unavailable 条，无轨道无按钮', () => {
+    const flow = { ...flowSnapshot(), graphOk: false, graphError: '快照缺失' } as RoomTrackerSnapshot['flow'];
+    const html = chatHtml({ flow });
+    expect(html).toContain('data-status="unavailable"');
+    expect(html).toContain('流程不可用：快照缺失');
+    expect(html).not.toContain('ta-flow-bar-track');
+    expect(html).not.toContain('>结束流程<');
+  });
+
+  it('没有 pipeline 组件（PipelineBar / PipelineBadge 零出现）', () => {
+    const html = chatHtml({ flow: flowSnapshot(), messages: [message({ seq: 1 })] });
+    expect(html).not.toContain('ta-pipeline');
+    // 组件出口也没有（导出名零出现）
+    expect('PipelineBar' in chatView).toBe(false);
+    expect('PipelineBadge' in chatView).toBe(false);
+    // 源码里不再 import / 渲染它们（防止靠改名把断言糊过去）
+    const source = fs.readFileSync(new URL('../../plugins/teamagents/src/ui/chat-view.tsx', import.meta.url), 'utf8');
+    expect(source).not.toContain('PipelineBar');
+    expect(source).not.toContain('PipelineBadge');
+    expect(source).not.toContain('pipeline');
   });
 });
 

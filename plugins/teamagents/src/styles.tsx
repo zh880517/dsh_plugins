@@ -890,6 +890,158 @@ details.ta-flow-group[open] > summary.ta-flow-group-title::before{content:"▾ "
 .ta-flow-skeleton-body{flex:1 1 auto;min-height:240px;border:1px dashed var(--dsw-alias-border-l2);
   border-radius:var(--dsw-radius-md, 12px);
   background:color-mix(in srgb, var(--dsw-alias-label-tertiary) 6%, transparent)}
+/* ---- M28-6 房间顶部节点执行状态条（§9 / §11.3 / §11.5）----
+   八态：点色 + 状态字底；外框 business 34%，坏图换 error 34%。轨道符号色按 §11.3 末段：
+   ↺ 紫 / ! 红 / ⏸ 琥珀 / ◉ 蓝 / ✓ 绿 / ○ 弱文字。普通任务组整块不渲染（无占位）。 */
+.ta-flow-bar{position:relative;flex:none;display:flex;flex-direction:column;gap:6px;min-width:0;
+  margin:0 16px 8px;padding:8px 10px;box-sizing:border-box;
+  border:1px solid color-mix(in srgb, var(--dsw-alias-state-business-primary) 34%, transparent);
+  border-radius:var(--dsw-radius-md, 12px);background:var(--dsw-alias-bg-layer-1);
+  color:var(--dsw-alias-label-primary)}
+/* 坏图降级（§9.8）：红框 + error 底，不显示轨道与按钮（节点推进已不可信） */
+.ta-flow-bar[data-status="unavailable"]{border-color:color-mix(in srgb, var(--dsw-alias-state-error-primary) 34%, transparent);
+  background:color-mix(in srgb, var(--dsw-alias-state-error-primary) 8%, var(--dsw-alias-bg-layer-1))}
+/* 首行：点 | 组名 | 流程 tag | 第 i/N 步 · 节点名 | 角色 chips | 分支 chips | 状态字 + 计时 | 按钮 */
+.ta-flow-bar-top{display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0}
+.ta-flow-dot{width:7px;height:7px;flex:none;border-radius:50%;
+  background:var(--dsw-alias-state-idle-primary)}
+.ta-flow-bar[data-tone="waiting"] .ta-flow-dot{background:var(--dsw-alias-state-warn-primary);
+  animation:ta-flow-breathe 1.6s ease-in-out infinite}
+.ta-flow-bar[data-tone="running"] .ta-flow-dot{background:var(--dsw-alias-state-success-primary)}
+/* 重试中：tone 仍是 running（§9.2），点色换主题蓝（§11.3「重试用 business」） */
+.ta-flow-bar[data-status="retrying"] .ta-flow-dot{background:var(--dsw-alias-state-business-primary)}
+.ta-flow-bar[data-tone="branch"] .ta-flow-dot{background:var(--dsw-alias-state-business-primary)}
+.ta-flow-bar[data-tone="paused"] .ta-flow-dot{background:var(--dsw-alias-state-warn-primary)}
+.ta-flow-bar[data-tone="done"] .ta-flow-dot{background:var(--dsw-alias-state-done-primary)}
+.ta-flow-bar[data-tone="error"] .ta-flow-dot{background:var(--dsw-alias-state-error-primary)}
+/* 已完成 / 已结束的点画成「勾」（§15-06：done 用紫勾、ended 用灰勾），其余态仍是实心点。
+   两条选择器都要：第一条管「没有 .ta-flow-bar 祖先」的折叠行，第二条压过上面按 tone 上底色的规则。 */
+.ta-flow-dot[data-glyph="check"],
+.ta-flow-bar[data-tone] .ta-flow-dot[data-glyph="check"]{width:auto;height:auto;border-radius:0;
+  background:transparent;font-size:10px;line-height:1}
+.ta-flow-bar[data-status="done"] .ta-flow-dot[data-glyph="check"]{color:var(--dsw-alias-state-done-primary)}
+.ta-flow-bar[data-status="ended"] .ta-flow-dot[data-glyph="check"],
+.ta-flow-folded .ta-flow-dot[data-glyph="check"]{color:var(--dsw-alias-label-caption)}
+@keyframes ta-flow-breathe{0%,100%{opacity:1}50%{opacity:.35}}
+.ta-flow-group{flex:none;max-width:220px;font-size:11.5px;font-weight:600;line-height:1.4;
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ta-flow-tag{flex:none;padding:1px 6px;border-radius:999px;font-size:9.5px;line-height:1.4;
+  color:var(--dsw-alias-state-business-primary);
+  border:1px solid color-mix(in srgb, var(--dsw-alias-state-business-primary) 40%, transparent);
+  background:color-mix(in srgb, var(--dsw-alias-state-business-primary) 10%, transparent)}
+.ta-flow-step-label{flex:none;max-width:320px;font-size:11.5px;line-height:1.4;
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+/* 角色 chips（§9.5）：● 名称 [保留|重置] · 成员状态词 */
+.ta-flow-roles{display:inline-flex;align-items:center;gap:6px;flex:none;min-width:0}
+.ta-flow-role{display:inline-flex;align-items:center;gap:4px;flex:none;max-width:200px;
+  padding:1px 7px;border:1px solid var(--dsw-alias-border-l1);border-radius:999px;
+  background:var(--dsw-alias-bg-layer-2);font-size:10px;line-height:1.5;
+  color:var(--dsw-alias-label-secondary)}
+.ta-flow-role-dot{flex:none;font-size:8px;line-height:1}
+.ta-flow-role-dot[data-dot="running"]{color:var(--dsw-alias-state-success-primary)}
+.ta-flow-role-dot[data-dot="muted"]{color:var(--dsw-alias-state-idle-primary)}
+.ta-flow-role-dot[data-dot="idle"]{color:var(--dsw-alias-state-business-primary)}
+.ta-flow-role-dot[data-dot="error"]{color:var(--dsw-alias-state-error-primary)}
+.ta-flow-role-dot[data-dot="done"]{color:var(--dsw-alias-state-done-primary)}
+.ta-flow-role-name{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+  color:var(--dsw-alias-label-primary)}
+.ta-flow-role-keep{flex:none;font-size:9.5px;line-height:1.4;color:var(--dsw-alias-label-tertiary)}
+.ta-flow-role-status{flex:none;font-size:9.5px;line-height:1.4;color:var(--dsw-alias-label-tertiary)}
+.ta-flow-role-status::before{content:"· ";color:var(--dsw-alias-label-caption)}
+/* 角色 >4 折叠「+N」，hover 出浮层（纯 CSS，不占焦点） */
+.ta-flow-role-more{position:relative;flex:none;padding:1px 6px;border-radius:999px;
+  border:1px dashed var(--dsw-alias-border-l2);font-size:10px;line-height:1.5;
+  color:var(--dsw-alias-label-secondary);cursor:default}
+.ta-flow-more-pop{display:none;position:absolute;left:0;top:calc(100% + 4px);z-index:9;
+  flex-direction:column;gap:4px;padding:6px;min-width:120px;
+  border:1px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-sm, 8px);
+  background:var(--dsw-alias-bg-layer-1);box-shadow:0 6px 18px rgb(0 0 0 / 35%)}
+.ta-flow-role-more:hover .ta-flow-more-pop{display:flex}
+.ta-flow-more-item{display:block;min-width:0}
+/* 分支 chips（§9.6）：只在 waiting_branch 显示在状态字左侧；只读，默认出口虚线弱色 */
+.ta-flow-branches{display:inline-flex;align-items:center;gap:4px;flex:none;min-width:0}
+.ta-flow-branch{flex:none;padding:1px 7px;border-radius:999px;font-size:10px;line-height:1.5;
+  color:var(--dsw-alias-state-business-primary);
+  border:1px solid color-mix(in srgb, var(--dsw-alias-state-business-primary) 40%, transparent);
+  background:color-mix(in srgb, var(--dsw-alias-state-business-primary) 12%, transparent)}
+.ta-flow-branch[data-default="true"]{border-style:dashed;color:var(--dsw-alias-label-secondary);
+  background:transparent}
+/* 状态字 + 计时：靠右（组名/步号/角色/分支都在它左边流式排）。
+   所有「.ta-flow-status…」规则一律挂在「.ta-flow-bar」下——这个类名是房间状态条的，编辑器不许
+   占用（flow-style-guard 逐条断言选择器含 .ta-flow-bar）。 */
+.ta-flow-bar .ta-flow-status{display:inline-flex;align-items:center;gap:5px;flex:none;margin-left:auto;
+  padding:2px 8px;border-radius:999px;font-size:10.5px;line-height:1.5;font-weight:600;
+  color:var(--dsw-alias-label-primary)}
+.ta-flow-bar .ta-flow-status[data-tone="idle"]{color:var(--dsw-alias-label-secondary);
+  background:color-mix(in srgb, var(--dsw-alias-state-idle-primary) 20%, transparent)}
+.ta-flow-bar .ta-flow-status[data-tone="waiting"]{background:color-mix(in srgb, var(--dsw-alias-state-warn-primary) 14%, transparent)}
+.ta-flow-bar .ta-flow-status[data-tone="running"]{background:color-mix(in srgb, var(--dsw-alias-state-success-primary) 14%, transparent)}
+.ta-flow-bar .ta-flow-status[data-tone="branch"]{background:color-mix(in srgb, var(--dsw-alias-state-business-primary) 14%, transparent)}
+.ta-flow-bar .ta-flow-status[data-tone="paused"]{background:color-mix(in srgb, var(--dsw-alias-state-warn-primary) 14%, transparent)}
+.ta-flow-bar .ta-flow-status[data-tone="done"]{background:color-mix(in srgb, var(--dsw-alias-state-success-primary) 14%, transparent)}
+.ta-flow-bar .ta-flow-status[data-tone="error"]{color:var(--dsw-alias-state-error-primary);
+  background:color-mix(in srgb, var(--dsw-alias-state-error-primary) 14%, transparent)}
+.ta-flow-timer{font-variant-numeric:tabular-nums;font-weight:600}
+/* 只播报「状态词 · 节点名」的 live region（视觉隐藏，§9.10） */
+.ta-flow-live{position:absolute;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;
+  clip:rect(0 0 0 0);clip-path:inset(50%);white-space:nowrap;border:0}
+/* 轨道（§9.4）：符号 + 标题，相邻项 1px 连接线，当前项高亮加粗，>8 节点横向滚动 */
+.ta-flow-bar-track{display:flex;align-items:center;gap:14px;flex:none;min-width:0;
+  overflow:hidden;padding:2px 0 1px}
+.ta-flow-bar-track[data-scroll="true"]{overflow-x:auto;overflow-y:hidden;scrollbar-width:thin}
+.ta-flow-step{position:relative;display:inline-flex;align-items:center;gap:4px;flex:none;
+  padding:2px 8px;border-radius:999px;font-size:10.5px;line-height:1.5;
+  color:var(--dsw-alias-label-secondary);white-space:nowrap;cursor:default}
+.ta-flow-step::after{content:"";position:absolute;right:-14px;top:50%;width:14px;height:1px;
+  background:var(--dsw-alias-border-l2)}
+.ta-flow-step:last-child::after{display:none}
+.ta-flow-step[data-current="true"]{font-weight:600;color:var(--dsw-alias-label-primary);
+  background:color-mix(in srgb, var(--dsw-alias-state-business-primary) 14%, transparent)}
+.ta-flow-step-symbol{flex:none;font-size:10.5px;line-height:1}
+.ta-flow-step-symbol[data-tone="pending"]{color:var(--dsw-alias-label-tertiary)}
+.ta-flow-step-symbol[data-tone="current"]{color:var(--dsw-alias-state-business-primary)}
+.ta-flow-step-symbol[data-tone="waiting"]{color:var(--dsw-alias-label-secondary)}
+.ta-flow-step-symbol[data-tone="done"]{color:var(--dsw-alias-state-success-primary)}
+.ta-flow-step-symbol[data-tone="loop"]{color:var(--dsw-alias-state-done-primary)}
+.ta-flow-step-symbol[data-tone="error"]{color:var(--dsw-alias-state-error-primary)}
+.ta-flow-step-symbol[data-tone="paused"]{color:var(--dsw-alias-state-warn-primary)}
+.ta-flow-step-count{flex:none;font-size:9.5px;line-height:1;
+  color:var(--dsw-alias-state-done-primary);font-variant-numeric:tabular-nums}
+/* 窄屏（§9.10）：只留「组名 · i/N · 状态字」；chips/轨道收进「展开详情」浮层 */
+.ta-flow-bar[data-compact="true"] .ta-flow-bar-top{gap:6px}
+.ta-flow-bar-pop{display:flex;flex-direction:column;gap:6px;min-width:0;padding-top:4px;
+  border-top:1px dashed var(--dsw-alias-border-l1)}
+/* 结束流程失败的行内三段式（与成员栏停止失败同款：pre-wrap 保留 summary + hint 两行） */
+.ta-flow-bar-error{margin:0;font-size:10.5px;line-height:1.45;white-space:pre-wrap;
+  color:var(--dsw-alias-state-error-primary)}
+/* 结束折叠（§9.7）：一行「流程已结束（点击展开）」 */
+.ta-flow-folded{display:flex;flex:none;margin:0 16px 8px;padding:6px 10px;box-sizing:border-box;
+  border:1px solid var(--dsw-alias-border-l1);border-radius:var(--dsw-radius-md, 12px);
+  background:var(--dsw-alias-bg-layer-1)}
+.ta-flow-folded-btn{display:inline-flex;align-items:center;gap:6px;min-height:22px;padding:0;
+  border:none;background:transparent;font-family:inherit;font-size:11px;line-height:1.4;
+  color:var(--dsw-alias-label-secondary);cursor:pointer;text-align:left}
+.ta-flow-folded-btn:hover{color:var(--dsw-alias-label-primary)}
+.ta-flow-folded-btn:focus-visible{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:2px}
+.ta-flow-folded-text{min-width:0}
+/* 坏图的「无闸门」徽标（不抢 .ta-badge 的既有色） */
+.ta-badge.ta-flow-nogate{color:var(--dsw-alias-label-secondary);border-style:dashed}
+/* 状态条按钮吃既有 .ta-btn 样式（mini 尺寸 + 危险色只在确认弹层里） */
+.ta-flow-bar .ta-btn{flex:none}
+/* M28-6 / §4：成员栏头部的房间级「重置团队」（M28-1 随 pipeline-bar 一起被删，这里按旧口径补回）。
+   放在 flow-ui 段内（同一批里程碑的新 UI 规则一处收口，护栏自动覆盖：只用 token、无字面色、
+   无主题分支、不建 --ta-* 色板）。margin-left:auto 把按钮推到右侧；失败/成功提示换行落在按钮
+   下方（右对齐，不撑破 230px 栏宽）。提示用**独立类名**——不复用 .ta-memberbar-row-error 的
+   规则体：那条是成员栏通用行内错误，另起同名覆盖会改写「首次出现」的护栏取样。 */
+.ta-memberbar-reset{flex:none;display:flex;flex-direction:column;gap:2px;min-width:0;margin-left:auto}
+.ta-memberbar-reset-error{margin:0;padding:0;font-size:10px;line-height:1.45;text-align:right;
+  white-space:pre-wrap;word-break:break-word;color:var(--dsw-alias-state-error-primary)}
+.ta-memberbar-reset-notice{margin:0;padding:0;font-size:10px;line-height:1.4;text-align:right;
+  color:var(--dsw-alias-state-success-primary);word-break:break-word}
+/* 减少动效：呼吸点关掉（与成员栏 running 徽标同口径） */
+@media (prefers-reduced-motion: reduce){
+  .ta-flow-bar[data-tone="waiting"] .ta-flow-dot{animation:none}
+}
 /* == /flow-ui == */
 
 

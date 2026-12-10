@@ -15,13 +15,23 @@ import {
   parseDisableResult,
   parseEnableResult,
   parseMessagesPage,
+  parseResetTeamReceipt,
+  parseRoomFlowView,
   parseRoomState,
   pollDelayOf,
   pollErrorVisible,
   pollRhythm,
+  requestResetTeam,
+  resetTeamNoticeText,
   stoppableStatus,
+  type ResetTeamApi,
   type RoomMessage,
 } from '../../plugins/teamagents/src/ui/room-logic.js';
+import { TEXTS, interpolate, type Translate } from '../../plugins/teamagents/src/ui/i18n.js';
+
+function tr(locale: 'zh' | 'en' = 'zh'): Translate {
+  return (key, params) => interpolate(TEXTS[locale][key] ?? key, params);
+}
 
 
 function message(overrides: Partial<RoomMessage> = {}): RoomMessage {
@@ -52,7 +62,7 @@ describe('parseRoomState：两态契约', () => {
       locked: false,
       counts: { messages: 3 },
     };
-    expect(parseRoomState(body)).toEqual({ ...body });
+    expect(parseRoomState(body)).toEqual({ ...body, flow: { kind: 'plain' } });
   });
 
   it('roster 条目（M3-2 契约）：model 必须是字符串（空串=跟随 Lead 合法）；memberStatus 六态白名单', () => {
@@ -65,6 +75,7 @@ describe('parseRoomState：两态契约', () => {
       roster: [],
       locked: false,
       counts: { messages: 0 },
+      flow: { kind: 'plain' },
     });
     expect(parseRoomState({ ...base, roster: [{ ...entry, memberStatus: 'idle', model: 3 }] })).toEqual({
       enabled: true,
@@ -72,6 +83,7 @@ describe('parseRoomState：两态契约', () => {
       roster: [],
       locked: false,
       counts: { messages: 0 },
+      flow: { kind: 'plain' },
     });
     // M5-2 #25：memberStatus 越界（未来/旧词表）→ 映射为 error 展示（不再丢整行/整包）
     for (const status of ['paused', '']) {
@@ -117,7 +129,7 @@ describe('parseRoomState：两态契约', () => {
     expect(parsed?.enabled === true ? parsed.roster.map((entry) => entry.roleId) : undefined).toEqual(['r-good']);
     // 全是坏行 → roster 空数组仍返回开启态（enabled 能读到，页签/@按钮才会注册）
     const allBad = parseRoomState({ ...base, roster: [missingName, missingModel] });
-    expect(allBad).toEqual({ enabled: true, teamName: 'x', roster: [], locked: false, counts: { messages: 2 } });
+    expect(allBad).toEqual({ enabled: true, teamName: 'x', roster: [], locked: false, counts: { messages: 2 }, flow: { kind: 'plain' } });
   });
 
   it('非契约形状一律 null：非对象 / enabled 缺失或异值 / teamName 缺字段 / roster 非数组 / locked 非 bool / counts 坏', () => {
@@ -130,7 +142,7 @@ describe('parseRoomState：两态契约', () => {
     expect(parseRoomState({ enabled: true, teamName: 'x', roster: 'no', locked: false, counts: { messages: 0 } })).toBeNull();
     expect(
       parseRoomState({ enabled: true, teamName: 'x', roster: [{ roleId: 'r', name: 1, description: '', color: '', memberStatus: '' }], locked: false, counts: { messages: 0 } }),
-    ).toEqual({ enabled: true, teamName: 'x', roster: [], locked: false, counts: { messages: 0 } });
+    ).toEqual({ enabled: true, teamName: 'x', roster: [], locked: false, counts: { messages: 0 }, flow: { kind: 'plain' } });
     expect(parseRoomState({ enabled: true, teamName: 'x', roster: [], locked: 1, counts: { messages: 0 } })).toBeNull();
     expect(parseRoomState({ enabled: true, teamName: 'x', roster: [], locked: false, counts: {} })).toBeNull();
   });
@@ -278,5 +290,201 @@ describe('leadStatusFromMessages（Lead 置顶行降级方案）', () => {
     expect(leadStatusFromMessages([], NOW)).toBe('idle');
     expect(leadStatusFromMessages([message({ kind: 'user' }), message({ kind: 'system' })], NOW)).toBe('idle');
     expect(leadStatusFromMessages([lead({ ts: 'not-a-date' })], NOW)).toBe('idle');
+  });
+});
+
+// ———————————————— M28-6：房间 flow 视图解析（状态条数据源） ————————————————
+
+/** 合法的 §6.4 flow 视图（够状态条渲染的最小形状） */
+function flowView(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+  return {
+    kind: 'flow',
+    groupName: '标准开发循环',
+    graphOk: true,
+    graphError: null,
+    nodeId: 'n2',
+    nodeTitle: '代码开发',
+    nodeIndex: 2,
+    nodeCount: 3,
+    nodeStatus: 'running',
+    nodeStartedAt: '2026-12-10T00:00:00.000Z',
+    startedAt: '2026-12-10T00:00:00.000Z',
+    endedAt: null,
+    endReason: null,
+    nodePrompt: '实现状态条',
+    roles: [
+      { roleId: 'r1', name: '代码开发', keepSession: true, memberStatus: 'running' },
+      { roleId: 'r2', name: '代码审查', keepSession: false, memberStatus: 'not_started' },
+    ],
+    branches: [{ key: 'pass', label: '通过', description: '测试通过', isDefault: false }],
+    outputs: [{ roleName: '代码开发', content: '完成', ts: '2026-12-10T00:00:05.000Z' }],
+    nodeOrder: [
+      { id: 'n1', title: '开始' },
+      { id: 'n2', title: '代码开发' },
+      { id: 'n3', title: '结束' },
+    ],
+    visitCounts: { n1: 1, n2: 1 },
+    loopCount: 0,
+    pending: false,
+    task: 'T1',
+    ...overrides,
+  };
+}
+
+describe('parseRoomFlowView：契约容错（M28-6 / §6.4）', () => {
+  it('合法 flow 视图逐字段采信（含可空字段与行数组）', () => {
+    const parsed = parseRoomFlowView(flowView());
+    expect(parsed.kind).toBe('flow');
+    if (parsed.kind !== 'flow') return;
+    expect(parsed.groupName).toBe('标准开发循环');
+    expect(parsed.graphOk).toBe(true);
+    expect(parsed.nodeIndex).toBe(2);
+    expect(parsed.nodeCount).toBe(3);
+    expect(parsed.nodeStatus).toBe('running');
+    expect(parsed.nodeTitle).toBe('代码开发');
+    expect(parsed.roles).toHaveLength(2);
+    expect(parsed.roles[0]).toEqual({ roleId: 'r1', name: '代码开发', keepSession: true, memberStatus: 'running' });
+    expect(parsed.branches).toEqual([{ key: 'pass', label: '通过', description: '测试通过', isDefault: false }]);
+    expect(parsed.nodeOrder.map((node) => node.id)).toEqual(['n1', 'n2', 'n3']);
+    expect(parsed.visitCounts).toEqual({ n1: 1, n2: 1 });
+    expect(parsed.outputs).toHaveLength(1);
+    expect(parsed.pending).toBe(false);
+    expect(parsed.endReason).toBeNull();
+  });
+
+  it('kind 不是 flow / 非对象 / null / undefined → plain（普通房间与旧 Host 同一条路）', () => {
+    for (const raw of [undefined, null, {}, { kind: 'plain' }, { kind: 'loop' }, 'flow', 3, []]) {
+      expect(parseRoomFlowView(raw), JSON.stringify(raw)).toEqual({ kind: 'plain' });
+    }
+  });
+
+  it('核心字段缺失或类型不对 → plain（宁可整块不渲染，也不拿半截数据画轨道）', () => {
+    const bad: Array<Record<string, unknown>> = [
+      { kind: 'flow' },
+      flowView({ groupName: 1 }),
+      flowView({ graphOk: 'yes' }),
+      flowView({ nodeId: 2 }),
+      flowView({ nodeIndex: -1 }),
+      flowView({ nodeCount: '3' }),
+      flowView({ nodeStatus: 'paused-ish' }),
+      flowView({ nodeOrder: 'nope' }),
+      flowView({ visitCounts: [] }),
+      flowView({ roles: null }),
+      flowView({ branches: {} }),
+      flowView({ pending: 'no' }),
+      flowView({ loopCount: 1.5 }),
+    ];
+    for (const body of bad) {
+      expect(parseRoomFlowView(body), JSON.stringify(body).slice(0, 80)).toEqual({ kind: 'plain' });
+    }
+  });
+
+  it('展示型字段缺失/畸形按空值归一（不影响推进正确性，也不整包降级）', () => {
+    const parsed = parseRoomFlowView({ ...flowView(), nodeTitle: 3, graphError: 5, endReason: 'weird', task: null, nodePrompt: null, outputs: 'x' });
+    expect(parsed.kind).toBe('flow');
+    if (parsed.kind !== 'flow') return;
+    expect(parsed.nodeTitle).toBeNull();
+    expect(parsed.graphError).toBeNull();
+    expect(parsed.endReason).toBeNull();
+    expect(parsed.task).toBe('');
+    expect(parsed.nodePrompt).toBe('');
+    expect(parsed.outputs).toEqual([]);
+  });
+
+  it('行数组与计数按条容错：坏行/坏计数跳过，整包仍是 flow', () => {
+    const parsed = parseRoomFlowView(
+      flowView({
+        roles: [
+          { roleId: 'r1', name: 'Dev', keepSession: true, memberStatus: 'running' },
+          null,
+          { name: '没有 id' },
+          { roleId: 'r3', name: 5 },
+          { roleId: 'r2', name: 'QA' }, // 缺 keepSession / memberStatus → false / not_started
+        ],
+        branches: [{ key: 'pass' }, { key: '' }, null, { key: 'fail', label: 3, isDefault: 'yes' }],
+        nodeOrder: [{ id: 'n1', title: '开始' }, { id: 2, title: '坏' }, null, { id: 'n2' }],
+        visitCounts: { n1: 1, n2: 'two', n3: -1, n4: 2.5 },
+        outputs: [null, { roleName: 'Dev' }, { roleName: 'Dev', content: 'ok', ts: '2026-12-10T00:00:01.000Z' }],
+      }),
+    );
+    expect(parsed.kind).toBe('flow');
+    if (parsed.kind !== 'flow') return;
+    // 缺 keepSession / memberStatus 的行照样保留（默认关 + 未激活），缺身份字段的行丢掉
+    expect(parsed.roles).toEqual([
+      { roleId: 'r1', name: 'Dev', keepSession: true, memberStatus: 'running' },
+      { roleId: 'r2', name: 'QA', keepSession: false, memberStatus: 'not_started' },
+    ]);
+    expect(parsed.branches.map((branch) => branch.key)).toEqual(['pass', 'fail']);
+    expect(parsed.branches[1]).toEqual({ key: 'fail', label: null, description: null, isDefault: false });
+    expect(parsed.nodeOrder.map((node) => node.id)).toEqual(['n1']);
+    expect(parsed.visitCounts).toEqual({ n1: 1 });
+    expect(parsed.outputs).toHaveLength(1);
+  });
+
+  it('parseRoomState 把 flow 带上；flow 畸形时整包仍成功（房间面不受影响）', () => {
+    const ok = parseRoomState({
+      enabled: true,
+      teamName: 'G',
+      roster: [],
+      locked: false,
+      counts: { messages: 0 },
+      flow: flowView(),
+    });
+    expect(ok?.enabled).toBe(true);
+    expect(ok?.enabled === true ? ok.flow.kind : null).toBe('flow');
+
+    const broken = parseRoomState({
+      enabled: true,
+      teamName: 'G',
+      roster: [],
+      locked: false,
+      counts: { messages: 0 },
+      flow: { kind: 'flow', nodeOrder: 'nope' },
+    });
+    expect(broken?.enabled).toBe(true);
+    expect(broken?.enabled === true ? broken.flow : null).toEqual({ kind: 'plain' });
+  });
+});
+
+// ———————————————— M28-6：团队重置回执与请求（成员栏头部按钮） ————————————————
+
+describe('reset-team 回执与请求（M28-6 / §4）', () => {
+  it('parseResetTeamReceipt：ok + 两个非负计数才采信；其余 null', () => {
+    expect(parseResetTeamReceipt({ ok: true, cleared: 3, interrupted: 1, systemSeq: 9 })).toEqual({ cleared: 3, interrupted: 1 });
+    expect(parseResetTeamReceipt({ ok: true, cleared: 0, interrupted: 0 })).toEqual({ cleared: 0, interrupted: 0 });
+    for (const bad of [
+      null,
+      'ok',
+      { ok: false, cleared: 1, interrupted: 0 },
+      { ok: true, cleared: 1 },
+      { ok: true, cleared: -1, interrupted: 0 },
+      { ok: true, cleared: 1.5, interrupted: 0 },
+      { ok: true, cleared: '3', interrupted: 0 },
+    ]) {
+      expect(parseResetTeamReceipt(bad), JSON.stringify(bad)).toBeNull();
+    }
+  });
+
+  it('requestResetTeam：成功折叠成 ok + 回执；非契约体 / 抛错折叠成 failed（绝不抛）', async () => {
+    const okApi: ResetTeamApi = { resetTeam: async () => ({ ok: true, cleared: 2, interrupted: 1, systemSeq: 4 }) };
+    expect(await requestResetTeam(okApi, 's1', tr())).toEqual({ kind: 'ok', receipt: { cleared: 2, interrupted: 1 } });
+
+    const garbage: ResetTeamApi = { resetTeam: async () => ({ ok: true }) };
+    const garbageOutcome = await requestResetTeam(garbage, 's1', tr());
+    expect(garbageOutcome.kind).toBe('failed');
+    expect(garbageOutcome.kind === 'failed' ? garbageOutcome.message : '').toBe(TEXTS.zh['members.resetTeam.failed']);
+
+    const failing: ResetTeamApi = {
+      resetTeam: async () => {
+        throw new Error('boom');
+      },
+    };
+    const failedOutcome = await requestResetTeam(failing, 's1', tr());
+    expect(failedOutcome.kind).toBe('failed');
+    expect(failedOutcome.kind === 'failed' ? failedOutcome.message : '').toBe(TEXTS.zh['error.unknown']);
+  });
+
+  it('resetTeamNoticeText：带服务端计数（cleared / interrupted）', () => {
+    expect(resetTeamNoticeText({ cleared: 3, interrupted: 1 }, tr())).toBe('团队已重置：3 名成员已重置（1 个在跑已中断）');
   });
 });

@@ -6,6 +6,15 @@
 // - GET  /teamagents/sessions/:id              → {enabled:false} | {enabled:true, teamName(=null 手选), roster, locked, counts}
 // - GET  /teamagents/sessions/:id/messages?after → {messages, lastSeq, dropped?}（dropped 条件字段 ?? 0）
 // - POST /teamagents/sessions/:id/enable       → {room:{sessionId, teamName, memberCount}}
+import type {
+  FlowEndReason,
+  NodeStatus,
+  RoomFlowBranch,
+  RoomFlowNode,
+  RoomFlowOutput,
+  RoomFlowRole,
+  RoomFlowView,
+} from '../flow.js';
 import type { RoomMessageKind } from '../rooms.js';
 import { classifyTaError, type ErrorView } from './logic.js';
 
@@ -90,6 +99,12 @@ export interface RoomStateEnabled {
   roster: MemberBarEntry[];
   locked: boolean;
   counts: { messages: number };
+  /**
+   * 房间流程视图（M28-6 / §6.4，顶部状态条唯一数据源）：普通任务组恒 `{kind:'plain'}`。
+   * 形状容错见 parseRoomFlowView——坏字段按 plain 降级（房间照常可用，只是不显示状态条），
+   * 绝不因为状态条数据畸形让整个 state 解析失败（那会让群聊页签永不注册）。
+   */
+  flow: RoomFlowView;
 }
 
 /** messages 轮询一页（dropped 仅截断时出现，客户端 `?? 0`） */
@@ -211,11 +226,143 @@ function parseRosterEntry(raw: unknown): MemberBarEntry | null {
   return entry;
 }
 
+/** 八态词表（§6.4 `nodeStatus`；越界/缺失按契约不符拒绝——状态条没有「未知态」可画） */
+const NODE_STATUSES: ReadonlySet<string> = new Set([
+  'idle',
+  'waiting_dispatch',
+  'running',
+  'waiting_branch',
+  'done',
+  'retrying',
+  'paused',
+  'ended',
+]);
+
+/** 结束原因词表（§6.4 `endReason`；越界值按 null——只影响折叠文案，不值得整包降级） */
+const END_REASONS: ReadonlySet<string> = new Set(['end-node', 'stopped', 'broken-graph']);
+
+/** 非负安全整数（nodeIndex / nodeCount / loopCount 用；坏值 → null 由调用方拒绝整包） */
+function readCount(value: unknown): number | null {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : null;
+}
+
+/**
+ * 房间 `flow` 视图的防御解析（M28-6 / §6.4，**新增替代 M26 的 parseRoomFlow**）：
+ * - `kind !== 'flow'`（普通任务组 / 旧房间 / 字段缺失）→ `{kind:'plain'}`；
+ * - **核心字段**缺失或类型不对（groupName/graphOk/nodeId/nodeIndex/nodeCount/nodeStatus/
+ *   nodeOrder/visitCounts/roles/branches/pending/loopCount）→ `{kind:'plain'}`：状态条宁可
+ *   整块不渲染，也不拿半截数据画轨道（节点推进会错位、进度会撒谎）；
+ * - **展示型字段**（nodeTitle/graphError/三个时间戳/endReason/nodePrompt/task/outputs）缺失或
+ *   类型不对按空值归一——它们不影响推进的正确性；
+ * - 行数组（nodeOrder/roles/branches/outputs）与 visitCounts **按行容错**：坏行/坏计数跳过，
+ *   与 roster 同口径（一行畸形不该让状态条整块消失）。
+ */
+export function parseRoomFlowView(raw: unknown): RoomFlowView {
+  const plain: RoomFlowView = { kind: 'plain' };
+  if (!isObject(raw) || raw.kind !== 'flow') return plain;
+  const groupName = readString(raw.groupName);
+  if (groupName === null) return plain;
+  if (typeof raw.graphOk !== 'boolean') return plain;
+  if (!Object.hasOwn(raw, 'nodeId')) return plain; // 字段必须出现（null = 还没进入节点）
+  if (raw.nodeId !== null && typeof raw.nodeId !== 'string') return plain;
+  const nodeId = raw.nodeId as string | null;
+  const nodeIndex = readCount(raw.nodeIndex);
+  if (nodeIndex === null) return plain;
+  const nodeCount = readCount(raw.nodeCount);
+  if (nodeCount === null) return plain;
+  const nodeStatus = readString(raw.nodeStatus);
+  if (nodeStatus === null || !NODE_STATUSES.has(nodeStatus)) return plain;
+  if (!Array.isArray(raw.nodeOrder)) return plain;
+  if (!isObject(raw.visitCounts) || Array.isArray(raw.visitCounts)) return plain;
+  if (!Array.isArray(raw.roles)) return plain;
+  if (!Array.isArray(raw.branches)) return plain;
+  if (typeof raw.pending !== 'boolean') return plain;
+  const loopCount = readCount(raw.loopCount);
+  if (loopCount === null) return plain;
+
+  // —— 行数组（坏行跳过） ——
+  const nodeOrder: RoomFlowNode[] = [];
+  for (const row of raw.nodeOrder) {
+    if (!isObject(row)) continue;
+    const id = readString(row.id);
+    const title = readString(row.title);
+    if (id === null || title === null) continue;
+    nodeOrder.push({ id, title });
+  }
+  const visitCounts: Record<string, number> = {};
+  for (const [id, value] of Object.entries(raw.visitCounts)) {
+    const count = readCount(value);
+    if (count === null) continue;
+    visitCounts[id] = count;
+  }
+  const roles: RoomFlowRole[] = [];
+  for (const row of raw.roles) {
+    if (!isObject(row)) continue;
+    const roleId = readString(row.roleId);
+    const name = readString(row.name);
+    if (roleId === null || name === null) continue;
+    // 成员状态只做展示（chips 点色）；未知/缺失归一成 not_started，不丢整行
+    const memberStatus = readString(row.memberStatus) ?? 'not_started';
+    roles.push({ roleId, name, keepSession: row.keepSession === true, memberStatus });
+  }
+  const branches: RoomFlowBranch[] = [];
+  for (const row of raw.branches) {
+    if (!isObject(row)) continue;
+    const key = readString(row.key);
+    if (key === null || key === '') continue;
+    branches.push({
+      key,
+      label: readString(row.label),
+      description: readString(row.description),
+      isDefault: row.isDefault === true,
+    });
+  }
+  const outputs: RoomFlowOutput[] = [];
+  if (Array.isArray(raw.outputs)) {
+    for (const row of raw.outputs) {
+      if (!isObject(row)) continue;
+      const roleName = readString(row.roleName);
+      const content = readString(row.content);
+      const ts = readString(row.ts);
+      if (roleName === null || content === null || ts === null) continue;
+      outputs.push({ roleName, content, ts });
+    }
+  }
+
+  const endReason = readString(raw.endReason);
+  return {
+    kind: 'flow',
+    groupName,
+    graphOk: raw.graphOk,
+    graphError: readString(raw.graphError),
+    nodeId,
+    nodeTitle: readString(raw.nodeTitle),
+    nodeIndex,
+    nodeCount,
+    nodeStatus: nodeStatus as NodeStatus,
+    nodeStartedAt: readString(raw.nodeStartedAt),
+    startedAt: readString(raw.startedAt),
+    endedAt: readString(raw.endedAt),
+    endReason: endReason !== null && END_REASONS.has(endReason) ? (endReason as FlowEndReason) : null,
+    nodePrompt: readString(raw.nodePrompt) ?? '',
+    roles,
+    branches,
+    outputs,
+    nodeOrder,
+    visitCounts,
+    loopCount,
+    pending: raw.pending,
+    task: readString(raw.task) ?? '',
+  };
+}
+
 /**
  * GET /sessions/:id 响应体 → RoomState；非契约形状（含非对象/缺字段/类型不对）→ null。
  * M5-2 #25：**roster 按单条容错**——坏行（缺身份字段 / 缺 model）跳过，不再让整个 state 解析
  * 失败。否则一行畸形会让 enabled 永远读不到 → 群聊页签/@按钮永不注册（整房间不可用）。
  * 一条都解析不出来时 roster 为空数组，enabled/locked/counts/消息流照常工作。
+ * M28-6：`flow` 同口径——解析不出来按 `{kind:'plain'}` 降级（状态条整块不渲染），
+ * 不让它拖垮房间面。
  */
 export function parseRoomState(body: unknown): RoomState | null {
   if (!isObject(body)) return null;
@@ -240,6 +387,8 @@ export function parseRoomState(body: unknown): RoomState | null {
     roster,
     locked: body.locked,
     counts: { messages: counts.messages },
+    // 状态条数据源：解析不出来 = 普通任务组（整块不渲染），不影响房间其余能力
+    flow: parseRoomFlowView(body.flow),
   };
 }
 
@@ -287,6 +436,66 @@ export interface MemberInterruptApi {
 export interface InterruptReceipt {
   name: string;
   status: string;
+}
+
+// ———————— M28-6 团队重置（POST /sessions/:id/reset-team，成员栏头部按钮） ————————
+
+/**
+ * 团队重置 IO 面（默认实现 room-api.createTaResetTeamApi；组件测试注入假件）。
+ * v1.14 语义 = **成员全量重置**（与前 pipeline 无关）：清 child 会话 + 成员状态回落「已重置」。
+ */
+export interface ResetTeamApi {
+  resetTeam(sessionId: string): Promise<unknown>;
+}
+
+/** 重置回执（Host rooms.ts resetTeam → {ok:true, cleared, interrupted, systemSeq}） */
+export interface ResetTeamReceipt {
+  cleared: number;
+  interrupted: number;
+}
+
+/**
+ * reset-team 响应 → 回执；非契约形状（ok 非 true / 计数缺失或为负 / 非整数）→ null
+ * （调用方按「拿不到契约体」当失败提示，与 parseInterruptResult 同口径）。
+ * `systemSeq` 不消费：群内播报随下一拍消息轮询落地。
+ */
+export function parseResetTeamReceipt(body: unknown): ResetTeamReceipt | null {
+  if (!isObject(body) || body.ok !== true) return null;
+  const cleared = readNonNegativeInt(body.cleared);
+  const interrupted = readNonNegativeInt(body.interrupted);
+  if (cleared === null || interrupted === null) return null;
+  return { cleared, interrupted };
+}
+
+/** 非负安全整数读取（回执计数用；坏值 → null） */
+function readNonNegativeInt(value: unknown): number | null {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : null;
+}
+
+/** 重置团队结果（ok 带计数；failed 带行内一句话） */
+export type ResetTeamOutcome = { kind: 'ok'; receipt: ResetTeamReceipt } | { kind: 'failed'; message: string };
+
+/**
+ * 调 reset-team REST 并把结果折叠成 outcome——**绝不抛错**（行内三段式提示，不弹窗）。
+ * 失败文案复用与成员停止按钮同一套 `interruptFailureText`（summary + hint 两行）。
+ */
+export async function requestResetTeam(
+  api: ResetTeamApi,
+  sessionId: string,
+  t: (key: string, params?: Record<string, string | number>) => string,
+): Promise<ResetTeamOutcome> {
+  try {
+    const receipt = parseResetTeamReceipt(await api.resetTeam(sessionId));
+    if (receipt === null) return { kind: 'failed', message: t('members.resetTeam.failed') };
+    return { kind: 'ok', receipt };
+  } catch (error) {
+    return { kind: 'failed', message: interruptFailureText(classifyTaError(error), t) };
+  }
+}
+
+/** 重置成功提示（带服务端计数） */
+export function resetTeamNoticeText(receipt: ResetTeamReceipt, t: (key: string, params?: Record<string, string | number>) => string): string {
+  return t('members.resetTeam.done', { cleared: receipt.cleared, interrupted: receipt.interrupted });
 }
 
 /**

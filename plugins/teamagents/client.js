@@ -303,6 +303,42 @@ var ZH = {
 	"flow.validate.title": "流程还有 {count} 处不合法",
 	"flow.validate.more": "还有 {count} 条",
 	"flow.validate.hint": "画布上已把问题节点/边标红；点条目可定位",
+	"flow.status.label": "流程状态",
+	"flow.status.flowTag": "流程",
+	"flow.status.step": "第 {index}/{total} 步 · {title}",
+	"flow.status.idle": "未开始",
+	"flow.status.notStarted": "尚未开始",
+	"flow.status.waitingDispatch": "等待派发",
+	"flow.status.running": "执行中 {time}",
+	"flow.status.waitingBranch": "等待分支",
+	"flow.status.done": "已完成",
+	"flow.status.retrying": "重试中 ({count}/∞)",
+	"flow.status.paused": "已暂停",
+	"flow.status.ended": "已结束 · 经过 {count} 个节点",
+	"flow.status.endedStopped": "已结束（手动停止）",
+	"flow.status.endedShort": "已结束",
+	"flow.status.endedFolded": "流程已结束（点击展开）",
+	"flow.status.unavailable": "流程不可用：{reason}；本房间按普通任务组继续",
+	"flow.status.endFlow": "结束流程",
+	"flow.status.endConfirm.title": "结束流程？",
+	"flow.status.endConfirm.body": "在跑的流程角色会被中断并重置，已完成的节点不受影响。",
+	"flow.status.endConfirm.confirm": "结束",
+	"flow.status.endConfirm.cancel": "取消",
+	"flow.status.branchHint": "由 Lead 用 teamagents_flow_run decide 选择",
+	"flow.status.trackTitle": "第 {index} 步 · {title} · {status}",
+	"flow.status.trackLoop": "回边重试",
+	"flow.status.trackPending": "未到",
+	"flow.status.expand": "展开",
+	"flow.status.expandDetails": "展开详情",
+	"flow.status.noGate": "无闸门",
+	"flow.role.keepSession": "保留",
+	"flow.role.resetSession": "重置",
+	"flow.role.status.notStarted": "未启动",
+	"flow.role.status.reset": "已重置",
+	"flow.role.status.running": "运行中",
+	"flow.role.status.idle": "空闲",
+	"flow.role.status.ended": "已结束",
+	"flow.role.status.error": "出错",
 	"hero.option.label": "角色群组",
 	"hero.probing": "读取房间状态…",
 	"hero.probeRetry": "重试读取房间状态",
@@ -355,6 +391,14 @@ var ZH = {
 	"members.stopping": "停止中…",
 	"members.stop.title": "停止 {name}",
 	"members.stopFailed": "停止失败：返回体无法识别，请重试。",
+	"members.resetTeam": "重置团队",
+	"members.resetTeam.busy": "重置中…",
+	"members.resetTeam.title": "重置团队？",
+	"members.resetTeam.body": "在跑的成员会被中断，全部成员清成「已重置（还未激活）」；名册、群聊历史与产物目录不动。",
+	"members.resetTeam.confirm": "重置",
+	"members.resetTeam.cancel": "取消",
+	"members.resetTeam.done": "团队已重置：{cleared} 名成员已重置（{interrupted} 个在跑已中断）",
+	"members.resetTeam.failed": "重置失败：返回体无法识别，请重试。",
 	"members.card.title": "{name} 的成员卡片",
 	"members.card.close": "关闭",
 	"members.card.model": "模型",
@@ -667,6 +711,42 @@ var EN = {
 	"flow.validate.title": "The flow has {count} invalid parts",
 	"flow.validate.more": "{count} more",
 	"flow.validate.hint": "Invalid nodes/edges are marked red on the canvas; click an item to locate it.",
+	"flow.status.label": "Flow status",
+	"flow.status.flowTag": "Flow",
+	"flow.status.step": "Step {index}/{total} · {title}",
+	"flow.status.idle": "Not started",
+	"flow.status.notStarted": "Not started yet",
+	"flow.status.waitingDispatch": "Waiting to dispatch",
+	"flow.status.running": "Running {time}",
+	"flow.status.waitingBranch": "Waiting for a branch",
+	"flow.status.done": "Done",
+	"flow.status.retrying": "Retrying ({count}/∞)",
+	"flow.status.paused": "Paused",
+	"flow.status.ended": "Ended · {count} nodes visited",
+	"flow.status.endedStopped": "Ended (stopped manually)",
+	"flow.status.endedShort": "Ended",
+	"flow.status.endedFolded": "The flow has ended (click to expand)",
+	"flow.status.unavailable": "Flow unavailable: {reason}; this room continues as a plain task group",
+	"flow.status.endFlow": "End flow",
+	"flow.status.endConfirm.title": "End the flow?",
+	"flow.status.endConfirm.body": "Running flow roles are interrupted and reset; completed nodes are unaffected.",
+	"flow.status.endConfirm.confirm": "End",
+	"flow.status.endConfirm.cancel": "Cancel",
+	"flow.status.branchHint": "Chosen by the Lead via teamagents_flow_run decide",
+	"flow.status.trackTitle": "Step {index} · {title} · {status}",
+	"flow.status.trackLoop": "Looped back",
+	"flow.status.trackPending": "Not reached",
+	"flow.status.expand": "Expand",
+	"flow.status.expandDetails": "Show details",
+	"flow.status.noGate": "No gate",
+	"flow.role.keepSession": "Keep",
+	"flow.role.resetSession": "Reset",
+	"flow.role.status.notStarted": "Not started",
+	"flow.role.status.reset": "Reset",
+	"flow.role.status.running": "Running",
+	"flow.role.status.idle": "Idle",
+	"flow.role.status.ended": "Ended",
+	"flow.role.status.error": "Error",
 	"hero.option.label": "Role group",
 	"hero.probing": "Checking room…",
 	"hero.probeRetry": "Retry reading room state",
@@ -719,6 +799,14 @@ var EN = {
 	"members.stopping": "Stopping…",
 	"members.stop.title": "Stop {name}",
 	"members.stopFailed": "Stop failed: unrecognized response. Try again.",
+	"members.resetTeam": "Reset team",
+	"members.resetTeam.busy": "Resetting…",
+	"members.resetTeam.title": "Reset the team?",
+	"members.resetTeam.body": "Running members are interrupted and every member is cleared to \"Reset (not activated)\"; the roster, group history and artifact directories stay.",
+	"members.resetTeam.confirm": "Reset",
+	"members.resetTeam.cancel": "Cancel",
+	"members.resetTeam.done": "Team reset: {cleared} members cleared ({interrupted} running ones interrupted)",
+	"members.resetTeam.failed": "Reset failed: unrecognized response. Try again.",
 	"members.card.title": "Member card: {name}",
 	"members.card.close": "Close",
 	"members.card.model": "Model",
@@ -1741,6 +1829,158 @@ details.ta-flow-group[open] > summary.ta-flow-group-title::before{content:"▾ "
 .ta-flow-skeleton-body{flex:1 1 auto;min-height:240px;border:1px dashed var(--dsw-alias-border-l2);
   border-radius:var(--dsw-radius-md, 12px);
   background:color-mix(in srgb, var(--dsw-alias-label-tertiary) 6%, transparent)}
+/* ---- M28-6 房间顶部节点执行状态条（§9 / §11.3 / §11.5）----
+   八态：点色 + 状态字底；外框 business 34%，坏图换 error 34%。轨道符号色按 §11.3 末段：
+   ↺ 紫 / ! 红 / ⏸ 琥珀 / ◉ 蓝 / ✓ 绿 / ○ 弱文字。普通任务组整块不渲染（无占位）。 */
+.ta-flow-bar{position:relative;flex:none;display:flex;flex-direction:column;gap:6px;min-width:0;
+  margin:0 16px 8px;padding:8px 10px;box-sizing:border-box;
+  border:1px solid color-mix(in srgb, var(--dsw-alias-state-business-primary) 34%, transparent);
+  border-radius:var(--dsw-radius-md, 12px);background:var(--dsw-alias-bg-layer-1);
+  color:var(--dsw-alias-label-primary)}
+/* 坏图降级（§9.8）：红框 + error 底，不显示轨道与按钮（节点推进已不可信） */
+.ta-flow-bar[data-status="unavailable"]{border-color:color-mix(in srgb, var(--dsw-alias-state-error-primary) 34%, transparent);
+  background:color-mix(in srgb, var(--dsw-alias-state-error-primary) 8%, var(--dsw-alias-bg-layer-1))}
+/* 首行：点 | 组名 | 流程 tag | 第 i/N 步 · 节点名 | 角色 chips | 分支 chips | 状态字 + 计时 | 按钮 */
+.ta-flow-bar-top{display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0}
+.ta-flow-dot{width:7px;height:7px;flex:none;border-radius:50%;
+  background:var(--dsw-alias-state-idle-primary)}
+.ta-flow-bar[data-tone="waiting"] .ta-flow-dot{background:var(--dsw-alias-state-warn-primary);
+  animation:ta-flow-breathe 1.6s ease-in-out infinite}
+.ta-flow-bar[data-tone="running"] .ta-flow-dot{background:var(--dsw-alias-state-success-primary)}
+/* 重试中：tone 仍是 running（§9.2），点色换主题蓝（§11.3「重试用 business」） */
+.ta-flow-bar[data-status="retrying"] .ta-flow-dot{background:var(--dsw-alias-state-business-primary)}
+.ta-flow-bar[data-tone="branch"] .ta-flow-dot{background:var(--dsw-alias-state-business-primary)}
+.ta-flow-bar[data-tone="paused"] .ta-flow-dot{background:var(--dsw-alias-state-warn-primary)}
+.ta-flow-bar[data-tone="done"] .ta-flow-dot{background:var(--dsw-alias-state-done-primary)}
+.ta-flow-bar[data-tone="error"] .ta-flow-dot{background:var(--dsw-alias-state-error-primary)}
+/* 已完成 / 已结束的点画成「勾」（§15-06：done 用紫勾、ended 用灰勾），其余态仍是实心点。
+   两条选择器都要：第一条管「没有 .ta-flow-bar 祖先」的折叠行，第二条压过上面按 tone 上底色的规则。 */
+.ta-flow-dot[data-glyph="check"],
+.ta-flow-bar[data-tone] .ta-flow-dot[data-glyph="check"]{width:auto;height:auto;border-radius:0;
+  background:transparent;font-size:10px;line-height:1}
+.ta-flow-bar[data-status="done"] .ta-flow-dot[data-glyph="check"]{color:var(--dsw-alias-state-done-primary)}
+.ta-flow-bar[data-status="ended"] .ta-flow-dot[data-glyph="check"],
+.ta-flow-folded .ta-flow-dot[data-glyph="check"]{color:var(--dsw-alias-label-caption)}
+@keyframes ta-flow-breathe{0%,100%{opacity:1}50%{opacity:.35}}
+.ta-flow-group{flex:none;max-width:220px;font-size:11.5px;font-weight:600;line-height:1.4;
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ta-flow-tag{flex:none;padding:1px 6px;border-radius:999px;font-size:9.5px;line-height:1.4;
+  color:var(--dsw-alias-state-business-primary);
+  border:1px solid color-mix(in srgb, var(--dsw-alias-state-business-primary) 40%, transparent);
+  background:color-mix(in srgb, var(--dsw-alias-state-business-primary) 10%, transparent)}
+.ta-flow-step-label{flex:none;max-width:320px;font-size:11.5px;line-height:1.4;
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+/* 角色 chips（§9.5）：● 名称 [保留|重置] · 成员状态词 */
+.ta-flow-roles{display:inline-flex;align-items:center;gap:6px;flex:none;min-width:0}
+.ta-flow-role{display:inline-flex;align-items:center;gap:4px;flex:none;max-width:200px;
+  padding:1px 7px;border:1px solid var(--dsw-alias-border-l1);border-radius:999px;
+  background:var(--dsw-alias-bg-layer-2);font-size:10px;line-height:1.5;
+  color:var(--dsw-alias-label-secondary)}
+.ta-flow-role-dot{flex:none;font-size:8px;line-height:1}
+.ta-flow-role-dot[data-dot="running"]{color:var(--dsw-alias-state-success-primary)}
+.ta-flow-role-dot[data-dot="muted"]{color:var(--dsw-alias-state-idle-primary)}
+.ta-flow-role-dot[data-dot="idle"]{color:var(--dsw-alias-state-business-primary)}
+.ta-flow-role-dot[data-dot="error"]{color:var(--dsw-alias-state-error-primary)}
+.ta-flow-role-dot[data-dot="done"]{color:var(--dsw-alias-state-done-primary)}
+.ta-flow-role-name{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+  color:var(--dsw-alias-label-primary)}
+.ta-flow-role-keep{flex:none;font-size:9.5px;line-height:1.4;color:var(--dsw-alias-label-tertiary)}
+.ta-flow-role-status{flex:none;font-size:9.5px;line-height:1.4;color:var(--dsw-alias-label-tertiary)}
+.ta-flow-role-status::before{content:"· ";color:var(--dsw-alias-label-caption)}
+/* 角色 >4 折叠「+N」，hover 出浮层（纯 CSS，不占焦点） */
+.ta-flow-role-more{position:relative;flex:none;padding:1px 6px;border-radius:999px;
+  border:1px dashed var(--dsw-alias-border-l2);font-size:10px;line-height:1.5;
+  color:var(--dsw-alias-label-secondary);cursor:default}
+.ta-flow-more-pop{display:none;position:absolute;left:0;top:calc(100% + 4px);z-index:9;
+  flex-direction:column;gap:4px;padding:6px;min-width:120px;
+  border:1px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-sm, 8px);
+  background:var(--dsw-alias-bg-layer-1);box-shadow:0 6px 18px rgb(0 0 0 / 35%)}
+.ta-flow-role-more:hover .ta-flow-more-pop{display:flex}
+.ta-flow-more-item{display:block;min-width:0}
+/* 分支 chips（§9.6）：只在 waiting_branch 显示在状态字左侧；只读，默认出口虚线弱色 */
+.ta-flow-branches{display:inline-flex;align-items:center;gap:4px;flex:none;min-width:0}
+.ta-flow-branch{flex:none;padding:1px 7px;border-radius:999px;font-size:10px;line-height:1.5;
+  color:var(--dsw-alias-state-business-primary);
+  border:1px solid color-mix(in srgb, var(--dsw-alias-state-business-primary) 40%, transparent);
+  background:color-mix(in srgb, var(--dsw-alias-state-business-primary) 12%, transparent)}
+.ta-flow-branch[data-default="true"]{border-style:dashed;color:var(--dsw-alias-label-secondary);
+  background:transparent}
+/* 状态字 + 计时：靠右（组名/步号/角色/分支都在它左边流式排）。
+   所有「.ta-flow-status…」规则一律挂在「.ta-flow-bar」下——这个类名是房间状态条的，编辑器不许
+   占用（flow-style-guard 逐条断言选择器含 .ta-flow-bar）。 */
+.ta-flow-bar .ta-flow-status{display:inline-flex;align-items:center;gap:5px;flex:none;margin-left:auto;
+  padding:2px 8px;border-radius:999px;font-size:10.5px;line-height:1.5;font-weight:600;
+  color:var(--dsw-alias-label-primary)}
+.ta-flow-bar .ta-flow-status[data-tone="idle"]{color:var(--dsw-alias-label-secondary);
+  background:color-mix(in srgb, var(--dsw-alias-state-idle-primary) 20%, transparent)}
+.ta-flow-bar .ta-flow-status[data-tone="waiting"]{background:color-mix(in srgb, var(--dsw-alias-state-warn-primary) 14%, transparent)}
+.ta-flow-bar .ta-flow-status[data-tone="running"]{background:color-mix(in srgb, var(--dsw-alias-state-success-primary) 14%, transparent)}
+.ta-flow-bar .ta-flow-status[data-tone="branch"]{background:color-mix(in srgb, var(--dsw-alias-state-business-primary) 14%, transparent)}
+.ta-flow-bar .ta-flow-status[data-tone="paused"]{background:color-mix(in srgb, var(--dsw-alias-state-warn-primary) 14%, transparent)}
+.ta-flow-bar .ta-flow-status[data-tone="done"]{background:color-mix(in srgb, var(--dsw-alias-state-success-primary) 14%, transparent)}
+.ta-flow-bar .ta-flow-status[data-tone="error"]{color:var(--dsw-alias-state-error-primary);
+  background:color-mix(in srgb, var(--dsw-alias-state-error-primary) 14%, transparent)}
+.ta-flow-timer{font-variant-numeric:tabular-nums;font-weight:600}
+/* 只播报「状态词 · 节点名」的 live region（视觉隐藏，§9.10） */
+.ta-flow-live{position:absolute;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;
+  clip:rect(0 0 0 0);clip-path:inset(50%);white-space:nowrap;border:0}
+/* 轨道（§9.4）：符号 + 标题，相邻项 1px 连接线，当前项高亮加粗，>8 节点横向滚动 */
+.ta-flow-bar-track{display:flex;align-items:center;gap:14px;flex:none;min-width:0;
+  overflow:hidden;padding:2px 0 1px}
+.ta-flow-bar-track[data-scroll="true"]{overflow-x:auto;overflow-y:hidden;scrollbar-width:thin}
+.ta-flow-step{position:relative;display:inline-flex;align-items:center;gap:4px;flex:none;
+  padding:2px 8px;border-radius:999px;font-size:10.5px;line-height:1.5;
+  color:var(--dsw-alias-label-secondary);white-space:nowrap;cursor:default}
+.ta-flow-step::after{content:"";position:absolute;right:-14px;top:50%;width:14px;height:1px;
+  background:var(--dsw-alias-border-l2)}
+.ta-flow-step:last-child::after{display:none}
+.ta-flow-step[data-current="true"]{font-weight:600;color:var(--dsw-alias-label-primary);
+  background:color-mix(in srgb, var(--dsw-alias-state-business-primary) 14%, transparent)}
+.ta-flow-step-symbol{flex:none;font-size:10.5px;line-height:1}
+.ta-flow-step-symbol[data-tone="pending"]{color:var(--dsw-alias-label-tertiary)}
+.ta-flow-step-symbol[data-tone="current"]{color:var(--dsw-alias-state-business-primary)}
+.ta-flow-step-symbol[data-tone="waiting"]{color:var(--dsw-alias-label-secondary)}
+.ta-flow-step-symbol[data-tone="done"]{color:var(--dsw-alias-state-success-primary)}
+.ta-flow-step-symbol[data-tone="loop"]{color:var(--dsw-alias-state-done-primary)}
+.ta-flow-step-symbol[data-tone="error"]{color:var(--dsw-alias-state-error-primary)}
+.ta-flow-step-symbol[data-tone="paused"]{color:var(--dsw-alias-state-warn-primary)}
+.ta-flow-step-count{flex:none;font-size:9.5px;line-height:1;
+  color:var(--dsw-alias-state-done-primary);font-variant-numeric:tabular-nums}
+/* 窄屏（§9.10）：只留「组名 · i/N · 状态字」；chips/轨道收进「展开详情」浮层 */
+.ta-flow-bar[data-compact="true"] .ta-flow-bar-top{gap:6px}
+.ta-flow-bar-pop{display:flex;flex-direction:column;gap:6px;min-width:0;padding-top:4px;
+  border-top:1px dashed var(--dsw-alias-border-l1)}
+/* 结束流程失败的行内三段式（与成员栏停止失败同款：pre-wrap 保留 summary + hint 两行） */
+.ta-flow-bar-error{margin:0;font-size:10.5px;line-height:1.45;white-space:pre-wrap;
+  color:var(--dsw-alias-state-error-primary)}
+/* 结束折叠（§9.7）：一行「流程已结束（点击展开）」 */
+.ta-flow-folded{display:flex;flex:none;margin:0 16px 8px;padding:6px 10px;box-sizing:border-box;
+  border:1px solid var(--dsw-alias-border-l1);border-radius:var(--dsw-radius-md, 12px);
+  background:var(--dsw-alias-bg-layer-1)}
+.ta-flow-folded-btn{display:inline-flex;align-items:center;gap:6px;min-height:22px;padding:0;
+  border:none;background:transparent;font-family:inherit;font-size:11px;line-height:1.4;
+  color:var(--dsw-alias-label-secondary);cursor:pointer;text-align:left}
+.ta-flow-folded-btn:hover{color:var(--dsw-alias-label-primary)}
+.ta-flow-folded-btn:focus-visible{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:2px}
+.ta-flow-folded-text{min-width:0}
+/* 坏图的「无闸门」徽标（不抢 .ta-badge 的既有色） */
+.ta-badge.ta-flow-nogate{color:var(--dsw-alias-label-secondary);border-style:dashed}
+/* 状态条按钮吃既有 .ta-btn 样式（mini 尺寸 + 危险色只在确认弹层里） */
+.ta-flow-bar .ta-btn{flex:none}
+/* M28-6 / §4：成员栏头部的房间级「重置团队」（M28-1 随 pipeline-bar 一起被删，这里按旧口径补回）。
+   放在 flow-ui 段内（同一批里程碑的新 UI 规则一处收口，护栏自动覆盖：只用 token、无字面色、
+   无主题分支、不建 --ta-* 色板）。margin-left:auto 把按钮推到右侧；失败/成功提示换行落在按钮
+   下方（右对齐，不撑破 230px 栏宽）。提示用**独立类名**——不复用 .ta-memberbar-row-error 的
+   规则体：那条是成员栏通用行内错误，另起同名覆盖会改写「首次出现」的护栏取样。 */
+.ta-memberbar-reset{flex:none;display:flex;flex-direction:column;gap:2px;min-width:0;margin-left:auto}
+.ta-memberbar-reset-error{margin:0;padding:0;font-size:10px;line-height:1.45;text-align:right;
+  white-space:pre-wrap;word-break:break-word;color:var(--dsw-alias-state-error-primary)}
+.ta-memberbar-reset-notice{margin:0;padding:0;font-size:10px;line-height:1.4;text-align:right;
+  color:var(--dsw-alias-state-success-primary);word-break:break-word}
+/* 减少动效：呼吸点关掉（与成员栏 running 徽标同口径） */
+@media (prefers-reduced-motion: reduce){
+  .ta-flow-bar[data-tone="waiting"] .ta-flow-dot{animation:none}
+}
 /* == /flow-ui == */
 
 
@@ -7644,7 +7884,7 @@ function TeamAgentsConfigPage(props) {
 }
 //#endregion
 //#region
-var MEMBER_STATUSES = /* @__PURE__ */ new Set([
+var MEMBER_STATUSES$1 = /* @__PURE__ */ new Set([
 	"not_started",
 	"reset",
 	"running",
@@ -7744,7 +7984,7 @@ function parseRosterEntry(raw) {
 	const color = readString(raw.color);
 	if (color === null) return null;
 	const rawStatus = readString(raw.memberStatus);
-	const memberStatus = rawStatus !== null && MEMBER_STATUSES.has(rawStatus) ? rawStatus : "error";
+	const memberStatus = rawStatus !== null && MEMBER_STATUSES$1.has(rawStatus) ? rawStatus : "error";
 	const rawStatusKind = readString(raw.statusKind);
 	const statusKind = rawStatusKind !== null && MEMBER_DISPLAY_STATUSES.has(rawStatusKind) ? rawStatusKind : memberStatus;
 	const model = readString(raw.model);
@@ -7766,11 +8006,149 @@ function parseRosterEntry(raw) {
 	if (agentPreset !== void 0) entry.agentPreset = agentPreset;
 	return entry;
 }
+/** 八态词表（§6.4 `nodeStatus`；越界/缺失按契约不符拒绝——状态条没有「未知态」可画） */
+var NODE_STATUSES = /* @__PURE__ */ new Set([
+	"idle",
+	"waiting_dispatch",
+	"running",
+	"waiting_branch",
+	"done",
+	"retrying",
+	"paused",
+	"ended"
+]);
+/** 结束原因词表（§6.4 `endReason`；越界值按 null——只影响折叠文案，不值得整包降级） */
+var END_REASONS = /* @__PURE__ */ new Set([
+	"end-node",
+	"stopped",
+	"broken-graph"
+]);
+/** 非负安全整数（nodeIndex / nodeCount / loopCount 用；坏值 → null 由调用方拒绝整包） */
+function readCount(value) {
+	return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : null;
+}
+/**
+* 房间 `flow` 视图的防御解析（M28-6 / §6.4，**新增替代 M26 的 parseRoomFlow**）：
+* - `kind !== 'flow'`（普通任务组 / 旧房间 / 字段缺失）→ `{kind:'plain'}`；
+* - **核心字段**缺失或类型不对（groupName/graphOk/nodeId/nodeIndex/nodeCount/nodeStatus/
+*   nodeOrder/visitCounts/roles/branches/pending/loopCount）→ `{kind:'plain'}`：状态条宁可
+*   整块不渲染，也不拿半截数据画轨道（节点推进会错位、进度会撒谎）；
+* - **展示型字段**（nodeTitle/graphError/三个时间戳/endReason/nodePrompt/task/outputs）缺失或
+*   类型不对按空值归一——它们不影响推进的正确性；
+* - 行数组（nodeOrder/roles/branches/outputs）与 visitCounts **按行容错**：坏行/坏计数跳过，
+*   与 roster 同口径（一行畸形不该让状态条整块消失）。
+*/
+function parseRoomFlowView(raw) {
+	const plain = { kind: "plain" };
+	if (!isObject(raw) || raw.kind !== "flow") return plain;
+	const groupName = readString(raw.groupName);
+	if (groupName === null) return plain;
+	if (typeof raw.graphOk !== "boolean") return plain;
+	if (!Object.hasOwn(raw, "nodeId")) return plain;
+	if (raw.nodeId !== null && typeof raw.nodeId !== "string") return plain;
+	const nodeId = raw.nodeId;
+	const nodeIndex = readCount(raw.nodeIndex);
+	if (nodeIndex === null) return plain;
+	const nodeCount = readCount(raw.nodeCount);
+	if (nodeCount === null) return plain;
+	const nodeStatus = readString(raw.nodeStatus);
+	if (nodeStatus === null || !NODE_STATUSES.has(nodeStatus)) return plain;
+	if (!Array.isArray(raw.nodeOrder)) return plain;
+	if (!isObject(raw.visitCounts) || Array.isArray(raw.visitCounts)) return plain;
+	if (!Array.isArray(raw.roles)) return plain;
+	if (!Array.isArray(raw.branches)) return plain;
+	if (typeof raw.pending !== "boolean") return plain;
+	const loopCount = readCount(raw.loopCount);
+	if (loopCount === null) return plain;
+	const nodeOrder = [];
+	for (const row of raw.nodeOrder) {
+		if (!isObject(row)) continue;
+		const id = readString(row.id);
+		const title = readString(row.title);
+		if (id === null || title === null) continue;
+		nodeOrder.push({
+			id,
+			title
+		});
+	}
+	const visitCounts = {};
+	for (const [id, value] of Object.entries(raw.visitCounts)) {
+		const count = readCount(value);
+		if (count === null) continue;
+		visitCounts[id] = count;
+	}
+	const roles = [];
+	for (const row of raw.roles) {
+		if (!isObject(row)) continue;
+		const roleId = readString(row.roleId);
+		const name = readString(row.name);
+		if (roleId === null || name === null) continue;
+		const memberStatus = readString(row.memberStatus) ?? "not_started";
+		roles.push({
+			roleId,
+			name,
+			keepSession: row.keepSession === true,
+			memberStatus
+		});
+	}
+	const branches = [];
+	for (const row of raw.branches) {
+		if (!isObject(row)) continue;
+		const key = readString(row.key);
+		if (key === null || key === "") continue;
+		branches.push({
+			key,
+			label: readString(row.label),
+			description: readString(row.description),
+			isDefault: row.isDefault === true
+		});
+	}
+	const outputs = [];
+	if (Array.isArray(raw.outputs)) for (const row of raw.outputs) {
+		if (!isObject(row)) continue;
+		const roleName = readString(row.roleName);
+		const content = readString(row.content);
+		const ts = readString(row.ts);
+		if (roleName === null || content === null || ts === null) continue;
+		outputs.push({
+			roleName,
+			content,
+			ts
+		});
+	}
+	const endReason = readString(raw.endReason);
+	return {
+		kind: "flow",
+		groupName,
+		graphOk: raw.graphOk,
+		graphError: readString(raw.graphError),
+		nodeId,
+		nodeTitle: readString(raw.nodeTitle),
+		nodeIndex,
+		nodeCount,
+		nodeStatus,
+		nodeStartedAt: readString(raw.nodeStartedAt),
+		startedAt: readString(raw.startedAt),
+		endedAt: readString(raw.endedAt),
+		endReason: endReason !== null && END_REASONS.has(endReason) ? endReason : null,
+		nodePrompt: readString(raw.nodePrompt) ?? "",
+		roles,
+		branches,
+		outputs,
+		nodeOrder,
+		visitCounts,
+		loopCount,
+		pending: raw.pending,
+		task: readString(raw.task) ?? ""
+	};
+}
 /**
 * GET /sessions/:id 响应体 → RoomState；非契约形状（含非对象/缺字段/类型不对）→ null。
 * M5-2 #25：**roster 按单条容错**——坏行（缺身份字段 / 缺 model）跳过，不再让整个 state 解析
 * 失败。否则一行畸形会让 enabled 永远读不到 → 群聊页签/@按钮永不注册（整房间不可用）。
 * 一条都解析不出来时 roster 为空数组，enabled/locked/counts/消息流照常工作。
+* M28-6：`flow` 同口径——解析不出来按 `{kind:'plain'}` 降级（状态条整块不渲染），
+* 不让它拖垮房间面。
 */
 function parseRoomState(body) {
 	if (!isObject(body)) return null;
@@ -7794,7 +8172,8 @@ function parseRoomState(body) {
 		teamName,
 		roster,
 		locked: body.locked,
-		counts: { messages: counts.messages }
+		counts: { messages: counts.messages },
+		flow: parseRoomFlowView(body.flow)
 	};
 }
 /** GET /sessions/:id/messages 响应体 → MessagesPage（dropped `?? 0`）；非契约形状 → null */
@@ -7834,6 +8213,54 @@ function parseEnableResult(body) {
 /** disable 成功响应（{ok:true}）→ true；非契约形状（含 200 + 垃圾体）→ false */
 function parseDisableResult(body) {
 	return isObject(body) && body.ok === true;
+}
+/**
+* reset-team 响应 → 回执；非契约形状（ok 非 true / 计数缺失或为负 / 非整数）→ null
+* （调用方按「拿不到契约体」当失败提示，与 parseInterruptResult 同口径）。
+* `systemSeq` 不消费：群内播报随下一拍消息轮询落地。
+*/
+function parseResetTeamReceipt(body) {
+	if (!isObject(body) || body.ok !== true) return null;
+	const cleared = readNonNegativeInt(body.cleared);
+	const interrupted = readNonNegativeInt(body.interrupted);
+	if (cleared === null || interrupted === null) return null;
+	return {
+		cleared,
+		interrupted
+	};
+}
+/** 非负安全整数读取（回执计数用；坏值 → null） */
+function readNonNegativeInt(value) {
+	return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : null;
+}
+/**
+* 调 reset-team REST 并把结果折叠成 outcome——**绝不抛错**（行内三段式提示，不弹窗）。
+* 失败文案复用与成员停止按钮同一套 `interruptFailureText`（summary + hint 两行）。
+*/
+async function requestResetTeam(api, sessionId, t) {
+	try {
+		const receipt = parseResetTeamReceipt(await api.resetTeam(sessionId));
+		if (receipt === null) return {
+			kind: "failed",
+			message: t("members.resetTeam.failed")
+		};
+		return {
+			kind: "ok",
+			receipt
+		};
+	} catch (error) {
+		return {
+			kind: "failed",
+			message: interruptFailureText(classifyTaError(error), t)
+		};
+	}
+}
+/** 重置成功提示（带服务端计数） */
+function resetTeamNoticeText(receipt, t) {
+	return t("members.resetTeam.done", {
+		cleared: receipt.cleared,
+		interrupted: receipt.interrupted
+	});
 }
 /**
 * 中断响应 → 回执；非契约形状（ok 非 true / member 缺失 / name 非字符串）→ null
@@ -8526,8 +8953,127 @@ function readDraft(useInput) {
 }
 //#endregion
 //#region
+/** 把浮层子树挂到 document.body（无 document 时内联） */
+function OverlayLayer({ children }) {
+	if (typeof document === "undefined" || document.body === void 0 || document.body === null) return /* @__PURE__ */ react.createElement(react.Fragment, null, children);
+	return (0, react_dom.createPortal)(/* @__PURE__ */ react.createElement(react.Fragment, null, children), document.body);
+}
+//#endregion
+//#region
 /** 行内插入失败文案的自动清除时长（P1-2：3s 后消失，不长期占位） */
 var INSERT_ERROR_CLEAR_MS = 3e3;
+/** 重置团队成功提示的自动清除时长（与进度条/成员栏提示同档） */
+var RESET_TEAM_NOTICE_CLEAR_MS = 3e3;
+/**
+* 「重置团队」按钮的纯视图（M28-6 / §4；静态渲染直测）：确认弹层由容器持有，这里只摆按钮
+* 与两行反馈。`busy` 时按钮 disabled（防双击），成功提示 3s 自动清（容器负责计时）。
+*/
+function ResetTeamButtonView(props) {
+	const { t } = props;
+	const error = props.error ?? null;
+	const notice = props.notice ?? null;
+	return /* @__PURE__ */ react.createElement("div", { className: "ta-memberbar-reset" }, /* @__PURE__ */ react.createElement("button", {
+		type: "button",
+		className: "ta-btn ta-btn-mini ta-btn-ghost-danger ta-memberbar-reset-btn",
+		disabled: props.busy === true,
+		title: t("members.resetTeam"),
+		"aria-label": t("members.resetTeam"),
+		onClick: props.onOpen
+	}, props.busy === true ? t("members.resetTeam.busy") : t("members.resetTeam")), error !== null && /* @__PURE__ */ react.createElement("p", {
+		className: "ta-memberbar-reset-error",
+		role: "alert",
+		title: error
+	}, error), notice !== null && /* @__PURE__ */ react.createElement("p", {
+		className: "ta-memberbar-reset-notice",
+		role: "status",
+		title: notice
+	}, notice));
+}
+/**
+* 「重置团队」按钮（M28-6 / §4；D59 的房间级动作，对**所有**房间可用）：
+* M28-1 删 `pipeline-bar.tsx` 时把它连带删掉了，但它不是流水线能力——§34.7 要求成员栏行为
+* 与旧版一致，所以按旧口径放回成员栏头部（设计 §22.9 允许放成员栏头部；那样流水线未声明时
+* 也照样可达）。
+*
+* 交互与成员栏停止按钮同口径：确认弹层 → POST `/sessions/:id/reset-team`（REST 自 v1.13 起
+* 就在）→ 成功 onChanged()（RoomTracker.refresh 对齐名册，群内「本轮结束」system 随下一拍
+* 轮询落地）+ 本地计数提示；失败给行内三段式（不弹窗、不阻塞其余操作）；切会话丢弃迟到 resolve。
+*/
+function ResetTeamButton(props) {
+	const { t } = props;
+	const [busy, setBusy] = react.useState(false);
+	const [error, setError] = react.useState(null);
+	const [notice, setNotice] = react.useState(null);
+	const [confirming, setConfirming] = react.useState(false);
+	const busyRef = react.useRef(false);
+	const sessionRef = react.useRef(props.sessionId);
+	sessionRef.current = props.sessionId;
+	react.useEffect(() => {
+		if (notice === null) return;
+		const timer = setTimeout(() => {
+			setNotice(null);
+		}, RESET_TEAM_NOTICE_CLEAR_MS);
+		return () => {
+			clearTimeout(timer);
+		};
+	}, [notice]);
+	react.useEffect(() => {
+		busyRef.current = false;
+		setBusy(false);
+		setError(null);
+		setNotice(null);
+		setConfirming(false);
+	}, [props.sessionId]);
+	const start = react.useCallback(() => {
+		const api = props.api;
+		const sessionId = props.sessionId;
+		if (api === void 0 || sessionId === void 0 || busyRef.current) return;
+		busyRef.current = true;
+		setBusy(true);
+		setError(null);
+		setNotice(null);
+		(async () => {
+			const outcome = await requestResetTeam(api, sessionId, t);
+			busyRef.current = false;
+			if (sessionRef.current !== sessionId) return;
+			setBusy(false);
+			if (outcome.kind === "failed") {
+				setError(outcome.message);
+				return;
+			}
+			setNotice(resetTeamNoticeText(outcome.receipt, t));
+			props.onChanged?.();
+		})();
+	}, [
+		props.api,
+		props.onChanged,
+		props.sessionId,
+		t
+	]);
+	if (props.api === void 0 || props.sessionId === void 0) return null;
+	return /* @__PURE__ */ react.createElement(react.Fragment, null, /* @__PURE__ */ react.createElement(ResetTeamButtonView, {
+		t,
+		busy,
+		error,
+		notice,
+		onOpen: () => {
+			setConfirming(true);
+		}
+	}), confirming && /* @__PURE__ */ react.createElement(OverlayLayer, null, /* @__PURE__ */ react.createElement(ConfirmDialog, {
+		title: t("members.resetTeam.title"),
+		body: t("members.resetTeam.body"),
+		confirmLabel: t("members.resetTeam.confirm"),
+		cancelLabel: t("members.resetTeam.cancel"),
+		busy,
+		onCancel: () => {
+			setConfirming(false);
+		},
+		onConfirm: () => {
+			setConfirming(false);
+			start();
+		}
+	})));
+}
 /**
 * 一次行点击插入尝试 → 行内错误：失败给 {key, message}，成功清空（null）。
 * 纯函数供容器与测试共用（容器把它接进 setState，渲染层只消费结果）。
@@ -8766,7 +9312,13 @@ function TeamMemberBar(props) {
 		onStopMember: props.api === void 0 || props.sessionId === void 0 ? void 0 : stopMember,
 		interactions,
 		insertError,
-		onChanged: props.onChanged
+		onChanged: props.onChanged,
+		resetButton: /* @__PURE__ */ react.createElement(ResetTeamButton, {
+			t: props.t,
+			sessionId: props.sessionId,
+			api: props.resetApi,
+			onChanged: props.onChanged
+		})
 	});
 }
 /** 成员栏纯视图：展开（头 + Lead 行 + 名册行）/ 折叠（窄条只剩展开按钮）两形态 */
@@ -8803,7 +9355,7 @@ function MemberBarView(props) {
 	}, /* @__PURE__ */ react.createElement("div", { className: "ta-memberbar-head" }, /* @__PURE__ */ react.createElement("span", { className: "ta-memberbar-title" }, props.t("members.title")), /* @__PURE__ */ react.createElement("span", {
 		className: "ta-memberbar-count",
 		title: props.t("members.count.title", { count: props.roster.length })
-	}, props.roster.length), /* @__PURE__ */ react.createElement("button", {
+	}, props.roster.length), props.resetButton, /* @__PURE__ */ react.createElement("button", {
 		type: "button",
 		className: "ta-btn ta-btn-mini ta-memberbar-toggle",
 		onClick: props.onToggleCollapsed,
@@ -8834,6 +9386,724 @@ function MemberBarView(props) {
 			onInsert: props.onInsertMention,
 			onStop: props.onStopMember
 		});
+	})));
+}
+//#endregion
+//#region
+/** 房间不是流程任务组（或快照缺失）时的空壳：状态条整块不渲染 */
+function emptyFlowStatus() {
+	return {
+		visible: false,
+		graphOk: false,
+		groupName: "",
+		nodeTitle: null,
+		index: 0,
+		total: 0,
+		status: "idle",
+		statusText: "",
+		tone: "idle",
+		elapsedMs: null,
+		roles: [],
+		branches: [],
+		track: [],
+		loopCount: 0,
+		ended: null
+	};
+}
+/**
+* 计时格式：`mm:ss`（分钟不封顶，秒补零）。`null` / 负数 → `00:00`（§9.2「00:00 起补零」）。
+* 例：0 → `00:00`，65_000 → `01:05`，3_600_000 → `60:00`。
+*/
+function formatElapsed(elapsedMs) {
+	const totalSeconds = elapsedMs === null || !Number.isFinite(elapsedMs) ? 0 : Math.max(0, Math.floor(elapsedMs / 1e3));
+	const minutes = Math.floor(totalSeconds / 60);
+	const seconds = totalSeconds % 60;
+	return `${String(minutes).padStart(2, "0")}:${String(seconds).padStart(2, "0")}`;
+}
+/** 八态 → tone（§9.2；retrying 与 running 同底色，点色由 `[data-status="retrying"]` 覆盖成主题蓝） */
+var TONE_BY_STATUS = {
+	idle: "idle",
+	waiting_dispatch: "waiting",
+	running: "running",
+	waiting_branch: "branch",
+	done: "done",
+	retrying: "running",
+	paused: "paused",
+	ended: "done"
+};
+/** 成员状态六态词表（与 room-logic.MemberStatus 同词；未知值按 error） */
+var MEMBER_STATUSES = /* @__PURE__ */ new Set([
+	"not_started",
+	"reset",
+	"running",
+	"idle",
+	"ended",
+	"error"
+]);
+/** 成员状态 → chip 点色（§9.5：未激活/已重置共用灰点） */
+var DOT_BY_MEMBER_STATUS = {
+	running: "running",
+	not_started: "muted",
+	reset: "muted",
+	idle: "idle",
+	ended: "done",
+	error: "error"
+};
+/** 计数归一：非有限/负数 → 0（坏 JSON 不炸轨道） */
+function visitCount(value) {
+	return typeof value === "number" && Number.isFinite(value) && value > 0 ? value : 0;
+}
+/**
+* `ended.visits`（§9.1）：去重后的已访问节点数。`RoomFlowView` 没有 `visitOrder`，用
+* `visitCounts` 推导：优先只数**轨道上**的节点（`nodeOrder`，与状态条展示同口径），
+* `nodeOrder` 为空（图解析不出来时）退回全部计数键。
+*/
+function countVisitedNodes(flow) {
+	if (flow.kind !== "flow") return 0;
+	const counts = flow.visitCounts ?? {};
+	if (flow.nodeOrder.length === 0) return Object.keys(counts).filter((id) => visitCount(counts[id]) > 0).length;
+	return flow.nodeOrder.filter((node) => visitCount(counts[node.id]) > 0).length;
+}
+/**
+* failed 节点（§9.1「该节点在 failed 非空 → !」）：契约没下发 `failed`，两层兜底——
+* ① 若未来 Host 在视图里补上节点 id 数组 `failed`，直接采信；
+* ② 否则只有**当前节点**能判：它有角色的 memberStatus 是 `error` 即视为出错
+*   （运行态 `FlowRun.failed` 记的正是这些失败结算的角色）。
+*/
+function failedNodeIds(flow) {
+	if (flow.kind !== "flow") return /* @__PURE__ */ new Set();
+	const raw = flow.failed;
+	if (Array.isArray(raw)) {
+		const ids = /* @__PURE__ */ new Set();
+		for (const item of raw) if (typeof item === "string" && item !== "") ids.add(item);
+		if (ids.size > 0) return ids;
+	}
+	if (flow.nodeId !== null && flow.roles.some((role) => role.memberStatus === "error")) return /* @__PURE__ */ new Set([flow.nodeId]);
+	return /* @__PURE__ */ new Set();
+}
+/** 角色行 → chip（§9.5）；未知 memberStatus 归一到 error（不丢行、不撒谎成「空闲」） */
+function roleChipOf(name, keepSession, memberStatus) {
+	const status = MEMBER_STATUSES.has(memberStatus) ? memberStatus : "error";
+	return {
+		name,
+		keepSession,
+		memberStatus: status,
+		dot: DOT_BY_MEMBER_STATUS[status] ?? "error"
+	};
+}
+/** 分支行 → chip（§9.6）：`label` 缺省用分支键，默认出口另给「默认」徽标（样式层看 data-default）；
+*  `description` 原样带出给 hover（flow-ux §5.3：hover 显示该出口的分支说明）。 */
+function branchChipOf(key, label, description, isDefault, t) {
+	return {
+		key,
+		label: label !== null && label !== "" ? label : isDefault ? t("flow.edge.defaultBadge") : key,
+		isDefault,
+		description
+	};
+}
+/** 当前节点的计时基数（毫秒）；非 running/retrying → null */
+function elapsedOf(flow, now) {
+	if (flow.nodeStatus !== "running" && flow.nodeStatus !== "retrying") return null;
+	const started = flow.nodeStartedAt === null ? NaN : Date.parse(flow.nodeStartedAt);
+	if (Number.isNaN(started)) return 0;
+	return Math.max(0, now - started);
+}
+/**
+* 状态词（§9.2 / §10）。`running` 的 `{time}` 由调用方给的 `elapsedMs` 插值；`retrying` 用
+* 回边次数（`(n/∞)`）；`ended` 区分手动停止与走到结束节点。坏图（`graphOk=false`）走
+* `flow.status.unavailable`，并把原因摘要插进 `{reason}`。
+*/
+function statusTextOf(status, t, extras) {
+	if (!extras.graphOk) return t("flow.status.unavailable", { reason: extras.graphError ?? "" });
+	switch (status) {
+		case "idle": return t("flow.status.idle");
+		case "waiting_dispatch": return t("flow.status.waitingDispatch");
+		case "running": return t("flow.status.running", { time: formatElapsed(extras.elapsedMs) });
+		case "waiting_branch": return t("flow.status.waitingBranch");
+		case "done": return t("flow.status.done");
+		case "retrying": return t("flow.status.retrying", { count: extras.retryCount });
+		case "paused": return t("flow.status.paused");
+		case "ended": return extras.endReason === "stopped" ? t("flow.status.endedStopped") : t("flow.status.ended", { count: extras.visits });
+		default: return t("flow.status.idle");
+	}
+}
+/**
+* 轨道推导（§9.1，按 `nodeOrder` 顺序）。优先级：
+* 已结束 → 已访问 `✓` / 未访问 `○`（快照保到底，回边节点也显示 `✓`）；
+* 非结束 → 出错 `!` → 回边 `↺n`（次数 > 1，含正在重试的当前节点）→ 当前节点（running/waiting_dispatch
+* 的 `◉`、waiting_branch/paused 的 `⏸`、done 的 `✓`）→ 已访问 `✓` → 未访问 `○`。
+*/
+function trackOf(flow, failed, retryCount) {
+	const counts = flow.visitCounts ?? {};
+	const status = flow.nodeStatus;
+	return flow.nodeOrder.map((node) => {
+		const visits = visitCount(counts[node.id]);
+		const isCurrent = node.id === flow.nodeId;
+		const base = {
+			id: node.id,
+			title: node.title
+		};
+		if (status === "ended") return visits > 0 ? {
+			...base,
+			symbol: "✓",
+			tone: "done",
+			count: 0
+		} : {
+			...base,
+			symbol: "○",
+			tone: "pending",
+			count: 0
+		};
+		if (failed.has(node.id)) return {
+			...base,
+			symbol: "!",
+			tone: "error",
+			count: 0
+		};
+		if (isCurrent && (status === "waiting_branch" || status === "paused")) return {
+			...base,
+			symbol: "⏸",
+			tone: "paused",
+			count: 0
+		};
+		if (isCurrent && status === "retrying") return {
+			...base,
+			symbol: "↺",
+			tone: "loop",
+			count: retryCount
+		};
+		if (visits > 1) return {
+			...base,
+			symbol: "↺",
+			tone: "loop",
+			count: visits
+		};
+		if (isCurrent) {
+			if (status === "done") return {
+				...base,
+				symbol: "✓",
+				tone: "done",
+				count: 0
+			};
+			if (status === "waiting_dispatch") return {
+				...base,
+				symbol: "◉",
+				tone: "waiting",
+				count: 0
+			};
+			return {
+				...base,
+				symbol: "◉",
+				tone: "current",
+				count: 0
+			};
+		}
+		if (visits > 0) return {
+			...base,
+			symbol: "✓",
+			tone: "done",
+			count: 0
+		};
+		return {
+			...base,
+			symbol: "○",
+			tone: "pending",
+			count: 0
+		};
+	});
+}
+/**
+* 房间流程视图 → 状态条视图模型（§9.1，纯函数；`now` 是唯一时间源）。
+* plain 房间直接返回空壳（`visible:false`，组件据整块不渲染）。
+*/
+function deriveFlowStatus(flow, now, t) {
+	if (flow === null || flow === void 0 || typeof flow !== "object" || flow.kind !== "flow") return emptyFlowStatus();
+	const status = flow.nodeStatus;
+	const counts = flow.visitCounts ?? {};
+	const visits = countVisitedNodes(flow);
+	const currentVisits = flow.nodeId === null ? 0 : visitCount(counts[flow.nodeId]);
+	const retryCount = currentVisits > 0 ? currentVisits : Math.max(1, flow.loopCount);
+	const elapsedMs = elapsedOf(flow, now);
+	const ended = status === "ended" && flow.graphOk ? {
+		reason: flow.endReason ?? "end-node",
+		visits
+	} : null;
+	const statusText = statusTextOf(status, t, {
+		elapsedMs,
+		retryCount,
+		visits,
+		endReason: flow.endReason,
+		graphOk: flow.graphOk,
+		graphError: flow.graphError
+	});
+	if (!flow.graphOk) return {
+		visible: true,
+		graphOk: false,
+		groupName: flow.groupName,
+		nodeTitle: flow.nodeTitle,
+		index: flow.nodeIndex,
+		total: flow.nodeCount,
+		status,
+		statusText,
+		tone: "error",
+		elapsedMs: null,
+		roles: [],
+		branches: [],
+		track: [],
+		loopCount: flow.loopCount,
+		ended: null
+	};
+	return {
+		visible: true,
+		graphOk: true,
+		groupName: flow.groupName,
+		nodeTitle: flow.nodeTitle,
+		index: flow.nodeIndex,
+		total: flow.nodeCount,
+		status,
+		statusText,
+		tone: TONE_BY_STATUS[status] ?? "idle",
+		elapsedMs,
+		roles: flow.roles.map((role) => roleChipOf(role.name, role.keepSession, role.memberStatus)),
+		branches: flow.branches.map((branch) => branchChipOf(branch.key, branch.label, branch.description, branch.isDefault, t)),
+		track: trackOf(flow, failedNodeIds(flow), retryCount),
+		loopCount: flow.loopCount,
+		ended
+	};
+}
+/** 容器宽度 → 是否挂 compact（纯判定，ResizeObserver 回调与测试共用） */
+function compactFromWidth(width) {
+	return width > 0 && width < 640;
+}
+/** ended 后保留多久再折成一行（§9.7 的 5s） */
+var ENDED_COLLAPSE_MS = 5e3;
+/** 可点「结束流程」的状态（§9.2：running、waiting_dispatch、waiting_branch、retrying、paused；idle 与 ended 不可点） */
+var ENDABLE = /* @__PURE__ */ new Set([
+	"running",
+	"waiting_dispatch",
+	"waiting_branch",
+	"retrying",
+	"paused"
+]);
+var INITIAL_FLOW_FOLD = {
+	collapsed: false,
+	pinned: false
+};
+/** ended 后多久折叠；已 pinned（用户点开过）→ null（不再自动折叠） */
+function endedFoldDelay(pinned) {
+	return pinned ? null : ENDED_COLLAPSE_MS;
+}
+/**
+* 状态变化时的折叠收敛：离开 ended（新一轮流程开始 / 切房间后重新归一）→ 展开；
+* `pinned` 是本次会话级偏好，状态变化不重置（§9.7「本次会话不再自动折叠」）。
+*/
+function settleFlowFold(state, status) {
+	if (status === "ended" || !state.collapsed) return state;
+	return {
+		collapsed: false,
+		pinned: state.pinned
+	};
+}
+/** 点开折叠行：立即展开并 pin（本次会话不再自动折叠） */
+function expandFlowFold(state) {
+	return {
+		collapsed: false,
+		pinned: true
+	};
+}
+/**
+* 1s 计时（§9.2）：`active` 才开 interval，false/卸载即停；`clock` 走 ref，调用方每次渲染换
+* 闭包也不会把 interval 打穿（否则每次 setState 都重建定时器 → 计时抖动）。
+*/
+function useElapsed(active, clock) {
+	const clockRef = react.useRef(clock);
+	clockRef.current = clock;
+	const [nowMs, setNowMs] = react.useState(() => clock());
+	react.useEffect(() => {
+		if (!active) return;
+		setNowMs(clockRef.current());
+		const timer = setInterval(() => {
+			setNowMs(clockRef.current());
+		}, 1e3);
+		return () => {
+			clearInterval(timer);
+		};
+	}, [active]);
+	return nowMs;
+}
+/**
+* 状态字拆成「词 + 计时」（§9.2 / §9.10）：`flow.status.running` 的 {time} 是词条里唯一的计时
+* 占位，视觉上计时单独渲染成 `.ta-flow-timer`（aria-hidden，读屏不每秒播报）。
+* `retrying` 的文案不含计时，但计时仍在走（§9.2「继续计时」）。
+*/
+function splitTimer(statusText, elapsedMs) {
+	if (elapsedMs === null) return {
+		word: statusText,
+		timer: null
+	};
+	const timer = formatElapsed(elapsedMs);
+	const at = statusText.lastIndexOf(timer);
+	if (at === -1) return {
+		word: statusText.trimEnd(),
+		timer
+	};
+	return {
+		word: `${statusText.slice(0, at)}${statusText.slice(at + timer.length)}`.trim(),
+		timer
+	};
+}
+/** 行内错误文案（三段式两行；与成员栏停止按钮同口径，hint 空串时只给 summary） */
+function stopFailureText(view, t) {
+	if (view.kind === "triple") return view.hint === "" ? view.summary : `${view.summary}\n${view.hint}`;
+	if (view.kind === "network") return t("error.network");
+	if (view.kind === "unrecognized") return t("error.unrecognized", { status: view.status });
+	return t("error.unknown");
+}
+/**
+* chip 成员状态词 → 词条（§9.2「未启动」/ §15-06 稿的紧凑语域：运行中 / 未启动 / 空闲 / 已重置 /
+* 已结束 / 出错）。与成员栏徽标（members.status.*，含「已重置（还未激活）」这类完整文案）分开：
+* 顶栏 chip 是窄语域，完整文案会把角色行撑爆。
+*/
+var ROLE_STATUS_KEY = {
+	not_started: "flow.role.status.notStarted",
+	reset: "flow.role.status.reset",
+	running: "flow.role.status.running",
+	idle: "flow.role.status.idle",
+	ended: "flow.role.status.ended",
+	error: "flow.role.status.error"
+};
+/** 角色 chip（§9.5）：`● 名称 [保留|重置] · 成员状态词`，点色走 data-dot */
+function RoleChip(props) {
+	const { role, t } = props;
+	const keep = role.keepSession ? t("flow.role.keepSession") : t("flow.role.resetSession");
+	const status = t(ROLE_STATUS_KEY[role.memberStatus] ?? "flow.role.status.error");
+	return /* @__PURE__ */ react.createElement("span", {
+		className: "ta-flow-role",
+		"data-dot": role.dot,
+		title: `${role.name} · ${keep} · ${status}`
+	}, /* @__PURE__ */ react.createElement("span", {
+		className: "ta-flow-role-dot",
+		"data-dot": role.dot,
+		"aria-hidden": "true"
+	}, role.dot === "done" ? "✓" : "●"), /* @__PURE__ */ react.createElement("span", { className: "ta-flow-role-name" }, role.name), /* @__PURE__ */ react.createElement("span", { className: "ta-flow-role-keep" }, keep), /* @__PURE__ */ react.createElement("span", { className: "ta-flow-role-status" }, status));
+}
+/** 角色 chips 行（§9.5：>ROLE_CHIP_LIMIT 折叠「+N」，hover 浮层展开其余） */
+function RoleChips(props) {
+	const { roles, t } = props;
+	const shown = roles.slice(0, 4);
+	const rest = roles.slice(4);
+	return /* @__PURE__ */ react.createElement("span", { className: "ta-flow-roles" }, shown.map((role) => /* @__PURE__ */ react.createElement(RoleChip, {
+		key: role.name,
+		role,
+		t
+	})), rest.length > 0 && /* @__PURE__ */ react.createElement("span", {
+		className: "ta-flow-role-more",
+		title: rest.map((role) => role.name).join(" · ")
+	}, `+${rest.length}`, /* @__PURE__ */ react.createElement("span", {
+		className: "ta-flow-more-pop",
+		role: "list"
+	}, rest.map((role) => /* @__PURE__ */ react.createElement("span", {
+		className: "ta-flow-more-item",
+		role: "listitem",
+		key: role.name
+	}, /* @__PURE__ */ react.createElement(RoleChip, {
+		role,
+		t
+	}))))));
+}
+/**
+* 轨道项的状态词（tooltip 用）：符号自己就说明了状态，不再为六种符号各加一个词条——
+* 出错复用成员状态词（派发/结算失败就是角色落到 error），回边用一个专门词条；`◉` 与 `⏸`
+* 是「当前节点」的两种画法，**必须播当前状态词**（paused 不能写成「等待分支」）；
+* `○` 是「还没走到这一步」，与状态词的「未开始」（整个流程没开始）区分开。
+*/
+function trackWord(item, currentWord, t) {
+	if (item.symbol === "!") return t("members.status.error");
+	if (item.symbol === "↺") return t("flow.status.trackLoop");
+	if (item.symbol === "○") return t("flow.status.trackPending");
+	if (item.symbol === "⏸") return currentWord;
+	if (item.symbol === "◉") return currentWord;
+	return t("flow.status.done");
+}
+/** 轨道（§9.4）：符号 + 标题，当前项高亮加粗，`↺` 带次数；只读（title 给第 k 步 · 标题 · 状态） */
+function Track(props) {
+	const { vm, t } = props;
+	return /* @__PURE__ */ react.createElement("div", {
+		className: "ta-flow-bar-track",
+		ref: props.trackRef,
+		"data-scroll": vm.track.length > 8 ? "true" : "false"
+	}, vm.track.map((item, position) => {
+		const current = vm.status !== "ended" && vm.index === position + 1;
+		return /* @__PURE__ */ react.createElement("span", {
+			key: item.id,
+			className: "ta-flow-step",
+			"data-tone": item.tone,
+			"data-current": current ? "true" : "false",
+			"data-symbol": item.symbol,
+			title: t("flow.status.trackTitle", {
+				index: position + 1,
+				title: item.title,
+				status: trackWord(item, props.currentWord, t)
+			})
+		}, /* @__PURE__ */ react.createElement("span", {
+			className: "ta-flow-step-symbol",
+			"data-tone": item.tone,
+			"aria-hidden": "true"
+		}, item.symbol), /* @__PURE__ */ react.createElement("span", { className: "ta-flow-step-title" }, item.title), item.count > 0 && /* @__PURE__ */ react.createElement("span", { className: "ta-flow-step-count" }, item.count));
+	}));
+}
+/**
+* 纯视图（静态渲染直测）：只按视图模型 + 折叠/窄屏/在飞标志渲染，不请求、不读时间。
+* `vm.visible === false`（普通任务组）→ null，不留占位。
+*/
+function FlowStatusBarView(props) {
+	const { t, vm } = props;
+	if (!vm.visible) return null;
+	const collapsed = props.collapsed === true;
+	const compact = props.compact === true;
+	const popOpen = props.popOpen === true;
+	const busy = props.busy === true;
+	const interactive = props.interactive !== false;
+	const error = props.error ?? null;
+	if (collapsed) return /* @__PURE__ */ react.createElement("div", {
+		className: "ta-flow-folded",
+		ref: props.containerRef,
+		role: "group",
+		"aria-label": t("flow.status.label")
+	}, /* @__PURE__ */ react.createElement("button", {
+		type: "button",
+		className: "ta-flow-folded-btn",
+		onClick: props.onExpand
+	}, /* @__PURE__ */ react.createElement("span", {
+		className: "ta-flow-dot",
+		"data-tone": "done",
+		"data-glyph": "check",
+		"aria-hidden": "true"
+	}, "✓"), /* @__PURE__ */ react.createElement("span", { className: "ta-flow-folded-text" }, t("flow.status.endedFolded"))));
+	const { word, timer } = splitTimer(vm.statusText, vm.elapsedMs);
+	const ended = vm.status === "ended" && vm.graphOk;
+	const stepText = ended ? vm.statusText : vm.nodeTitle === null ? t("flow.status.notStarted") : t("flow.status.step", {
+		index: vm.index,
+		total: vm.total,
+		title: vm.nodeTitle
+	});
+	const pillWord = ended ? t("flow.status.endedShort") : word;
+	const liveText = vm.nodeTitle === null ? pillWord : `${pillWord} · ${vm.nodeTitle}`;
+	const dotGlyph = vm.status === "done" || ended ? "✓" : null;
+	const showBranches = vm.status === "waiting_branch" && vm.branches.length > 0;
+	const canEnd = vm.graphOk && ENDABLE.has(vm.status) && interactive && !busy;
+	const hasDetail = vm.roles.length > 0 || vm.track.length > 0;
+	const showTrack = vm.graphOk && (!compact || popOpen);
+	return /* @__PURE__ */ react.createElement("div", {
+		className: "ta-flow-bar",
+		ref: props.containerRef,
+		"data-status": vm.graphOk ? vm.status : "unavailable",
+		"data-tone": vm.tone,
+		"data-compact": compact ? "true" : "false",
+		role: "group",
+		"aria-label": t("flow.status.label")
+	}, /* @__PURE__ */ react.createElement("div", { className: "ta-flow-bar-top" }, /* @__PURE__ */ react.createElement("span", {
+		className: "ta-flow-dot",
+		"data-tone": vm.tone,
+		"data-glyph": dotGlyph === null ? "dot" : "check",
+		"aria-hidden": "true"
+	}, dotGlyph), /* @__PURE__ */ react.createElement("span", {
+		className: "ta-flow-group",
+		title: vm.groupName
+	}, vm.groupName), /* @__PURE__ */ react.createElement("span", { className: "ta-flow-tag" }, t("flow.status.flowTag")), vm.graphOk && /* @__PURE__ */ react.createElement("span", {
+		className: "ta-flow-step-label",
+		title: stepText
+	}, stepText), !compact && vm.roles.length > 0 && /* @__PURE__ */ react.createElement(RoleChips, {
+		roles: vm.roles,
+		t
+	}), !compact && showBranches && /* @__PURE__ */ react.createElement("span", { className: "ta-flow-branches" }, vm.branches.map((branch) => /* @__PURE__ */ react.createElement("span", {
+		key: branch.key,
+		className: "ta-flow-branch",
+		"data-default": branch.isDefault ? "true" : "false",
+		title: branch.description !== null && branch.description !== "" ? `${branch.label}：${branch.description}` : t("flow.status.branchHint")
+	}, branch.label))), /* @__PURE__ */ react.createElement("span", {
+		className: "ta-flow-status",
+		"data-tone": vm.tone,
+		title: vm.statusText
+	}, /* @__PURE__ */ react.createElement("span", { className: "ta-flow-status-word" }, pillWord), timer !== null && /* @__PURE__ */ react.createElement("span", {
+		className: "ta-flow-timer",
+		"aria-hidden": "true"
+	}, timer)), /* @__PURE__ */ react.createElement("span", {
+		className: "ta-flow-live",
+		role: "status",
+		"aria-live": "polite"
+	}, liveText), compact && hasDetail && /* @__PURE__ */ react.createElement("button", {
+		type: "button",
+		className: "ta-btn ta-btn-mini ta-flow-pop-toggle",
+		"aria-expanded": popOpen ? "true" : "false",
+		onClick: props.onTogglePop
+	}, t("flow.status.expandDetails")), !vm.graphOk ? /* @__PURE__ */ react.createElement("span", { className: "ta-badge ta-flow-nogate" }, t("flow.status.noGate")) : ended ? /* @__PURE__ */ react.createElement("button", {
+		type: "button",
+		className: "ta-btn ta-btn-mini ta-flow-expand",
+		onClick: props.onExpand
+	}, t("flow.status.expand")) : /* @__PURE__ */ react.createElement("button", {
+		type: "button",
+		className: "ta-btn ta-btn-mini ta-flow-end",
+		disabled: !canEnd,
+		onClick: props.onEnd
+	}, t("flow.status.endFlow"))), showTrack && vm.track.length > 0 && /* @__PURE__ */ react.createElement(Track, {
+		vm,
+		t,
+		currentWord: word,
+		trackRef: props.trackRef
+	}), compact && popOpen && vm.roles.length > 0 && /* @__PURE__ */ react.createElement("div", { className: "ta-flow-bar-pop" }, /* @__PURE__ */ react.createElement(RoleChips, {
+		roles: vm.roles,
+		t
+	})), error !== null && /* @__PURE__ */ react.createElement("p", {
+		className: "ta-flow-bar-error",
+		role: "alert",
+		title: error
+	}, error));
+}
+/**
+* 容器：视图模型 + 每秒计时 + 折叠时序 + 窄屏观测 + 结束流程确认/请求。
+* `flow` 由调用方（chat-view）从 RoomTracker 快照透传；`now` 只为测试可注入（缺省 Date.now）。
+*/
+function FlowStatusBar(props) {
+	const { t, flow } = props;
+	const clock = props.now ?? Date.now;
+	const clockRef = react.useRef(clock);
+	clockRef.current = clock;
+	const nowMs = useElapsed(flow !== null && flow !== void 0 && flow.kind === "flow" && (flow.nodeStatus === "running" || flow.nodeStatus === "retrying"), () => clockRef.current());
+	const vm = react.useMemo(() => deriveFlowStatus(flow, nowMs, t), [
+		flow,
+		nowMs,
+		t
+	]);
+	const [fold, setFold] = react.useState(INITIAL_FLOW_FOLD);
+	const [compact, setCompact] = react.useState(false);
+	const [popOpen, setPopOpen] = react.useState(false);
+	const [confirming, setConfirming] = react.useState(false);
+	const [busy, setBusy] = react.useState(false);
+	const [error, setError] = react.useState(null);
+	const busyRef = react.useRef(false);
+	const sessionRef = react.useRef(props.sessionId);
+	sessionRef.current = props.sessionId;
+	const rootRef = react.useRef(null);
+	const trackRef = react.useRef(null);
+	react.useEffect(() => {
+		setFold((current) => settleFlowFold(current, vm.status));
+	}, [vm.status]);
+	react.useEffect(() => {
+		const delay = vm.visible && vm.graphOk && vm.status === "ended" ? endedFoldDelay(fold.pinned) : null;
+		if (delay === null) return;
+		const timer = setTimeout(() => {
+			setFold((current) => ({
+				...current,
+				collapsed: true
+			}));
+		}, delay);
+		return () => {
+			clearTimeout(timer);
+		};
+	}, [
+		vm.visible,
+		vm.graphOk,
+		vm.status,
+		fold.pinned
+	]);
+	react.useEffect(() => {
+		setFold(INITIAL_FLOW_FOLD);
+		setPopOpen(false);
+		setConfirming(false);
+		busyRef.current = false;
+		setBusy(false);
+		setError(null);
+	}, [props.sessionId]);
+	react.useEffect(() => {
+		const element = rootRef.current;
+		if (element === null || typeof ResizeObserver === "undefined") return;
+		const observer = new ResizeObserver((entries) => {
+			const width = entries[0]?.contentRect.width ?? element.clientWidth;
+			setCompact(compactFromWidth(width));
+		});
+		observer.observe(element);
+		return () => {
+			observer.disconnect();
+		};
+	}, [fold.collapsed]);
+	react.useEffect(() => {
+		if (!vm.visible || vm.graphOk === false || vm.status === "ended" || vm.index <= 0) return;
+		const container = trackRef.current;
+		if (container === null) return;
+		const item = container.children[vm.index - 1];
+		if (item !== void 0 && typeof item.scrollIntoView === "function") item.scrollIntoView({
+			inline: "center",
+			block: "nearest"
+		});
+	}, [
+		vm.visible,
+		vm.graphOk,
+		vm.status,
+		vm.index,
+		popOpen
+	]);
+	const sessionId = props.sessionId;
+	const endFlow = react.useCallback(() => {
+		const api = props.api;
+		if (api === void 0 || sessionId === void 0 || busyRef.current) return;
+		busyRef.current = true;
+		setBusy(true);
+		setError(null);
+		(async () => {
+			try {
+				await api.stop(sessionId);
+				busyRef.current = false;
+				if (sessionRef.current !== sessionId) return;
+				setBusy(false);
+				props.onChanged?.();
+			} catch (thrown) {
+				busyRef.current = false;
+				if (sessionRef.current !== sessionId) return;
+				setBusy(false);
+				setError(stopFailureText(classifyTaError(thrown), t));
+			}
+		})();
+	}, [
+		props.api,
+		props.onChanged,
+		sessionId,
+		t
+	]);
+	if (!vm.visible) return null;
+	return /* @__PURE__ */ react.createElement(react.Fragment, null, /* @__PURE__ */ react.createElement(FlowStatusBarView, {
+		t,
+		vm,
+		collapsed: fold.collapsed,
+		compact,
+		popOpen,
+		busy,
+		error,
+		interactive: props.api !== void 0 && sessionId !== void 0,
+		containerRef: rootRef,
+		trackRef,
+		onEnd: () => {
+			setConfirming(true);
+		},
+		onExpand: () => {
+			setFold((current) => expandFlowFold(current));
+		},
+		onTogglePop: () => {
+			setPopOpen((value) => !value);
+		}
+	}), confirming && /* @__PURE__ */ react.createElement(OverlayLayer, null, /* @__PURE__ */ react.createElement(ConfirmDialog, {
+		title: t("flow.status.endConfirm.title"),
+		body: t("flow.status.endConfirm.body"),
+		confirmLabel: t("flow.status.endConfirm.confirm"),
+		cancelLabel: t("flow.status.endConfirm.cancel"),
+		busy,
+		onCancel: () => {
+			setConfirming(false);
+		},
+		onConfirm: () => {
+			setConfirming(false);
+			endFlow();
+		}
 	})));
 }
 //#endregion
@@ -8997,13 +10267,6 @@ function MemberCardDialog(props) {
 		className: "ta-btn",
 		onClick: props.onClose
 	}, t("members.card.close")))));
-}
-//#endregion
-//#region
-/** 把浮层子树挂到 document.body（无 document 时内联） */
-function OverlayLayer({ children }) {
-	if (typeof document === "undefined" || document.body === void 0 || document.body === null) return /* @__PURE__ */ react.createElement(react.Fragment, null, children);
-	return (0, react_dom.createPortal)(/* @__PURE__ */ react.createElement(react.Fragment, null, children), document.body);
 }
 //#endregion
 //#region
@@ -9786,6 +11049,8 @@ function MessageBubble(props) {
 *   与 composer.dock 是同一份 per-session 对象，不需要跨槽位桥接）
 * @param props.useInput - 槽位 standardProps 的输入快照 selector 桥（读草稿供退化追加）
 * @param props.memberApi - 成员操作 IO（停止按钮；client.tsx 注入，缺省时按钮不显示）
+* @param props.flowApi - 流程运行 IO（状态条的「结束流程」；缺省时按钮置灰，M28-6）
+* @param props.resetTeamApi - 团队重置 IO（成员栏头部按钮；缺省时按钮不渲染，M28-6）
 */
 function TeamChatView(props) {
 	const { t, tracker } = props;
@@ -9876,7 +11141,13 @@ function TeamChatView(props) {
 	return /* @__PURE__ */ react.createElement("div", {
 		className: "ta-chat",
 		"data-conversation-composer-overlay": ""
-	}, /* @__PURE__ */ react.createElement(Styles, null), /* @__PURE__ */ react.createElement("div", { className: "ta-chat-main" }, toast !== null && /* @__PURE__ */ react.createElement("div", { className: "ta-chat-notice" }, /* @__PURE__ */ react.createElement(NoticeLine, { text: toast })), pollErrorVisible(snapshot.failureCount) && /* @__PURE__ */ react.createElement("div", { className: "ta-chat-error" }, /* @__PURE__ */ react.createElement(ErrorBanner, {
+	}, /* @__PURE__ */ react.createElement(Styles, null), /* @__PURE__ */ react.createElement("div", { className: "ta-chat-main" }, /* @__PURE__ */ react.createElement(FlowStatusBar, {
+		t,
+		sessionId: props.sessionId,
+		flow: snapshot.flow,
+		api: props.flowApi,
+		onChanged: onMemberChanged
+	}), toast !== null && /* @__PURE__ */ react.createElement("div", { className: "ta-chat-notice" }, /* @__PURE__ */ react.createElement(NoticeLine, { text: toast })), pollErrorVisible(snapshot.failureCount) && /* @__PURE__ */ react.createElement("div", { className: "ta-chat-error" }, /* @__PURE__ */ react.createElement(ErrorBanner, {
 		view: classifyTaError(snapshot.lastError),
 		t
 	})), /* @__PURE__ */ react.createElement("section", { className: "ta-chat-stream" }, /* @__PURE__ */ react.createElement("div", {
@@ -9903,6 +11174,7 @@ function TeamChatView(props) {
 		inputActions: props.inputActions,
 		useInput: props.useInput,
 		api: props.memberApi,
+		resetApi: props.resetTeamApi,
 		onChanged: onMemberChanged
 	}), card !== null && cardTarget !== null && /* @__PURE__ */ react.createElement(OverlayLayer, null, /* @__PURE__ */ react.createElement(MemberCardDialog, {
 		t,
@@ -10135,6 +11407,27 @@ function createTaMemberApi() {
 		body: { roleId }
 	}) };
 }
+/**
+* 流程运行 IO（M28-6 / §6.3 / §9.9）：状态条的「结束流程」按钮 POST `/flow-run {action:'stop'}`。
+* 返回原始体（服务端 `{flow, note?}`），状态由随后的 state 轮对齐——客户端不再单独维护一份快照。
+*/
+function createTaFlowApi() {
+	return { stop: (sessionId) => taJson(sessionPath(sessionId, "/flow-run"), {
+		method: "POST",
+		body: { action: "stop" }
+	}) };
+}
+/**
+* 团队重置 IO（M28-6 / §4）：成员栏头部「重置团队」按钮 POST `/sessions/:id/reset-team`
+* （REST 自 v1.13 起就在；v1.14 语义 = 成员全量重置）。
+* 返回原始体（`{ok, cleared, interrupted, systemSeq}`），由 room-logic.parseResetTeamReceipt 防御解析。
+*/
+function createTaResetTeamApi() {
+	return { resetTeam: (sessionId) => taJson(sessionPath(sessionId, "/reset-team"), {
+		method: "POST",
+		body: {}
+	}) };
+}
 //#endregion
 //#region
 /**
@@ -10161,6 +11454,7 @@ function createRoomTracker(options) {
 		memberCount: 0,
 		roster: [],
 		locked: false,
+		flow: { kind: "plain" },
 		messages: [],
 		lastSeq: 0,
 		initialLoaded: false,
@@ -10221,10 +11515,22 @@ function createRoomTracker(options) {
 			return entry.roleId === other.roleId && entry.name === other.name && entry.description === other.description && entry.color === other.color && entry.memberStatus === other.memberStatus && entry.statusKind === other.statusKind && entry.model === other.model;
 		});
 	};
+	/**
+	* flow 内容比对（M28-6）：状态条数据源随 state 轮更新，但结构没变时沿用旧引用——
+	* 2s/6s 轮询不白重渲染状态条子树。逐字段深比而非只比引用：Host 每轮都给新对象，
+	* 引用比较恒「有变化」，等于没做变更检测。`outputs` 也在结构里（成员产出变化同样要重渲染）。
+	*/
+	const sameFlow = (left, right) => {
+		if (left === right) return true;
+		if (left.kind !== right.kind) return false;
+		if (left.kind === "plain") return true;
+		return JSON.stringify(left) === JSON.stringify(right);
+	};
 	const applyRoomState = (sessionId, parsed) => {
 		if (state.sessionId !== sessionId) return;
 		if (parsed.enabled) {
 			const rosterCount = parsed.roster.length;
+			const flow = sameFlow(state.flow, parsed.flow) ? state.flow : parsed.flow;
 			if (!state.enabled) {
 				publish({
 					enabled: true,
@@ -10232,6 +11538,7 @@ function createRoomTracker(options) {
 					memberCount: rosterCount,
 					roster: parsed.roster,
 					locked: parsed.locked,
+					flow,
 					messages: [],
 					lastSeq: 0,
 					initialLoaded: false,
@@ -10247,17 +11554,20 @@ function createRoomTracker(options) {
 						memberCount: rosterCount,
 						roster,
 						locked: parsed.locked,
+						flow,
 						messages: [],
 						lastSeq: 0,
 						initialLoaded: false
 					});
 					return;
 				}
+				if (roster === state.roster && flow === state.flow && parsed.locked === state.locked) return;
 				publish({
 					teamName: parsed.teamName,
 					memberCount: rosterCount,
 					roster,
-					locked: parsed.locked
+					locked: parsed.locked,
+					flow
 				});
 			}
 		} else if (state.enabled) publish({
@@ -10266,6 +11576,7 @@ function createRoomTracker(options) {
 			memberCount: 0,
 			roster: [],
 			locked: false,
+			flow: { kind: "plain" },
 			messages: [],
 			lastSeq: 0,
 			initialLoaded: false
@@ -10331,6 +11642,7 @@ function createRoomTracker(options) {
 				memberCount: 0,
 				roster: [],
 				locked: false,
+				flow: { kind: "plain" },
 				messages: [],
 				lastSeq: 0,
 				initialLoaded: false
@@ -10397,6 +11709,7 @@ function createRoomTracker(options) {
 				memberCount: 0,
 				roster: [],
 				locked: false,
+				flow: { kind: "plain" },
 				messages: [],
 				lastSeq: 0,
 				initialLoaded: false,
@@ -10480,6 +11793,8 @@ function apply(ctx, deps) {
 	const tracker = deps?.tracker ?? createRoomTracker({ api: createTaRoomApi() });
 	const heroApi = deps?.heroApi ?? createTaHeroApi();
 	const memberApi = deps?.memberApi ?? createTaMemberApi();
+	const flowApi = deps?.flowApi ?? createTaFlowApi();
+	const resetTeamApi = deps?.resetTeamApi ?? createTaResetTeamApi();
 	ctx.effect(() => () => {
 		tracker.dispose();
 		disposeTexts();
@@ -10503,7 +11818,9 @@ function apply(ctx, deps) {
 					useSession: typeof props.useSession === "function" ? props.useSession : void 0,
 					inputActions: props.inputActions,
 					useInput: typeof props.useInput === "function" ? props.useInput : void 0,
-					memberApi
+					memberApi,
+					flowApi,
+					resetTeamApi
 				})));
 				if (mentionDockDispose === null) mentionDockDispose = registerMentionDock();
 				return;
