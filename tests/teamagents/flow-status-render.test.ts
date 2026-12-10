@@ -35,6 +35,7 @@ import {
   INITIAL_FLOW_FOLD,
   settleFlowFold,
   splitTimer,
+  statusTitle,
   stopFailureText,
   useElapsed,
 } from '../../plugins/teamagents/src/ui/flow-status-bar.js';
@@ -96,6 +97,8 @@ function flowView(overrides: Partial<FlowView> = {}): FlowView {
     loopCount: 0,
     pending: false,
     task: '实现 M28-6',
+    pauseReason: null,
+    failedNodes: [],
     ...overrides,
   };
 }
@@ -241,6 +244,24 @@ describe('八态文案与 tone（§9.2 逐态一条）', () => {
     expect(html).toContain('data-tone="paused"');
   });
 
+  // M28-7：§9.2「paused … tooltip 原因」终于有数据（FlowRun.pauseReason → 视图模型 → title）
+  it('paused tooltip 用契约的 pauseReason（空则回退状态词；坏图不叠加）', () => {
+    const reason = '节点「代码开发」没有可用出口';
+    expect(statusTitle(vmOf(flowView({ nodeStatus: 'paused', pauseReason: reason })))).toBe(`已暂停 · ${reason}`);
+    expect(statusTitle(vmOf(flowView({ nodeStatus: 'paused', pauseReason: null })))).toBe('已暂停');
+    expect(statusTitle(vmOf(flowView({ nodeStatus: 'paused', pauseReason: '   ' })))).toBe('已暂停');
+    // 只有 paused 用原因：running / retrying / ended 仍是状态词本身
+    expect(statusTitle(vmOf(flowView()))).toBe('执行中 00:42');
+    expect(statusTitle(vmOf(flowView({ nodeStatus: 'ended', endReason: 'stopped', pauseReason: reason })))).toBe(
+      '已结束（手动停止）',
+    );
+    // 坏图：状态词里已经写了原因，不再叠加 pauseReason
+    const bad = vmOf(flowView({ graphOk: false, graphError: '快照缺失', nodeStatus: 'paused', pauseReason: reason }));
+    expect(statusTitle(bad)).toBe(bad.statusText);
+    // 渲染到位：状态字 title 就是 statusTitle
+    expect(renderBar(flowView({ nodeStatus: 'paused', pauseReason: reason }))).toContain(`title="已暂停 · ${reason}"`);
+  });
+
   it('ended：已结束 · 经过 3 个节点 在首行 / pill 用短词「已结束」/ 灰勾 dot / 按钮位换成「展开」', () => {
     const flow = flowView({
       nodeStatus: 'ended',
@@ -319,10 +340,28 @@ describe('轨道符号序列（§9.1 规则）', () => {
     expect(html).toContain('<span class="ta-flow-step-symbol" data-tone="error" aria-hidden="true">!</span>');
   });
 
-  it('failed 第一层兜底：视图若带了节点 id 列表 failed，非当前节点也能标 !', () => {
-    const flow = { ...flowView(), failed: ['n2'] } as unknown as FlowView;
+  it('failed 契约字段：failedNodes 里的节点即使不是当前节点也标 !（跨节点保留）', () => {
+    const flow = flowView({ failedNodes: ['n2'] });
     expect([...failedNodeIds(flow)]).toEqual(['n2']);
     expect(vmOf(flow).track[1]).toMatchObject({ symbol: '!', tone: 'error' });
+  });
+
+  // M28-7：`!` 优先用契约字段 failedNodes；字段取不到（旧快照 / 空）才回退「当前节点有 error 角色」
+  it('! 优先契约字段：failedNodes 有值时不再把当前节点的 error 角色补进来；为空才回退', () => {
+    const fallback = flowView({
+      failedNodes: [],
+      roles: [{ roleId: 'r1', name: '代码开发', keepSession: false, memberStatus: 'error' }],
+    });
+    expect([...failedNodeIds(fallback)]).toEqual(['n3']);
+
+    const contract = flowView({
+      failedNodes: ['n2'],
+      roles: [{ roleId: 'r1', name: '代码开发', keepSession: false, memberStatus: 'error' }],
+    });
+    expect([...failedNodeIds(contract)]).toEqual(['n2']);
+    expect(vmOf(contract).track[1]).toMatchObject({ symbol: '!' });
+    // 当前节点不再被当成失败（历史失败节点才是真相）→ 回到当前态 ◉
+    expect(vmOf(contract).track[2]).toMatchObject({ symbol: '◉', tone: 'current' });
   });
 
   it('⏸：waiting_branch / paused 的当前节点；其余已访问项仍是 ✓', () => {

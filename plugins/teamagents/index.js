@@ -3041,7 +3041,9 @@ function nextNode(graph, nodeId, branch) {
 * 状态推导（纯函数）：把「存储态 + 图」归一成状态条的八态。
 * - 无 run → `idle`；`ended` 是终态（记录保留到 disable / 新 start，坏图也不改）；
 * - 图快照解析不出来 / 当前节点已不在图里 → `paused`（坏图降级，§4.2 末两行）；
-* - 其余原样返回存储态。
+* - 存储态 `running` 且当前节点 `visitCounts > 1` → **`retrying`**（回边重跑，§9.2 八态里
+*   唯一「由引擎派生而不落库」的状态：存储态仍写 `running`，状态条/回执看到的是 `retrying`）；
+* - 其余原样返回。
 */
 function deriveStatus(run, graph) {
 	if (run === null) return "idle";
@@ -3049,6 +3051,7 @@ function deriveStatus(run, graph) {
 	if (graph === null) return "paused";
 	if (run.nodeId === null) return run.status === "idle" ? "idle" : "paused";
 	if (!graph.nodes.some((node) => node.id === run.nodeId)) return "paused";
+	if (run.status === "running" && (run.visitCounts[run.nodeId] ?? 0) > 1) return "retrying";
 	return run.status;
 }
 /** 八态的中文标签（三段式 state 段 / 播报可读性；与 §9.2 文案同口径） */
@@ -3124,7 +3127,9 @@ function parseFlowRun(raw) {
 		visitOrder: stringArrayOf(row.visitOrder),
 		loopCount: typeof row.loopCount === "number" && Number.isFinite(row.loopCount) ? row.loopCount : 0,
 		branchKeys: Array.isArray(row.branchKeys) ? stringArrayOf(row.branchKeys) : null,
-		branch: typeof row.branch === "string" ? row.branch : null
+		branch: typeof row.branch === "string" ? row.branch : null,
+		pauseReason: typeof row.pauseReason === "string" && row.pauseReason !== "" ? row.pauseReason : null,
+		failedNodes: stringArrayOf(row.failedNodes)
 	};
 }
 /** 读房间运行态（`''` / 坏 JSON = null = 未开始）；房间不存在也返回 null */
@@ -3263,7 +3268,9 @@ function flowSnapshot(db, roomId) {
 		visitCounts: run?.visitCounts ?? {},
 		loopCount: run?.loopCount ?? 0,
 		pending: nodeStatus === "waiting_branch",
-		task: run?.task ?? ""
+		task: run?.task ?? "",
+		pauseReason: run?.pauseReason ?? null,
+		failedNodes: run?.failedNodes ?? []
 	};
 }
 /**
@@ -3370,11 +3377,12 @@ function buildNodeTask(node, edges) {
 		"完成后如实汇报本步产出与结论；走哪条出口由 Lead 判断，不要自行推进流程。"
 	].join("\n");
 }
-/** 坏图/不可推进 → 暂停（§4.2：endReason 留空，播报一次「流程不可用」） */
+/** 坏图/不可推进 → 暂停（§4.2：endReason 留空，播报一次「流程不可用」；原因摘要落 `pauseReason`） */
 function pauseFlow(ctx, run, reason) {
 	const first = run.status !== "paused";
 	run.status = "paused";
 	run.branchKeys = null;
+	run.pauseReason = reason;
 	if (first) safePost(ctx, `流程不可用：${reason}；流程已暂停，不会再推进。`);
 }
 /** 错误文本（中断失败播报用；非 Error 也给出可读串） */
@@ -3572,11 +3580,13 @@ function newRun(task, now) {
 		pending: [],
 		settled: [],
 		failed: [],
+		failedNodes: [],
 		visitCounts: {},
 		visitOrder: [],
 		loopCount: 0,
 		branchKeys: null,
-		branch: null
+		branch: null,
+		pauseReason: null
 	};
 }
 /** 读房间并体检图；普通组 / 坏图各自抛三段式（§6.2） */
@@ -3800,6 +3810,7 @@ function forcePauseRun(deps, roomId, reason) {
 		const now = deps.now();
 		run.status = "paused";
 		run.branchKeys = null;
+		run.pauseReason = reason;
 		run.pending = [];
 		writeFlowRun(deps.db, roomId, run);
 		insertRoomMessage(deps.db, {
@@ -3834,7 +3845,10 @@ function settleOnce(deps, input) {
 			if (!run.pending.includes(input.roleId)) return;
 			run.pending = run.pending.filter((roleId) => roleId !== input.roleId);
 			if (!run.settled.includes(input.roleId)) run.settled.push(input.roleId);
-			if (!input.ok && !run.failed.includes(input.roleId)) run.failed.push(input.roleId);
+			if (!input.ok) {
+				if (!run.failed.includes(input.roleId)) run.failed.push(input.roleId);
+				if (run.nodeId !== null && !run.failedNodes.includes(run.nodeId)) run.failedNodes.push(run.nodeId);
+			}
 			if (run.pending.length > 0) {
 				writeFlowRun(deps.db, roomId, run);
 				return;

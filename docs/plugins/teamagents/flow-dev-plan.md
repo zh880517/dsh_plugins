@@ -1264,3 +1264,39 @@ export type MarkdownInline =
 3. **行内正则回溯**：新增 `em`/`del` 备选要界住量词（`[^*\n]{1,512}`），并保持 `INLINE_CORE` 的 URL 优先顺序。
 4. **主题**：样式只允许 token + `color-mix`（§11.4 护栏会把 M28-0 的 `.ta-md-*` 一起扫）。
 5. **折叠测量**：表格改变高度后 `ResizeObserver` 已覆盖；无需改折叠逻辑。
+
+## 19. 实施口径回写（M28-7）
+
+> M28-1..M28-7 已按本文件实现；下表只列**本文件里会被读错**的段落（全量差异见
+> [`design.md §34.12 / §35.7`](./design.md)）：原文 → 实现，**以实现为准**。
+> M28-7 另补了两个 `flow_run` 契约字段（`pauseReason` / `failedNodes`），改动落在 `src/flow.ts`、
+> `src/ui/flow-status.ts`、`src/ui/flow-status-bar.tsx`、`src/ui/room-logic.ts`。
+
+| 段落 | 原文（会被读错的写法） | 实现（以此为准） |
+|---|---|---|
+| §2.1 | `FlowNodeRole` 用 `name`；id 是 `n_<uuid8>` / `e_<uuid8>` | `FlowNodeRole` 用 **`roleId`**（角色库 id，改名不影响图）；节点/边 id 是 **`n_<n>` / `e_<n>`**（图内唯一，非 uuid） |
+| §2.3 | （design §34.3 的 SQL 段落容易被当成权威） | 迁移语句**顺序以本文件 §2.3 为准**：先加 `flow_graph/flow_run`，再删 loop/pipeline 列，最后 `DROP TABLE room_tasks` |
+| §3.2 | 标题写「规则表（10 条）」；`branchKey` 唯一性易读成全图唯一 | 实际是**12 条规则**（表里 12 行 / 16 个 issue code：`start-count` … `branch-desc-missing`、`role-invalid`、`dead-end`、`unreachable`、`too-large`、`self-loop`）；`branchKey` 唯一性是**同源**（每个节点内），不同节点可同名 `pass`；默认边 `branchKey` 恒 `'default'` |
+| §4.1 / §4.2 | `decide` / `stop` 也先跑 `validateFlowGraph` | 只有 **`start` 要求校验通过**；`decide` / `stop` 只要求图**可解析**（图在运行中变坏仍能推进/收尾，否则只剩死锁） |
+| §4.5 | 「命中 key（或 label）」易读成大小写不敏感 / 模糊匹配 | 只有**精确 key → 精确 label** 两级，**无大小写宽容**（`Pass` ≠ `pass`）；未知/空/`'default'` → 默认出口 + 回执 `note`；`branch-unknown` **永不产出** |
+| §4.6 | `stop` 时「按当前节点同样处理不保留角色」 | `stop` **只重置 `pending` 角色**：`waiting_branch` 停止时已结算的 `keepSession=false` 角色已在离开节点时重置；未绑定本节点的角色不动；中断失败只播报、不改控制流 |
+| §5 | 五段判定（普通组 / 坏图 / 未开始或已结束 / 节点内角色 / 拒绝） | 还有**第六段防御**：图合法但 `run.nodeId` 不在图里 → 放行 + 专用播报（与「坏图」文案区分） |
+| §6.1 | team 视图 `hasGraph` + `graph?` | 列表行实际字段：`kind` / `storedKind` / `graphError` / `nodeCount` / `edgeCount` / `usedByRooms` / `memberCount`（**不含 graph**）；`GET /teams/:id` 是唯一带 graph 的读路径；坏图 flow 组读路径 `kind` 降级 `plain` 但保留 `storedKind:'flow'` + `graphError`（修只能 `update {kind:'flow', graph}`） |
+| §6.2 | 错误码含 `branch-unknown`、运行态失败抛异常 | 运行态失败走 **`{ok:false, error:{code,summary,hint,state}}` 回执**（不抛）；只有参数姿势错误（未知 action）才抛；`branch-unknown` 在枚举里但永不产出；`decide` 的 `reason` 落 system 播报 |
+| §6.3 | 删除 `/rebuild` 等旧路由 | 实际路由：`/teams[/:id|/duplicate]`、`/sessions/:id[/enable|/disable|/messages|/interrupt|/reset-team|/flow-run]`；`/teams/:id` 带完整 graph；flow 组复制走 `POST /teams/duplicate`（立即创建、图深拷贝 + id 重生） |
+| §6.4 | `RoomFlowView` 字段表 | 实际另有本轮新增的 **`pauseReason: string \| null`** 与 **`failedNodes: string[]`**；客户端缺字段按 `null` / `[]` 归一（**不整包降级**）；`roles[]` 带 `roleId` |
+| §7.1 | 编辑态装载失败「不进入编辑器」 | 装载失败**仍进入**空画布 + 顶部 banner + 保存禁用；**create 保存成功后切 edit**（后续 PUT 同一 id，不重复 POST） |
+| §7.3 | 名称 ≤60 / 身份描述 ≤200 当作服务端校验 | 这两条是**客户端**约束（Host 只挡空名）；团队约定 4000 两端同口径 |
+| §8.7 | `position` 夹在 `0..4000 / 0..3000` | 夹取口径是「**节点整体不出世界层**」：`x ∈ 0..3832`、`y ∈ 0..2936`（world 4000×3000 减节点 168×64） |
+| §8.8 | 重连「两端出现圆点」 | 重连**只拖目标端**（改 `to`、不新增边、不改源）；面板「＋ 添加出口」与拖拽共用同一条 `connectNodes` |
+| §8.14 | 「标题不压栈」= 面板输入不落图 | 属性面板草稿在**切换选中 / 所有 mutation 入口 / 保存前** flush 落图并计入 dirty（连续输入仍按 500ms/300ms 合并一条历史） |
+| §8.17 | 保存后 `onSaved` + 留在编辑器 | 一致；补充：**create（新建）保存成功后切到 edit**（之后走 PUT 同一 id），仍然留驻编辑器 |
+| §9.1 | 当前节点 `◉` 优先于 `visitCounts>1` 的 `↺`；`ended.visits = visitOrder.length` | 轨道优先级：**`ended → ! → 当前卡住态(⏸) → 当前 retrying(↺n) → 回边(↺n) → 当前(◉/✓) → 已访问 ✓ → ○`**；`ended.visits` 由 `visitCounts` 推导（视图不下发 `visitOrder`） |
+| §9.2 | 八态都作为持久态；`retrying` 由存储态写入 | `waiting_dispatch` / `done` **不作为持久态**出现（同一事务内被覆盖），两态由客户端视图模型支持并单测；**`retrying` 由引擎派生**（存储态 `running` + `visitCounts[nodeId] > 1`）；`paused` 的 tooltip 用 `flow_run.pauseReason` |
+| §9.4 | 轨道「节点数 > 8 时横向滚动」 | 一致（阈值 **>8**）；`flow-ux.md` §5.1 的「超过 12 个」作废 |
+| §9.6 | chip `title` = 固定 hint | hover 显示「**显示文案：分支说明**」，说明为空才回落到静态 hint |
+| §10 | i18n 键表 | 表外还新增了 `flow.status.*` / `flow.role.status.*` / `groups.*` / `flow.editor.*` 等成套键（表内键均已在位，按实现为准） |
+| §11.5 | 类名清单（编辑器 / 状态条两组） | 实现另有 **`.ta-flow-toolbar-status`**（编辑器状态字，避免与状态条 `.ta-flow-status` 冲突）、`.ta-flow-dot` / `.ta-flow-tag` / `.ta-flow-step-*` / `.ta-flow-role*` / `.ta-flow-branches` / `.ta-flow-live` / `.ta-flow-bar-*` / `.ta-flow-folded-btn`；`.ta-memberbar-reset*` 也在 `/* == flow-ui == */` 段内 |
+| §12.3 | 删除清单含 `tools-reset.test.ts` | 该文件**未删除**：`teamagents_reset_team` 保留并被重写（去掉 pipeline 分支），测试仍绿 |
+| §18.4 | 表格分隔行 `{3,}` 连字符；行短补齐 | 分隔行**每列 ≥1 连字符**（GFM）；**表头列数 ≥ 分隔行列数**（否则按段落），缺的分隔列对齐按 `left`；表头定列数，行短补齐、行多截断 |
+| §18.5 | `para` 渲染成 `<div>` | 实际是 **`<p class="ta-md-para">`**；空引用丢弃（不渲染空 `<blockquote>`）、CRLF/裸 CR 归一 `\n`（见 design §35.7） |

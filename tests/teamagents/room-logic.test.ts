@@ -391,6 +391,29 @@ describe('parseRoomFlowView：契约容错（M28-6 / §6.4）', () => {
     expect(parsed.outputs).toEqual([]);
   });
 
+  // M28-7：pauseReason / failedNodes 是契约新增字段，旧快照没有 → 按 null / [] 归一（不整包降级）
+  it('M28-7 新增字段容错：pauseReason 缺失/坏值 → null，failedNodes 缺失/坏行 → []', () => {
+    const missing = parseRoomFlowView({ ...flowView(), pauseReason: undefined, failedNodes: undefined });
+    expect(missing.kind).toBe('flow');
+    if (missing.kind !== 'flow') return;
+    expect(missing.pauseReason).toBeNull();
+    expect(missing.failedNodes).toEqual([]);
+
+    const kept = parseRoomFlowView(
+      flowView({ pauseReason: '节点「代码开发」没有可用出口', failedNodes: ['n1', 3, '', null, 'n2'] }),
+    );
+    expect(kept.kind).toBe('flow');
+    if (kept.kind !== 'flow') return;
+    expect(kept.pauseReason).toBe('节点「代码开发」没有可用出口');
+    expect(kept.failedNodes).toEqual(['n1', 'n2']);
+
+    const brokenShape = parseRoomFlowView(flowView({ pauseReason: 7, failedNodes: { n1: 1 } }));
+    expect(brokenShape.kind).toBe('flow');
+    if (brokenShape.kind !== 'flow') return;
+    expect(brokenShape.pauseReason).toBeNull();
+    expect(brokenShape.failedNodes).toEqual([]);
+  });
+
   it('行数组与计数按条容错：坏行/坏计数跳过，整包仍是 flow', () => {
     const parsed = parseRoomFlowView(
       flowView({

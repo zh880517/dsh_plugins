@@ -254,6 +254,8 @@ function readCount(value: unknown): number | null {
  *   整块不渲染，也不拿半截数据画轨道（节点推进会错位、进度会撒谎）；
  * - **展示型字段**（nodeTitle/graphError/三个时间戳/endReason/nodePrompt/task/outputs）缺失或
  *   类型不对按空值归一——它们不影响推进的正确性；
+ * - M28-7 新增的 `pauseReason` / `failedNodes` 同样按展示型容错：缺失 → `null` / `[]`，
+ *   **不**整包降级（v1.13 快照 / 旧 Host 仍能画状态条，只是暂停 tooltip 与 `!` 退化）；
  * - 行数组（nodeOrder/roles/branches/outputs）与 visitCounts **按行容错**：坏行/坏计数跳过，
  *   与 roster 同口径（一行畸形不该让状态条整块消失）。
  */
@@ -330,6 +332,13 @@ export function parseRoomFlowView(raw: unknown): RoomFlowView {
   }
 
   const endReason = readString(raw.endReason);
+  // M28-7：暂停原因摘要 + 历史失败节点（缺失/非字符串 → null / []，不整包降级）
+  const failedNodes: string[] = [];
+  if (Array.isArray(raw.failedNodes)) {
+    for (const item of raw.failedNodes) {
+      if (typeof item === 'string' && item !== '') failedNodes.push(item);
+    }
+  }
   return {
     kind: 'flow',
     groupName,
@@ -353,6 +362,8 @@ export function parseRoomFlowView(raw: unknown): RoomFlowView {
     loopCount,
     pending: raw.pending,
     task: readString(raw.task) ?? '',
+    pauseReason: readString(raw.pauseReason),
+    failedNodes,
   };
 }
 

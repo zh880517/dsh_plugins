@@ -168,7 +168,7 @@ describe('hero 选择浮层（pickerOpen 接线回归 + 内容）', () => {
     expect(html).toContain('role="dialog"');
     expect(html).toContain('aria-modal="true"');
     expect(html).toContain('选择角色群组');
-    expect(html).toContain('选一个预分组');
+    expect(html).toContain('选一个任务组');
     expect(html).toContain('读取中');
     expect(html).toContain('取消');
   });
@@ -274,7 +274,7 @@ describe('HeroTeamsList（分组列表分支）', () => {
     const html = renderToStaticMarkup(
       React.createElement(HeroTeamsList, { t: tr(), teams: [], roles: [], hasAnyRoles: false, busy: false, onPick: () => undefined, onManual: () => undefined }),
     );
-    expect(html).toContain('还没有预分组');
+    expect(html).toContain('还没有任务组');
     expect(html).toContain('TeamAgents 配置页创建');
     expect(html).not.toContain('手动选角色');
   });

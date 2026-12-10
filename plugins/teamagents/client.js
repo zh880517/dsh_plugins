@@ -96,7 +96,7 @@ var ZH = {
 	"roles.copy.source": "根据角色「{name}」复制；保存后才创建新角色，取消无副作用。",
 	"roles.delete": "删除",
 	"roles.empty.title": "还没有角色",
-	"roles.empty.hint": "空库起步，没有预置数据。创建第一个角色：填写身份描述与职责提示词，保存后就能在预分组里编排它。",
+	"roles.empty.hint": "空库起步，没有预置数据。创建第一个角色：填写身份描述与职责提示词，保存后就能在任务组里编排它。",
 	"roles.badge.enabled": "启用",
 	"roles.badge.disabled": "已停用",
 	"roles.avatar": "头像",
@@ -125,11 +125,11 @@ var ZH = {
 	"roles.model.line": "模型：{line}",
 	"roles.sort": "排序 {sort}",
 	"roles.delete.title": "删除角色「{name}」？",
-	"roles.delete.body": "删除仅影响此后开启的会话；已开启的房间继续使用启用时的快照。该角色会同时被移出仍引用它的预分组。",
+	"roles.delete.body": "删除仅影响此后开启的会话；已开启的房间继续使用启用时的快照。该角色会同时被移出仍引用它的任务组。",
 	"roles.delete.cancel": "取消",
 	"roles.delete.confirm": "删除",
 	"roles.deleted": "已删除「{name}」",
-	"roles.deleted.removed": "已删除「{name}」，并被移出 {count} 个预分组",
+	"roles.deleted.removed": "已删除「{name}」，并被移出 {count} 个任务组",
 	"groups.plain.title": "普通任务组",
 	"groups.plain.hint": "表单配置角色与团队约定，由 Lead 自行编排",
 	"groups.plain.new": "＋ 新建普通任务组",
@@ -347,9 +347,9 @@ var ZH = {
 	"hero.chip.reselect": "改选",
 	"hero.chip.disable": "关闭群聊",
 	"hero.picker.title": "选择角色群组",
-	"hero.picker.subtitle": "选一个预分组，把这个会话升级成角色群聊；也可以手动挑选角色。",
-	"hero.picker.empty.title": "还没有预分组",
-	"hero.picker.empty.hint": "预分组在 TeamAgents 配置页创建：把常用角色编成阵容，新建会话时一键开启群聊。",
+	"hero.picker.subtitle": "选一个任务组，把这个会话升级成角色群聊；也可以手动挑选角色。",
+	"hero.picker.empty.title": "还没有任务组",
+	"hero.picker.empty.hint": "任务组在 TeamAgents 配置页创建：把常用角色编成阵容，新建会话时一键开启群聊。",
 	"hero.picker.manual": "手动选角色",
 	"hero.picker.noRolesTitle": "还没有可选角色",
 	"hero.picker.noRoles": "还没有可选角色：先在 TeamAgents 配置页的「角色」视图里创建。",
@@ -425,7 +425,7 @@ var ZH = {
 	"role.color.amber": "琥珀色",
 	"role.color.red": "红色",
 	"role.color.deepseek": "DeepSeek 蓝",
-	"form.color.hint": "用于头像染色、预分组卡片色点与消息气泡边的颜色。",
+	"form.color.hint": "用于头像染色、任务组卡片色点与消息气泡边的颜色。",
 	"form.prompt": "职责提示词",
 	"form.prompt.hint": "角色章程：这个角色负责什么、按什么方式干活。",
 	"form.agentPreset": "Agent 组合",
@@ -467,7 +467,7 @@ var ZH = {
 	"team.members.down": "下移",
 	"team.members.remove": "移除",
 	"team.name.hint": "建议简短：配置页与选择浮层里长名字会被截断。",
-	"team.description.hint": "建议简短：显示在预分组卡片上。",
+	"team.description.hint": "建议简短：显示在任务组卡片上。",
 	"team.prompt": "团队约定（可选）",
 	"team.prompt.count": "{count} / {max} 字符",
 	"team.prompt.hint": "整条流程的公共约定（流程、交接、产物落点、术语与门禁口径）；开房时固化进房间，Lead 与每位成员都会看到。留空 = 不注入；之后改分组不影响已开启房间。",
@@ -8035,6 +8035,8 @@ function readCount(value) {
 *   整块不渲染，也不拿半截数据画轨道（节点推进会错位、进度会撒谎）；
 * - **展示型字段**（nodeTitle/graphError/三个时间戳/endReason/nodePrompt/task/outputs）缺失或
 *   类型不对按空值归一——它们不影响推进的正确性；
+* - M28-7 新增的 `pauseReason` / `failedNodes` 同样按展示型容错：缺失 → `null` / `[]`，
+*   **不**整包降级（v1.13 快照 / 旧 Host 仍能画状态条，只是暂停 tooltip 与 `!` 退化）；
 * - 行数组（nodeOrder/roles/branches/outputs）与 visitCounts **按行容错**：坏行/坏计数跳过，
 *   与 roster 同口径（一行畸形不该让状态条整块消失）。
 */
@@ -8117,6 +8119,10 @@ function parseRoomFlowView(raw) {
 		});
 	}
 	const endReason = readString(raw.endReason);
+	const failedNodes = [];
+	if (Array.isArray(raw.failedNodes)) {
+		for (const item of raw.failedNodes) if (typeof item === "string" && item !== "") failedNodes.push(item);
+	}
 	return {
 		kind: "flow",
 		groupName,
@@ -8139,7 +8145,9 @@ function parseRoomFlowView(raw) {
 		visitCounts,
 		loopCount,
 		pending: raw.pending,
-		task: readString(raw.task) ?? ""
+		task: readString(raw.task) ?? "",
+		pauseReason: readString(raw.pauseReason),
+		failedNodes
 	};
 }
 /**
@@ -9407,7 +9415,8 @@ function emptyFlowStatus() {
 		branches: [],
 		track: [],
 		loopCount: 0,
-		ended: null
+		ended: null,
+		pauseReason: null
 	};
 }
 /**
@@ -9465,14 +9474,13 @@ function countVisitedNodes(flow) {
 	return flow.nodeOrder.filter((node) => visitCount(counts[node.id]) > 0).length;
 }
 /**
-* failed 节点（§9.1「该节点在 failed 非空 → !」）：契约没下发 `failed`，两层兜底——
-* ① 若未来 Host 在视图里补上节点 id 数组 `failed`，直接采信；
-* ② 否则只有**当前节点**能判：它有角色的 memberStatus 是 `error` 即视为出错
-*   （运行态 `FlowRun.failed` 记的正是这些失败结算的角色）。
+* failed 节点（§9.1「该节点在 failed 非空 → !」）：M28-7 起契约字段是 `flow.failedNodes`
+* （宿主在失败结算时记当前节点、跨节点保留）——**优先**用它；字段缺失（旧快照 / 旧 Host）才退回
+* 「当前节点有角色处于 error」这条同源信号。两条都拿不到 → 空集。
 */
 function failedNodeIds(flow) {
 	if (flow.kind !== "flow") return /* @__PURE__ */ new Set();
-	const raw = flow.failed;
+	const raw = flow.failedNodes;
 	if (Array.isArray(raw)) {
 		const ids = /* @__PURE__ */ new Set();
 		for (const item of raw) if (typeof item === "string" && item !== "") ids.add(item);
@@ -9651,7 +9659,8 @@ function deriveFlowStatus(flow, now, t) {
 		branches: [],
 		track: [],
 		loopCount: flow.loopCount,
-		ended: null
+		ended: null,
+		pauseReason: flow.pauseReason ?? null
 	};
 	return {
 		visible: true,
@@ -9668,7 +9677,8 @@ function deriveFlowStatus(flow, now, t) {
 		branches: flow.branches.map((branch) => branchChipOf(branch.key, branch.label, branch.description, branch.isDefault, t)),
 		track: trackOf(flow, failedNodeIds(flow), retryCount),
 		loopCount: flow.loopCount,
-		ended
+		ended,
+		pauseReason: flow.pauseReason ?? null
 	};
 }
 /** 容器宽度 → 是否挂 compact（纯判定，ResizeObserver 回调与测试共用） */
@@ -9758,6 +9768,16 @@ function stopFailureText(view, t) {
 	if (view.kind === "network") return t("error.network");
 	if (view.kind === "unrecognized") return t("error.unrecognized", { status: view.status });
 	return t("error.unknown");
+}
+/**
+* 状态字的 tooltip（§9.2「paused … tooltip 原因」）：`paused` 优先给运行的暂停原因摘要
+* （`FlowStatusVM.pauseReason`，来自 `FlowRun.pauseReason`）；缺失/空串/非暂停态回退到状态词本身
+* （旧快照、`graphOk=false` 的坏图原因已经写在状态词里，不再叠加）。
+*/
+function statusTitle(vm) {
+	const reason = vm.pauseReason;
+	if (vm.status !== "paused" || !vm.graphOk || reason === null || reason.trim() === "") return vm.statusText;
+	return `${vm.statusText} · ${reason}`;
 }
 /**
 * chip 成员状态词 → 词条（§9.2「未启动」/ §15-06 稿的紧凑语域：运行中 / 未启动 / 空闲 / 已重置 /
@@ -9924,7 +9944,7 @@ function FlowStatusBarView(props) {
 	}, branch.label))), /* @__PURE__ */ react.createElement("span", {
 		className: "ta-flow-status",
 		"data-tone": vm.tone,
-		title: vm.statusText
+		title: statusTitle(vm)
 	}, /* @__PURE__ */ react.createElement("span", { className: "ta-flow-status-word" }, pillWord), timer !== null && /* @__PURE__ */ react.createElement("span", {
 		className: "ta-flow-timer",
 		"aria-hidden": "true"

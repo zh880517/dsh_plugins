@@ -125,6 +125,17 @@ export function stopFailureText(view: ErrorView, t: Translate): string {
 }
 
 /**
+ * 状态字的 tooltip（§9.2「paused … tooltip 原因」）：`paused` 优先给运行的暂停原因摘要
+ * （`FlowStatusVM.pauseReason`，来自 `FlowRun.pauseReason`）；缺失/空串/非暂停态回退到状态词本身
+ * （旧快照、`graphOk=false` 的坏图原因已经写在状态词里，不再叠加）。
+ */
+export function statusTitle(vm: FlowStatusVM): string {
+  const reason = vm.pauseReason;
+  if (vm.status !== 'paused' || !vm.graphOk || reason === null || reason.trim() === '') return vm.statusText;
+  return `${vm.statusText} · ${reason}`;
+}
+
+/**
  * chip 成员状态词 → 词条（§9.2「未启动」/ §15-06 稿的紧凑语域：运行中 / 未启动 / 空闲 / 已重置 /
  * 已结束 / 出错）。与成员栏徽标（members.status.*，含「已重置（还未激活）」这类完整文案）分开：
  * 顶栏 chip 是窄语域，完整文案会把角色行撑爆。
@@ -350,7 +361,7 @@ export function FlowStatusBarView(props: {
             ))}
           </span>
         )}
-        <span className="ta-flow-status" data-tone={vm.tone} title={vm.statusText}>
+        <span className="ta-flow-status" data-tone={vm.tone} title={statusTitle(vm)}>
           <span className="ta-flow-status-word">{pillWord}</span>
           {timer !== null && (
             <span className="ta-flow-timer" aria-hidden="true">

@@ -47,7 +47,7 @@ const ZH: Record<string, string> = {
   'roles.copy.source': '根据角色「{name}」复制；保存后才创建新角色，取消无副作用。',
   'roles.delete': '删除',
   'roles.empty.title': '还没有角色',
-  'roles.empty.hint': '空库起步，没有预置数据。创建第一个角色：填写身份描述与职责提示词，保存后就能在预分组里编排它。',
+  'roles.empty.hint': '空库起步，没有预置数据。创建第一个角色：填写身份描述与职责提示词，保存后就能在任务组里编排它。',
   'roles.badge.enabled': '启用',
   'roles.badge.disabled': '已停用',
   // M11（§21 / D40、D42）：内置卡通人头像——角色 = 头像造型 × 颜色 token（空串 = 自动散列）
@@ -78,11 +78,11 @@ const ZH: Record<string, string> = {
   'roles.model.line': '模型：{line}',
   'roles.sort': '排序 {sort}',
   'roles.delete.title': '删除角色「{name}」？',
-  'roles.delete.body': '删除仅影响此后开启的会话；已开启的房间继续使用启用时的快照。该角色会同时被移出仍引用它的预分组。',
+  'roles.delete.body': '删除仅影响此后开启的会话；已开启的房间继续使用启用时的快照。该角色会同时被移出仍引用它的任务组。',
   'roles.delete.cancel': '取消',
   'roles.delete.confirm': '删除',
   'roles.deleted': '已删除「{name}」',
-  'roles.deleted.removed': '已删除「{name}」，并被移出 {count} 个预分组',
+  'roles.deleted.removed': '已删除「{name}」，并被移出 {count} 个任务组',
   // —— 分组视图：普通任务组 / 流程任务组两区块（M28-4）——
   // 两区块没有类型切换控件，各自「新建」；卡片操作 plain → 编辑/复制/删除、flow → 编辑流程图/复制/删除。
   'groups.plain.title': '普通任务组',
@@ -317,9 +317,9 @@ const ZH: Record<string, string> = {
   'hero.chip.reselect': '改选',
   'hero.chip.disable': '关闭群聊',
   'hero.picker.title': '选择角色群组',
-  'hero.picker.subtitle': '选一个预分组，把这个会话升级成角色群聊；也可以手动挑选角色。',
-  'hero.picker.empty.title': '还没有预分组',
-  'hero.picker.empty.hint': '预分组在 TeamAgents 配置页创建：把常用角色编成阵容，新建会话时一键开启群聊。',
+  'hero.picker.subtitle': '选一个任务组，把这个会话升级成角色群聊；也可以手动挑选角色。',
+  'hero.picker.empty.title': '还没有任务组',
+  'hero.picker.empty.hint': '任务组在 TeamAgents 配置页创建：把常用角色编成阵容，新建会话时一键开启群聊。',
   'hero.picker.manual': '手动选角色',
   'hero.picker.noRolesTitle': '还没有可选角色',
   'hero.picker.noRoles': '还没有可选角色：先在 TeamAgents 配置页的「角色」视图里创建。',
@@ -418,7 +418,7 @@ const ZH: Record<string, string> = {
   'role.color.red': '红色',
   'role.color.deepseek': 'DeepSeek 蓝',
   // M5-2 P1-10：色板区块 hint——说明颜色用在哪（不再只有悬停 title）
-  'form.color.hint': '用于头像染色、预分组卡片色点与消息气泡边的颜色。',
+  'form.color.hint': '用于头像染色、任务组卡片色点与消息气泡边的颜色。',
   'form.prompt': '职责提示词',
   'form.prompt.hint': '角色章程：这个角色负责什么、按什么方式干活。',
   // M9（§20.3）：角色「Agent 组合」——preset 决定该角色子会话的 persona / 工具 / 技能作用域
@@ -466,7 +466,7 @@ const ZH: Record<string, string> = {
   'team.members.remove': '移除',
   // M5-2 #6：客户端不再限长（服务端只受 2MiB body 限制）——给「建议简短」提示
   'team.name.hint': '建议简短：配置页与选择浮层里长名字会被截断。',
-  'team.description.hint': '建议简短：显示在预分组卡片上。',
+  'team.description.hint': '建议简短：显示在任务组卡片上。',
   // M16（§26.4 / D71）：分组级团队约定——空 = 不注入；开房时快照进房间，之后改分组不影响已开房间
   'team.prompt': '团队约定（可选）',
   'team.prompt.count': '{count} / {max} 字符',

@@ -175,7 +175,7 @@ describe('角色表单', () => {
     expect(html).toContain('title="蓝色"');
     expect(html).not.toContain('title="blue"'); // 此前 label 的 title 是 token 本身
     // M11：颜色现在先用在「头像染色」上（成员栏色点已被头像替代），hint 随之如实改写
-    expect(html).toContain('用于头像染色、预分组卡片色点与消息气泡边');
+    expect(html).toContain('用于头像染色、任务组卡片色点与消息气泡边');
     // 键盘聚焦可见：样式表里有 :has(input:focus-visible)/:focus-within 焦点环
     const styles = fs.readFileSync(path.resolve(import.meta.dirname, '..', '..', 'plugins', 'teamagents', 'src', 'styles.tsx'), 'utf8');
     expect(styles).toContain('.ta-swatch:focus-within{outline:2px solid');
@@ -347,7 +347,7 @@ describe('分组表单（成员有序多选 + 上移/下移）', () => {
     );
     expect(html).not.toContain('maxlength');
     expect(html).toContain('建议简短：配置页与选择浮层里长名字会被截断。');
-    expect(html).toContain('建议简短：显示在预分组卡片上。');
+    expect(html).toContain('建议简短：显示在任务组卡片上。');
   });
 
   it('无角色可选时提示先去建角色；候选耗尽时提示全部已加入', () => {

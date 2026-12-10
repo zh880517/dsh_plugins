@@ -78,11 +78,22 @@ export interface FlowRun {
   pending: string[];
   settled: string[];
   failed: string[];
+  /**
+   * 历史失败节点（M28-7 / §9.4 的 `!` 数据源）：某角色结算 `ok=false` 时把**当前节点 id**
+   * 追加（去重）。`failed` 是角色 id 且每次进节点清空——历史失败节点要靠这份才标得出来。
+   * `start` 时清空；旧 run 读成 `[]`。
+   */
+  failedNodes: string[];
   visitCounts: Record<string, number>;
   visitOrder: string[];
   loopCount: number;
   branchKeys: string[] | null;
   branch: string | null;
+  /**
+   * 暂停原因摘要（M28-7 / §9.2「paused … tooltip 原因」）：`pauseFlow` 时写入，`start` 时清空；
+   * 旧 run / 非暂停态读成 `null`（回退状态词文案）。
+   */
+  pauseReason: string | null;
 }
 
 /** 状态条角色 chip 行（§6.4；`memberStatus` 原样透出，含 'reset'） */
@@ -140,6 +151,10 @@ export type RoomFlowView =
       loopCount: number;
       pending: boolean;
       task: string;
+      /** 暂停原因摘要（`pauseReason`，null = 非暂停或旧 run；状态条 paused tooltip 用） */
+      pauseReason: string | null;
+      /** 历史失败节点 id（`failedNodes`；轨道 `!` 的契约字段，空数组 = 没有失败过） */
+      failedNodes: string[];
     };
 
 /**
@@ -272,7 +287,9 @@ export function nextNode(graph: FlowGraph, nodeId: string, branch?: string | nul
  * 状态推导（纯函数）：把「存储态 + 图」归一成状态条的八态。
  * - 无 run → `idle`；`ended` 是终态（记录保留到 disable / 新 start，坏图也不改）；
  * - 图快照解析不出来 / 当前节点已不在图里 → `paused`（坏图降级，§4.2 末两行）；
- * - 其余原样返回存储态。
+ * - 存储态 `running` 且当前节点 `visitCounts > 1` → **`retrying`**（回边重跑，§9.2 八态里
+ *   唯一「由引擎派生而不落库」的状态：存储态仍写 `running`，状态条/回执看到的是 `retrying`）；
+ * - 其余原样返回。
  */
 export function deriveStatus(run: FlowRun | null, graph: FlowGraph | null): NodeStatus {
   if (run === null) return 'idle';
@@ -280,6 +297,7 @@ export function deriveStatus(run: FlowRun | null, graph: FlowGraph | null): Node
   if (graph === null) return 'paused';
   if (run.nodeId === null) return run.status === 'idle' ? 'idle' : 'paused';
   if (!graph.nodes.some((node) => node.id === run.nodeId)) return 'paused';
+  if (run.status === 'running' && (run.visitCounts[run.nodeId] ?? 0) > 1) return 'retrying';
   return run.status;
 }
 
@@ -370,6 +388,9 @@ function parseFlowRun(raw: string): FlowRun | null {
     loopCount: typeof row.loopCount === 'number' && Number.isFinite(row.loopCount) ? row.loopCount : 0,
     branchKeys: Array.isArray(row.branchKeys) ? stringArrayOf(row.branchKeys) : null,
     branch: typeof row.branch === 'string' ? row.branch : null,
+    // 旧 run（M28-6 及以前）没有这两个字段：读成 null / []，不整包降级
+    pauseReason: typeof row.pauseReason === 'string' && row.pauseReason !== '' ? row.pauseReason : null,
+    failedNodes: stringArrayOf(row.failedNodes),
   };
 }
 
@@ -526,6 +547,8 @@ export function flowSnapshot(db: SqlDatabase, roomId: string): RoomFlowView {
     loopCount: run?.loopCount ?? 0,
     pending: nodeStatus === 'waiting_branch',
     task: run?.task ?? '',
+    pauseReason: run?.pauseReason ?? null,
+    failedNodes: run?.failedNodes ?? [],
   };
 }
 
@@ -686,11 +709,12 @@ function buildNodeTask(node: FlowNode, edges: readonly FlowEdge[]): string {
   return lines.join('\n');
 }
 
-/** 坏图/不可推进 → 暂停（§4.2：endReason 留空，播报一次「流程不可用」） */
+/** 坏图/不可推进 → 暂停（§4.2：endReason 留空，播报一次「流程不可用」；原因摘要落 `pauseReason`） */
 function pauseFlow(ctx: EngineCtx, run: FlowRun, reason: string): void {
   const first = run.status !== 'paused';
   run.status = 'paused';
   run.branchKeys = null;
+  run.pauseReason = reason;
   if (first) safePost(ctx, `流程不可用：${reason}；流程已暂停，不会再推进。`);
 }
 
@@ -905,11 +929,13 @@ function newRun(task: string, now: string): FlowRun {
     pending: [],
     settled: [],
     failed: [],
+    failedNodes: [],
     visitCounts: {},
     visitOrder: [],
     loopCount: 0,
     branchKeys: null,
     branch: null,
+    pauseReason: null,
   };
 }
 
@@ -1238,6 +1264,7 @@ function forcePauseRun(deps: FlowDeps, roomId: string, reason: string): void {
     const now = deps.now();
     run.status = 'paused';
     run.branchKeys = null;
+    run.pauseReason = reason;
     // 修复轮 F3：暂停即清空 pending——残留待结算项会让「已暂停」的 run 被迟到事件推进
     run.pending = [];
     writeFlowRun(deps.db, roomId, run);
@@ -1273,7 +1300,12 @@ function settleOnce(deps: FlowDeps, input: { roomId: string; roleId: string; ok:
       if (!run.pending.includes(input.roleId)) return;
       run.pending = run.pending.filter((roleId) => roleId !== input.roleId);
       if (!run.settled.includes(input.roleId)) run.settled.push(input.roleId);
-      if (!input.ok && !run.failed.includes(input.roleId)) run.failed.push(input.roleId);
+      if (!input.ok) {
+        if (!run.failed.includes(input.roleId)) run.failed.push(input.roleId);
+        // 历史失败节点（§9.4 的 `!`）：记**当前节点**（去重），`enterNode` 不清它——
+        // 只有 `start` 建新 run 时才归零，这样推进到下一节点后失败仍标得出来。
+        if (run.nodeId !== null && !run.failedNodes.includes(run.nodeId)) run.failedNodes.push(run.nodeId);
+      }
       if (run.pending.length > 0) {
         writeFlowRun(deps.db, roomId, run);
         return;

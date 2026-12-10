@@ -394,8 +394,8 @@ describe('teamagents_flow_run：四个 action 的成功回执（§6.2）', () =>
       expect(decided.ok).toBe(true);
       expect(typeof decided.note).toBe('string');
       expect(decided.note).toContain('默认出口');
-      // default 边是回边 → 回到开发节点（loopCount 记 1）
-      expect(decided.flow).toMatchObject({ nodeId: 'n2', nodeStatus: 'running', loopCount: 1 });
+      // default 边是回边 → 回到开发节点（loopCount 记 1）；第二次进入 = 引擎派生的 retrying
+      expect(decided.flow).toMatchObject({ nodeId: 'n2', nodeStatus: 'retrying', loopCount: 1 });
     } finally {
       await teardown(h);
     }

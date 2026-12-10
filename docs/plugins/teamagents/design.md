@@ -1,13 +1,20 @@
 # TeamAgents — 角色化多 Agent 群聊协作插件 · 设计文档
 
 日期：2026-12-01（v2：按用户交互修订重写——房间=开启功能的普通会话；独立页面仅配置；群聊/成员列表/@按钮挂会话页槽位）
-状态：已实施 M1–M13（v1.7.0；v1.0.1 为总审修复波——CORS 按 Origin 分层、代码 span 路由同边界、重放对齐兜底；v1.1.0 新增 AI 配置管理工具，M7-2 修正关闭群聊文案；M8–M12 分别为一次性任务成员、角色 preset、数据根、角色头像、开发流水线；**v1.7.0（M13）新增分组级成员会话策略 override**——同一角色在不同预分组里可分别设为单任务/常驻，§23 / D60–D61）
+状态：已实施 M1–M28（**v1.14.0**：普通任务组 / 流程任务组二分 + 流程图编辑器 + 流程运行引擎 + 房间节点执行状态条 + 气泡 Markdown 渲染，§34 / §35；v1.14 起移除了开发流水线、循环与方案审阅门、分组级会话策略 / `lifecycle`、一次性任务成员与 `/rebuild`——见下方 ⚠ 说明）
 适用范围：`plugins/teamagents/`
 图示：关键流程用 Mermaid 内嵌（GitHub / VS Code 直接渲染）。
 
 > 本文档已从 `docs/dev/` 评审稿迁入正式位置，随实现演进：里程碑落地后更新状态行与 §15 对应行。
 > v1.0.0 定稿时已把实现期推翻/修正的设计假设回写（§5.2、§5.5、§7.1、§8.2、§8.3、§11、§17；新决策见 §18 D14–D24）。
 > 「源码依据」标注的 `dsh-*` 路径均指本机 DSH 安装包 `…\app.asar\dsh\node_modules\@deepseek-ai\` 内的源文件。
+>
+> **⚠ v1.14.0 破坏性重构（M27 设计 / M28 实施）**：任务组分成**普通任务组 / 流程任务组**（§34），
+> 并新增气泡 Markdown 渲染（§35）。**开发流水线**（§22）、**分组级成员会话策略 / `lifecycle`**
+> （§19.1、§23、§31）、**房间流程循环与方案审阅门**（原 §33）、**`/rebuild`**、**一次性任务成员**、
+> **`room_tasks` 任务板**、`teamagents_loop` / `teamagents_plan_approve` / `teamagents_pipeline_*`
+> **自 v1.14 起全部移除，不留兼容层**（迁移 v13 直接删列/删表）。§1–§33 中凡涉及上述能力的段落
+> **均为历史记录**，当前口径以 §34 / §35 与 [`flow-dev-plan.md`](./flow-dev-plan.md) §19 为准。
 
 ---
 
@@ -16,8 +23,8 @@
 一个 **DeepSeek Harness（DSH）插件**：把「一个复杂任务的普通会话」升级成「一个 IM 群聊」。
 
 - **角色（Role）**：用户预先定义的 Agent 人格——身份描述 + 职责提示词 + 默认模型/推理强度。设计、开发、评审、测试……角色即提示词。
-- **预分组（Team）**：预先编好的角色阵容。
-- **开启（Enable）**：在**新建会话**的入口选一个预分组，该会话即成为 TeamAgents 房间——主 Agent（Lead）就是这个会话本身，群成员是 Lead 派生出的**真实子代理会话**（宿主 `subagents` 服务、`spawn` provider）。
+- **任务组（Team）**：预先编好的角色阵容。
+- **开启（Enable）**：在**新建会话**的入口选一个任务组，该会话即成为 TeamAgents 房间——主 Agent（Lead）就是这个会话本身，群成员是 Lead 派生出的**真实子代理会话**（宿主 `subagents` 服务、`spawn` provider）。
 - 用户在**原生输入框**发任务（可 @成员 定向），Lead 拆解并派发；成员独立上下文干活、产出回群；**@成员** 的消息只有被 @的角色处理。
 
 **核心价值：上下文隔离的团队协作，全部交互长在宿主既有 UI 上（零新窗口、零自定义发送通路）。**
@@ -26,7 +33,7 @@ UI 形态（五个挂点，全部宿主槽位）：
 
 | 挂点 | 槽位 | 内容 |
 |---|---|---|
-| 独立页面（纯配置） | `sidebar.panellist` 图标 + `main` keyed 面板 | 角色管理、预分组管理 |
+| 独立页面（纯配置） | `sidebar.panellist` 图标 + `main` keyed 面板 | 角色管理、任务组管理 |
 | 新建会话入口 | `conversation.hero.options`（新建会话行右侧选项区） | 「角色群组」选择按钮：选了分组才会话开启本功能 |
 | 群聊页签 | `conversation.view`（会话页顶部页签，条件注册） | IM 群聊视图：各角色输出、@高亮、文件链接 |
 | 成员列表 | 群聊页签内右侧栏 | 每个成员的状态（未激活 / 空闲中 / 工作中 / 已重置（还未激活） / 已结束 / 出错） |
@@ -55,8 +62,8 @@ UI 形态（五个挂点，全部宿主槽位）：
 
 | 半边 | 职责 |
 |---|---|
-| Host | `node:sqlite`（`~/.dsh/teamagents/teamagents.db`：角色/预分组/房间/消息缓存）；enable 服务（挂章程+工具）；@路由（pre-step 过滤+转投）；派发/投递服务；Lead/成员 Agent 工具；REST 路由 |
-| Client | 配置页（角色/预分组管理）、新建会话的分组选择、群聊页签（IM 视图+成员栏）、@按钮（成员选择插入输入框） |
+| Host | `node:sqlite`（`~/.dsh/teamagents/teamagents.db`：角色/任务组/房间/消息缓存）；enable 服务（挂章程+工具）；@路由（pre-step 过滤+转投）；派发/投递服务；Lead/成员 Agent 工具；REST 路由 |
+| Client | 配置页（角色/任务组管理）、新建会话的分组选择、群聊页签（IM 视图+成员栏）、@按钮（成员选择插入输入框） |
 
 没有独立服务、端口、token 或 MCP 端点。Host 半只在 DSH 提供 `webServer`、`tools`、`agents`、`subagents` 服务时激活；数据目录 `~/.dsh/teamagents/`（`$DSH_HOME/teamagents`），测试用 `TEAMAGENTS_HOME` 重定向。
 
@@ -118,41 +125,49 @@ flowchart LR
 | `provider` / `model` / `reasoningEffort` | string? | 默认模型与强度；空 = 跟随 Lead 当前路由（子代理 options 合并语义，child-agent.ts:98-119） |
 | `color` | string | 头像/气泡色（主题 token 索引；头像染色用它） |
 | `avatar` | string | 内置卡通人头像 id（`short/long/bun/curly/cap/glasses/beard/headset`）；空串 = 按角色名稳定散列自动（§21.2，迁移 v6） |
-| ~~`lifecycle`~~ | — | **已移除（M24 / D80，迁移 v11 删列）**：会话策略只在预分组里逐成员设置（§31） |
+| ~~`lifecycle`~~ | — | **已移除（M24 / D80，迁移 v11 删列）**：会话策略只在任务组里逐成员设置（§31） |
 | `agentPreset` | string | 绑定的 Agent preset id（§20，D35）；空 = 继承 Lead 组合。preset 承载角色专属技能与工具集 |
 | `sort` / `enabled` | number / bool | 排序与停用 |
 
-### 4.2 预分组 Team（v1.7.0 补成员级会话策略覆盖）
+### 4.2 任务组 Team（v1.14：普通 / 流程二分）
 
-`teams(id, name, description)` + `team_members(team_id, role_id, sort, lifecycle)`。纯编排引用；enable 时对组内角色做快照。
+`teams(id, name, description, prompt, kind, graph)` + `team_members(team_id, role_id, sort)`。
 
-- **`team_members.lifecycle`**（迁移 v8，§23 / D60；M24 / D80 起是**唯一**设置位置）：成员在本分组里的会话策略，三态 `''` = 未覆盖（按常驻生效）/ `task` = 单任务 / `resident` = 常驻。**生效值 = `lifecycle_override || 'resident'`**。
-- 主键 `(team_id, role_id)` 结构性保证「同一角色在不同预分组可有不同策略」；改分组覆盖不改角色库、也不影响其它分组。
-- enable 时成员快照取**生效值**（§23.5）；旧库升级后既有成员行由 `DEFAULT ''` 回填 = 未覆盖，行为与升级前一致。
+- **`teams.kind`**（迁移 v13）：`'plain'` = 普通任务组（手选名册 + 团队约定）；`'flow'` = 流程任务组
+  （`teams.graph` 存 `FlowGraph` JSON，成员由节点绑定角色去重推导、只读）。两种模式**不能互转**，
+  复用只能复制（§34.2 / §34.9）。
+- **`teams.graph`**：flow 组恒非空、plain 组恒 `''`；解析失败时读取路径把该组降级成 `plain`，
+  但团队视图保留 `storedKind:'flow'` + `graphError`，修复只能 `update {kind:'flow', graph}`。
+- **`team_members.lifecycle` 已删除**（迁移 v13）：会话策略只在**流程节点**上按角色声明
+  `keepSession`（§34.4 `FlowNodeRole`）；普通任务组的成员会话全部复用。
+- 主键 `(team_id, role_id)` 不变；enable 时对组内角色做快照（§4.3）。
 
 ### 4.3 房间 Room 与成员实例
 
 | 表 | 关键列 |
 |---|---|
-| `rooms` | `id`（**= sessionId**）, `team_id?`, `team_name?`（快照）, `status: active\|archived`, `enabled_at`, `last_activity`, `scratch_dir?`（会话临时目录绝对路径，§19.2，迁移 v4） |
-| `room_members` | `room_id`, `role_id`, `snapshot`（json：name/description/prompt/provider/model/reasoningEffort/color/**lifecycle/agentPreset** **enable 时快照**）, `child_session_id?`, `child_name?`（子代理 catalog 名 slug，§7.1）, `member_status: not_started\|running\|idle\|ended\|error`, `joined_at`, `last_active_at`, `dispatch_count` |
+| `rooms` | `id`（**= sessionId**）, `team_id?`, `team_name?`（快照）, `status: active\|archived`, `enabled_at`, `last_activity`, `scratch_dir?`（会话临时目录绝对路径，§19.2，迁移 v4）, `flow_graph`（flow 组开房快照，迁移 v13）, `flow_run`（流程运行态 JSON，`''` = 未开始，§34.5） |
+| `room_members` | `room_id`, `role_id`, `snapshot`（json：name/description/prompt/provider/model/reasoningEffort/color/**agentPreset** **enable 时快照**；旧快照里残留的 `lifecycle` 只读忽略）, `child_session_id?`, `child_name?`（子代理 catalog 名 slug，§7.1）, `member_status: not_started\|running\|idle\|ended\|error\|reset`, `joined_at`, `last_active_at`, `dispatch_count` |
 | `room_messages` | 见 §4.4 |
 
 - **快照语义**：enable 即复制角色配置；此后角色库编辑不影响该房间（群内人格稳定）。房间内「同步最新角色配置」P2。
-- **成员 lifecycle 快照取生效值（M13 / D60）**：`snapshot.lifecycle` 固化 enable 时的**分组生效值**（`team_members.lifecycle` 覆盖 ?? 角色库默认）；手选角色（enable 传 `roleIds`）取角色默认。快照 JSON 结构不变（值仍只有 `resident`/`task`），旧快照缺字段回填 `resident`，旧房间语义零变化（§23.5）。
+- **成员会话策略**（v1.14）：不再有 `lifecycle`/快照生效值；流程任务组由节点上的 `keepSession` 决定
+  离开节点时保留还是重置（§34.4 / §34.5-5），普通任务组全程复用同一子会话。
 - **锁定规则**：enable 后、**首条用户消息前**，用户可在新建会话入口改选/关闭群聊（重新快照）；首条用户消息后名册锁定。
 - **归档**：跟随原生会话归档（侧栏列表语义天然一致）；插件不自建 archive API；`status` 仅作记录。孤儿房间清理（对应会话已删除）P2 扫尾。
 
-`member_status` 状态机（同 v1）：
+`member_status` 状态机（v1.14 补持久化第六值 `reset`）：
 
 ```
 not_started ──dispatch/@──▶ running ──subagent/end(completed)──▶ idle ──dispatch/@──▶ running
      │                        │                                              │
      │                        └──interrupt(aborted end)──▶ ended              └──interrupt──▶ ended
-     └──（房间归档）──▶ ended          error：拉起或执行失败（可重试→running）
+     ├──（房间归档）──▶ ended          error：拉起或执行失败（可重试→running）
+     └──clearMemberSession（离开流程节点 keepSession=false / stop / reset_team）──▶ reset
 ```
 
-**一次性（task）成员的差异**（§19.1）：`not_started → running → ended`（完成/中断即退场），不复用 `child_session_id` 跨任务；`idle` 只属于 `resident`。状态值与文案沿用同一套，`ended` 对 task 成员显示「已退场」、对 resident 显示「已结束」。
+**`reset`** = 会话已清（`child_session_id = NULL`）、下次派发重新拉起；成员栏显示「已重置（还未激活）」。
+v1.14 之前的「一次性（task）成员的差异」随一次性成员一并移除（§19.1 保留为历史）。
 
 **状态来源只有一个**：`subagent/start|end` 事件驱动（§8.2），另有**活性对账兜底**（M14 / D63 / §24.4）：插件重启后成员状态由 `subagents.listDescendants(roomId)` 自动校正——工具 `teamagents_reconcile` 手动触发 + `deliverToMember`/`dispatchToMember` 派发前自动触发；Lead 原生工具拉的「未编入名册子代理」只读行与收编仍留 P2（§17 局限 10/41）。
 
@@ -174,7 +189,7 @@ sequenceDiagram
   participant DB as SQLite
 
   U->>HERO: 新建会话（宿主原生，空白会话已建、Agent 已 live）
-  U->>HERO: 点「角色群组」→ 选预分组（或手选角色）
+  U->>HERO: 点「角色群组」→ 选任务组（或手选角色）
   HERO->>H: POST /teamagents/sessions/:id/enable { teamId | roleIds }
   H->>DB: 校验（会话无用户消息=仍空白、未开启过）；生成房间行（id=sessionId）+ room_members 快照
   H->>A: attachLeadScope(agent)：agent.ctx.systemPrompt.section（章程+名册）
@@ -231,7 +246,7 @@ Lead 章程引导它判断「自己答 / 派成员」；`teamagents_dispatch({ro
 - **投影规则**：`compaction/*` 事件与带 replace `surfaceOp` 的表面事件**不作为群消息**（跳过），另落一条 `system` 消息「Lead 上下文已压缩（群聊记录不受影响）」；成员子会话压缩同理（已进群的消息不动，成员自身上下文摘要是宿主原生行为）。
 - **Lead 记忆补偿**：压缩后 Lead 对历史派发/成员结果的记忆被摘要——`teamagents_room_context`（群聊投影 = 比 Lead 上下文更持久的外部记忆）与 `teamagents_roster` 是恢复通道；章程明写「上下文被压缩后，先调 room_context 恢复现场再继续编排」。
 - **已知行为（接受，不修）**：压缩摘要由宿主对整个表面生成，可能把 @成员 消息的转述卷进 Lead 摘要——@ 是注意力管理不是保密（同 aiworkflow「Agent 看得到全图是次要问题」哲学）；接受弱泄漏，换取宿主原生压缩零改动。
-- **实现口径（已核并落地）**：压缩 system 消息的**触发点 = `compaction/end` 且 `data.error === undefined`**（压缩失败则上下文未变，不落提示）；**幂等键 = 该 `compaction/end` 事件自身的 `(session, seq)`**。`compaction/start|summary|prune` 纯跳过；真正的表面替换是紧随其后的**带 replace `surfaceOp`** 的事件（在 `user/message` 分派**之前**检查 `surfaceOp`，避免压缩摘要被误投影成用户消息）；成员子会话同口径（文案主体换成员名）。常驻（resident）成员额外在同一行追加「；建议 rebuild 换新会话以重装章程与技能面」（§22.7 / D58；system 气泡不换行，故不用另起一行）。
+- **实现口径（已核并落地）**：压缩 system 消息的**触发点 = `compaction/end` 且 `data.error === undefined`**（压缩失败则上下文未变，不落提示）；**幂等键 = 该 `compaction/end` 事件自身的 `(session, seq)`**。`compaction/start|summary|prune` 纯跳过；真正的表面替换是紧随其后的**带 replace `surfaceOp`** 的事件（在 `user/message` 分派**之前**检查 `surfaceOp`，避免压缩摘要被误投影成用户消息）；成员子会话同口径（文案主体换成员名）。v1.14 起不再有「建议 rebuild 换新会话」的追加句（`/rebuild` 已随流水线退役）。
 
 ## 6. 主 Agent（Lead）组装
 
@@ -272,7 +287,7 @@ Lead 章程要点（同 v1：名册 + 派发协议 + room_context/roster 补偿�
 
 ### 7.1 拉起（惰性：首次派发 / 首次 @ 时才创建，D13）
 
-**成员实例惰性创建**：enable 只落名册快照（全员 `not_started`，成员栏显示「未激活」灰点（reset_team 清理过的成员显示「已重置（还未激活）」））；子代理在**首次被派发或首次被 @** 时才 `startActivation`——首个 prompt = 成员章程 + 任务/消息（一次模型调用完成入群+开工，无空转确认回合）。拉起时落 system 消息「<角色名> 已入群」。理由：① 容量池默认 8 是**并发**上限（§19.5），入群即全员拉起会瞬间打满并发、连 Lead 原生 subagent 都没了余量；② 未用到的角色零会话零调用；③ @自动拉起即 IM「拉人进群」语义。备选「入群即全员激活」做成预分组可选项（P2，需容量校验提示）。
+**成员实例惰性创建**：enable 只落名册快照（全员 `not_started`，成员栏显示「未激活」灰点（reset_team 清理过的成员显示「已重置（还未激活）」））；子代理在**首次被派发或首次被 @** 时才 `startActivation`——首个 prompt = 成员章程 + 任务/消息（一次模型调用完成入群+开工，无空转确认回合）。拉起时落 system 消息「<角色名> 已入群」。理由：① 容量池默认 8 是**并发**上限（§19.5），入群即全员拉起会瞬间打满并发、连 Lead 原生 subagent 都没了余量；② 未用到的角色零会话零调用；③ @自动拉起即 IM「拉人进群」语义。备选「入群即全员激活」做成任务组可选项（P2，需容量校验提示）。
 
 `ctx.subagents.startActivation({ provider:'spawn', label: 角色描述, name: childName(slug), prompt:[成员章程+任务], parent: leadAgent, signal, delivery:'parent', agentOptions: 角色快照 })` → `{childId, name, messageId?, result, dispose}`。
 
@@ -390,11 +405,9 @@ Lead 章程要点（同 v1：名册 + 派发协议 + room_context/roster 补偿�
 | `teamagents_post` | `{ content }` | Lead 群内发言（进度/澄清/汇总/收尾） |
 | `teamagents_roster` | `{}` | 名册 + 状态 + 每人最近消息摘要 +（running 成员的 `writeScopes`，M14 / D65） |
 | `teamagents_room_context` | `{ limit? }` | 最近 N 条群消息（Lead 被 @路由排除时的补偿通道） |
-| `teamagents_pipeline_create` | `{ stages: [{id, role, kind, failTo?}], tasks: [{title, detail?}], autoAdvance?, maxAttempts? }` | 声明开发流水线 + 批量建任务；首任务即时激活，auto 模式在工具调用内派发首段（manual 模式由 advance 驱动；§22.8） |
-| `teamagents_pipeline_status` | `{}` | 流水线台账：定义摘要 + `pipelineStatus` + 任务表 + active 任务 handoff 摘要（≤10 行） |
-| `teamagents_pipeline_control` | `{ action: pause\|resume\|skip\|retry\|rebuild\|advance\|teardown, taskId?, confirm? }` | 队列控制（§22.7 动作表；rebuild＝sticky 阶段换新会话） |
-| `teamagents_reset_team` | `{}` | 团队重置：清理全部一次性（task）成员的调度簿记，`pipeline_status=running` 时三段式拒绝（D59） |
-| `teamagents_reconcile` | `{}` | 房间活性对账（M14 / D63）：一次 `listDescendants` 按强证据纠正卡 `running` 的成员行与流水线闸门；返回 `ok`（= `status==='ok'`，`unavailable` 时 `false` 且状态未变）+ `status` + `correctedMembers`/`correctedStages` + `notice` |
+| `teamagents_flow_run` | `{ action: status\|start\|decide\|stop, task?, branch?, reason? }` | 流程运行面（v1.14 / §34.6）：`start` 需 `task`，`decide` 需 `branch`（未知/空 → 默认出口 + 回执 `note`）；运行态失败走 `{ok:false,error:{code,summary,hint,state}}` 回执（不抛）。仅流程任务组房间可用 |
+| `teamagents_reset_team` | `{}` | 团队重置：中断在跑成员并清空会话簿记（`member_status='reset'`）；v1.14 起不再有流水线阶段与 `pipeline_status` 门槛 |
+| `teamagents_reconcile` | `{}` | 房间活性对账（M14 / D63）：一次 `listDescendants` 按强证据纠正卡 `running` 的成员行；返回 `ok`（= `status==='ok'`，`unavailable` 时 `false` 且状态未变）+ `status` + `correctedMembers` + `notice`（v1.14 起不再有阶段对账） |
 
 **成员可见**（`when: isRoomMember`）：
 
@@ -413,7 +426,7 @@ Lead 章程要点（同 v1：名册 + 派发协议 + room_context/roster 补偿�
 | 工具 | 签名 | 说明 |
 |---|---|---|
 | `teamagents_role` | `{ action, id?, name?, description?, prompt?, provider?, model?, reasoningEffort?, color?, sort?, enabled?, includePrompt?, confirm? }` | 角色库增删改查 |
-| `teamagents_team` | `{ action, id?, name?, description?, prompt?, roleIds?, members?, includePrompt?, confirm? }` | 预分组增删改查（`roleIds` 或 `members` 二选一、**有序**＝成员顺序，不排序；`members[].lifecycle` 逐成员覆盖会话策略；`prompt` = 团队约定（M16，≤4000，开房时快照注入 Lead 与成员章程）；`includePrompt` 仅 list 用：默认不给全文，传 true 才带） |
+| `teamagents_team` | `{ action, id?, name?, description?, prompt?, kind?, graph?, roleIds?, includePrompt?, confirm? }` | 任务组增删改查（`kind` = plain/flow，flow 收 `graph`；`roleIds` **有序**＝成员顺序；`prompt` = 团队约定（M16，≤4000，开房时快照注入 Lead 与成员章程）；`includePrompt` 仅 list 用：默认不给全文，传 true 才带；`list` 默认不含 graph，`includeGraph:true` 才给） |
 
 定位：让 Agent 在任意会话里直接管理配置——用户说「帮我建一个测试工程师角色，并编进评审组」即可，不必去配置页点。工具由 `config-tools.ts` 实现，`host.ts` 全局注册。
 
@@ -421,30 +434,30 @@ Lead 章程要点（同 v1：名册 + 派发协议 + room_context/roster 补偿�
 
 **返回形状**（全部过 `jsonSafe`）：
 
-- `teamagents_role`：`list` → `{ ok, roles: [<角色视图>] }`；`create` → `{ ok, role: <角色视图> }`；`update` → `{ ok, role: <角色视图>, changed: [<字段名>…] }`；`delete` → `{ ok, deleted: true, role: { id, name }, removedFromTeams: [<预分组名>…] }`（`db.deleteRole` 返回 team id，工具层转成**名字**；删除回执的 `role` 是 `{ id, name }` 身份投影，`ok` / `deleted` 保留兼容——D27/D28）。
-- 角色视图 = `{ id, name, description, color, sort, enabled, provider, modelId, reasoningEffort, model, teams, prompt? }`：`provider` / `modelId` / `reasoningEffort` 是原始值（空串＝跟随 Lead，半配置也照原样给出）；`model` 是**唯一的展示合成串**——`provider` 与 `modelId` 两侧都非空才有值，半配置或空＝空串（与名册 `rooms.ts modelBadgeOf` 同口径）；`teams` 是该角色所在的**预分组名**（按预分组创建顺序；空数组＝不在任何预分组；由一次 `team_members JOIN teams` 查询生成，`list` 不做 N+1——D28）；`prompt` 仅 `includePrompt: true` 或写回执时返回（列表默认不灌上下文）。
-- `teamagents_team`：`list` → `{ ok, teams: [<预分组视图>] }`；`create` → `{ ok, team: <预分组视图> }`；`update` → `{ ok, team: <预分组视图>, changed: [<字段名>…] }`；`delete` → `{ ok, deleted: true, team: { id, name } }`（删除回执的 `team` 是 `{ id, name }` 身份投影——D28）。预分组视图 = `{ id, name, description, memberCount, hasPrompt, prompt?, members: [{ id, name, color, enabled, lifecycle, lifecycleOverride }] }`（M13 补两字段 §23；M16 补 `hasPrompt` 恒在、`prompt` 仅在 `includePrompt: true` 或 create/update/duplicate 单体回执时出现，**list 默认不带全文**以避免上下文膨胀）：`lifecycle` 是**生效值**（覆盖 ?? 角色默认）、`lifecycleOverride` 是**覆盖值**（`''` = 跟随角色库）；`members` 顺序＝成员顺序，`enabled` 取自角色库。
-- **两条成员写路径（M13 / D60，二选一，同时给 → 三段式拒绝）**：`members?: [{ roleId, lifecycle? }]` 显式逐成员覆盖（`lifecycle` 省略 = `''` = 跟随角色库；出现即**全量替换**成员与覆盖）；`roleIds?: string[]` 是旧入口，**只做选择/排序、保留既有覆盖**（按 roleId 沿用；被移除角色的覆盖随之丢弃），新增成员覆盖为 `''`。只改名/改描述（两者都不出现）时成员顺序与覆盖全保留。
-- `changed`（仅 `update`，D28 + M13 / D61）= 补丁里**实际改了**的字段名，按输入字段定义顺序给出（角色：`name` / `description` / `prompt` / `provider` / `model` / `reasoningEffort` / `color` / `sort` / `enabled`；预分组：`name` / `description` / `prompt` / `roleIds` / `members`——M16 补预分组的 `prompt`）；补丁里出现的字段值与库中原值相同则不计入，全部相同＝空数组（此时 `updatedAt` 仍会刷新，但配置语义上无改动）。`roleIds` 按**有序数组**比较，顺序变化也算改动。**成员差异补报 `members` 的口径（D61）**：`members` 路径按**有序**逐位比较（仅重排顺序也报 `members`，因为 `sort` 真变了）；`roleIds` 路径按**集合**比较（重排已由 `roleIds` 字段自身表达、不重复补报；成员增删或覆盖值变化才补报 `members`）。
+- `teamagents_role`：`list` → `{ ok, roles: [<角色视图>] }`；`create` → `{ ok, role: <角色视图> }`；`update` → `{ ok, role: <角色视图>, changed: [<字段名>…] }`；`delete` → `{ ok, deleted: true, role: { id, name }, removedFromTeams: [<任务组名>…] }`（`db.deleteRole` 返回 team id，工具层转成**名字**；删除回执的 `role` 是 `{ id, name }` 身份投影，`ok` / `deleted` 保留兼容——D27/D28）。
+- 角色视图 = `{ id, name, description, color, sort, enabled, provider, modelId, reasoningEffort, model, teams, prompt? }`：`provider` / `modelId` / `reasoningEffort` 是原始值（空串＝跟随 Lead，半配置也照原样给出）；`model` 是**唯一的展示合成串**——`provider` 与 `modelId` 两侧都非空才有值，半配置或空＝空串（与名册 `rooms.ts modelBadgeOf` 同口径）；`teams` 是该角色所在的**任务组名**（按任务组创建顺序；空数组＝不在任何任务组；由一次 `team_members JOIN teams` 查询生成，`list` 不做 N+1——D28）；`prompt` 仅 `includePrompt: true` 或写回执时返回（列表默认不灌上下文）。
+- `teamagents_team`：`list` → `{ ok, teams: [<任务组视图>] }`；`create` → `{ ok, team: <任务组视图> }`；`update` → `{ ok, team: <任务组视图>, changed: [<字段名>…] }`；`delete` → `{ ok, deleted: true, team: { id, name } }`（删除回执的 `team` 是 `{ id, name }` 身份投影——D28）。任务组视图 = `{ id, name, description, kind, storedKind, graphError, nodeCount, edgeCount, memberCount, usedByRooms, hasGraph, hasPrompt, prompt?, members: [{ id, name, color, enabled }], graph? }`（v1.14 / §34.12：**不含 graph**，除非 `includeGraph: true` 或写回执；`storedKind` = 库里原始模式，坏图的 flow 组 `kind` 降级 plain 但它仍是 `flow`；M16 补 `hasPrompt` 恒在、`prompt` 仅在 `includePrompt: true` 或写回执时出现）；`members` 顺序＝成员顺序（flow 组由节点推导），`enabled` 取自角色库。
+- **成员写路径（v1.14）**：只有 `roleIds?: string[]`（**有序**＝成员顺序；省略 = 沿用当前名册）。flow 组的成员由 `graph` 推导、**传 `roleIds` → 400**；plain 组传 `graph` → 400。只改名/改描述（两者都不出现）时成员顺序全保留。
+- `changed`（仅 `update`，D28 + M13 / D61）= 补丁里**实际改了**的字段名，按输入字段定义顺序给出（角色：`name` / `description` / `prompt` / `provider` / `model` / `reasoningEffort` / `color` / `sort` / `enabled`；任务组：`name` / `description` / `prompt` / `roleIds` / `members`——M16 补任务组的 `prompt`）；补丁里出现的字段值与库中原值相同则不计入，全部相同＝空数组（此时 `updatedAt` 仍会刷新，但配置语义上无改动）。`roleIds` 按**有序数组**比较，顺序变化也算改动。**成员差异补报 `members` 的口径（D61）**：`members` 路径按**有序**逐位比较（仅重排顺序也报 `members`，因为 `sort` 真变了）；`roleIds` 路径按**集合**比较（重排已由 `roleIds` 字段自身表达、不重复补报；成员增删或覆盖值变化才补报 `members`）。
 
 **门槛、容错与错误分类**：
 
-- `delete` 必须显式 `confirm: true`：缺省时在**任何写操作之前**拒绝（D27），state 段列出受影响对象——删角色列引用它的预分组名（不删分组），删分组列成员名单（不动角色库）。
+- `delete` 必须显式 `confirm: true`：缺省时在**任何写操作之前**拒绝（D27），state 段列出受影响对象——删角色列引用它的任务组名（不删分组），删分组列成员名单（不动角色库）。
 - `includePrompt` 缺省 `false`（prompt 通常很长，默认不灌上下文）。
 - 错误一律三段式（summary / hint / state 换行拼接，宿主把 message 原样回给模型），分类：未知/缺失 action、action 与参数不匹配（update/delete 缺 id）、字段校验失败（透传 `validation.ts` 的 summary/hint）、角色重名（NOCASE）、无效 `roleIds`、id 不存在、delete 缺 `confirm: true`、库不可用。state 段给「当前库清单（名字+id）」或「当前有效角色」——模型照着改就能过。
 - 可见性（D26）：普通会话与房间 Lead 可见，**房间成员子代理不可见**（叶子工人不该改全局配置）；库不可用时「是不是成员」判定按「不是成员」→ 工具仍可见（调用时三段式说明库故障，不静默隐藏）。`execute` 开头再做一次调用者校验，闭合「子代理刚被拉起、`child_session_id` 尚未落库」的窗口（`dispatch.ts:338` 先 await `startActivation`、`:358` 才写库）。
 
-**与 REST 的关系**：与 §13.2 的角色/预分组路由**共用同一服务层**（`db.ts` 的 CRUD，内部走 `validation.ts` 字段校验），不经 HTTP 自调用（D25）——同一份字段校验与错误分类，工具只是给模型的入口，不复制校验逻辑。
+**与 REST 的关系**：与 §13.2 的角色/任务组路由**共用同一服务层**（`db.ts` 的 CRUD，内部走 `validation.ts` 字段校验），不经 HTTP 自调用（D25）——同一份字段校验与错误分类，工具只是给模型的入口，不复制校验逻辑。
 
 ## 11. Client UI（v2 全重写）
 
 ### 11.1 独立配置页（`sidebar.panellist` + `main` key `teamagents`）
 
-仅两个视图（页内左导航）：**角色** / **预分组**。
+仅两个视图（页内左导航）：**角色** / **分组**（v1.14：分组视图内再分「普通任务组 / 流程任务组」两区块，§34.8）。
 
-- 角色：卡片列表 + 新建/编辑表单（名称（禁空白校验）、身份描述、职责提示词多行、模型与强度下拉 `GET /teamagents/models`、颜色 token 色板（radio 有可读颜色名与键盘焦点环））；删除确认（提示：仅影响此后开启的会话）。
-- 预分组：名称 + 角色上移/下移排序（本版无拖拽）+ 描述；卡片显示成员名一行（不只色点）。
-- **角色 `enabled` 真生效**：hero 手选与预分组成员候选只列启用角色；按分组开启时**跳过**停用角色（卡片色点/计数同口径并标注「N 名已停用（开启时跳过）」）；手选含停用角色 → 400 `role-disabled`，分组全停用 → 400 `team-no-enabled-members`；**已开启房间不受影响**（按 enable 时快照继续运行）。
+- 角色：卡片列表 + 新建/编辑表单（名称（禁空白校验）、身份描述、职责提示词多行、模型与强度下拉 `GET /teamagents/models`、颜色 token 色板（radio 有可读颜色名与键盘焦点环）、Agent 组合（preset）、头像与头像色）；删除确认（提示：仅影响此后开启的会话）。
+- 分组：两区块各自列表与新建入口（无类型切换控件）。普通任务组 = 表单（名称 / 身份描述 / 团队约定 / 角色有序列表）；流程任务组 = 卡片（「N 节点 · M 分支」+ 被几个房间使用）+ 整页画布编辑器（§34.8 / [`flow-ux.md`](./flow-ux.md)）；流程卡片损坏时显示「流程图损坏」并引导进编辑器修复。
+- **角色 `enabled` 真生效**：hero 手选与任务组成员候选只列启用角色；按分组开启时**跳过**停用角色（卡片色点/计数同口径并标注「N 名已停用（开启时跳过）」）；手选含停用角色 → 400 `role-disabled`，分组全停用 → 400 `team-no-enabled-members`；**已开启房间不受影响**（按 enable 时快照继续运行）。
 - **编辑安全**：切换编辑对象或切视图时若有未保存改动 → 先弹「放弃未保存的修改？」确认（取消则保留原编辑对象）；刷新按钮有 in-flight 标记、过期批次丢弃；删除成功提示 3s 自动清。
 - **编辑态表单原位（v1.10.2）**：表单内联渲染在卡片列表**被编辑条目的位置**（手风琴式：前面卡片在上、表单在原位、后面卡片在下，第 N 项自己的卡片不再单独出现）；**新建**表单置顶，**复制**表单插在源条目之后（源卡片保留）；取消/保存后列表恢复。列表非空时不出现空态文案。（v1.10.1 曾只隐藏被编辑卡片，按用户澄清改为原位展开。）
 - 首页空库起步（D8：无预置数据）；无房间列表（房间=会话，侧栏原生）。
@@ -452,7 +465,7 @@ Lead 章程要点（同 v1：名册 + 派发协议 + room_context/roster 补偿�
 ### 11.2 新建会话入口（`conversation.hero.options`）
 
 - 新建会话行右侧选项区注册「角色群组」按钮（dsh 槽位语义：workspace/preset 控件之后的紧凑选项；仅会话存在时渲染——新建会话即满足）。
-- 点击弹预分组选择浮层（`GET /teamagents/teams`，含手选角色入口）；选中 → `POST /teamagents/sessions/:id/enable` → hero 显示「已启用：\<分组名>」chip（首条用户消息前可改选/关闭群聊；之后锁定）。props 已核实：hero.options 携带全套 session props（含 sessionId，slot-catalog.ts:1216-1236）。**hero 区只在空白相位渲染**（ConversationMainPanel.tsx:32-35：未选会话或完全空白时 hero；一旦有内容/运行/首次提问即消失）——「首条用户消息后锁定」与 hero 自然消失对齐，锁定后无需额外 UI 隐藏。
+- 点击弹任务组选择浮层（`GET /teamagents/teams`，含手选角色入口）；选中 → `POST /teamagents/sessions/:id/enable` → hero 显示「已启用：\<分组名>」chip（首条用户消息前可改选/关闭群聊；之后锁定）。props 已核实：hero.options 携带全套 session props（含 sessionId，slot-catalog.ts:1216-1236）。**hero 区只在空白相位渲染**（ConversationMainPanel.tsx:32-35：未选会话或完全空白时 hero；一旦有内容/运行/首次提问即消失）——「首条用户消息后锁定」与 hero 自然消失对齐，锁定后无需额外 UI 隐藏。
 - **文案口径（v1.1.0 修正）**：关闭动作统一叫「关闭群聊」（chip 入口与确认键同名），确认对话框两键为「**关闭群聊 / 取消**」——红色的是关闭（会删该会话的房间与群聊记录），取消只是放弃对话框。此前动作键复用「取消」与对话框取消键完全同字，红色确认键读起来像放弃对话框（用户报告），已拆成独立的 `hero.cancel.confirm` 键；标题/正文同时写明时间窗（仅首条用户消息发出前可关闭；之后名册锁定）与后果。
 - 该会话成为房间：群聊页签与 @按钮出现。
 
@@ -493,38 +506,37 @@ React 单实例/禁 jsx-runtime；不 require `@deepseek-ai/dsh-client-*`；`--d
 
 ### 13.1 包与激活（同 v1）
 
-`@teamagents/dsh-plugin` 1.7.0；`dsh.bundle.patch` + `dsh.client{platform:'web', immediately:true, inject:['@deepseek-ai/dsh-client-ui-conversation']}`；Host `inject = ['webServer','tools','agents','subagents']`（`llm` / `sessionQuery` / `agentPresets` 经 `ctx.get` 可选，缺席时预检/模型目录/重放对齐/预设列表降级、enable 无法核验会话时 503 三段式）；命名前缀 `teamagents`/`ta-` 贯穿。
+`@teamagents/dsh-plugin` 1.14.0；`dsh.bundle.patch` + `dsh.client{platform:'web', immediately:true, inject:['@deepseek-ai/dsh-client-ui-conversation']}`；Host `inject = ['webServer','tools','agents','subagents']`（`llm` / `sessionQuery` / `agentPresets` 经 `ctx.get` 可选，缺席时预检/模型目录/重放对齐/预设列表降级、enable 无法核验会话时 503 三段式）；命名前缀 `teamagents`/`ta-` 贯穿。
 
-### 13.2 REST 路由一览（v2：按会话寻址，去掉消息 POST 与房间 CRUD）
+### 13.2 REST 路由一览（v1.14：任务组二分 + 流程运行面）
 
 | 方法 | 路径 | 用途 |
 |---|---|---|
 | GET | `/teamagents/state` | 诊断（available 等）+ 计数 |
-| GET | `/teamagents/sessions/:sessionId` | 房间状态（enabled/名册/成员状态；未开启 → `{enabled:false}`；页签 sync 与成员栏数据源） |
-| POST | `/teamagents/sessions/:sessionId/enable` | `{ teamId \| roleIds }` 开启（仅空白会话）；按 `teamId` 开启时成员快照取**分组生效值**（覆盖 ?? 角色默认），手选 `roleIds` 取角色默认（§23.5） |
+| GET | `/teamagents/sessions/:sessionId` | 房间状态（enabled/名册/成员状态/`flow` 视图；未开启 → `{enabled:false}`；页签 sync 与状态条数据源） |
+| POST | `/teamagents/sessions/:sessionId/enable` | `{ teamId \| roleIds }` 开启（仅空白会话）；flow 组开房时快照 `flow_graph`（§34.5） |
 | POST | `/teamagents/sessions/:sessionId/disable` | 关闭群聊（仅首条用户消息前；删房间与群聊记录） |
 | GET | `/teamagents/sessions/:sessionId/messages?after=` | 增量消息（群聊页签轮询） |
 | POST | `/teamagents/sessions/:sessionId/interrupt` | `{ roleId }` 停止成员 |
-| GET | `/teamagents/sessions/:sessionId/pipeline` | 开发流水线两态：未声明 `{enabled:false}`；已声明 → 定义 + `pipelineStatus` + 任务表（群聊页签 2s 轮询数据源，§22.8） |
-| POST | `/teamagents/sessions/:sessionId/pipeline/control` | `{ action, taskId?, confirm? }` 队列控制（UI 暂停/继续/跳过/重试/重建入口，§22.7 动作表） |
-| POST | `/teamagents/sessions/:sessionId/rebuild` | `{ roleId }` 常驻成员重建换新会话（D58；流水线外通用面，与 interrupt 同构动作路由） |
-| POST | `/teamagents/sessions/:sessionId/reset-team` | 团队重置：清理全部 task 成员调度簿记（D59；`pipeline_status=running` 三段式拒绝） |
+| POST | `/teamagents/sessions/:sessionId/reset-team` | 团队重置（中断在跑成员 + 清会话簿记，`member_status='reset'`） |
+| GET | `/teamagents/sessions/:sessionId/flow-run` | `{ flow }` 流程运行态视图（§34.6；普通组房间 → 400 `not-flow-room`） |
+| POST | `/teamagents/sessions/:sessionId/flow-run` | `{action:'start',task} \| {action:'decide',branch} \| {action:'stop'}`（§34.6） |
 | GET | `/teamagents/roles` | 角色列表 |
 | POST | `/teamagents/roles` | 新建角色 |
 | PUT | `/teamagents/roles/:id` | 修改角色 |
 | DELETE | `/teamagents/roles/:id` | 删除角色 |
 | POST | `/teamagents/roles/duplicate` | `{ sourceId, name? }` 复制角色（v1.9.0 / M15：除 id/name/创建时间逐字段复制；自动名 `-副本` 递增；显式重名 → 三段式拒绝；§25.3） |
-| GET | `/teamagents/teams` | 预分组列表（成员含 `lifecycle` 生效值与 `lifecycleOverride` 覆盖值，§23.2） |
-| POST | `/teamagents/teams` | 新建预分组：`{ name, description?, roleIds? \| members? }`（二选一，同时给 → 400 三段式；§23.4） |
-| PUT | `/teamagents/teams/:id` | 修改预分组：`{ name?, description?, roleIds? \| members? }`；`roleIds` 保留既有覆盖、`members` 显式全量替换（§23.4） |
-| DELETE | `/teamagents/teams/:id` | 删除预分组 |
-| POST | `/teamagents/teams/duplicate` | `{ sourceId, name? }` 复制预分组（v1.9.0 / M15：描述 + 成员顺序 + 三态策略覆盖；显式重名**允许**，与 create 对齐；§25.3） |
+| GET | `/teamagents/teams` | 任务组列表（`kind` / `storedKind` / `graphError` / `nodeCount` / `edgeCount` / `usedByRooms` / `memberCount`，**不含 graph**） |
+| POST | `/teamagents/teams` | 新建任务组：`{ name, description?, prompt?, kind?, graph?, roleIds? }`（plain 带 graph → 400；flow 带 roleIds → 400） |
+| GET | `/teamagents/teams/:id` | 单个任务组：**唯一带 `graph` 的读路径**（编辑器数据源） |
+| PUT | `/teamagents/teams/:id` | 修改任务组（同上；flow 组必须带 `graph`） |
+| DELETE | `/teamagents/teams/:id` | 删除任务组 |
+| POST | `/teamagents/teams/duplicate` | `{ sourceId, name? }` 复制任务组（plain：成员顺序 + 团队约定；flow：图深拷贝 + 节点/边 id 重生；显式重名**允许**，与 create 对齐；§25.3 / §34.12-15） |
 | GET | `/teamagents/models` | 模型/强度目录（llm 可选） |
 | GET | `/teamagents/presets` | Agent preset 列表（`agentPresets` 服务可选；不可用 → `available:false` + reason） |
 
-集合路由只有 GET/POST，`/:id` 只有 PUT/DELETE——**没有** `GET /teamagents/roles/:id`、`GET /teamagents/teams/:id`（单条读取走列表）。
-
-配置管理工具（§10.1）与上表的角色/预分组路由**共用同一服务层**（`db.ts` 的 CRUD + `validation.ts` 字段校验），行为一致：同一份字段校验、同一套三段式错误分类；工具不经 HTTP、不复制逻辑（D25）。
+集合路由只有 GET/POST；`/teams/:id` 额外有 GET（v1.14 编辑器装载），`/roles/:id` 只有 PUT/DELETE（单条读取走列表）。
+配置管理工具（§10.1）与上表的角色/任务组路由**共用同一服务层**（`db.ts` 的 CRUD + `validation.ts` 字段校验），行为一致：同一份字段校验、同一套三段式错误分类；工具不经 HTTP、不复制逻辑（D25）。
 
 ### 13.3 装载顺序
 
@@ -536,7 +548,7 @@ sequenceDiagram
 
   DSH->>H: 激活（inject: webServer, tools, agents, subagents）
   H->>DSH: webServer.register({kind:'prefix', path:'/teamagents'})
-  H->>DSH: tools.register × 11（Lead 4 件 + 流水线 4 件 + mention 1 件 + 配置管理 2 件，when 条件）
+  H->>DSH: tools.register × 10（Lead 7 件含 flow_run/reset_team/reconcile + mention 1 件 + 配置管理 2 件，when 条件）
   H->>DSH: ctx.on('agent/created' | 'session/event' |<br/>'subagent/start' | 'subagent/end')
   DSH->>C: 装载 client bundle（inject: slots, locale）
   C->>DSH: sidebar.panellist+main（配置页）、hero.options（分组选择）、<br/>conversation.view（群聊页签，条件注册）、composer.dock（@按钮）
@@ -551,9 +563,13 @@ sequenceDiagram
 
 ## 15. 里程碑（v2 调整）
 
+> **v1.14 起已移除**：下表中 M8（一次性成员部分）/ M12（开发流水线）/ M13（分组级会话策略）
+> 的能力整体退役；M14 只保留活性对账与 `writeScopes` 提示（任务板容量随流水线移除）。
+> M17–M28 见 §27–§35 与 [`flow-dev-plan.md`](./flow-dev-plan.md) §14。
+
 | 里程碑 | 内容 | 出口标准 |
 |---|---|---|
-| M1 ✅ 已完成 | 插件骨架 + 角色/预分组 CRUD + 独立配置页 | 测试绿；配置页实机可用 |
+| M1 ✅ 已完成 | 插件骨架 + 角色/任务组 CRUD + 独立配置页 | 测试绿；配置页实机可用 |
 | M2 ✅ 已完成 | 新建会话分组选择（hero）+ enable/disable + 章程/工具挂载 + 群聊页签条件注册 + 用户/Lead 消息投影（原生发送）+ 轮询 | 房间会话与 Lead 群聊闭环（无成员） |
 | M3 ✅ 已完成 | dispatch 工具 + 成员拉起 + 成员消息投影 + settlement + 成员栏 + 状态机 | 完整协作闭环 |
 | M4 ✅ 已完成 | @按钮 + pre-step 路由（解析/过滤/转投/幂等/防重入）+ 成员间 mention + interrupt | @定向闭环（用户/成员双向）；pre-step 边界测试过 |
@@ -567,7 +583,7 @@ sequenceDiagram
 | M12 ✅ 已完成（v1.6.0） | 开发流水线：任务队列 + 按序自动推进 + 阶段判定协议 + 失败策略 + 混合会话策略（fresh/sticky，D57）+ rebuild（D58）+ reset_team（D59）+ 群聊上下文隔离方案（§22，D43–D59） | 单测 **56 文件 / 1266 例全绿**（含 v6→v7 真库迁移、生产挂点 e2e、并发结算守卫、sticky/fresh 混合链）；`npm run check` 四门绿（typecheck / vitest / check:plugin / check:docs）；1.6.0 已发版并刷新市场索引。**真机点验待用户**：本机真实库迁移 v7、混合流水线全程跑通、压缩 → 同行建议句 → rebuild、teardown → reset_team 阶段边界、Lead 关闭重开后 pending 阶段自动续跑（§22.14 真机清单 / §22.16） |
 | M13 ✅ 已完成（v1.7.0） | 分组级成员会话策略 override：`team_members.lifecycle`（迁移 v8）三态、生效值 = 覆盖 ?? 角色默认、enable 快照固化生效值、`members` / `roleIds` 两条写路径与 `changed` 矩阵、`teamagents_team` 与 REST 面、配置页三态选择器/徽标/aria（§23，D60–D61） | 单测 **60 文件 / 1347 例全绿**（含 v7→v8 升级与旧分组默认 `''`、三态往返、roleIds 保留覆盖、同一角色两组相反覆盖各自 enable、分组覆盖 → enable → 流水线 `fresh` 端到端）；`npm run check` 四门绿（typecheck / vitest / check:plugin / check:docs）；1.7.0 已发版并刷新市场索引。**真机点验待用户**：真实库迁移 v8、配置相反策略 → 开房 → 成员栏徽标、建流水线看 fresh/sticky 是否跟随、旧分组 round-trip（§23.8） |
 | M14 ✅ 已完成（v1.8.0） | 借鉴宿主 Agent Teams 三件能力（§24，D62–D68）：**活性对账**（`teamagents_reconcile` + 派发前自动，只认 `activity='inactive'`，流水线阶段只 pause 不猜 verdict）、**任务板容量上限**（`ROOM_TASK_LIMIT=200`，严格 `existing+incoming`、整批回滚、不裁剪）、**`writeScopes` 建议性写域重叠提示**（迁移 v9、四通道刷新、只提示不阻止）；另把结算降级（档案落盘失败）显式化进 `pipeline_status`（`degraded`/`degradedReason`/`degradedHint` + Client 一行提示） | 单测 **66 文件 / 1445 例全绿**；整分支总审 1 P0 + 4 P1：P0 = 宿主 service 方法解构丢 `this` 导致活性对账在生产静默失效（已修，并补「依赖 `this` 的假件」——改回解构 23/37 红），连带修 4 处同模式既有缺陷（成员 @Lead 原生通道、流水线 retry/rebuild 解卡、`reset_team` 中断、REST rebuild）；`npm run check` 四门绿；1.8.0 已发版并刷新市场索引。**真机点验待用户**：真实库迁移 v9、`teamagents_reconcile` 在杀子会话/重启后返回 `ok:true` 并纠正、宿主 `activity` 时序、四角色并行 `writeScopes` 提示（§24.11） |
-| M15 ✅ 已完成（v1.9.0） | 角色 / 预分组的「复制」（§25，D69–D70）：服务层 `duplicateRole`/`duplicateTeam`（除 id/name/创建时间逐字段复制；分组复制成员顺序 + 三态策略覆盖）、REST `POST /teamagents/roles|teams/duplicate`、工具 `action: 'duplicate'`（**立即创建**）、配置页角色卡/分组卡「复制」按钮（**预填新建表单、保存才创建、打开与取消零请求**）；自动名 `<原名>-副本` + `-副本2` 递增；角色显式重名拒绝、分组显式重名允许（与 create 对齐）；**无新迁移** | 单测 **68 文件 / 1525 例全绿**（`duplicate.test.ts` 36 例 + `duplicate-ui.test.ts` 44 例，含修复轮）；整分支审查见 §25 收口记录；`npm run check` 四门绿；1.9.0 已发版并刷新市场索引。**真机点验待用户**：配置页点复制 → 改名字/提示词 → 保存 → 列表出现新角色；复制分组 → 改策略 → 开房验证顺序与策略跟随（§25.5） |
+| M15 ✅ 已完成（v1.9.0） | 角色 / 任务组的「复制」（§25，D69–D70）：服务层 `duplicateRole`/`duplicateTeam`（除 id/name/创建时间逐字段复制；分组复制成员顺序 + 三态策略覆盖）、REST `POST /teamagents/roles|teams/duplicate`、工具 `action: 'duplicate'`（**立即创建**）、配置页角色卡/分组卡「复制」按钮（**预填新建表单、保存才创建、打开与取消零请求**）；自动名 `<原名>-副本` + `-副本2` 递增；角色显式重名拒绝、分组显式重名允许（与 create 对齐）；**无新迁移** | 单测 **68 文件 / 1525 例全绿**（`duplicate.test.ts` 36 例 + `duplicate-ui.test.ts` 44 例，含修复轮）；整分支审查见 §25 收口记录；`npm run check` 四门绿；1.9.0 已发版并刷新市场索引。**真机点验待用户**：配置页点复制 → 改名字/提示词 → 保存 → 列表出现新角色；复制分组 → 改策略 → 开房验证顺序与策略跟随（§25.5） |
 | M16 ✅ 已完成（v1.10.0） | 分组级团队约定 `teams.prompt`（§26，D71–D72）：迁移 v10（`teams.prompt` + `rooms.team_prompt`）、enable 快照（手选 `roleIds` 为 `''`）、Lead 章程与每个成员章程各注入一段（**空串零注入**）、`duplicateTeam` 复制、`teamagents_team` 的 `prompt` / `includePrompt`（list 默认只给 `hasPrompt`）与 `changed`、REST body/返回、配置页多行框（字符计数与校验同为 `trim` 口径）+ 卡片「含团队约定」；**v1.10.1/v1.10.2 补丁**：配置页编辑表单改为**手风琴式原位展开**（编辑第 N 项表单插在该项位置、新建置顶、复制紧跟源条目之后，角色与分组一致，§11.1） | 单测 **71 文件 / 1599 例全绿**（含 v9→v10 迁移、快照语义、空约定的**字符串级零变化**、D72 两条边界守卫、list 两分支真实 schema 校验）；整分支审查 Critical 0 / Important 0 / Minor 6 全修；`npm run check` 四门绿；1.10.0 已发版并刷新市场索引。**真机点验待用户**：给分组写约定 → 开房 → Lead 与成员都看到；改分组后已开房间不变；空约定行为与升级前一致（§26.6） |
 
 ## 16. v1 范围外（v2 更新）
@@ -582,6 +598,10 @@ sequenceDiagram
 - 孤儿房间清理扫尾、成员收编、长驻成员容量回收（P2）
 
 ## 17. 已知局限（v2 更新）
+
+> **v1.14 口径**：本清单是历史累积（v1.0–v1.13）。涉及**开发流水线 / 循环与方案审阅 / `lifecycle` 会话策略 /
+> 一次性成员 / `room_tasks` 任务板 / `/rebuild`** 的条目（如 20、23–30、31–32 等）**自 v1.14 起失效**
+> （对应能力已删除）；v1.14 的新局限见 §34.12 与 §35.7。
 
 1. **Lead 编排质量取决于模型自觉**（同 v1）。
 2. **settlement 投递窗口**：Lead 不在线时通知丢弃（同 v1）。
@@ -628,9 +648,13 @@ sequenceDiagram
 
 ## 19. 一次性（任务型）成员与会话临时目录（v1.2.0 / M8）
 
+> **v1.14 起：一次性（任务型）成员与 `lifecycle` 已移除**（§34.1「角色不再有常驻/单任务设置」、
+> 迁移 v13 删 `team_members.lifecycle` 与 `roles.lifecycle`）。**会话临时目录 `.teamagents/<sessionId>/`
+> 与产物 chip 仍保留**（§19.2 / §19.3 有效），§19.1 / §19.4 / §19.6 为历史记录。
+
 ### 19.1 角色生命周期：`resident` / `task`
 
-> **已被 §31（M24 / D80，v1.11.0）取代**：`lifecycle` 不再是角色字段（迁移 v11 删列），只在预分组里逐成员设置；
+> **已被 §31（M24 / D80，v1.11.0）取代**：`lifecycle` 不再是角色字段（迁移 v11 删列），只在任务组里逐成员设置；
 > `task` 的语义也从「一次派发一个会话」改为「本轮任务内常驻、本轮结束退场」。本节保留为 M8 的历史结论。
 
 | 值 | 语义 | 子会话复用 | 完成后状态 |
@@ -652,7 +676,7 @@ sequenceDiagram
   `ended` 与「中断」共用状态值；文案按生命周期区分：`task` → 「已退场」，`resident` → 「已结束」。
 - slug 撞名（v1.10.5 修订，§28 / D77）：task 成员每轮新 run 的 slug 会撞上宿主 catalog 里的历史名（catalog 持久，ended 也不移除）；拉起前用 `listDescendants` 把全部 child 名并入撞名域，首次即避开；目录不可用时退回名册口径 + `-2/-3` 有界重试（旧宿主仍可能耗尽后报 `name-conflict`）。
 - 上下文隔离的代价（接受）：task 成员不记得上一轮任务；跨轮信息只经群聊投影 / 产物文件传递。`dispatch_count` 对 task 成员即「任务次数」。
-- **分组级覆盖优先于角色库默认（M13 / D60，v1.7.0）**：`roles.lifecycle` 仍是**角色默认**，预分组可用 `team_members.lifecycle` 逐成员覆盖它（三态 `''` / `task` / `resident`）。**生效值 = 覆盖 ?? 角色默认**——enable 时按分组取生效值写入成员快照；手选角色（enable 传 `roleIds`）取角色默认。覆盖只属于该分组（主键 `(team_id, role_id)`），不改角色库、不影响其它分组与已开启房间。动机：同一角色在不同场景职责不同——例如 Dev 在「开发组」里要单任务（每轮干净上下文、避免长上下文劣化），在「联调组」里却要常驻（全程带上下文对话）（§23）。
+- **分组级覆盖优先于角色库默认（M13 / D60，v1.7.0）**：`roles.lifecycle` 仍是**角色默认**，任务组可用 `team_members.lifecycle` 逐成员覆盖它（三态 `''` / `task` / `resident`）。**生效值 = 覆盖 ?? 角色默认**——enable 时按分组取生效值写入成员快照；手选角色（enable 传 `roleIds`）取角色默认。覆盖只属于该分组（主键 `(team_id, role_id)`），不改角色库、不影响其它分组与已开启房间。动机：同一角色在不同场景职责不同——例如 Dev 在「开发组」里要单任务（每轮干净上下文、避免长上下文劣化），在「联调组」里却要常驻（全程带上下文对话）（§23）。
 
 ### 19.2 会话临时目录
 
@@ -685,8 +709,8 @@ sequenceDiagram
 
 ### 19.6 验收（M8）
 
-- 单测：lifecycle 校验 / 迁移回填 / 快照带 lifecycle；task 投递矩阵（新开会话、running 拒绝、ended 重派、error 重派）；状态机文案；临时目录解析 / 创建失败降级 / `.gitignore`；产物提取（绝对 / 相对 / 代码块 / 去重）；state 增加 `scratchDir`；章程注入；**预分组成员带 lifecycle**。**已完成**（含 `tests/teamagents/integration-m8.test.ts` 跨层链路：enable→临时目录→dispatch→退场→产物投影）。
-- 真机：插件热重载 + 真实库迁移 v4 + AI 配置工具的 `lifecycle` 往返（create/list/update/changed）+ REST 旁证 + 测试数据清理。**已完成**（2026-12-02；预分组成员 lifecycle 为真机测试反馈后追加，仅单测覆盖）。
+- 单测：lifecycle 校验 / 迁移回填 / 快照带 lifecycle；task 投递矩阵（新开会话、running 拒绝、ended 重派、error 重派）；状态机文案；临时目录解析 / 创建失败降级 / `.gitignore`；产物提取（绝对 / 相对 / 代码块 / 去重）；state 增加 `scratchDir`；章程注入；**任务组成员带 lifecycle**。**已完成**（含 `tests/teamagents/integration-m8.test.ts` 跨层链路：enable→临时目录→dispatch→退场→产物投影）。
+- 真机：插件热重载 + 真实库迁移 v4 + AI 配置工具的 `lifecycle` 往返（create/list/update/changed）+ REST 旁证 + 测试数据清理。**已完成**（2026-12-02；任务组成员 lifecycle 为真机测试反馈后追加，仅单测覆盖）。
 - **待用户实机（需点一下新建会话，浏览器鉴权使自动化无法代点）**：新建空白会话 → 选含「一次性」角色的分组 → `state.scratchDir` 与磁盘目录就绪 → 派一次活（新子会话）→ 再派一次（新会话、旧上下文不在）→ 群聊产物 chip → 成员栏「已退场」→ Lead 派下游读产物。§19.5 的「顺序派发 ≥9 角色不触发容量上限」同批观察。
 
 ## 20. 角色 Agent Preset 绑定：角色专属技能与工具集（v1.3.0 / M9）
@@ -756,6 +780,10 @@ sequenceDiagram
 
 ## 22. 开发流水线：任务队列与按序自动推进（M12 / v1.6.0，已实施）
 
+> **v1.14 起已整体移除**（D85–D89）：`room_tasks` 表、`rooms.pipeline*` 列、`teamagents_pipeline_*` 三件工具、
+> `GET /sessions/:id/pipeline` 与 `/pipeline/control`、`/sessions/:id/rebuild`、群聊页签进度条与控制按钮
+> 全部删除，不留兼容层。流程编排由**流程任务组**（§34）取代。本节保留为历史设计与决策记录（D43–D59）。
+
 > 本章**已实施（v1.6.0）**：迁移 v7、服务层、四个 Lead 工具、四条 REST 路由、Client 进度条与控制按钮均已落地，并通过四轮独立审查 + 整分支总审（总裁决 SHIP_WITH_MINOR，0 Critical / 0 必修 Important）。实施后与设计稿的**偏差、已接受债务与测试/UI 残留**见 §22.16。所有断言区分「已核实（源码）」与「设计约定」；裁决 D43–D59（§18）由 Lead 拍板（2026-12-03，§22.15），最终验收由用户确认。用户场景（原话）：「我有一个开发任务列表希望一次按顺序开发完成，如果开发、review、测试这些角色复用一个 agent 会导致上下文过长」「主Agent根据任务轮次决定重新派发新的子Agent，但是涉及到群聊上下文，这个怎么处理？」；修订轮 2 追加（原话）：「推送、部署这类角色从头到尾不重开，开发、review、测试这类角色每一轮都重开」——阶段角色的**会话策略按角色生命周期混合**（§22.2 / D57）；修订轮 3 追加（原话）：「连续开发任务，需要给插件一个重置团队的功能……」——**reset_team 团队重置**（§22.7 / D59）。
 
 ### 22.1 目标与形态
@@ -824,7 +852,7 @@ ALTER TABLE rooms ADD COLUMN pipeline_status TEXT NOT NULL DEFAULT 'running';   
 ```
 
 - **阶段模型 = 通用 stages 数组，不固定三段**（D45）：`kind: work`（执行段，`stopReason=completed` 即过）与 `kind: gate`（门禁段，按 §22.5 判定协议收口）；首阶段必须是 work；`failTo` 可选（缺省 = 第一个 work 段），必须指向已声明的 work 段（防 gate→gate 环）；阶段数 1–6，任务 1–50 条（create 校验）。
-- **阶段可引用名册中任意角色，会话策略由角色快照的 lifecycle 决定**（D57，修订轮 2 放开原 D46 的 task-only 约束）：create 校验 `role` ∈ 名册快照（大小写不敏感）——**不再校验生命周期**；`task` 角色＝fresh（每派新会话，走 `deliverToMember`（dispatch.ts:324，已核实）的 task 分支）、`resident` 角色＝sticky（首拉起后走 resident 复用分支，`subagents.prompt` 追加进同一子会话，§19.1 投递矩阵两条分支都是既有行为、零新矩阵）。推送/部署类角色配置为 resident 即得「从头到尾不重开」；开发/review/测试类配置为 task 即得「每轮重开」。**取舍（用户自担）**：resident gate 会累积评审偏见与上下文（长跑后严格度漂移），建议门禁角色用 task；名册与分组里生命周期标记可见（`teamagents_roster` 的 `lifecycle` 字段），配置时即可自查。**分组级覆盖（同角色在不同分组不同策略）已于 v1.7.0 实施（§23 / D60）**：预分组里可逐成员覆盖会话策略，`fresh`/`sticky` 由 enable 时固化的**分组生效值**派生（§23.6）——「开发组里 Dev 单任务、联调组里 Dev 常驻」可直接配置，不再需要 P2。
+- **阶段可引用名册中任意角色，会话策略由角色快照的 lifecycle 决定**（D57，修订轮 2 放开原 D46 的 task-only 约束）：create 校验 `role` ∈ 名册快照（大小写不敏感）——**不再校验生命周期**；`task` 角色＝fresh（每派新会话，走 `deliverToMember`（dispatch.ts:324，已核实）的 task 分支）、`resident` 角色＝sticky（首拉起后走 resident 复用分支，`subagents.prompt` 追加进同一子会话，§19.1 投递矩阵两条分支都是既有行为、零新矩阵）。推送/部署类角色配置为 resident 即得「从头到尾不重开」；开发/review/测试类配置为 task 即得「每轮重开」。**取舍（用户自担）**：resident gate 会累积评审偏见与上下文（长跑后严格度漂移），建议门禁角色用 task；名册与分组里生命周期标记可见（`teamagents_roster` 的 `lifecycle` 字段），配置时即可自查。**分组级覆盖（同角色在不同分组不同策略）已于 v1.7.0 实施（§23 / D60）**：任务组里可逐成员覆盖会话策略，`fresh`/`sticky` 由 enable 时固化的**分组生效值**派生（§23.6）——「开发组里 Dev 单任务、联调组里 Dev 常驻」可直接配置，不再需要 P2。
 - **attempts 语义 = 当前尝试轮次（1 起，与实现同口径）**：任一 gate 判 fail → 回 `failTo` 阶段重做、attempts+1。单回退环流水线（全部 gate 回同一个 work 段）下「每任务每阶段尝试次数 ≈ 轮数」——每轮每个阶段恰派发一次，`maxAttempts` 同时封顶了 work 段与 gate 段的尝试数；这是刻意取舍（多条 `failTo` 的多环形态不再严格等价，每阶段独立计数留 P2）。
 - 词汇表全小写蛇形（与 `member_status`/`not_started`/`scratch_dir` 同风格）：`status: queued|active|passed|failed|cancelled`；`stage_status: pending|running|passed|failed|error|aborted`；`pipeline_status: running|paused`；`kind: work|gate`；阶段会话策略 `fresh|sticky`（派生自角色快照 lifecycle，非存储字段）；判定值 `pass|fail`。DB 列 snake_case；工具/REST 的 JSON 字段 camelCase（与现有代码 `memberStatus`/`scratchDir`/`dispatchCount` 同口径）。
 - `idx_room_tasks_one_active` 部分唯一索引在 DB 层强制「一房最多一个 active 任务」的队列不变式。
@@ -1197,6 +1225,10 @@ sequenceDiagram
 
 ## 23. 分组级成员生命周期 override（v1.7.0 / M13，已实施）
 
+> **v1.14 起已整体移除**：`team_members.lifecycle` 列（迁移 v13）与 `members` 写路径、三态选择器、
+> `lifecycle/lifecycleOverride` 视图字段全部删除；角色会话策略改由流程节点上的 `keepSession` 表达（§34.4）。
+> 本节保留为历史设计与决策记录（D60–D61）。
+
 > 用户需求原话：「我希望的是在分组中选择角色是否是单任务（就是一轮任务做完，下一轮任务重建新Agent）」。M13 已实施并发布 v1.7.0（2026-12-03），代码经 T1/T1b/T1c（Host 半）+ T2/T2b（Client 半）多轮独立审查与整分支总审（总裁决 SHIP_WITH_MINOR，0 Critical；F1/F2/F3/F4/F5 已在收尾轮全部修掉），门禁 **60 文件 / 1347 例全绿**。裁决 D60（override 语义与两条写路径）、D61（`changed` 的 `members` 口径）见 §18；本章记录**实施口径**，最终验收由用户确认。
 
 ### 23.1 动机
@@ -1244,13 +1276,13 @@ ALTER TABLE team_members ADD COLUMN lifecycle TEXT NOT NULL DEFAULT '';
 
 ### 23.4 两条写路径与 `changed`（D60 / D61）
 
-预分组成员输入**二选一**（同时给 → `FieldValidationError`，REST 400 / 工具三段式，field=`members`）：
+任务组成员输入**二选一**（同时给 → `FieldValidationError`，REST 400 / 工具三段式，field=`members`）：
 
 1. **`members: [{ roleId, lifecycle? }]`（新入口，显式全量）**：数组顺序即成员顺序；`lifecycle` 省略或 `''` = **清空该成员覆盖**（不是保留！）；`task`/`resident` = 设覆盖。出现即**全量替换**成员清单与覆盖——未列出的成员连同覆盖一起移除。校验：`roleId` 非空、数组内去重保序、`lifecycle` 只认三态、`members: null` = 清空成员。这是 Client 配置页唯一的写形状。
 2. **`roleIds: string[]`（旧入口，纯选择/排序）**：只表达「选哪些角色、什么顺序」，**保留分组既有覆盖**（按 roleId 从旧行沿用；被移除角色的覆盖随之丢弃）；经它**新增**的成员覆盖恒为 `''`（跟随角色）。兼容旧脚本/旧 Client，也是 rev-t1 F1 的裁决口径——旧入口不得静默清空已有覆盖。
 3. **两者都不出现（只改 name/description）**：成员清单与覆盖全保留（`updateTeam` 按当前名册 + `lifecycleOverride` 原样回写）。
 
-`changed` 口径矩阵（预分组 `update`；`changedFields` + `memberRowDiff`）：
+`changed` 口径矩阵（任务组 `update`；`changedFields` + `memberRowDiff`）：
 
 | 请求 | 覆盖结果 | `changed` |
 |---|---|---|
@@ -1279,7 +1311,7 @@ ALTER TABLE team_members ADD COLUMN lifecycle TEXT NOT NULL DEFAULT '';
 - **端到端测试（总审 F5，已补）**：`tests/teamagents/pipeline-api.test.ts` 用真数据层 + 假 subagents 造 A/B 两房间（Dev 默认 resident、Reviewer 默认 task，在 A/B 组相反覆盖），`createPipelineForRoom` 后断言 `GET /pipeline` 投影的 `stages[].fresh` 完全翻转（A `[Dev:true, Reviewer:false]`、B `[Dev:false, Reviewer:true]`）——若 `fresh` 读角色库默认，A 会是 `[false,true]`，用例直接证伪；另一例断言 enable 后改角色库默认不改变既有房间 `fresh`（D3 快照）。「同一角色两组相反覆盖各自 enable」另有 `db-team-lifecycle.test.ts` 用例直测 `getRoomState` 名册。
 - 已开启房间不受后续改覆盖影响（D3）：改完覆盖要新建会话/重开房间才生效。
 
-### 23.7 Client UI（配置页 → 预分组 → 成员行「会话策略」）
+### 23.7 Client UI（配置页 → 任务组 → 成员行「会话策略」）
 
 - **三态选择器**：每个已选成员行第二行（换行）一个原生 `<select>`，固定顺序 **跟随角色（`''`，缺省）/ 单任务（`task`）/ 常驻（`resident`）**；下方副标题：跟随态「跟随角色（当前：常驻|单任务）」（取角色库实时值、弱化文字色）、单任务「每轮任务完成后重建新 Agent」、常驻「全程复用同一会话」。
 - **两种徽标分工（避免同屏矛盾）**：覆盖态（`task`/`resident`）给「已覆盖」徽标（title「已覆盖角色库默认（单任务）」）；跟随态且角色默认是 task 时给**弱化**「角色默认：单任务」徽标（虚线 + 次要色，`data-source="role-default"`）——不再用「一次性」强措辞，避免「一次性」与「常驻」同时出现在一行。
@@ -1332,7 +1364,7 @@ ALTER TABLE team_members ADD COLUMN lifecycle TEXT NOT NULL DEFAULT '';
 | writeScopes 重叠提示 | 任务可携带工作区相对写域；两个 in-progress 任务重叠**只警告、绝不阻止** | **搬**（§24.6，D65）：`teamagents_dispatch` 可选参数，与其它 running 成员比较，警告附在工具结果 |
 | 归属修订 CAS | 每次任务修改必须带 `expectedRevision`，过期报 `TEAM_TASK_STALE_REVISION` | **不搬**（D68）：流水线是 Host 单写者 + inflight 窗口，成员不写 `room_tasks`，CAS 无对手方；**触发条件已记录** |
 | 树收尾 | `drainDescendants(parents)`：关闭准入并停止整棵树，直到根离开注册表 | **不搬**（D67）：本插件不拥有根会话生命周期；`disableRoom` 只删未锁定房间（此时不可能有活跃成员）且会话继续可用，drain 的「关闭准入直到根离开」会误伤该会话后续的正常 subagent 使用 |
-| 会话日志当唯一真源 | Lead 日志持有任务事实，浏览器视图是纯投影 | **不搬**：本插件需跨会话持久（角色库/预分组/配置页），SQLite 才是真源（§12） |
+| 会话日志当唯一真源 | Lead 日志持有任务事实，浏览器视图是纯投影 | **不搬**：本插件需跨会话持久（角色库/任务组/配置页），SQLite 才是真源（§12） |
 | DAG 依赖就绪 | 任务声明 `blockedBy`，依赖全完成才可 claim | **不搬**：流水线是线性阶段图 + gate（§22.3），DAG 是另一个产品形态 |
 | 成员通信 | 标准 `send_message` + 收件箱 | **不搬**：本插件有统一投递矩阵（`deliverToMember`）与「群里看得见」的产品约束（§9.4） |
 | `team:policy` 文本 | 一段固定协调策略，KV-cache 稳定的 system 段 | **不搬**：成员章程已更细（职责/名册/交接规则/一次性语义/临时目录，§7.1） |
@@ -1365,6 +1397,8 @@ ALTER TABLE team_members ADD COLUMN lifecycle TEXT NOT NULL DEFAULT '';
 **成本**：每次触发 ≤1 次 `listDescendants`（读会话目录、不加载/不恢复 Agent），带 5s 超时；无定时器（不引入新轮询节奏）。
 
 ### 24.5 任务板容量上限（D64）
+
+> **v1.14 起已移除**：`room_tasks` 表与 `ROOM_TASK_LIMIT` 随流水线一并删除（§22 顶部说明）。
 
 - `ROOM_TASK_LIMIT = 200`（`pipeline-tasks.ts` 常量，**计数 = `room_tasks` 全部行**，含 passed/failed/cancelled 终态；沿用宿主的「上限是部署值、明确失败」口径）。
 - **可达性说明（rev-t2 / I2 裁决）**：按当前约束（单次 `pipeline_create` ≤50 条 × 一房一流水线 × `teardown` 同事务删全部行）正常流程的峰值是 **50 行**，200 的上限**结构性不可达**。保留它作为**防御性护栏**（未来放开「REST 建流水线」「多流水线」「批量上限」时立刻生效，且开销只有一次 `COUNT`），验收用**合成状态**（测试内 direct INSERT 到 200 行）而不是真机复现；不要为了「让它可达」而放宽任何既有约束（§17 局限 40）。
@@ -1417,7 +1451,7 @@ ALTER TABLE room_members ADD COLUMN write_scopes TEXT NOT NULL DEFAULT '[]';
 - 兼容：v1.7.0 → v1.8.0 迁移只加一列；未声明流水线房间行为零变化；旧客户端连新 Host 不崩（新字段可缺省）。
 - 真机点验（用户）：真实库 v9 迁移；`teamagents_reconcile` 在「杀掉子会话/重启插件」后能把卡住成员/阶段纠正过来；一次四角色并行 dispatch 带重叠 `writeScopes` 看到建议性提示。**优先验证宿主 activity 时序**（rev-t1 M8）：一次性成员「刚拉起即被重派」、宿主 turn 之间是否瞬时 `inactive`——若出现「刚拉起就被判失联」，按 §17 局限 41 加启动宽限期（M14 刻意没加，防误杀优先）。**容量上限不做真机点验**（正常流程峰值 50 行、结构性不可达，见 §24.5 可达性说明 / §17 局限 40；由合成状态单测覆盖）。
 
-## 25. 角色与预分组的复制（M15 / v1.9.0，已实施）
+## 25. 角色与任务组的复制（M15 / v1.9.0，已实施）
 
 ### 25.1 动机与形态
 
@@ -1590,6 +1624,8 @@ ALTER TABLE room_members ADD COLUMN write_scopes TEXT NOT NULL DEFAULT '[]';
 
 ## 31. v1.11.0 会话策略归位：角色库去掉生命周期，单任务改为「本轮任务内常驻」（M24 / D80）
 
+> **v1.14 起已整体移除**：会话策略（常驻/单任务）不再存在；本章保留为历史决策记录。
+
 - **需求**：用户原话「去掉一次性角色的设计，保留群组中的会话策略设置」+「单任务的意思是在单个任务中一直存在直到任务结束，不是用一次就一定结束这个子Agent」+「一个长会话中会有多个任务（比如我提供一个任务开发清单），每一轮算一个任务」。
 - **问题一（配置面错位）**：M8 把 `lifecycle` 放在**角色库**（`roles.lifecycle`），M13 又在分组加了逐成员覆盖，于是同一个语义有两处入口、两套默认值，配置者要记「角色默认 + 分组覆盖」两层推导。角色是人格与职责（谁、怎么干活），「这一轮要不要重建会话」是编队决策，不该挂在角色上。
 - **问题二（运行语义错位）**：原 `task` 是**一次派发一个会话**——`deliverToMember` 只允许 running 复用，`subagent/end(completed)` 直接置 `ended` 并播报「已完成任务并退场」。真实使用里一轮任务往往要派同一个成员多次（开发 → 审出问题 → 回来修 → 再验），第二次派发就拿不到上下文，与「单任务」的字面意思相反。
@@ -1604,7 +1640,7 @@ ALTER TABLE room_members ADD COLUMN write_scopes TEXT NOT NULL DEFAULT '[]';
 ### 31.2 契约变更（分组会话策略）
 
 - `team_members.lifecycle` 成为**唯一**设置位置，三态不变：`''` = 未覆盖（按常驻生效）/ `'task'` = 单任务 / `'resident'` = 常驻；生效值 = `lifecycleOverride || 'resident'`。
-- 手选角色开启房间（`roleIds`）没有分组策略可继承 → 全员 `resident`；要用单任务成员必须按预分组开启。
+- 手选角色开启房间（`roleIds`）没有分组策略可继承 → 全员 `resident`；要用单任务成员必须按任务组开启。
 - Client 成员行下拉由三态收敛为**两态**（常驻 / 单任务，常驻在前），旧数据 `''` 回显为常驻、保存后写成显式 `'resident'`；删掉「跟随角色 / 角色默认 / 已覆盖」三套派生展示与对应 i18n 键。
 
 ### 31.3 运行语义（单任务 = 本轮任务内常驻）
@@ -1850,6 +1886,36 @@ interface FlowEdge {
 
 详见 [`flow-dev-plan.md`](./flow-dev-plan.md)（含文件级改动清单、契约、迁移、测试矩阵与里程碑）。
 
+### 34.12 实施口径回写（M28 落地差异）
+
+> M28-1..M28-7 实际实现与本节的差异汇总；**均以实现为准**，本节只记录「读文档会读错」的点（§34.1–§34.11 正文不回改）。
+
+1. **`FlowNodeRole` 用 `roleId`**（不是 §34.4 写的 `name`）：图存角色库 id，改名不影响图。节点/边 id 是 `n_<n>` / `e_<n>`（图内唯一、非 uuid，见开发案 §2.1）。
+2. **迁移语句顺序以开发案 §2.3 为准**（`rooms.flow_graph/flow_run` 先加后删旧列；`DROP TABLE room_tasks` 在最后）。§34.3 的 SQL 只表达语义。
+3. **「模式不能互转」的判定基准是库里 `teams.kind` 原始列**：坏图 flow 组在读取路径降级为 `kind:'plain'`，但团队视图保留 `storedKind:'flow'` + `graphError`；修复只能 `update {kind:'flow', graph}`（不能改成 plain）。
+4. **`member_status` 新增持久化第六值 `reset`**（`clearMemberSession` 写入）。D59 的「→ not_started」改为 `reset`；`reset_team` 仍清 `dispatch_count` / `child_name` / `write_scopes`。
+5. **`/rebuild` 与成员栏「重建」随 pipeline 一并退役**；`reset_team` 的 UI 入口改为成员栏「重置团队」（v1.14 补回，`POST /sessions/:id/reset-team`）。
+6. **`teamagents_flow_run` 的运行态失败走回执**：`{ok:false, error:{code,summary,hint,state}}`（不抛）；只有参数姿势错误（未知 action 等）才抛。`branch-unknown` 在错误码枚举里但**永不产出**（未知/空分支 → 默认出口 + `note`）。
+7. **`decide` / `stop` 只要求图可解析**，不跑 `validateFlowGraph`（图在运行中变坏仍能推进/收尾）；`start` 才要求校验通过。
+8. **`decide` 分支匹配只有「精确 key → 精确 label」两级**，**无大小写宽容**（`Pass` 不等于 `pass`，落默认出口 + note）。
+9. **`stop` 只重置 `pending` 角色**：`waiting_branch` 停止时，已结算的 `keepSession=false` 角色在离开节点时已重置，不再二次处理；未绑定的角色不动。
+10. **`waiting_dispatch` 与 `done` 不作为持久态出现**（同一事务内被 `running` / 下一节点覆盖）；状态条的这两个态由客户端视图模型支持并单测覆盖。
+11. **派发闸门在 §34.5-8 五段之外还有一段防御**：图合法但 `run.nodeId` 不在图里 → 放行 + 专用播报（与「图坏了」的文案区分）。
+12. **用户 `@` 的 system note 文案**：`用户直呼（流程锁定中）：…`；`MemberDelivery.channel` 必填（`user` / `member` / `internal`），闸门与 note 靠它区分通道。
+13. **`subagents.interrupt` 是 fire-and-return**：`interrupt-unavailable` 只能在工具层**预检**，`interrupt-failed` 只覆盖同步抛错；引擎在中断失败时落 system 播报但仍按重置推进（簿记优先）。
+14. **团队列表行新增** `kind` / `storedKind` / `graphError` / `nodeCount` / `edgeCount` / `usedByRooms` / `memberCount`（**不含 graph**）；`GET /teams/:id` 是唯一带 graph 的读路径（编辑器数据源）。
+15. **复制双路径**：plain = 预填表单（保存才创建，D70）；flow = `POST /teams/duplicate` 立即创建（图深拷贝 + 节点/边 id 重生 + 名册推导）。
+16. **表单限制口径**：名称 ≤60、身份描述 ≤200 是**客户端**约束（Host 只挡空名）；团队约定 4000 两端同口径。
+17. **编辑器装载失败仍进入**空画布 + 顶部 banner + 保存禁用（取代 §7.1 的「编辑态失败则不进入」）。create 保存成功后切 edit（后续 PUT 同一 id，不重复 POST）。
+18. **属性面板草稿在切换选中 / 所有 mutation 入口 / 保存前 flush** 落图并计入 dirty（不是「失焦才写回」）。
+19. **画布位置夹取是「节点整体不出世界层」**：`x ∈ 0..3832`、`y ∈ 0..2936`（world 4000×3000 减节点 168×64，见 §8.7 的 0..4000/0..3000）；重连只拖目标端，不改源。
+20. **§9.1 轨道优先级定为**：`ended → ! → 当前卡住态(⏸) → 当前 retrying(↺n) → 回边(↺n) → 当前(◉/✓) → 已访问 ✓ → ○`（回边优先于当前态，与 06 稿一致）。`retrying` 由引擎派生：存储态仍 `running`，`visitCounts[nodeId] > 1` → 视图 `retrying`。
+21. **轨道横向滚动阈值 `>8`**（flow-ux §5.1 的「12 个」作废）；分支 chip hover 显示「显示文案：分支说明」，空说明回落通用 hint。
+22. **状态条文案**：`idle` 步号位用「尚未开始」（pill 才是「未开始」）；`ended` 的 pill 用「已结束」、步号位放全文（「已结束 · 经过 N 个节点」/「已结束（手动停止）」）；`done` / `ended` 的点渲染 `✓`。`paused` 的 tooltip 用 `pauseReason`（本轮新增字段）。
+23. **新增类名**：`.ta-flow-toolbar-status`（编辑器状态字，避免与状态条 `.ta-flow-status` 冲突）、`.ta-flow-dot` / `.ta-flow-tag` / `.ta-flow-step-*` / `.ta-flow-role*` / `.ta-flow-branches` / `.ta-flow-live` / `.ta-flow-bar-*` / `.ta-flow-folded-btn` 等；`.ta-memberbar-reset*` 也在 `/* == flow-ui == */` 段内。
+24. **`flow_run` 的 `pauseReason`、`failedNodes` 是 M28-7 补的字段**（§34.5 原表与开发案 §2.5 未列）：`pauseReason` 让 paused tooltip 有数据；`failedNodes` 让跨节点的 `!` 标得出来（`failed` 是角色 id 且每次进节点清空）。
+25. **测试现状**：`npm test` = 132 files / 2420 tests（M28-7 收口时）；本轮新增核心测试文件 `flow-migration` / `flow-validation` / `flow-validation-parity` / `flow-derive` / `flow-graph-ops` / `flow-layout` / `flow-engine` / `flow-rest` / `flow-tools` / `flow-team-rest` / `flow-editor-render` / `flow-style-guard` / `flow-status-render` / `groups-view-render`。
+
 ## 35. 气泡 Markdown 渲染（M28-0，2026-12-09）
 
 > 独立于 §34 的流程任务组：不改数据、不改契约，只把**气泡正文的渲染**从「最小四件」扩到「报告常用」。
@@ -1910,7 +1976,18 @@ interface FlowEdge {
 4. 亮/暗两套主题下表格表头、斑马行、引用条都可辨。
 5. `npm run check` 四门通过。
 
-## 18. 评审决策点（结论记录；D1–D13 = 2026-12-01 v2 评审，D14–D24 = 实现期决策 / v1.0.0 定稿，D25–D28 = M7 配置管理 / v1.1.x，D29–D34 = M8 一次性成员 / v1.2.0，D35–D38 = M9 角色 Preset / v1.3.0，D39–D42 = M10 数据根 / M11 头像 / v1.4–v1.5，D43–D59 = M12 开发流水线 / v1.6.0 已实施，其中 D57/D58 为修订轮 2、D59 为修订轮 3 按用户反馈新增，D60–D61 = M13 分组级成员会话策略 / v1.7.0 已实施，D62–D68 = M14 宿主能力对齐 / v1.8.0，D69–D70 = M15 复制 / v1.9.0，D71–D72 = M16 团队约定 / v1.10.0，D73–D76 = M17–M20 显示修复、长消息折叠与左右归属 / v1.10.3 已实施、D75 于 v1.10.4 修订，D77 = M21 派发撞名修复 / v1.10.5 已实施，D78 = M22 气泡作者行顶对齐 / v1.10.6 已实施，D79 = M23 成员栏状态词汇 / v1.10.7 已实施，D80 = M24 会话策略归位与单任务语义修正 / v1.11.0 已实施，D81 = M25 气泡时间戳 / v1.12.0 已实施，D82–D84 = M26 房间流程设置 / v1.13.0 已实施（v1.14 起由 M27 取代），D85–D89 = M27 分组二分与流程图驱动 / 待实施）
+### 35.7 实施口径回写（M28-0 落地差异）
+
+> M28-0 实现与 §35 / 开发案 §18 的差异；**以实现为准**（§35.1–§35.6 正文不回改）。
+
+1. **表格分隔行按 GFM 口径**：每列 **≥1 个连字符**（`|:-:|` 合法），不是开发案 §18.4 的 `{3,}`；`| --- |`、`| :-- |`、`| --: |` 都成表。
+2. **表头列数 ≥ 分隔行列数**才成表：分隔行的列多于表头 → 整段按**普通段落**渲染（不猜列、不右移错位）。表头比分隔行多出的列，对齐缺省 `left`（「缺列左补齐」）。
+3. **`para` 元素是 `<p class="ta-md-para">`**（不是 §18.5 表里的 `<div>`）——段内换行仍靠 `white-space: pre-wrap`。
+4. **空引用丢弃**：`>` 后全是空白的引用块不产块、不渲染空 `<blockquote>`。
+5. **换行归一**：CRLF 与裸 CR 一律先归一为 `\n` 再分块（`text.replace(/\r\n?/g, '\n')`）。
+6. **§18.7-1 的「右侧内容」是拼合体**：左栏原文 + 右侧补的 quote / hr（同一段 Markdown），验收时按整段渲染，不按截图位置拆两段。
+
+## 18. 评审决策点（结论记录；D1–D13 = 2026-12-01 v2 评审，D14–D24 = 实现期决策 / v1.0.0 定稿，D25–D28 = M7 配置管理 / v1.1.x，D29–D34 = M8 一次性成员 / v1.2.0，D35–D38 = M9 角色 Preset / v1.3.0，D39–D42 = M10 数据根 / M11 头像 / v1.4–v1.5，D43–D59 = M12 开发流水线 / v1.6.0 已实施，其中 D57/D58 为修订轮 2、D59 为修订轮 3 按用户反馈新增，D60–D61 = M13 分组级成员会话策略 / v1.7.0 已实施，D62–D68 = M14 宿主能力对齐 / v1.8.0，D69–D70 = M15 复制 / v1.9.0，D71–D72 = M16 团队约定 / v1.10.0，D73–D76 = M17–M20 显示修复、长消息折叠与左右归属 / v1.10.3 已实施、D75 于 v1.10.4 修订，D77 = M21 派发撞名修复 / v1.10.5 已实施，D78 = M22 气泡作者行顶对齐 / v1.10.6 已实施，D79 = M23 成员栏状态词汇 / v1.10.7 已实施，D80 = M24 会话策略归位与单任务语义修正 / v1.11.0 已实施，D81 = M25 气泡时间戳 / v1.12.0 已实施，D82–D84 = M26 房间流程设置 / v1.13.0 已实施（v1.14 起由 M27 取代），D85–D89 = M27 分组二分与流程图驱动 / v1.14.0 已实施）
 
 | # | 决策 | 结论 |
 |---|---|---|
@@ -1926,12 +2003,12 @@ interface FlowEdge {
 | D10 | @语义 | 严格 IM 路由：@成员→成员；@Lead/无@→Lead；@所有人→全体成员（不含 Lead）；手打 @ 同路由（用户需求 §1/§9.2 落地） |
 | D11 | 开启窗口 | 仅**新建会话**（空白）入口；首条用户消息后名册锁定（用户需求「仅新建会话」） |
 | D12 | 文件链接 | v1 点击复制路径；宿主文档预览 P2（客户端暂无通用文件打开 API） |
-| D13 | 成员实例创建时机 | **首次使用时（惰性）**：enable 只落名册；首次派发/@ 才拉起，首 prompt=章程+任务一次调用入群开工。理由：容量池默认 8 且常驻即占槽、未用角色零开销、@=拉人进群。备选「入群即全员激活」预分组可选项 P2 |
+| D13 | 成员实例创建时机 | **首次使用时（惰性）**：enable 只落名册；首次派发/@ 才拉起，首 prompt=章程+任务一次调用入群开工。理由：容量池默认 8 且常驻即占槽、未用角色零开销、@=拉人进群。备选「入群即全员激活」任务组可选项 P2 |
 | D14 | 剔除消息的群聊投影 | **由 pre-step 路由层自落** kind=user 投影行（`meta.mentions` 同口径、`source` 空不参与去重键）——被 reject 的用户消息永远不会产生 `user/message` 事件（C1） |
 | D15 | pre-step reject 判定 | 剔除被 @ 用户消息后，`kept` 里除 `runtime-context` 外**还有任何消息就 enter**（同批 claim 的 settlement/agent-message 必须留给 Lead）；只剩上下文段才 `{kind:'reject'}` |
 | D16 | stopReason → 成员状态映射 | `completed`→idle+system；`aborted`（=设计稿里的 interrupted，宿主词表无 "interrupted"）→ended 无消息；`error`/`max-tokens`/`refusal`/未知→error+system（带结束原因标签） |
 | D17 | `meta.to_role` 口径 | 统一用**角色名**（不用 roleId）——dispatch 定向气泡与成员子会话 lead 兜底投影同口径，群聊「→ @名」不出现 uuid 字样 |
-| D18 | 角色 `enabled` 语义 | **真生效**：hero 手选/预分组成员候选只列启用角色，按分组开启跳过停用角色；手选含停用 → `role-disabled`，全停用 → `team-no-enabled-members`（均 400 三段式）；已开启房间按快照不受影响 |
+| D18 | 角色 `enabled` 语义 | **真生效**：hero 手选/任务组成员候选只列启用角色，按分组开启跳过停用角色；手选含停用 → `role-disabled`，全停用 → `team-no-enabled-members`（均 400 三段式）；已开启房间按快照不受影响 |
 | D19 | 文件链接识别口径 | v1 点击**复制路径** + toast（D12）；URL 优先、代码块/行内代码内不识别、相对路径末段须带已知扩展名或尾 `/`；接宿主文档预览 P2 |
 | D20 | 浮层焦点管理 | 四个浮层（删除确认 / @选择 / hero 选组 / 成员卡片）共用一个 `useOverlayFocus`：打开移焦、Tab 围栏、Esc 关闭（busy 不响应）、关闭焦点回归；`addEventListener('keydown')` 全仓只有这一处实现 |
 | D21 | 粗体 @ 边界 | 显示与路由**严格同边界**：`**@名**` 不路由（token 是 `**@名**` 不以 @ 开头）→ 也不高亮；原始 brief 的「粗体内也高亮」前提已证伪 |
@@ -1940,8 +2017,8 @@ interface FlowEdge {
 | D24 | `dispatch_count` 语义 | = Lead 派发 + 用户 @ + 成员 @ 三条通道总投递次数（字段名沿用，注释与 roster 展示按此口径；不为此开迁移） |
 | D25 | 配置管理用工具而非 HTTP 自调用 | 配置 CRUD 做成 Agent 工具（`teamagents_role` / `teamagents_team`），直接复用 `db.ts` 服务层（内部走 `validation.ts`），与 REST 完全同口径；**不经 HTTP 自调用**——避免端口/鉴权/序列化绕圈，也避免插件自调自身路由形成循环依赖（§10.1、§13.2） |
 | D26 | 配置工具对房间成员不可见 + execute 二次兜底 | `when = !isRoomMemberSession`（普通会话、房间 Lead 可见；叶子工人不该改全局配置）；库不可用时按「不是成员」→ 可见（不静默隐藏）。`execute` 开头再查一次调用者：闭合「子代理刚拉起、`child_session_id` 尚未落库」的窗口（`dispatch.ts:338` await startActivation 后才 `:358` 写库），命中即三段式拒绝且不读写配置 |
-| D27 | delete 需 confirm + 返回级联分组名 | `delete` 必须显式 `confirm: true`，缺省在**任何写操作之前**拒绝并在 state 段列受影响对象；删角色回执带 `removedFromTeams`（预分组**名**——内部 id 对用户/模型都不好读），删分组不影响角色库 |
-| D28 | 配置工具返回信息补强（1.1.1） | 新会话端到端测试暴露三处「要再查一次才能确认」的低效：①角色视图带 `teams`（所在预分组名，`team_members JOIN teams` 单次查询，`list` 不做 N+1）；②`update` 带 `changed`（只比较补丁里出现的字段、值相同不计，空数组＝无实际改动；`roleIds` 有序比较）；③`delete` 回执带被删对象 `{ id, name }`（保留 `ok` / `deleted` 兼容，`removedFromTeams` 仍只给名字）。理由：删除回执只有 `removedFromTeams` 时无法确认删的是哪个角色，Agent 只能二次 list；对称信息减少往返 |
+| D27 | delete 需 confirm + 返回级联分组名 | `delete` 必须显式 `confirm: true`，缺省在**任何写操作之前**拒绝并在 state 段列受影响对象；删角色回执带 `removedFromTeams`（任务组**名**——内部 id 对用户/模型都不好读），删分组不影响角色库 |
+| D28 | 配置工具返回信息补强（1.1.1） | 新会话端到端测试暴露三处「要再查一次才能确认」的低效：①角色视图带 `teams`（所在任务组名，`team_members JOIN teams` 单次查询，`list` 不做 N+1）；②`update` 带 `changed`（只比较补丁里出现的字段、值相同不计，空数组＝无实际改动；`roleIds` 有序比较）；③`delete` 回执带被删对象 `{ id, name }`（保留 `ok` / `deleted` 兼容，`removedFromTeams` 仍只给名字）。理由：删除回执只有 `removedFromTeams` 时无法确认删的是哪个角色，Agent 只能二次 list；对称信息减少往返 |
 | D29 | 角色生命周期字段 | `roles.lifecycle: 'resident' \| 'task'`（缺省 `resident`，迁移 v4 回填）；enable 时进成员快照；REST 与 `teamagents_role` 工具同步读写。`task` = 一次性任务成员（§19.1） |
 | D30 | 一次性成员的投递语义 | 每次投递新开子会话（上下文不跨任务）；`running` 时 dispatch 拒绝、用户 @ 排入当前 run；完成 → `ended`（退场）且可再次投递；error 也按新子会话重派。**不复用同一 child 跨任务** |
 | D31 | 交接由 Lead 编排 | 用户拍板：Host **不做**自动转投（不实现 `handoff` 配置/链式派发）。一次性成员完成经原生 settlement 通知 Lead，由 Lead 决定下游并 `teamagents_dispatch`，产物路径写进 `context`。**M12 对声明流水线的房间部分翻转本裁决（§22.10 / D43；v1.6.0 已实施），未声明流水线的房间维持原语义** |
@@ -1974,7 +2051,7 @@ interface FlowEdge {
 | D58 | rebuild：sticky 会话重建（含流水线外通用面） | **Lead 已拍板（2026-12-03）、已实施 v1.6.0，最终验收由用户确认（修订轮 2）**：动机＝粘滞成员长跑上下文劣化/宿主压缩损失细节 + preset/技能面在拉起时装配、只有新会话才拿到当前约束。control 动作 `rebuild`＝目标任务当前 sticky 阶段换新会话（interrupt（如在跑）+ markMemberEnded + 原阶段重派**全新子会话**：attempts 不变、简报复拼、重装章程 + 当前 preset 技能面）；pipeline_status 副作用同 retry（置 running + kick）；与 retry 分工＝retry 恢复推进（sticky 走复用）、rebuild 换新会话；fresh 阶段调用三段式拒绝。流水线外通用面＝REST `POST /teamagents/sessions/:id/rebuild`（`{roleId}`，与 interrupt 同构动作路由——契约不同不并入）+ 成员栏重建按钮，零新状态机（行置 ended → 下次派发自然新会话，复用 §19.1 矩阵）；回执 `memberStatus` 对 `not_started` 成员如实返回 `'not_started'`，其余（idle/error/ended）返回 `'ended'`；成员压缩播报在同一行追加「建议 rebuild 换新会话以重装章程与技能面」，自动 rebuild P2（§22.7） |
 | D59 | reset_team：团队重置（阶段边界簿记清理） | **Lead 已拍板（2026-12-03）、已实施 v1.6.0，最终验收由用户确认（修订轮 3，用户反馈「连续开发任务，需要给插件一个重置团队的功能，由主Agent根据任务流程进行重建，重建就是将那些单轮角色Agent从调度管理中清理掉，之后@的是新的角色Agent」）**：房间级阶段边界操作——对**全部 task 生命周期成员**清理调度簿记（单事务：running 先 interrupt + markMemberEnded（同 D53，播报「已中断」）；随后 `child_session_id`/`child_name` 置 NULL、`member_status → not_started`、**`dispatch_count` 归零**——用户口径「从调度管理中清理掉」＝计数归零，备选口径「保留累计计数」已否决（A3，§22.15））；**resident 成员一律不动**（D57 粘滞对齐）；名册快照/room_messages/scratch 不动；迟到 end 事件因 child 反查未命中被 member-status 幂等忽略（无竞态）。触发面＝`teamagents_reset_team` 工具（when: isRoomLead，主入口）+ REST `POST …/reset-team` + UI 按钮（确认弹层）；`pipeline_status=running` 三段式拒绝（先 pause/teardown；典型节奏＝流水线跑完 → teardown → reset_team → 下一批任务清单）；**不进 pipeline_control**（房间级、无任务定位，粒度/语义不同，§22.7 分工对照表）；task 成员 ended 后再派本就开新会话（§19.1），reset_team 的增量＝显式簿记清理（名册回「未入群」、计数归零、清扫残留态；**v1.10.5 修订**：`child_name` 置 NULL 不再用于 slug 收敛——撞名域改由宿主 catalog 预置，见 §28 / D77）（§22.7） |
 | D60 | 分组级成员会话策略 override | **Lead 已拍板（2026-12-03）、已实施 v1.7.0，最终验收由用户确认（用户需求原话：「我希望的是在分组中选择角色是否是单任务（就是一轮任务做完，下一轮任务重建新Agent）」）**：`team_members.lifecycle`（迁移 v8）三态 `''` = 跟随角色库 / `task` = 单任务（每轮任务完成后重建新 Agent）/ `resident` = 常驻（全程复用同一会话）；**生效值 = 覆盖 ?? 角色默认**；enable 按 `teamId` 取**生效值**固化进成员快照（手选 `roleIds` 取角色默认，D3 快照语义 → 已开启房间不受后续改覆盖影响）；同一角色在不同分组可相反（主键 `(team_id, role_id)`）；两条写路径二选一——`members` 显式全量（`''` = 清空该成员覆盖）、`roleIds` 纯选择/排序且**保留既有覆盖**（被移除角色的覆盖随之丢弃；rev-t1 F1 裁决口径）；`teamagents_team` 与 REST `/teams` 共用服务层同口径（D25）；Client 配置页成员行三态选择器 + 「已覆盖」/「角色默认」徽标；Client 只发 `members` 且与 Host 同期发版（O3，§17 局限 31）（§23） |
-| D61 | `changed` 新增 `members` 口径 | **Lead 已拍板（2026-12-03）、已实施 v1.7.0，最终验收由用户确认**：预分组 `update` 的 `changed` 除 `name` / `description` / `roleIds` 外可含 `members`——`members` 补丁按**有序**逐位比较（仅重排顺序也报，因为成员 `sort` 真变了；对应总审 F1）；`roleIds` 补丁按**集合**比较（重排由 `roleIds` 字段自身表达、不重复补报；成员增删或覆盖值变化才补报 `members`）；空数组严格 = 无实际改动；工具 output schema 文案同步（总审 F2）（§10.1 / §23.4） |
+| D61 | `changed` 新增 `members` 口径 | **Lead 已拍板（2026-12-03）、已实施 v1.7.0，最终验收由用户确认**：任务组 `update` 的 `changed` 除 `name` / `description` / `roleIds` 外可含 `members`——`members` 补丁按**有序**逐位比较（仅重排顺序也报，因为成员 `sort` 真变了；对应总审 F1）；`roleIds` 补丁按**集合**比较（重排由 `roleIds` 字段自身表达、不重复补报；成员增删或覆盖值变化才补报 `members`）；空数组严格 = 无实际改动；工具 output schema 文案同步（总审 F2）（§10.1 / §23.4） |
 | D62 | 与宿主 Agent Teams 的关系 | **Lead 已拍板（2026-12-03）、已实施 v1.8.0，最终验收由用户确认**：两插件并列、无依赖——本插件 Host 半只 inject `webServer, tools, agents, subagents`，源码对 `ctx.agentTeams` 零调用；宿主 Team 模式只门控 4 个 `team_task_*` 工具与 `team:policy` 段，subagent 工具族始终可用。**开启 TeamAgents 不需要开启宿主 Team 模式**；开启的代价是房间每个成员每请求多 4 schema + 固定 policy 文本、并存两套任务板，故文档建议房间内不开（功能不受影响）。依据与取舍表进 §24.1/§24.2 |
 | D63 | 活性对账（搬宿主的成员发现） | **Lead 已拍板（2026-12-03）、已实施 v1.8.0，最终验收由用户确认**：用 `subagents.listDescendants(roomSessionId)` 做**唯一活性兜底**，解掉「漏 `subagent/end` → 成员/阶段卡 running 只能人工 retry」（§17 局限 10/22）。证据口径**只认 `activity='inactive'`**：命中 → member 行按未知结束原因收口（task→ended / resident→idle）+ system 播报；child 缺失（宿主省略）与列举抛错**一律不动状态**（缺目录是弱证据，防误杀）；非 running 行不动作（幂等）。流水线阶段命中 → **只置 `pipeline_status='paused'`** 并播报，**绝不猜 verdict**（对齐 D47），attempts 不变，用户 retry/rebuild/skip 继续。触发点＝①派发复用判定前（目标 running 时自动）②重派 `member-running` 拦截前（同一助手）③工具 `teamagents_reconcile`（房间级）。≤1 次 listDescendants/触发、5s 超时、无定时器；服务缺失或抛错 → `unavailable` 零写入；**宿主服务方法必须作为方法调用**（Cordis traceable proxy，解构丢 `this` 会让生产静默失效——M14 rev-final P0，已在 `reconcile.ts` 与 4 处同类调用点统一）。（§24.4） |
 | D64 | 任务板容量上限 | **Lead 已拍板（2026-12-03）、已实施 v1.8.0，最终验收由用户确认**：`ROOM_TASK_LIMIT = 200`，计数 = `room_tasks` 全部行（含终态），`pipeline_create` 超限三段式拒绝并给处置建议（teardown 清历史 / 换新会话）；**不自动裁剪**（用户数据不静默删除）；`pipeline_status` 暴露 `taskCount`/`taskLimit`。沿用宿主「上限是校验过的部署值、耗尽明确失败、不复用 id」口径；用常量不用插件 Config（本插件无 Cordis Config 面，§24.5） |
@@ -1982,7 +2059,7 @@ interface FlowEdge {
 | D66 | 结算降级显式化 | **Lead 已拍板（2026-12-03）、已实施 v1.8.0，最终验收由用户确认**：M12 的「档案落盘失败 → `handoff_path` 置 NULL」降级对外显式化——`pipeline_status.tasks[]` 增 `degraded`/`degradedReason`（`handoff-archive-failed`），工具结果附一行提示；**不加状态机、不加列**，不改变「先读再重试」语义（对齐宿主「持久性不明时重读」）（§24.7） |
 | D67 | 不搬 `drainDescendants` | **Lead 已拍板（2026-12-03）、已实施 v1.8.0，最终验收由用户确认**：宿主 `drainDescendants` 语义是「关闭准入并停止整棵树，直到根离开注册表」，而本插件**不拥有根会话生命周期**——`disableRoom` 只删未锁定房间（此时不可能有活跃成员）且该会话继续可用，drain 会误伤它后续正常的 subagent 使用；房间内收尾仍走 interrupt + markMemberEnded（D53/D58/D59）。若将来插件接管会话归档/删除，再评估（§24.2/§24.10） |
 | D68 | 不搬 CAS revision（记录触发条件） | **Lead 已拍板（2026-12-03）、已实施 v1.8.0，最终验收由用户确认**：宿主每次任务修改带 `expectedRevision`。本插件流水线是 **Host 单写者 + inflight 窗口**，成员不写 `room_tasks`，CAS 无对手方，v1.8.0 不做；**触发条件**：一旦让成员自己认领/回写 `room_tasks`（协作式任务板形态），必须补 CAS，否则并发覆盖不可检测（§24.2） |
-| D69 | 角色 / 预分组的复制语义 | **Lead 已拍板（2026-12-03）、已实施 v1.9.0，最终验收由用户确认（用户需求原话「按一个角色Agent复制编辑和群组复制编辑的功能，方便快速复制修改」）**：**faithful copy**——角色除 `id`/`name`/创建时间外逐字段复制（含 provider/model/reasoningEffort/color/avatar/sort/enabled/lifecycle/agentPreset）；分组复制 `description` + 成员顺序 + 逐成员 `lifecycle` 覆盖。**不改任何既有引用**（分组/房间名册快照零变化，D3）。名字省略时 `<原名>-副本`，被占用则 `-副本2/-副本3`（角色名禁空白 → 后缀用连字符，validation.ts:96-114；分组名虽允许重名但同样递增，避免同名卡片分不清）；显式 `name`：角色重名 → 三段式拒绝（`roles.name` NOCASE UNIQUE）、分组重名 → **允许**（与 create 对齐，D69 补充裁决）；两侧都**不静默改名**。无新表、无迁移（§25.1/§25.2） |
+| D69 | 角色 / 任务组的复制语义 | **Lead 已拍板（2026-12-03）、已实施 v1.9.0，最终验收由用户确认（用户需求原话「按一个角色Agent复制编辑和群组复制编辑的功能，方便快速复制修改」）**：**faithful copy**——角色除 `id`/`name`/创建时间外逐字段复制（含 provider/model/reasoningEffort/color/avatar/sort/enabled/lifecycle/agentPreset）；分组复制 `description` + 成员顺序 + 逐成员 `lifecycle` 覆盖。**不改任何既有引用**（分组/房间名册快照零变化，D3）。名字省略时 `<原名>-副本`，被占用则 `-副本2/-副本3`（角色名禁空白 → 后缀用连字符，validation.ts:96-114；分组名虽允许重名但同样递增，避免同名卡片分不清）；显式 `name`：角色重名 → 三段式拒绝（`roles.name` NOCASE UNIQUE）、分组重名 → **允许**（与 create 对齐，D69 补充裁决）；两侧都**不静默改名**。无新表、无迁移（§25.1/§25.2） |
 | D70 | 复制的触发面（三面同源） | **Lead 已拍板（2026-12-03）、已实施 v1.9.0，最终验收由用户确认**：REST `POST /teamagents/roles/duplicate` / `/teams/duplicate`（`{sourceId, name?}`，**立即创建**，单事务）+ 工具 `teamagents_role`/`teamagents_team` 的 `action: 'duplicate'`（立即创建，与 REST 共用服务层实现，不经 HTTP 自调用，M7 纪律）+ Client 角色卡/分组卡「复制」按钮（**预填新建表单、保存才创建**，取消零副作用）。刻意不对称的理由：人侧误点不该产生脏行，Agent 侧没有表单；两者落点仍是同一 create 服务，不新增写路径（§25.3） |
 | D71 | 分组级团队约定 `teams.prompt` | **Lead 已拍板（2026-12-03）、M16 待实施、最终验收由用户确认（用户反馈「是不是缺少了群组默认提示词」）**：迁移 v10 加 `teams.prompt`（≤4000 字符，缺省 `''`）+ `rooms.team_prompt`（enable 快照，D3）；注入 Lead 章程与**每个成员**章程各一段；空串 = **零注入**（旧房间/旧分组章程一字不变）；改分组不影响已开启房间；`duplicateTeam` 一并复制；分组 `description` 维持纯元数据语义（仍不入上下文）。REST/工具 `prompt` 字段 + `changed` 矩阵同步，Client 分组表单多行文本框 + 「含团队约定」提示（§26） |
 | D72 | 团队约定的注入位置与边界 | **Lead 已拍板（2026-12-03）、M16 待实施、最终验收由用户确认**：只拼接进**章程文本**（Lead 章程在派发协议前、成员章程在职责章程后），**不**新增独立 system 段位——章程本身是快照文本、已按 room 渲染，另开段位只会让 system 前缀随分组变化而丢缓存；**不**在流水线阶段简报里重复注入（成员章程已含，每阶段重复占 token）；**不**进 `GET /sessions/:id` 房间视图（避免无谓 payload），成员/Lead 也不新增工具（§26.3） |

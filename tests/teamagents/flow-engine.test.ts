@@ -393,11 +393,13 @@ describe('纯逻辑：deriveStatus', () => {
       pending: [],
       settled: [],
       failed: [],
+      failedNodes: [],
       visitCounts: {},
       visitOrder: [],
       loopCount: 0,
       branchKeys: null,
       branch: null,
+      pauseReason: null,
       ...patch,
     };
   }
@@ -409,6 +411,19 @@ describe('纯逻辑：deriveStatus', () => {
     expect(deriveStatus(runOf({ status: 'running', nodeId: 'nope' }), graph)).toBe('paused');
     expect(deriveStatus(runOf({ status: 'ended', endReason: 'end-node' }), null)).toBe('ended');
     expect(deriveStatus(runOf({ status: 'waiting_branch', branchKeys: ['pass'] }), graph)).toBe('waiting_branch');
+  });
+
+  // M28-7：`retrying` 是八态里唯一由引擎派生的状态（存储态仍写 running，不落库）
+  it('running 且当前节点 visitCounts > 1 → retrying；首次进入仍是 running；ended 优先', () => {
+    expect(deriveStatus(runOf({ status: 'running', visitCounts: { n1: 1 } }), graph)).toBe('running');
+    expect(deriveStatus(runOf({ status: 'running', visitCounts: {} }), graph)).toBe('running');
+    expect(deriveStatus(runOf({ status: 'running', visitCounts: { n1: 2 } }), graph)).toBe('retrying');
+    expect(deriveStatus(runOf({ status: 'running', visitCounts: { n1: 9 } }), graph)).toBe('retrying');
+    // 计数记在别的节点上不影响当前节点第一次进入
+    expect(deriveStatus(runOf({ status: 'running', visitCounts: { n1: 1, e1: 3 } }), graph)).toBe('running');
+    // ended 是终态：计数再多也不派生 retrying；坏图仍优先 paused
+    expect(deriveStatus(runOf({ status: 'ended', visitCounts: { n1: 5 } }), graph)).toBe('ended');
+    expect(deriveStatus(runOf({ status: 'running', visitCounts: { n1: 2 } }), null)).toBe('paused');
   });
 });
 
@@ -856,6 +871,9 @@ describe('回边（不限次数）', () => {
     const dev = fixture.roleIds['开发']!;
     const review = fixture.roleIds['审查']!;
     startFlow(fixture.flow.deps, { roomId: fixture.roomId, task: '迭代登录页' });
+    // 首次进入 n1：存储态 running，visitCounts=1 → 状态条 running（不派生 retrying）
+    const first = flowSnapshot(fixture.db, fixture.roomId);
+    expect(first.kind === 'flow' ? first.nodeStatus : null).toBe('running');
     settle(fixture, dev); // n1 → n2
     settle(fixture, review); // n2 → waiting_branch
     expect(readFlowState(fixture.db, fixture.roomId)?.status).toBe('waiting_branch');
@@ -868,6 +886,10 @@ describe('回边（不限次数）', () => {
     expect(run.visitCounts).toEqual({ n1: 2, n2: 1 });
     expect(run.visitOrder).toEqual(['n1', 'n2']);
     expect(run.pending).toEqual([dev]);
+    // M28-7：同一节点第二次进入（回边）→ 引擎派生 retrying；存储态仍是 running
+    const retryView = flowSnapshot(fixture.db, fixture.roomId);
+    expect(retryView.kind === 'flow' ? retryView.nodeStatus : null).toBe('retrying');
+    expect(readFlowState(fixture.db, fixture.roomId)?.status).toBe('running');
     // 审查 keepSession=false → 打回时已重置
     expect(memberRow(fixture.db, fixture.roomId, review)).toEqual({ childSessionId: null, memberStatus: 'reset' });
 
@@ -886,6 +908,100 @@ describe('回边（不限次数）', () => {
     expect(run.status).toBe('ended');
     expect(run.endReason).toBe('end-node');
     expect(systemTexts(fixture.db, fixture.roomId)).toContain('流程结束 · 经过 3 个节点');
+  });
+});
+
+describe('暂停原因 pauseReason（M28-7 / §9.2 paused tooltip）', () => {
+  it('坏图暂停时写入原因摘要并随快照透出；旧 run 缺字段读成 null', async () => {
+    const fixture = await seedFlowRoom(graphSerial);
+    startFlow(fixture.flow.deps, { roomId: fixture.roomId, task: '做登录页' });
+    expect(readFlowState(fixture.db, fixture.roomId)?.pauseReason ?? null).toBeNull();
+
+    fixture.db.prepare('UPDATE rooms SET flow_graph = ? WHERE id = ?').run('{ not json', fixture.roomId);
+    settle(fixture, fixture.roleIds['开发']!);
+    const paused = readFlowState(fixture.db, fixture.roomId)!;
+    expect(paused.status).toBe('paused');
+    expect(typeof paused.pauseReason).toBe('string');
+    expect(paused.pauseReason).toContain('无法解析');
+    const view = flowSnapshot(fixture.db, fixture.roomId);
+    expect(view.kind === 'flow' ? view.pauseReason : null).toBe(paused.pauseReason);
+  });
+
+  it('旧 run（M28-6 形状，无 pauseReason/failedNodes）读成 null / []，start 时清空', async () => {
+    const fixture = await seedFlowRoom(graphSerial);
+    // 手工写一条旧形状的 ended run：没有两个新字段
+    fixture.db.prepare('UPDATE rooms SET flow_run = ? WHERE id = ?').run(
+      JSON.stringify({
+        version: 1,
+        task: '上一轮',
+        status: 'ended',
+        nodeId: 'e1',
+        nodeStartedAt: '2026-12-10T00:00:02.000Z',
+        startedAt: '2026-12-10T00:00:00.000Z',
+        endedAt: '2026-12-10T00:00:03.000Z',
+        endReason: 'stopped',
+        tasks: {},
+        pending: [],
+        settled: [],
+        failed: [],
+        visitCounts: { n1: 1 },
+        visitOrder: ['n1', 'n2', 'e1'],
+        loopCount: 0,
+        branchKeys: null,
+        branch: null,
+      }),
+      fixture.roomId,
+    );
+    const legacy = readFlowState(fixture.db, fixture.roomId)!;
+    expect(legacy.pauseReason).toBeNull();
+    expect(legacy.failedNodes).toEqual([]);
+
+    // ended 可以再 start：新 run 把这两个字段归零（上一轮的暂停原因不带到下一轮）
+    startFlow(fixture.flow.deps, { roomId: fixture.roomId, task: '第二轮' });
+    const fresh = readFlowState(fixture.db, fixture.roomId)!;
+    expect(fresh.pauseReason).toBeNull();
+    expect(fresh.failedNodes).toEqual([]);
+  });
+});
+
+describe('历史失败节点 failedNodes（M28-7 / §9.4 轨道 `!`）', () => {
+  it('失败结算记当前节点；推进到下一节点后仍保留；同节点多次失败去重；start 清空', async () => {
+    const fixture = await seedFlowRoom(graphSerial);
+    const dev = fixture.roleIds['开发']!;
+    const review = fixture.roleIds['审查']!;
+    startFlow(fixture.flow.deps, { roomId: fixture.roomId, task: '做登录页' });
+    expect(readFlowState(fixture.db, fixture.roomId)!.failedNodes).toEqual([]);
+
+    settle(fixture, dev, false); // n1 失败结算 → 单出边自动前进到 n2
+    const afterN1 = readFlowState(fixture.db, fixture.roomId)!;
+    expect(afterN1.nodeId).toBe('n2');
+    expect(afterN1.failed).toEqual([]); // 角色 id 列表随进节点清空（原来的 `!` 就丢在这）
+    expect(afterN1.failedNodes).toEqual(['n1']); // 历史失败节点跨节点保留 ← `!` 的价值
+
+    // 客户端契约字段：快照透出
+    const view = flowSnapshot(fixture.db, fixture.roomId);
+    expect(view.kind === 'flow' ? view.failedNodes : null).toEqual(['n1']);
+
+    settle(fixture, review, false); // n2 失败 → 前进到 end
+    const ended = readFlowState(fixture.db, fixture.roomId)!;
+    expect(ended.status).toBe('ended');
+    expect(ended.failedNodes).toEqual(['n1', 'n2']);
+
+    startFlow(fixture.flow.deps, { roomId: fixture.roomId, task: '第二轮' });
+    expect(readFlowState(fixture.db, fixture.roomId)!.failedNodes).toEqual([]);
+  });
+
+  it('同一节点内多个角色失败只记一条（去重）', async () => {
+    const fixture = await seedFlowRoom(graphParallel);
+    const dev = fixture.roleIds['开发']!;
+    const review = fixture.roleIds['审查']!;
+    startFlow(fixture.flow.deps, { roomId: fixture.roomId, task: '并行做登录页' });
+    settle(fixture, dev, false);
+    settle(fixture, review, false);
+    const run = readFlowState(fixture.db, fixture.roomId)!;
+    // 两个角色都失败，但节点只有一个 id（节点随后结算并走到 end，历史失败仍只记一条）
+    expect(run.status).toBe('ended');
+    expect(run.failedNodes).toEqual(['n1']);
   });
 });
 

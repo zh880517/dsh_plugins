@@ -8,12 +8,12 @@
 // 1. `ended.visits`：§9.1 写 `visitOrder.length`（去重后节点数），但 `RoomFlowView` 没有
 //    `visitOrder`。改由 `visitCounts` 里计数 > 0 的**轨道节点数**推导（`nodeOrder` 为空时退回
 //    全部计数键）——两者语义相同且不受「同节点被删过」影响。
-// 2. `failed`（§9.1「该节点在 failed 非空 → !」）：`RoomFlowView` 也没有 `failed`；运行态的
-//    `FlowRun.failed` 是**角色 id** 列表且不下发。这里两层兜底：先读（未来 Host 可能加上的）
-//    可选 `failed: string[]` 节点 id 列表，没有再退到「当前节点有角色处于 error」——派发/结算
-//    失败会记进 `failed` 并让该角色落到 error，这是客户端唯一能看到的同源信号。
+// 2. `failed`（§9.1「该节点在 failed 非空 → !」）：M28-7 起契约新增 `flow.failedNodes`（节点 id
+//    列表，宿主在失败结算时落、跨节点保留），`!` 优先读它；字段缺失（旧快照）才退到「当前节点
+//    有角色处于 error」——派发/结算失败会记进 `failed` 并让该角色落到 error，这是同一信号。
 // 3. 计时：`elapsedMs` 只在 running/retrying 有值；`nodeStartedAt` 缺失/不可解析按 0（00:00）,
 //    否则「执行中」会显示成空计时。
+// M28-7 另补：`pauseReason`（§9.2「paused … tooltip 原因」的契约字段）随视图模型透出。
 import type { NodeStatus, RoomFlowView } from '../flow.js';
 import type { Translate } from './i18n.js';
 
@@ -79,6 +79,8 @@ export interface FlowStatusVM {
   track: FlowStatusTrackItem[];
   loopCount: number;
   ended: { reason: string; visits: number } | null;
+  /** 暂停原因摘要（§9.2 paused tooltip；null = 非暂停 / 旧快照无该字段 → 回退状态词） */
+  pauseReason: string | null;
 }
 
 /** 状态条「结束流程」的 IO 面（默认实现 room-api.createTaFlowApi；组件测试注入假件） */
@@ -105,6 +107,7 @@ export function emptyFlowStatus(): FlowStatusVM {
     track: [],
     loopCount: 0,
     ended: null,
+    pauseReason: null,
   };
 }
 
@@ -164,14 +167,13 @@ export function countVisitedNodes(flow: RoomFlowView): number {
 }
 
 /**
- * failed 节点（§9.1「该节点在 failed 非空 → !」）：契约没下发 `failed`，两层兜底——
- * ① 若未来 Host 在视图里补上节点 id 数组 `failed`，直接采信；
- * ② 否则只有**当前节点**能判：它有角色的 memberStatus 是 `error` 即视为出错
- *   （运行态 `FlowRun.failed` 记的正是这些失败结算的角色）。
+ * failed 节点（§9.1「该节点在 failed 非空 → !」）：M28-7 起契约字段是 `flow.failedNodes`
+ * （宿主在失败结算时记当前节点、跨节点保留）——**优先**用它；字段缺失（旧快照 / 旧 Host）才退回
+ * 「当前节点有角色处于 error」这条同源信号。两条都拿不到 → 空集。
  */
 export function failedNodeIds(flow: RoomFlowView): ReadonlySet<string> {
   if (flow.kind !== 'flow') return new Set<string>();
-  const raw = (flow as unknown as { failed?: unknown }).failed;
+  const raw: unknown = (flow as { failedNodes?: unknown }).failedNodes;
   if (Array.isArray(raw)) {
     const ids = new Set<string>();
     for (const item of raw) if (typeof item === 'string' && item !== '') ids.add(item);
@@ -278,11 +280,10 @@ function trackOf(
       // 回边刚触发、计数还没落到 2：仍按 ↺ 展示（§9.2「重试中 → 轨道当前节点 ↺n」）
       return { ...base, symbol: '↺' as const, tone: 'loop' as const, count: retryCount };
     }
-    // 回边重跑：§9.1 把「当前节点 ◉」写在「visitCounts>1 → ↺」之前，但 M28-2 的引擎当前
-    // 只落 idle/waiting_dispatch/running/waiting_branch/done/paused/ended（`retrying` 在词表里
-    // 但没人写），严格按那个顺序排会让「第二圈刚进节点」看起来跟第一次进来一模一样，
-    // 与 §15-06 的「↺2 代码开发（回边重试）」稿不符——所以 ↺ 提前到当前态之前
-    // （当前项仍高亮加粗，data-current 不受影响）。
+    // 回边重跑：§9.1 把「当前节点 ◉」写在「visitCounts>1 → ↺」之前，但引擎在 M28-7 起把
+    // 「running + visitCounts>1」派生成 `retrying`（上一次进入已重跑），严格按那个顺序排会让
+    // 「第二圈刚进节点」看起来跟第一次进来一模一样，与 §15-06 的「↺2 代码开发（回边重试）」稿
+    // 不符——所以 ↺ 提前到当前态之前（当前项仍高亮加粗，data-current 不受影响）。
     if (visits > 1) return { ...base, symbol: '↺' as const, tone: 'loop' as const, count: visits };
     if (isCurrent) {
       if (status === 'done') return { ...base, symbol: '✓' as const, tone: 'done' as const, count: 0 };
@@ -340,6 +341,7 @@ export function deriveFlowStatus(flow: RoomFlowView, now: number, t: Translate):
       track: [],
       loopCount: flow.loopCount,
       ended: null,
+      pauseReason: flow.pauseReason ?? null,
     };
   }
   return {
@@ -358,5 +360,6 @@ export function deriveFlowStatus(flow: RoomFlowView, now: number, t: Translate):
     track: trackOf(flow, failedNodeIds(flow), retryCount),
     loopCount: flow.loopCount,
     ended,
+    pauseReason: flow.pauseReason ?? null,
   };
 }
