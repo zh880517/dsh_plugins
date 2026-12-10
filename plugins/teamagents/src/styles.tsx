@@ -497,6 +497,54 @@ export const css = `
 .ta-md-path:hover{background:color-mix(in srgb, var(--dsw-alias-brand-primary) 14%, transparent)}
 .ta-md-path:focus-visible{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:0}
 .ta-bubble-user .ta-md-path{color:var(--dsw-alias-bg-base)}
+/* ---- M28-0 气泡 Markdown 扩展（设计 §35 / flow-dev-plan §18.5）----
+   标题分层 / GFM 表格（横向滚动）/ 列表两层 / 引用竖条 / 分隔线 / 斜体 / 删除线。
+   取色只用 DSH token + color-mix（亮暗两套主题共用一份规则，不写色值字面量）；
+   几何数值对齐 ux/mockup.html 的 md-* 参照稿。用户气泡是主色填充，标题/表格/引用/分隔线
+   另给反色覆盖（与既有 ta-md-code / ta-md-link 同一写法）。 */
+.ta-md-h{margin:2px 0 0;font-weight:650;line-height:1.4;color:var(--dsw-alias-label-primary)}
+.ta-md-h[data-level="1"]{font-size:15px}
+.ta-md-h[data-level="2"]{font-size:13.5px}
+.ta-md-h[data-level="3"]{font-size:12.5px}
+.ta-md-h[data-level="4"],.ta-md-h[data-level="5"],.ta-md-h[data-level="6"]{font-size:12.5px;
+  color:var(--dsw-alias-label-secondary)}
+/* 表格：外层滚动容器收紧到气泡宽度（max-width:100% + min-width:0）——超宽表在容器内横向滚动，
+   不撑宽气泡；表头不折行，正文单元格可折行。 */
+.ta-md-table-wrap{max-width:100%;min-width:0;overflow-x:auto;
+  border:1px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-sm, 8px)}
+.ta-md-table{width:100%;border-collapse:collapse;font-size:11.5px;line-height:1.5}
+.ta-md-th{padding:5px 9px;vertical-align:top;text-align:left;white-space:nowrap;
+  border-bottom:1px solid var(--dsw-alias-border-l1);font-weight:600;
+  color:var(--dsw-alias-label-secondary);
+  background:color-mix(in srgb, var(--dsw-alias-label-primary) 5%, transparent)}
+.ta-md-td{padding:5px 9px;vertical-align:top;text-align:left;white-space:normal;
+  border-bottom:1px solid var(--dsw-alias-border-l1);color:var(--dsw-alias-label-primary)}
+.ta-md-table tbody tr:last-child .ta-md-td{border-bottom:0}
+.ta-md-table tbody tr:nth-child(even) .ta-md-td{background:color-mix(in srgb, var(--dsw-alias-label-primary) 3%, transparent)}
+/* 列表：最多两层（第 2 层是嵌套列表，缩进由 padding-left 给） */
+.ta-md-ul,.ta-md-ol{margin:0;padding-left:20px}
+.ta-md-li{margin:2px 0}
+/* 引用：左侧 3px 竖条（边界色 l3，与正文同段落节奏） */
+.ta-md-quote{margin:0;padding:2px 0 2px 10px;border-left:3px solid var(--dsw-alias-border-l3);
+  color:var(--dsw-alias-label-secondary);white-space:pre-wrap}
+.ta-md-hr{margin:4px 0;border:0;border-top:1px solid var(--dsw-alias-border-l2)}
+.ta-md-em{font-style:italic}
+.ta-md-del{text-decoration:line-through;color:var(--dsw-alias-label-secondary)}
+/* 用户气泡（主色填充）反差覆盖：标题/表头/单元格/引用/分隔线均改到底色系，保证可读。 */
+.ta-bubble-user .ta-md-h{color:var(--dsw-alias-bg-base)}
+.ta-bubble-user .ta-md-h[data-level="4"],.ta-bubble-user .ta-md-h[data-level="5"],
+.ta-bubble-user .ta-md-h[data-level="6"]{color:color-mix(in srgb, var(--dsw-alias-bg-base) 82%, transparent)}
+.ta-bubble-user .ta-md-table-wrap{border-color:color-mix(in srgb, var(--dsw-alias-bg-base) 45%, transparent)}
+.ta-bubble-user .ta-md-th{color:var(--dsw-alias-bg-base);
+  background:color-mix(in srgb, var(--dsw-alias-bg-base) 18%, transparent);
+  border-bottom-color:color-mix(in srgb, var(--dsw-alias-bg-base) 38%, transparent)}
+.ta-bubble-user .ta-md-td{color:var(--dsw-alias-bg-base);
+  border-bottom-color:color-mix(in srgb, var(--dsw-alias-bg-base) 26%, transparent)}
+.ta-bubble-user .ta-md-table tbody tr:nth-child(even) .ta-md-td{background:color-mix(in srgb, var(--dsw-alias-bg-base) 12%, transparent)}
+.ta-bubble-user .ta-md-quote{border-left-color:color-mix(in srgb, var(--dsw-alias-bg-base) 65%, transparent);
+  color:var(--dsw-alias-bg-base)}
+.ta-bubble-user .ta-md-hr{border-top-color:color-mix(in srgb, var(--dsw-alias-bg-base) 45%, transparent)}
+.ta-bubble-user .ta-md-del{color:color-mix(in srgb, var(--dsw-alias-bg-base) 82%, transparent)}
 /* M8：消息产物 chip（§19.3 / D34）——气泡下方一行，文案是路径末段文件名（完整路径在 title）。
    与 ta-md-path 同为「点击复制路径」的 affordance，但用 chip 形态把它与正文分开。 */
 .ta-artifacts{display:flex;align-items:center;gap:5px;flex-wrap:wrap;margin-top:5px}

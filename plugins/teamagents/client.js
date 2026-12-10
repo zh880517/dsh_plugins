@@ -1130,6 +1130,54 @@ var css = `
 .ta-md-path:hover{background:color-mix(in srgb, var(--dsw-alias-brand-primary) 14%, transparent)}
 .ta-md-path:focus-visible{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:0}
 .ta-bubble-user .ta-md-path{color:var(--dsw-alias-bg-base)}
+/* ---- M28-0 气泡 Markdown 扩展（设计 §35 / flow-dev-plan §18.5）----
+   标题分层 / GFM 表格（横向滚动）/ 列表两层 / 引用竖条 / 分隔线 / 斜体 / 删除线。
+   取色只用 DSH token + color-mix（亮暗两套主题共用一份规则，不写色值字面量）；
+   几何数值对齐 ux/mockup.html 的 md-* 参照稿。用户气泡是主色填充，标题/表格/引用/分隔线
+   另给反色覆盖（与既有 ta-md-code / ta-md-link 同一写法）。 */
+.ta-md-h{margin:2px 0 0;font-weight:650;line-height:1.4;color:var(--dsw-alias-label-primary)}
+.ta-md-h[data-level="1"]{font-size:15px}
+.ta-md-h[data-level="2"]{font-size:13.5px}
+.ta-md-h[data-level="3"]{font-size:12.5px}
+.ta-md-h[data-level="4"],.ta-md-h[data-level="5"],.ta-md-h[data-level="6"]{font-size:12.5px;
+  color:var(--dsw-alias-label-secondary)}
+/* 表格：外层滚动容器收紧到气泡宽度（max-width:100% + min-width:0）——超宽表在容器内横向滚动，
+   不撑宽气泡；表头不折行，正文单元格可折行。 */
+.ta-md-table-wrap{max-width:100%;min-width:0;overflow-x:auto;
+  border:1px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-sm, 8px)}
+.ta-md-table{width:100%;border-collapse:collapse;font-size:11.5px;line-height:1.5}
+.ta-md-th{padding:5px 9px;vertical-align:top;text-align:left;white-space:nowrap;
+  border-bottom:1px solid var(--dsw-alias-border-l1);font-weight:600;
+  color:var(--dsw-alias-label-secondary);
+  background:color-mix(in srgb, var(--dsw-alias-label-primary) 5%, transparent)}
+.ta-md-td{padding:5px 9px;vertical-align:top;text-align:left;white-space:normal;
+  border-bottom:1px solid var(--dsw-alias-border-l1);color:var(--dsw-alias-label-primary)}
+.ta-md-table tbody tr:last-child .ta-md-td{border-bottom:0}
+.ta-md-table tbody tr:nth-child(even) .ta-md-td{background:color-mix(in srgb, var(--dsw-alias-label-primary) 3%, transparent)}
+/* 列表：最多两层（第 2 层是嵌套列表，缩进由 padding-left 给） */
+.ta-md-ul,.ta-md-ol{margin:0;padding-left:20px}
+.ta-md-li{margin:2px 0}
+/* 引用：左侧 3px 竖条（边界色 l3，与正文同段落节奏） */
+.ta-md-quote{margin:0;padding:2px 0 2px 10px;border-left:3px solid var(--dsw-alias-border-l3);
+  color:var(--dsw-alias-label-secondary);white-space:pre-wrap}
+.ta-md-hr{margin:4px 0;border:0;border-top:1px solid var(--dsw-alias-border-l2)}
+.ta-md-em{font-style:italic}
+.ta-md-del{text-decoration:line-through;color:var(--dsw-alias-label-secondary)}
+/* 用户气泡（主色填充）反差覆盖：标题/表头/单元格/引用/分隔线均改到底色系，保证可读。 */
+.ta-bubble-user .ta-md-h{color:var(--dsw-alias-bg-base)}
+.ta-bubble-user .ta-md-h[data-level="4"],.ta-bubble-user .ta-md-h[data-level="5"],
+.ta-bubble-user .ta-md-h[data-level="6"]{color:color-mix(in srgb, var(--dsw-alias-bg-base) 82%, transparent)}
+.ta-bubble-user .ta-md-table-wrap{border-color:color-mix(in srgb, var(--dsw-alias-bg-base) 45%, transparent)}
+.ta-bubble-user .ta-md-th{color:var(--dsw-alias-bg-base);
+  background:color-mix(in srgb, var(--dsw-alias-bg-base) 18%, transparent);
+  border-bottom-color:color-mix(in srgb, var(--dsw-alias-bg-base) 38%, transparent)}
+.ta-bubble-user .ta-md-td{color:var(--dsw-alias-bg-base);
+  border-bottom-color:color-mix(in srgb, var(--dsw-alias-bg-base) 26%, transparent)}
+.ta-bubble-user .ta-md-table tbody tr:nth-child(even) .ta-md-td{background:color-mix(in srgb, var(--dsw-alias-bg-base) 12%, transparent)}
+.ta-bubble-user .ta-md-quote{border-left-color:color-mix(in srgb, var(--dsw-alias-bg-base) 65%, transparent);
+  color:var(--dsw-alias-bg-base)}
+.ta-bubble-user .ta-md-hr{border-top-color:color-mix(in srgb, var(--dsw-alias-bg-base) 45%, transparent)}
+.ta-bubble-user .ta-md-del{color:color-mix(in srgb, var(--dsw-alias-bg-base) 82%, transparent)}
 /* M8：消息产物 chip（§19.3 / D34）——气泡下方一行，文案是路径末段文件名（完整路径在 title）。
    与 ta-md-path 同为「点击复制路径」的 affordance，但用 chip 形态把它与正文分开。 */
 .ta-artifacts{display:flex;align-items:center;gap:5px;flex-wrap:wrap;margin-top:5px}
@@ -5819,47 +5867,224 @@ function MemberCardDialog(props) {
 }
 //#endregion
 //#region
-var FENCE_OPEN = /^```[ \t]*([^\n`]*)[ \t]*$/;
-var FENCE_CLOSE = /^```[ \t]*$/;
+var FENCE_OPEN = /^ {0,3}```[ \t]*([^\n`]*)[ \t]*$/;
+var FENCE_CLOSE = /^ {0,3}```[ \t]*$/;
+/** ATX 标题：`#`1–6 + 空白 + 文本；`#######` 七个 # 因「6 个之后还要求空白」而不成标题 */
+var HEADING = /^ {0,3}(#{1,6})\s+(.*)$/;
+/** 分隔线：同一字符 ×3 以上，整行只有它。`- 项` 不是 hr（`-` 后是空白而非第二个 `-`） */
+var HR = /^ {0,3}(?:-{3,}|\*{3,}|_{3,})\s*$/;
+/** 列表项：`-` / `*` / `+` 或 `1.`；第 1 组缩进（≥2 空格算第 2 层），第 3 组文本 */
+var LIST_ITEM = /^(\s*)([-*+]|\d+\.)\s+(.*)$/;
+/** 引用行：最多 3 个前导空格 + `>` + 可选一个空格 */
+var QUOTE_LINE = /^ {0,3}>\s?(.*)$/;
 /**
-* 正文 → 块序列：``` 围栏内的原文整块进 code（未闭合的围栏把余文全部当代码，对齐
-* 「写一半的代码块」容错）；其余按空行分段，段内换行保留（渲染层 pre-wrap）。
+* 表格分隔行（GFM 口径，design §35.2 的 `|:--|`、ux 样张的 `|:--|:--|:--|`）：
+* 两侧管道可省，每列 `:?-+:?`（**1 个连字符起**），列数 ≥1——所以 `| a |` + `| --- |`
+* 这种单列表也是表。`isTableStart` 另外要求这一行至少有一个未转义的 `|`：裸 `---` 行
+* 不当作分隔行（否则 `文字 | 文字` 后跟一条分隔线会被误判成表，与 setext 标题/分隔线撞车）。
+*/
+var TABLE_SEPARATOR = /^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$/;
+/** 标题尾部闭合 `#` 序列：GFM 要求它前面有空白，`C#` 这类正文原样保留 */
+var HEADING_CLOSING = /^(.*?)\s+#+$/;
+/**
+* 正文 → 块序列（逐行状态机，优先级 fence > heading > hr > table > list > quote > para，§18.4）。
+*
+* - 换行：入口先把 CRLF / 裸 CR 归一成 LF（复审 P2）——否则 Windows 回传的正文里标题行尾挂着
+*   `\r`，`## 标题` / 列表 / 引用会静默不渲染（表格反而正常，最难排查）；
+* - 围栏：闭合行或 EOF 收尾；未闭合把余文全当代码（「写一半的代码块」容错，既有行为）；
+* - 段落：空行或任一上表块的起始行收尾；段内换行保留（渲染层 pre-wrap）；
+* - 表格：表头与下一行分隔行都要有未转义的 `|` 才成表——`a | b` 这类普通文本仍是段落；
+* - 引用：连续 `>` 行合并（`\n` 连接），空行结束；合并后为空的畸形引用直接丢弃。
 */
 function splitMarkdownBlocks(text) {
 	const blocks = [];
-	const lines = text.split("\n");
+	const lines = text.replace(/\r\n?/g, "\n").split("\n");
 	let index = 0;
 	while (index < lines.length) {
-		const open = FENCE_OPEN.exec(lines[index]);
-		if (open === null) {
-			const start = index;
-			let end = index;
-			while (end < lines.length && FENCE_OPEN.exec(lines[end]) === null) end += 1;
-			const para = lines.slice(start, end).join("\n");
-			if (para.trim() !== "") blocks.push({
-				kind: "para",
-				text: para
-			});
-			index = end;
+		const line = lines[index];
+		if (line.trim() === "") {
+			index += 1;
 			continue;
 		}
-		let close = index + 1;
-		while (close < lines.length && FENCE_CLOSE.exec(lines[close]) === null) close += 1;
-		const closed = close < lines.length;
-		const code = lines.slice(index + 1, closed ? close : lines.length).join("\n");
-		blocks.push({
-			kind: "code",
-			lang: open[1]?.trim() ?? "",
-			code
+		const fence = FENCE_OPEN.exec(line);
+		if (fence !== null) {
+			let close = index + 1;
+			while (close < lines.length && !FENCE_CLOSE.test(lines[close])) close += 1;
+			const closed = close < lines.length;
+			const code = lines.slice(index + 1, closed ? close : lines.length).join("\n");
+			blocks.push({
+				kind: "code",
+				lang: fence[1]?.trim() ?? "",
+				code
+			});
+			index = closed ? close + 1 : lines.length;
+			continue;
+		}
+		const heading = HEADING.exec(line);
+		if (heading !== null) {
+			blocks.push({
+				kind: "heading",
+				level: heading[1].length,
+				text: headingText(heading[2])
+			});
+			index += 1;
+			continue;
+		}
+		if (HR.test(line)) {
+			blocks.push({ kind: "hr" });
+			index += 1;
+			continue;
+		}
+		if (isTableStart(lines, index)) {
+			const header = splitTableRow(line);
+			const separatorCells = splitTableRow(lines[index + 1]);
+			const align = header.map((_cell, column) => tableAlignOf(separatorCells[column] ?? ""));
+			const rows = [];
+			let cursor = index + 2;
+			while (cursor < lines.length) {
+				const row = lines[cursor];
+				if (row.trim() === "" || !hasUnescapedPipe(row)) break;
+				const cells = splitTableRow(row);
+				rows.push(header.map((_headerCell, column) => cells[column] ?? ""));
+				cursor += 1;
+			}
+			blocks.push({
+				kind: "table",
+				align,
+				header,
+				rows
+			});
+			index = cursor;
+			continue;
+		}
+		const item = LIST_ITEM.exec(line);
+		if (item !== null) {
+			const ordered = !/^[-*+]$/.test(item[2]);
+			const items = [];
+			let cursor = index;
+			while (cursor < lines.length) {
+				const current = LIST_ITEM.exec(lines[cursor]);
+				if (current === null) break;
+				items.push({
+					depth: current[1].length >= 2 ? 1 : 0,
+					text: current[3]
+				});
+				cursor += 1;
+			}
+			blocks.push({
+				kind: "list",
+				ordered,
+				items
+			});
+			index = cursor;
+			continue;
+		}
+		if (QUOTE_LINE.exec(line) !== null) {
+			const parts = [];
+			let cursor = index;
+			while (cursor < lines.length) {
+				const current = QUOTE_LINE.exec(lines[cursor]);
+				if (current === null) break;
+				parts.push(current[1]);
+				cursor += 1;
+			}
+			const quoteText = parts.join("\n");
+			if (quoteText.trim() !== "") blocks.push({
+				kind: "quote",
+				text: quoteText
+			});
+			index = cursor;
+			continue;
+		}
+		const start = index;
+		let end = index;
+		while (end < lines.length) {
+			if (lines[end].trim() === "") break;
+			if (end > start && isBlockStart(lines, end)) break;
+			end += 1;
+		}
+		const paragraph = lines.slice(start, end).join("\n");
+		if (paragraph.trim() !== "") blocks.push({
+			kind: "para",
+			text: paragraph
 		});
-		index = closed ? close + 1 : lines.length;
+		index = end;
 	}
 	return blocks;
 }
-var INLINE_CORE = /(`([^`\n]+)`)|(\*\*([^*\n]+)\*\*)|(\[([^\]\n]+)\]\((https?:\/\/[^)\s]+)\))|(https?:\/\/[^\s)]+)/;
+/** 标题文本：去掉尾部闭合 `#`（`## 标题 ##` → `标题`；`C#` 不动） */
+function headingText(raw) {
+	const trimmed = raw.trim();
+	const closing = HEADING_CLOSING.exec(trimmed);
+	return (closing === null ? trimmed : closing[1]).trim();
+}
+/** 这一行是不是某个块的起始（段落收集时用来决定何时收尾） */
+function isBlockStart(lines, index) {
+	const line = lines[index];
+	if (FENCE_OPEN.test(line)) return true;
+	if (HEADING.test(line)) return true;
+	if (HR.test(line)) return true;
+	if (isTableStart(lines, index)) return true;
+	if (LIST_ITEM.test(line)) return true;
+	return QUOTE_LINE.test(line);
+}
+/** 表格起始（§18.4 + 复审 P1/P2：GFM 1 连字符起、允许单列、按**未转义**竖线计数列数） */
+function isTableStart(lines, index) {
+	const header = lines[index];
+	const separator = lines[index + 1];
+	if (separator === void 0) return false;
+	if (!hasUnescapedPipe(header) || !hasUnescapedPipe(separator)) return false;
+	if (!TABLE_SEPARATOR.test(separator)) return false;
+	return splitTableRow(header).length >= splitTableRow(separator).length;
+}
+/** 这一行有没有未转义的 `|`（与 splitTableRow 同一口径：`\|` 跳过） */
+function hasUnescapedPipe(line) {
+	for (let cursor = 0; cursor < line.length; cursor += 1) {
+		if (line[cursor] === "\\" && line[cursor + 1] === "|") {
+			cursor += 1;
+			continue;
+		}
+		if (line[cursor] === "|") return true;
+	}
+	return false;
+}
+/**
+* 表格行 → 单元格：按**未转义**的 `|` 切分（`\|` → 字面 `|`），去掉首尾空段（外框管道），
+* 每个单元格去首尾空白。
+*/
+function splitTableRow(line) {
+	const source = line.trim();
+	const cells = [];
+	let current = "";
+	for (let cursor = 0; cursor < source.length; cursor += 1) {
+		const char = source[cursor];
+		if (char === "\\" && source[cursor + 1] === "|") {
+			current += "|";
+			cursor += 1;
+			continue;
+		}
+		if (char === "|") {
+			cells.push(current);
+			current = "";
+			continue;
+		}
+		current += char;
+	}
+	cells.push(current);
+	if (cells.length > 0 && cells[0].trim() === "") cells.shift();
+	if (cells.length > 0 && cells[cells.length - 1].trim() === "") cells.pop();
+	return cells.map((cell) => cell.trim());
+}
+/** 分隔行单元格 → 对齐：`:--:` 居中 / `--:` 右 / `:--` 左 / 其余左 */
+function tableAlignOf(cell) {
+	if (/^:-+:$/.test(cell)) return "center";
+	if (/^-+:$/.test(cell)) return "right";
+	return "left";
+}
+var INLINE_CORE = /(`([^`\n]+)`)|(\*\*([^*\n]+)\*\*)|(~~([^\s~](?:[^~\n]{0,510}[^\s~])?)~~)|((?<![A-Za-z0-9_*])\*([^\s*](?:[^*\n]{0,510}[^\s*])?)\*(?![A-Za-z0-9_*]))|((?<![A-Za-z0-9_])_([^\s_](?:[^_\n]{0,510}[^\s_])?)_(?![A-Za-z0-9_]))|(\[([^\]\n]+)\]\((https?:\/\/[^)\s]+)\))|(https?:\/\/[^\s)]+)/;
 /** 尾部句读（含全角闭符）：不算 URL / 路径的一部分，剥离后回填为纯文本 */
 var TRAILING_PUNCTUATION = /[.,;:!?'")\]）」』】》〉〕，。；：！？、…]+$/u;
-/** 合并扫描正则：原有四件 + 路径（最后一条备选，URL 优先） */
+/** 合并扫描正则：原有四件 + ~~del~~ / *em* / _em_ + 路径（最后一条备选，URL 优先） */
 var INLINE_TOKEN = new RegExp(INLINE_CORE.source + "|((?:[A-Za-z]:[\\\\/][^\\s`\"'<>|?*\\[\\]()]{1,512}(?::\\d+(?::\\d+)?)?|\\.{1,2}[\\\\/][^\\s`\"'<>|?*\\[\\]()]{1,512}(?::\\d+(?::\\d+)?)?|[^\\s`\"'<>|?*:\\\\/\\[\\]()]{1,128}(?:[\\\\/][^\\s`\"'<>|?*:\\\\/\\[\\]()]{1,128})*[\\\\/][A-Za-z0-9_.\\-]{1,128}\\.(?:tsx|ts|jsx|js|mjs|cjs|json|markdown|md|txt|py|csproj|cs|cpp|hpp|h|sln|yaml|yml|toml|ini|cfg|conf|sh|ps1|bat|cmd|html|css|scss|less|sql|xml|proto|go|rs|java|kt|lua|asset|prefab|unity|meta|fbx|png|jpg|jpeg|gif|svg|log|csv)(?::\\d+(?::\\d+)?)?|[^\\s`\"'<>|?*:\\\\/\\[\\]()]{1,128}(?:[\\\\/][^\\s`\"'<>|?*:\\\\/\\[\\]()]{1,128})*[\\\\/](?![A-Za-z0-9_\\u4e00-\\u9fff])|(?<![A-Za-z0-9_@.])[A-Za-z0-9_.\\-]{1,128}\\.(?:tsx|ts|jsx|js|mjs|cjs|json|markdown|md|txt|py|csproj|cs|cpp|hpp|h|sln|yaml|yml|toml|ini|cfg|conf|sh|ps1|bat|cmd|html|css|scss|less|sql|xml|proto|go|rs|java|kt|lua|asset|prefab|unity|meta|fbx|png|jpg|jpeg|gif|svg|log|csv)(?::\\d+(?::\\d+)?)?))");
 /**
 * 路径预判（O(n)，I1）：四类路径一定含 `/`、`\` 或「点 + 扩展名形状」。
@@ -5897,7 +6122,7 @@ function parseMarkdownInline(text) {
 			kind: "text",
 			text: before
 		});
-		const [whole, , codeText, , boldText, , linkText, linkHref, autoHref, pathText] = match;
+		const [whole, , codeText, , boldText, , delText, , emStarText, , emUnderText, , linkText, linkHref, autoHref, pathText] = match;
 		if (codeText !== void 0) segments.push({
 			kind: "code",
 			text: codeText
@@ -5905,6 +6130,14 @@ function parseMarkdownInline(text) {
 		else if (boldText !== void 0) segments.push({
 			kind: "bold",
 			text: boldText
+		});
+		else if (delText !== void 0) segments.push({
+			kind: "del",
+			text: delText
+		});
+		else if (emStarText !== void 0 || emUnderText !== void 0) segments.push({
+			kind: "em",
+			text: emStarText ?? emUnderText
 		});
 		else if (linkText !== void 0 && linkHref !== void 0) {
 			const href = safeHref(linkHref);
@@ -6092,6 +6325,14 @@ function InlineSegments(props) {
 			className: "ta-md-code"
 		}, segment.text)];
 		if (segment.kind === "bold") return [/* @__PURE__ */ react.createElement("strong", { key: index }, segment.text)];
+		if (segment.kind === "em") return [/* @__PURE__ */ react.createElement("em", {
+			key: index,
+			className: "ta-md-em"
+		}, segment.text)];
+		if (segment.kind === "del") return [/* @__PURE__ */ react.createElement("del", {
+			key: index,
+			className: "ta-md-del"
+		}, segment.text)];
 		if (segment.kind === "link") return [/* @__PURE__ */ react.createElement("a", {
 			key: index,
 			className: "ta-md-link",
@@ -6114,30 +6355,128 @@ function InlineSegments(props) {
 		}) : /* @__PURE__ */ react.createElement(react.Fragment, { key: `${index}-${pieceIndex}` }, piece.text));
 	}));
 }
-/** 正文渲染：围栏代码块（等宽 + 语言标签）+ 段落（pre-wrap 保留换行）+ 段落内 @高亮 / 路径链接 */
-function MessageContent(props) {
-	const blocks = react.useMemo(() => splitMarkdownBlocks(props.content).map((block) => block.kind === "code" ? {
-		block,
-		segments: null
-	} : {
-		block,
+/**
+* 正文 → 渲染块：块切分之后，标题/段落/列表项/表格单元格的文本统一走 parseMarkdownInline
+* （新块里的粗体、行内代码、链接、路径、@ 都保留，§18.5）。
+*/
+function prepareBlocks(content) {
+	const prepared = [];
+	for (const block of splitMarkdownBlocks(content)) if (block.kind === "code") prepared.push({
+		kind: "code",
+		lang: block.lang,
+		code: block.code
+	});
+	else if (block.kind === "para") prepared.push({
+		kind: "para",
 		segments: parseMarkdownInline(block.text)
-	}), [props.content]);
-	return /* @__PURE__ */ react.createElement("div", { className: "ta-md" }, blocks.map((entry, index) => {
-		if (entry.block.kind === "code") return /* @__PURE__ */ react.createElement("pre", {
+	});
+	else if (block.kind === "heading") prepared.push({
+		kind: "heading",
+		level: block.level,
+		segments: parseMarkdownInline(block.text)
+	});
+	else if (block.kind === "list") prepared.push({
+		kind: "list",
+		ordered: block.ordered,
+		items: block.items.map((item) => ({
+			depth: item.depth,
+			segments: parseMarkdownInline(item.text)
+		}))
+	});
+	else if (block.kind === "table") prepared.push({
+		kind: "table",
+		align: block.align,
+		header: block.header.map((cell) => parseMarkdownInline(cell)),
+		rows: block.rows.map((row) => row.map((cell) => parseMarkdownInline(cell)))
+	});
+	else if (block.kind === "quote") prepared.push({
+		kind: "quote",
+		segments: parseMarkdownInline(block.text)
+	});
+	else prepared.push({ kind: "hr" });
+	return prepared;
+}
+/**
+* 列表容器（M28-0）：无序 `<ul>` / 有序 `<ol>`，第 2 层用同一标签再包一层（§18.5）。
+* 单独抽成组件而不是用变量当标签名——TS 对 union 标签名的 JSX 解析不友好。
+*/
+function MarkdownList(props) {
+	return props.ordered ? /* @__PURE__ */ react.createElement("ol", { className: "ta-md-ol" }, props.children) : /* @__PURE__ */ react.createElement("ul", { className: "ta-md-ul" }, props.children);
+}
+/**
+* 正文渲染（M28-0 扩到「报告常用」块）：围栏代码块、标题、表格、列表、引用、分隔线、段落
+* （pre-wrap 保留换行）；每块文本内仍做 @高亮 / 行内代码 / 粗体 / 链接 / 路径。
+*/
+function MessageContent(props) {
+	const blocks = react.useMemo(() => prepareBlocks(props.content), [props.content]);
+	const inline = (segments, key) => /* @__PURE__ */ react.createElement(InlineSegments, {
+		key,
+		segments,
+		mentionLookup: props.mentionLookup,
+		onMentionOpen: props.onMentionOpen,
+		t: props.t,
+		onCopyPath: props.onCopyPath
+	});
+	return /* @__PURE__ */ react.createElement("div", { className: "ta-md" }, blocks.map((block, index) => {
+		if (block.kind === "code") return /* @__PURE__ */ react.createElement("pre", {
 			key: index,
 			className: "ta-md-fence"
-		}, entry.block.lang !== "" && /* @__PURE__ */ react.createElement("span", { className: "ta-md-lang" }, entry.block.lang), /* @__PURE__ */ react.createElement("code", null, entry.block.code));
+		}, block.lang !== "" && /* @__PURE__ */ react.createElement("span", { className: "ta-md-lang" }, block.lang), /* @__PURE__ */ react.createElement("code", null, block.code));
+		if (block.kind === "hr") return /* @__PURE__ */ react.createElement("hr", {
+			key: index,
+			className: "ta-md-hr"
+		});
+		if (block.kind === "heading") return /* @__PURE__ */ react.createElement("div", {
+			key: index,
+			className: "ta-md-h",
+			"data-level": block.level,
+			role: "heading",
+			"aria-level": block.level
+		}, inline(block.segments, `${index}-h`));
+		if (block.kind === "quote") return /* @__PURE__ */ react.createElement("blockquote", {
+			key: index,
+			className: "ta-md-quote"
+		}, inline(block.segments, `${index}-q`));
+		if (block.kind === "table") return /* @__PURE__ */ react.createElement("div", {
+			key: index,
+			className: "ta-md-table-wrap"
+		}, /* @__PURE__ */ react.createElement("table", { className: "ta-md-table" }, /* @__PURE__ */ react.createElement("thead", null, /* @__PURE__ */ react.createElement("tr", null, block.header.map((cell, column) => /* @__PURE__ */ react.createElement("th", {
+			key: column,
+			className: "ta-md-th",
+			style: { textAlign: block.align[column] ?? "left" }
+		}, inline(cell, `${index}-th-${column}`))))), /* @__PURE__ */ react.createElement("tbody", null, block.rows.map((row, rowIndex) => /* @__PURE__ */ react.createElement("tr", { key: rowIndex }, row.map((cell, column) => /* @__PURE__ */ react.createElement("td", {
+			key: column,
+			className: "ta-md-td",
+			style: { textAlign: block.align[column] ?? "left" }
+		}, inline(cell, `${index}-td-${rowIndex}-${column}`))))))));
+		if (block.kind === "list") {
+			const groups = [];
+			for (const item of block.items) {
+				const last = groups[groups.length - 1];
+				if (item.depth === 1 && last !== void 0) {
+					last.children.push(item.segments);
+					continue;
+				}
+				groups.push({
+					segments: item.segments,
+					children: []
+				});
+			}
+			return /* @__PURE__ */ react.createElement(MarkdownList, {
+				key: index,
+				ordered: block.ordered
+			}, groups.map((group, groupIndex) => /* @__PURE__ */ react.createElement("li", {
+				key: groupIndex,
+				className: "ta-md-li"
+			}, inline(group.segments, `${index}-li-${groupIndex}`), group.children.length > 0 && /* @__PURE__ */ react.createElement(MarkdownList, { ordered: block.ordered }, group.children.map((child, childIndex) => /* @__PURE__ */ react.createElement("li", {
+				key: childIndex,
+				className: "ta-md-li"
+			}, inline(child, `${index}-li-${groupIndex}-${childIndex}`)))))));
+		}
 		return /* @__PURE__ */ react.createElement("p", {
 			key: index,
 			className: "ta-md-para"
-		}, /* @__PURE__ */ react.createElement(InlineSegments, {
-			segments: entry.segments,
-			mentionLookup: props.mentionLookup,
-			onMentionOpen: props.onMentionOpen,
-			t: props.t,
-			onCopyPath: props.onCopyPath
-		}));
+		}, inline(block.segments, `${index}-p`));
 	}));
 }
 /**

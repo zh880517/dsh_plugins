@@ -203,3 +203,231 @@ describe('parseMarkdownInline：路径性能与误判（I1/M3 复审修）', () 
     expect(paths.some((path) => /[\[\]()]/.test(path))).toBe(false);
   });
 });
+
+// ———————————————— M28-0：气泡 Markdown 渲染（flow-dev-plan §18.4 / §18.6） ————————————————
+//
+// 10 条口径对应 §18.6 的 markdown 测试清单：标题 1–2、表格 3–5、列表/分隔线/引用 6–8、
+// 行内 em/del 9、既有口径回归 10。「普通多行文本仍是单个 para」与围栏行为在最后一组里再钉一次。
+
+describe('M28-0 分块：标题（§18.6-1/2）', () => {
+  it('1. `## 标题` → level 2；`######` → 6；`#######`（7 个）不成标题（仍是段落）', () => {
+    expect(splitMarkdownBlocks('## 状态')).toEqual([{ kind: 'heading', level: 2, text: '状态' }]);
+    expect(splitMarkdownBlocks('###### 六级')).toEqual([{ kind: 'heading', level: 6, text: '六级' }]);
+    // 标题文本去掉尾部闭合 #；`C#` 这类没有前置空白的不是闭合序列
+    expect(splitMarkdownBlocks('## 标题 ##')).toEqual([{ kind: 'heading', level: 2, text: '标题' }]);
+    expect(splitMarkdownBlocks('# C#')).toEqual([{ kind: 'heading', level: 1, text: 'C#' }]);
+    // 7 个 #：`#{1,6}` 之后还要求空白，因此整行降级为普通段落
+    expect(splitMarkdownBlocks('####### 七个')).toEqual([{ kind: 'para', text: '####### 七个' }]);
+    // `#` 后没有空白也不是标题（`#1 问题` 是正文）
+    expect(splitMarkdownBlocks('#1 问题')).toEqual([{ kind: 'para', text: '#1 问题' }]);
+  });
+
+  it('2. 标题前后的段落被正确切开；段内换行仍保留（pre-wrap）', () => {
+    expect(splitMarkdownBlocks('第一段第一行\n第一段第二行\n## 标题\n第二段')).toEqual([
+      { kind: 'para', text: '第一段第一行\n第一段第二行' },
+      { kind: 'heading', level: 2, text: '标题' },
+      { kind: 'para', text: '第二段' },
+    ]);
+  });
+});
+
+describe('M28-0 分块：GFM 表格（§18.6-3/4/5）', () => {
+  it('3. 表头 + 分隔行 → table（列数 / 对齐）；行短补空单元格、行多截断', () => {
+    const blocks = splitMarkdownBlocks(
+      '| 编号 | 结论 | 证据 |\n| :---: | :--- | ---: |\n| F1 |\n| F2 | 通过 | 四条断言 | 多余列 |',
+    );
+    expect(blocks).toEqual([
+      {
+        kind: 'table',
+        align: ['center', 'left', 'right'],
+        header: ['编号', '结论', '证据'],
+        rows: [
+          ['F1', '', ''],
+          ['F2', '通过', '四条断言'],
+        ],
+      },
+    ]);
+    // 表头列数决定一切：分隔行少给时缺的列按左对齐补，行仍按表头列数补齐/截断
+    const wide = splitMarkdownBlocks('| a | b | c |\n| --- | --- |\n| 1 |');
+    expect(wide[0]).toMatchObject({ align: ['left', 'left', 'left'], rows: [['1', '', '']] });
+  });
+
+  it('4. 只有 `|` 没有分隔行的文本不成表（保持段落）', () => {
+    expect(splitMarkdownBlocks('| a | b |\n| c | d |')).toEqual([{ kind: 'para', text: '| a | b |\n| c | d |' }]);
+    expect(splitMarkdownBlocks('结论 a | b 与 c | d')).toEqual([{ kind: 'para', text: '结论 a | b 与 c | d' }]);
+  });
+
+  it('5. `\\|` 转义：单元格内字面竖线不切列', () => {
+    const blocks = splitMarkdownBlocks('| 命令 | 说明 |\n| --- | --- |\n| npm \\| grep | 管道 |');
+    expect(blocks).toEqual([
+      {
+        kind: 'table',
+        align: ['left', 'left'],
+        header: ['命令', '说明'],
+        rows: [['npm | grep', '管道']],
+      },
+    ]);
+  });
+
+  // —— 复审 P1：分隔行改 GFM 口径（每列 1 个连字符起）后，验收样张的 `|:--|:--|:--|` 必须成表 ——
+  it('P1（复审）：验收样张原样 fixture（ux/mockup.html:1096-1099 的 `|:--|:--|:--|`）→ 3 列表格', () => {
+    const fixture = [
+      '| # | 改法（现码行号） | 证据 |',
+      '|:--|:--|:--|',
+      '| F1 | 新增 rebuildRequestActive（web/console.js:955-959） | 7 组状态 × 在飞与否 + 逐 tick 时序 |',
+      '| F2 | applyRebuildButtonState()（:981-987） | W13 静态锁四条断言 |',
+    ].join('\n');
+    expect(splitMarkdownBlocks(fixture)).toEqual([
+      {
+        kind: 'table',
+        align: ['left', 'left', 'left'],
+        header: ['#', '改法（现码行号）', '证据'],
+        rows: [
+          ['F1', '新增 rebuildRequestActive（web/console.js:955-959）', '7 组状态 × 在飞与否 + 逐 tick 时序'],
+          ['F2', 'applyRebuildButtonState()（:981-987）', 'W13 静态锁四条断言'],
+        ],
+      },
+    ]);
+  });
+
+  it('P1/P2（复审）：单列表格成表；裸 `---` 不成分隔行；只有转义竖线的表头降级段落', () => {
+    // 1 列也是表（GFM 口径；design §35.2 的 `|:--|` 就是单列形态）
+    expect(splitMarkdownBlocks('| 项 |\n| --- |\n| 值 |')).toEqual([
+      { kind: 'table', align: ['left'], header: ['项'], rows: [['值']] },
+    ]);
+    // 裸 `---`（没有管道）不是分隔行：「含竖线的正文 + 分隔线」仍是「段落 + hr」，不被误判成表
+    expect(splitMarkdownBlocks('结论 a | b\n---')).toEqual([{ kind: 'para', text: '结论 a | b' }, { kind: 'hr' }]);
+    // 表头只有转义竖线（1 个单元格）、分隔行 2 列 → 降级段落（含外框管道的写法同样不成表）
+    expect(splitMarkdownBlocks('| a \\| b |\n| --- | --- |\n| 1 | 2 |')).toEqual([
+      { kind: 'para', text: '| a \\| b |\n| --- | --- |\n| 1 | 2 |' },
+    ]);
+    expect(splitMarkdownBlocks('a \\| b\n| --- | --- |')).toEqual([{ kind: 'para', text: 'a \\| b\n| --- | --- |' }]);
+    // 表格行之后只有转义竖线的行是正文，不会被补成一行空单元格
+    expect(splitMarkdownBlocks('| a | b |\n| --- | --- |\n| 1 | 2 |\n竖线写作 \\| 即可')).toEqual([
+      {
+        kind: 'table',
+        align: ['left', 'left'],
+        header: ['a', 'b'],
+        rows: [['1', '2']],
+      },
+      { kind: 'para', text: '竖线写作 \\| 即可' },
+    ]);
+  });
+});
+
+describe('M28-0 分块：列表 / 分隔线 / 引用（§18.6-6/7/8）', () => {
+  it('6. 无序列表 `- * +` 与有序列表 `1.`；缩进 2 空格成第 2 层；列表后空行结束', () => {
+    expect(splitMarkdownBlocks('- 一\n- 二')).toEqual([
+      { kind: 'list', ordered: false, items: [{ depth: 0, text: '一' }, { depth: 0, text: '二' }] },
+    ]);
+    expect(splitMarkdownBlocks('1. 甲\n2. 乙')).toEqual([
+      { kind: 'list', ordered: true, items: [{ depth: 0, text: '甲' }, { depth: 0, text: '乙' }] },
+    ]);
+    // `*` / `+` 与 `-` 同块；2 空格缩进成第 2 层；ordered 由首项决定
+    expect(splitMarkdownBlocks('* 甲\n  * 甲一\n+ 乙')).toEqual([
+      {
+        kind: 'list',
+        ordered: false,
+        items: [
+          { depth: 0, text: '甲' },
+          { depth: 1, text: '甲一' },
+          { depth: 0, text: '乙' },
+        ],
+      },
+    ]);
+    expect(splitMarkdownBlocks('- 项\n\n正文')).toEqual([
+      { kind: 'list', ordered: false, items: [{ depth: 0, text: '项' }] },
+      { kind: 'para', text: '正文' },
+    ]);
+  });
+
+  it('7. `---` / `***` / `___` → hr；`- 项` 不被误判成 hr', () => {
+    expect(splitMarkdownBlocks('---')).toEqual([{ kind: 'hr' }]);
+    expect(splitMarkdownBlocks('***')).toEqual([{ kind: 'hr' }]);
+    expect(splitMarkdownBlocks('___')).toEqual([{ kind: 'hr' }]);
+    expect(splitMarkdownBlocks('-----')).toEqual([{ kind: 'hr' }]);
+    // `- 项` 是列表项：`-` 后跟的是空白，不是第二个 `-`
+    expect(splitMarkdownBlocks('- 项')).toEqual([{ kind: 'list', ordered: false, items: [{ depth: 0, text: '项' }] }]);
+  });
+
+  it('8. 引用 `>` 连续行合并成 quote；`>` 后空行结束', () => {
+    expect(splitMarkdownBlocks('> 第一行\n> 第二行\n\n正文')).toEqual([
+      { kind: 'quote', text: '第一行\n第二行' },
+      { kind: 'para', text: '正文' },
+    ]);
+    // `>` 后不空的空引用行是同一条引用的续行
+    expect(splitMarkdownBlocks('> 一行\n>\n> 三行')).toEqual([{ kind: 'quote', text: '一行\n\n三行' }]);
+  });
+
+  it('P2（复审）：孤立 `>` / `> ` 丢弃，不产出空 quote（畸形输入降级不抛错）', () => {
+    expect(splitMarkdownBlocks('>')).toEqual([]);
+    expect(splitMarkdownBlocks('> ')).toEqual([]);
+    expect(splitMarkdownBlocks('>\n>\n\n正文')).toEqual([{ kind: 'para', text: '正文' }]);
+    // 有内容的引用不受影响（含「空续行 + 有内容」的形态）
+    expect(splitMarkdownBlocks('>\n> 有内容')).toEqual([{ kind: 'quote', text: '\n有内容' }]);
+  });
+});
+
+// ———————————————— 复审 P2：CRLF / 裸 CR 归一（Windows 回传正文） ————————————————
+
+describe('M28-0 复审 P2：CRLF 归一', () => {
+  it('同一段含标题 + 列表 + 引用的文本，LF / CRLF / 裸 CR 三种分块结果完全一致', () => {
+    const lf = '# 标题\n- 一\n- 二\n> 引用\n正文';
+    const expected: ReturnType<typeof splitMarkdownBlocks> = [
+      { kind: 'heading', level: 1, text: '标题' },
+      { kind: 'list', ordered: false, items: [{ depth: 0, text: '一' }, { depth: 0, text: '二' }] },
+      { kind: 'quote', text: '引用' },
+      { kind: 'para', text: '正文' },
+    ];
+    expect(splitMarkdownBlocks(lf)).toEqual(expected);
+    expect(splitMarkdownBlocks(lf.replace(/\n/g, '\r\n'))).toEqual(expected);
+    expect(splitMarkdownBlocks(lf.replace(/\n/g, '\r'))).toEqual(expected);
+    // 表格 + 围栏在 CRLF 下也不受影响（围栏内的换行同样归一成 LF）
+    expect(splitMarkdownBlocks('| a | b |\r\n|:--|:--|\r\n| 1 | 2 |')).toEqual([
+      { kind: 'table', align: ['left', 'left'], header: ['a', 'b'], rows: [['1', '2']] },
+    ]);
+    expect(splitMarkdownBlocks('```ts\r\nconst a = 1;\r\n```')).toEqual([
+      { kind: 'code', lang: 'ts', code: 'const a = 1;' },
+    ]);
+  });
+});
+
+describe('M28-0 行内：em / del（§18.6-9）', () => {
+  it('9. `*em*` / `_em_` / `~~del~~`；`snake_case`、`2 * 3` 不误判；`**bold**` 优先', () => {
+    expect(parseMarkdownInline('这是*强调*文字')).toEqual([
+      { kind: 'text', text: '这是' },
+      { kind: 'em', text: '强调' },
+      { kind: 'text', text: '文字' },
+    ]);
+    expect(parseMarkdownInline('_强调_')).toEqual([{ kind: 'em', text: '强调' }]);
+    expect(parseMarkdownInline('~~删除~~')).toEqual([{ kind: 'del', text: '删除' }]);
+    // 词内标记 / 两侧有空白的标记都不成对
+    expect(parseMarkdownInline('snake_case')).toEqual([{ kind: 'text', text: 'snake_case' }]);
+    expect(parseMarkdownInline('2 * 3')).toEqual([{ kind: 'text', text: '2 * 3' }]);
+    expect(parseMarkdownInline('a*b*')).toEqual([{ kind: 'text', text: 'a*b*' }]);
+    // 粗体优先于斜体（同一位置先试 `**`）
+    expect(parseMarkdownInline('**重点**与*强调*')).toEqual([
+      { kind: 'bold', text: '重点' },
+      { kind: 'text', text: '与' },
+      { kind: 'em', text: '强调' },
+    ]);
+    // 行内代码仍最优先（内部不解析任何标记）
+    expect(parseMarkdownInline('`**x** *y*`')).toEqual([{ kind: 'code', text: '**x** *y*' }]);
+  });
+});
+
+describe('M28-0 回归：既有口径不变（§18.6-10）', () => {
+  it('10. 普通多行文本仍是单个 para；围栏行为不变（含围栏内的块标记原文）', () => {
+    expect(splitMarkdownBlocks('第一行\n第二行')).toEqual([{ kind: 'para', text: '第一行\n第二行' }]);
+    expect(splitMarkdownBlocks('```ts\nconst a = 1;\n```')).toEqual([{ kind: 'code', lang: 'ts', code: 'const a = 1;' }]);
+    // 围栏内的 `##` / `|` / `- ` 都是代码原文，不参与分块
+    expect(splitMarkdownBlocks('```\n## 不是标题\n| a | b |\n- 不是列表\n```')).toEqual([
+      { kind: 'code', lang: '', code: '## 不是标题\n| a | b |\n- 不是列表' },
+    ]);
+    // 未闭合围栏仍把余文全当代码
+    expect(splitMarkdownBlocks('序言\n```md\n## 标题')).toEqual([
+      { kind: 'para', text: '序言' },
+      { kind: 'code', lang: 'md', code: '## 标题' },
+    ]);
+  });
+});

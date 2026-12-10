@@ -780,3 +780,125 @@ describe('气泡时间戳（M25 / D81）', () => {
   });
 });
 
+// ———————————————— M28-0：气泡 Markdown 渲染（标题 / 表格 / 列表 / 引用 / 分隔线） ————————————————
+//
+// 4 条断言对应 flow-dev-plan §18.6 的 chat-render 清单：class 出现且原文标记不泄漏、
+// 单元格里行内标记仍渲染、长消息折叠与表格共存、用户气泡反差覆盖存在。
+
+/** 参照 ux/09-bubble-markdown.png 右侧那段回报（标题 + 表格 + 引用 + 列表 + 分隔线 + 行内代码） */
+const MARKDOWN_EXTENDED = [
+  '返修完成，门禁全绿。以下是逐条回报。',
+  '## 状态',
+  '**DONE_WITH_CONCERNS**（F1–F8 全部修完）',
+  '## 已完成（finding → 改法 → 证据）',
+  '| 编号 | 改法 | 证据 |',
+  '|:--|:--|:--|',
+  '| F1 | 新增 `rebuildRequestActive` | 7 组状态 × 在飞与否 |',
+  '| F2 | 修 `applyRebuildButtonState()` | W13 静态锁四条断言 |',
+  '> 唯一保留项：页面行为未做真实浏览器点验——建议收口前人工点一次。',
+  '- `npm run build` 0',
+  '- `npm test` 1245 tests / 1244 pass',
+  '---',
+  '结论：可按此收口。',
+].join('\n');
+
+describe('M28-0 气泡 Markdown 扩展（MessageContent）', () => {
+  it('1. 标题/表格/列表/引用/分隔线各出对应 class，正文不再泄漏字面标记', () => {
+    const html = renderToStaticMarkup(React.createElement(MessageContent, { content: MARKDOWN_EXTENDED, t: tr() }));
+    // 标题：role=heading + aria-level + data-level（§18.5 的渲染映射）
+    expect(html).toContain('class="ta-md-h" data-level="2" role="heading" aria-level="2"');
+    expect(html.match(/class="ta-md-h"/g)?.length).toBe(2);
+    // 表格：外层滚动容器 + 表头/单元格 class
+    expect(html).toContain('class="ta-md-table-wrap"');
+    expect(html).toContain('<table class="ta-md-table">');
+    expect(html.match(/class="ta-md-th"/g)?.length).toBe(3);
+    expect(html.match(/class="ta-md-td"/g)?.length).toBe(6);
+    // 对齐来自分隔行：验收样张原样 `|:--|:--|:--|` → 3 列全左对齐（复审 P1 的钉子）
+    expect(html.match(/class="ta-md-th" style="text-align:left"/g)?.length).toBe(3);
+    // 列表 / 引用 / 分隔线
+    expect(html).toContain('<ul class="ta-md-ul">');
+    expect(html.match(/class="ta-md-li"/g)?.length).toBe(2);
+    expect(html).toContain('<blockquote class="ta-md-quote">');
+    expect(html).toContain('<hr class="ta-md-hr"/>');
+    // 原始标记不再出现在正文里
+    expect(html).not.toContain('## 状态');
+    expect(html).not.toContain('|:--|:--|:--|');
+    expect(html).not.toContain('| 编号 | 改法 | 证据 |');
+    expect(html).not.toContain('- `npm run build`');
+    expect(html).not.toContain('> 唯一保留项');
+    // 内容本身仍在
+    expect(html).toContain('状态');
+    expect(html).toContain('W13 静态锁四条断言');
+    expect(html).toContain('可按此收口');
+  });
+
+  it('2. 表格单元格里的行内 `**bold**` / `code` 正常渲染；非 http(s) 链接仍被白名单拒绝', () => {
+    const content = [
+      '| 项 | 改法 |',
+      '| --- | --- |',
+      '| **F1** | 新增 `rebuildRequestActive`（`web/console.js:955`） |',
+      '| 链接 | [危险](javascript:alert(1)) |',
+    ].join('\n');
+    const html = renderToStaticMarkup(React.createElement(MessageContent, { content, t: tr() }));
+    expect(html).toContain('<td class="ta-md-td" style="text-align:left"><strong>F1</strong></td>');
+    expect(html).toContain('<code class="ta-md-code">rebuildRequestActive</code>');
+    expect(html).toContain('<code class="ta-md-code">web/console.js:955</code>');
+    // 表格里的链接同样过 http(s) 白名单：拒绝的整段降级为纯文本
+    expect(html).toContain('javascript:alert(1)');
+    expect(html).not.toContain('<a ');
+  });
+
+  it('3. 长消息折叠：含大表格时仍渲染折叠按钮，展开前 DOM 里已含完整表格（只是 CSS 夹高）', () => {
+    const rows = Array.from({ length: 12 }, (_unused, index) => `| F${index + 1} | 证据 ${index + 1} |`);
+    const content = ['| 项 | 证据 |', '| --- | --- |', ...rows, '', '表格之后的说明。'].join('\n');
+    const html = renderToStaticMarkup(
+      React.createElement(MessageBubble, { t: tr(), message: message({ kind: 'member', authorName: 'Dev', content }) }),
+    );
+    expect(html).toContain('class="ta-bubble-toggle"');
+    expect(html).toContain('aria-expanded="false"');
+    expect(html).toContain('data-collapsed="true"');
+    expect(html).toMatch(/class="ta-bubble-body ta-bubble-clamp/);
+    // 折叠只是 max-height 夹高：12 行 × 2 列全部在 DOM 里，展开后完整可见
+    expect(html.match(/class="ta-md-td"/g)?.length).toBe(24);
+    expect(html).toContain('证据 12');
+    expect(html).toContain('表格之后的说明。');
+  });
+
+  it('4. 用户气泡里的表格/行内代码走 ta-bubble-user 反色覆盖（可读性规则存在）', () => {
+    const content = ['| 项 | 值 |', '| --- | --- |', '| 门禁 | `npm run typecheck` 通过 |'].join('\n');
+    const html = renderToStaticMarkup(
+      React.createElement(MessageBubble, { t: tr(), message: message({ kind: 'user', content }) }),
+    );
+    expect(html).toContain('class="ta-bubble ta-bubble-user"');
+    expect(html).toContain('class="ta-md-table-wrap"');
+    expect(html).toContain('class="ta-md-th"');
+    expect(html).toContain('<code class="ta-md-code">npm run typecheck</code>');
+    // 反色覆盖：用户气泡是主色填充，表头/单元格/行内代码都改到底色系 token
+    const css = fs.readFileSync(new URL('../../plugins/teamagents/src/styles.tsx', import.meta.url), 'utf8');
+    expect(css).toMatch(/\.ta-bubble-user \.ta-md-th\{[^}]*color:var\(--dsw-alias-bg-base\)/);
+    expect(css).toMatch(/\.ta-bubble-user \.ta-md-td\{[^}]*color:var\(--dsw-alias-bg-base\)/);
+    expect(css).toMatch(/\.ta-bubble-user \.ta-md-code\{[^}]*var\(--dsw-alias-bg-base\)/);
+    // 表格横向滚动容器不撑宽气泡（§35.5）
+    expect(css).toMatch(/\.ta-md-table-wrap\{[^}]*max-width:100%[^}]*min-width:0/);
+    expect(css).toMatch(/\.ta-md-table-wrap\{[^}]*overflow-x:auto/);
+  });
+
+  // 补充覆盖（不属于 §18.6 的 4 条编号，但同样是 M28-0 新增的渲染分支）：
+  // 有序列表、第 2 层嵌套列表、行内 em/del。缺了会静默退化成纯文本，所以钉住。
+  it('补充：有序列表 / 嵌套第 2 层 / 行内 em 与 del 的元素与 class', () => {
+    const ordered = renderToStaticMarkup(React.createElement(MessageContent, { content: '1. 甲\n2. 乙' }));
+    expect(ordered).toContain('<ol class="ta-md-ol">');
+    expect(ordered.match(/class="ta-md-li"/g)?.length).toBe(2);
+    // 第 2 层用同一标签再包一层（2 空格缩进）
+    const nested = renderToStaticMarkup(React.createElement(MessageContent, { content: '- 甲\n  - 甲一' }));
+    expect(nested.match(/class="ta-md-ul"/g)?.length).toBe(2);
+    expect(nested).toContain('<li class="ta-md-li">甲一</li>');
+    // 行内 *em* / ~~del~~
+    const inline = renderToStaticMarkup(
+      React.createElement(MessageContent, { content: '结论：*可按此收口*，~~旧口径作废~~。' }),
+    );
+    expect(inline).toContain('<em class="ta-md-em">可按此收口</em>');
+    expect(inline).toContain('<del class="ta-md-del">旧口径作废</del>');
+  });
+});
+

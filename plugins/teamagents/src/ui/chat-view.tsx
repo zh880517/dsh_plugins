@@ -38,7 +38,12 @@ import { createMentionLookup, resolveMentionTarget, scanMentionTokens, type Ment
 import { MemberCardDialog, MentionChip } from './mention-view.js';
 import { OverlayLayer } from './overlay.js';
 import type { RoomTracker } from './room-store.js';
-import { parseMarkdownInline, splitMarkdownBlocks, type MarkdownInline } from './markdown.js';
+import {
+  parseMarkdownInline,
+  splitMarkdownBlocks,
+  type MarkdownHeadingLevel,
+  type MarkdownInline,
+} from './markdown.js';
 import {
   applyNewMessages,
   applyScroll,
@@ -96,6 +101,9 @@ function InlineSegments(props: {
         // 与本次修掉的「@所有人 看着可点其实不可点」同类。已知边界：`**@Dev**` 不投递，
         // 用户应直接写 `@Dev`（不加粗体标记）。
         if (segment.kind === 'bold') return [<strong key={index}>{segment.text}</strong>];
+        // M28-0：斜体 / 删除线——与粗体同边界（内侧文本原样，不解析 @ token）
+        if (segment.kind === 'em') return [<em key={index} className="ta-md-em">{segment.text}</em>];
+        if (segment.kind === 'del') return [<del key={index} className="ta-md-del">{segment.text}</del>];
         if (segment.kind === 'link') {
           return [
             <a key={index} className="ta-md-link" href={segment.href} target="_blank" rel="noreferrer noopener">
@@ -120,7 +128,71 @@ function InlineSegments(props: {
   );
 }
 
-/** 正文渲染：围栏代码块（等宽 + 语言标签）+ 段落（pre-wrap 保留换行）+ 段落内 @高亮 / 路径链接 */
+/**
+ * M28-0（flow-dev-plan §18.5）：渲染用块——文本字段的行内段在这一层一次解析好，
+ * 渲染时只摆元素（轮询重渲染不再跑正则）。
+ */
+type PreparedBlock =
+  | { kind: 'code'; lang: string; code: string }
+  | { kind: 'para'; segments: MarkdownInline[] }
+  | { kind: 'heading'; level: MarkdownHeadingLevel; segments: MarkdownInline[] }
+  | { kind: 'list'; ordered: boolean; items: Array<{ depth: 0 | 1; segments: MarkdownInline[] }> }
+  | {
+      kind: 'table';
+      align: Array<'left' | 'center' | 'right'>;
+      header: MarkdownInline[][];
+      rows: MarkdownInline[][][];
+    }
+  | { kind: 'quote'; segments: MarkdownInline[] }
+  | { kind: 'hr' };
+
+/**
+ * 正文 → 渲染块：块切分之后，标题/段落/列表项/表格单元格的文本统一走 parseMarkdownInline
+ * （新块里的粗体、行内代码、链接、路径、@ 都保留，§18.5）。
+ */
+function prepareBlocks(content: string): PreparedBlock[] {
+  const prepared: PreparedBlock[] = [];
+  for (const block of splitMarkdownBlocks(content)) {
+    if (block.kind === 'code') {
+      prepared.push({ kind: 'code', lang: block.lang, code: block.code });
+    } else if (block.kind === 'para') {
+      prepared.push({ kind: 'para', segments: parseMarkdownInline(block.text) });
+    } else if (block.kind === 'heading') {
+      prepared.push({ kind: 'heading', level: block.level, segments: parseMarkdownInline(block.text) });
+    } else if (block.kind === 'list') {
+      prepared.push({
+        kind: 'list',
+        ordered: block.ordered,
+        items: block.items.map((item) => ({ depth: item.depth, segments: parseMarkdownInline(item.text) })),
+      });
+    } else if (block.kind === 'table') {
+      prepared.push({
+        kind: 'table',
+        align: block.align,
+        header: block.header.map((cell) => parseMarkdownInline(cell)),
+        rows: block.rows.map((row) => row.map((cell) => parseMarkdownInline(cell))),
+      });
+    } else if (block.kind === 'quote') {
+      prepared.push({ kind: 'quote', segments: parseMarkdownInline(block.text) });
+    } else {
+      prepared.push({ kind: 'hr' });
+    }
+  }
+  return prepared;
+}
+
+/**
+ * 列表容器（M28-0）：无序 `<ul>` / 有序 `<ol>`，第 2 层用同一标签再包一层（§18.5）。
+ * 单独抽成组件而不是用变量当标签名——TS 对 union 标签名的 JSX 解析不友好。
+ */
+function MarkdownList(props: { ordered: boolean; children: React.ReactNode }): React.ReactElement {
+  return props.ordered ? <ol className="ta-md-ol">{props.children}</ol> : <ul className="ta-md-ul">{props.children}</ul>;
+}
+
+/**
+ * 正文渲染（M28-0 扩到「报告常用」块）：围栏代码块、标题、表格、列表、引用、分隔线、段落
+ * （pre-wrap 保留换行）；每块文本内仍做 @高亮 / 行内代码 / 粗体 / 链接 / 路径。
+ */
 export function MessageContent(props: {
   content: string;
   /** @ 解析器（chat-view 由 roster 构建；缺省不解析——静态渲染/孤立调用保持纯文本） */
@@ -134,35 +206,105 @@ export function MessageContent(props: {
 }): React.ReactElement {
   // I1：块切分与行内解析一起 memo——轮询 publish/成员栏状态变化会重渲染气泡，
   // 但正文没变就不该重复跑 parseMarkdownInline（长文本重复解析是用户可感的卡顿来源）。
-  const blocks = React.useMemo(
-    () =>
-      splitMarkdownBlocks(props.content).map((block) =>
-        block.kind === 'code'
-          ? { block, segments: null as MarkdownInline[] | null }
-          : { block, segments: parseMarkdownInline(block.text) },
-      ),
-    [props.content],
+  const blocks = React.useMemo(() => prepareBlocks(props.content), [props.content]);
+  // 行内段渲染（同一份 props 透传给每个块；key 由块/列位置给出）
+  const inline = (segments: readonly MarkdownInline[], key: React.Key): React.ReactElement => (
+    <InlineSegments
+      key={key}
+      segments={segments}
+      mentionLookup={props.mentionLookup}
+      onMentionOpen={props.onMentionOpen}
+      t={props.t}
+      onCopyPath={props.onCopyPath}
+    />
   );
   return (
     <div className="ta-md">
-      {blocks.map((entry, index) => {
-        if (entry.block.kind === 'code') {
+      {blocks.map((block, index) => {
+        if (block.kind === 'code') {
           return (
             <pre key={index} className="ta-md-fence">
-              {entry.block.lang !== '' && <span className="ta-md-lang">{entry.block.lang}</span>}
-              <code>{entry.block.code}</code>
+              {block.lang !== '' && <span className="ta-md-lang">{block.lang}</span>}
+              <code>{block.code}</code>
             </pre>
+          );
+        }
+        if (block.kind === 'hr') return <hr key={index} className="ta-md-hr" />;
+        if (block.kind === 'heading') {
+          return (
+            <div key={index} className="ta-md-h" data-level={block.level} role="heading" aria-level={block.level}>
+              {inline(block.segments, `${index}-h`)}
+            </div>
+          );
+        }
+        if (block.kind === 'quote') {
+          return (
+            <blockquote key={index} className="ta-md-quote">
+              {inline(block.segments, `${index}-q`)}
+            </blockquote>
+          );
+        }
+        if (block.kind === 'table') {
+          return (
+            <div key={index} className="ta-md-table-wrap">
+              <table className="ta-md-table">
+                <thead>
+                  <tr>
+                    {block.header.map((cell, column) => (
+                      <th key={column} className="ta-md-th" style={{ textAlign: block.align[column] ?? 'left' }}>
+                        {inline(cell, `${index}-th-${column}`)}
+                      </th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {block.rows.map((row, rowIndex) => (
+                    <tr key={rowIndex}>
+                      {row.map((cell, column) => (
+                        <td key={column} className="ta-md-td" style={{ textAlign: block.align[column] ?? 'left' }}>
+                          {inline(cell, `${index}-td-${rowIndex}-${column}`)}
+                        </td>
+                      ))}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          );
+        }
+        if (block.kind === 'list') {
+          // depth 1 的项挂到上一个顶层项里；首个项就带缩进时按顶层渲染（不丢内容）
+          const groups: Array<{ segments: readonly MarkdownInline[]; children: Array<readonly MarkdownInline[]> }> = [];
+          for (const item of block.items) {
+            const last = groups[groups.length - 1];
+            if (item.depth === 1 && last !== undefined) {
+              last.children.push(item.segments);
+              continue;
+            }
+            groups.push({ segments: item.segments, children: [] });
+          }
+          return (
+            <MarkdownList key={index} ordered={block.ordered}>
+              {groups.map((group, groupIndex) => (
+                <li key={groupIndex} className="ta-md-li">
+                  {inline(group.segments, `${index}-li-${groupIndex}`)}
+                  {group.children.length > 0 && (
+                    <MarkdownList ordered={block.ordered}>
+                      {group.children.map((child, childIndex) => (
+                        <li key={childIndex} className="ta-md-li">
+                          {inline(child, `${index}-li-${groupIndex}-${childIndex}`)}
+                        </li>
+                      ))}
+                    </MarkdownList>
+                  )}
+                </li>
+              ))}
+            </MarkdownList>
           );
         }
         return (
           <p key={index} className="ta-md-para">
-            <InlineSegments
-              segments={entry.segments!}
-              mentionLookup={props.mentionLookup}
-              onMentionOpen={props.onMentionOpen}
-              t={props.t}
-              onCopyPath={props.onCopyPath}
-            />
+            {inline(block.segments, `${index}-p`)}
           </p>
         );
       })}
