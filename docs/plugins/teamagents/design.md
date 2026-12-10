@@ -1659,86 +1659,258 @@ ALTER TABLE room_members ADD COLUMN write_scopes TEXT NOT NULL DEFAULT '[]';
 - **测试**：`bubble-time.test.ts`（当天/跨日/跨午夜/跨年/24 小时制/非法输入/缺省 now 共 6 例）+
   `chat-render.test.ts`「气泡时间戳」5 例（三种气泡都有、system 没有、非法 ts 不渲染、样式护栏）。
 
-## 33. 房间流程设置：开发循环（M26 / D82–D84，待实施）
+## 34. v1.14 普通任务组 / 流程任务组（D85–D89；设计 M27 · 实施 M28）
 
-### 33.1 需求（两轮确认后的最终口径）
+> **状态（2026-12-09）**：设计、UX（[`flow-ux.md`](./flow-ux.md)，含 [`ux/`](./ux/) 渲染图）与开发案
+> （[`flow-dev-plan.md`](./flow-dev-plan.md)）均已确认；实现按开发案 §14 的 M28-1..7 推进。
+>
+> 本节取代 v1.13.0 的「循环 + 方案审阅门」过渡实现（原 §33 已并入本节）。
+> **v1.14 是破坏性重构**（用户已确认：停掉所有开发中会话、删除用过该功能的会话）：
+> `teams.flow_template`、`team_members.lifecycle`、`rooms.flow_decl|loop_state|loop_task|plan_review` 与
+> `teamagents_loop` / `teamagents_plan_approve` / `teamagents_pipeline_*` 全部**删除，不留兼容层**。
 
-- 流程是**循环**：`方案审阅 → 进入开发循环 → 结束`；**一个循环 = 一个任务**。
-- 循环内**不焊死顺序**：方案细化、方案review、代码开发、代码review、测试各管各的分工；发现问题报给 Lead，由 Lead 决定派谁处理（不自动跳转、不做阶段状态机）。
-- 这 5 个角色**只在循环内存在**；离开循环（任务结束）→ 全部重置，下一个任务进入循环时重新拉起。
-- 「方案审阅」是**进入循环前的门**（每批一次）：未通过不进循环；由任务规划（或用户）审总方案与任务拆分。
-- 触发案例：`session-1462693b-…` 里 Lead 在任务规划建板未完成时并行派了代码开发——纯编排决策，没有闸门可拦。
+### 34.1 需求（用户原话拆解）
 
-### 33.2 设计原则
+- **两种模式，编辑与执行都不同**：`普通任务组` 与 `流程任务组`，**不能互相转化**。
+- **角色不再有「常驻 / 单任务」设置**。
+- **普通任务组**：编辑 = 角色 + 提示词（团队约定）表单；执行 = Lead 自由派发，无节点/分支/闸门。
+- **流程任务组**：编辑 = **流程图**（画布）；执行 = 图驱动。
+  - 节点内编辑「当前步骤必须的角色」（**可以不选角色**，例如判断节点由 Lead 判断选择分支）。
+  - 每个角色声明「退出当前阶段是否保留会话」。
+  - 每个节点有出口；出口分支控制节点流向。
+- **流程组房间顶部必须显示节点执行状态**（八态 + 节点轨道）。
+- 用户已拍板：多角色节点**并行**执行；节点有**默认出口**（无条件，无分支/分支不匹配时使用）；
+  回边**不做次数限制**；旧流水线不做兼容，直接删除。
 
-**只焊边界，不焊顺序**：插件强制「能不能进循环、循环里能派谁、出循环要重置」，不强制「先细化后开发」。
-Lead 仍是编排者；角色只负责自己那份分工 + 把问题抛给 Lead。
+### 34.2 概念模型
 
-### 33.3 数据（迁移 v12）
-
-| 列 | 语义 |
+| 概念 | 说明 |
 |---|---|
-| `teams.flow_template TEXT NOT NULL DEFAULT ''` | 分组流程声明；`''` = 无流程。JSON：`{roles:[角色名...], requireReview:boolean}` |
-| `rooms.flow_decl TEXT NOT NULL DEFAULT ''` | 开房快照的流程声明 JSON（`{roles, requireReview}`）；`''` = 未启用流程 |
-| `rooms.loop_state TEXT NOT NULL DEFAULT 'idle'` | `idle` / `active` |
-| `rooms.loop_task TEXT NOT NULL DEFAULT ''` | 当前循环的任务标识（标题/编号）；`idle` 时 `''` |
-| `rooms.plan_review TEXT NOT NULL DEFAULT ''` | 方案审阅批准记录；`''` = 无。JSON：`{planPath, tasks:[...], approvedAt, approvedBy, consumed:[...]}` |
+| **普通任务组** | `kind='plain'`：角色阵容（有序）+ 团队约定；无图、无闸门；会话全复用 |
+| **流程任务组** | `kind='flow'`：一张流程图 + 组名/描述/团队约定；**成员 = 图中节点绑定角色去重**（按首次出现顺序） |
+| **节点** | `start` / `end` / `agent` / `decision` |
+| **agent 节点** | 绑 1..N 个角色，**并行**派发；每个角色带 `keepSession`（退出本节点是否保留会话） |
+| **decision 节点** | 不绑角色；进入即暂停，由 Lead 选分支 |
+| **出口边** | 每个非 end 节点至少一条；同一节点的 `branchKey` 唯一；**一条分支只能连一个目标节点**；必须有且仅有一条**默认出口** |
+| **运行 Run** | 房间级：当前任务、当前节点、已走路径、循环计数（仅展示）、待选分支 |
 
-- `roles` 只存**角色名**（与名册/流水线 role 口径一致）；开房时校验名册齐全，缺角色 → 400 三段式。
-- **不引入 stages / failTo / PIPELINE_VERDICT**；现有流水线（rooms.pipeline / room_tasks）完全不动，两者可共存。
-- 升级兼容：v11 → v12 后 `flow_template=''`、`flow_decl=''`、`loop_state='idle'`，旧房间行为逐条不变。
+### 34.3 数据模型（迁移 v13，破坏性）
 
-### 33.4 循环生命周期
+```sql
+ALTER TABLE teams ADD COLUMN kind TEXT NOT NULL DEFAULT 'plain';   -- plain | flow
+ALTER TABLE teams ADD COLUMN graph TEXT NOT NULL DEFAULT '';       -- flow 组：{nodes, edges} JSON；plain 恒 ''
+ALTER TABLE teams DROP COLUMN flow_template;
 
-- **`loop_start({task, tasks?})`**（Lead 工具）：校验流程已启用（`flow_decl` 非空）、`loop_state='idle'`、`requireReview` 时存在可消费的批准记录（给了 `tasks` 清单时该 task 必须在清单内）；通过后置 `active` + 写 `loop_task`，播报「任务 X 进入开发循环（N 个流程角色）」。
-- **循环内派发**：`teamagents_dispatch` 只允许派 `roles` 集合内角色 + 常驻角色（任务规划/代码阅读等）；集合外角色 → 三段式拒绝（「不在本房间流程角色集合内；先用 loop_start 进入循环，或改流程配置」）。
-- **`loop_end({verdict:'done'|'failed', summary})`**（Lead 工具）：把这批流程角色重置——在跑的先 interrupt，随后 `ended` + 清 `child_session_id/child_name/member_status='not_started'/dispatch_count=0`（复用 `resetTeam` 的单成员逻辑）；`loop_state='idle'`、`loop_task=''`；播报「循环结束：任务 X（done/failed），N 个流程角色已重置」。
-- **防漏**：`loop_state='active'` 时再次 `loop_start` → 400（提示先 `loop_end` 上一轮），保证一房一次一个循环。
-- **不自动判定完成**：测试通过只是信号；是否结束由 Lead/用户验收后显式 `loop_end`。
+ALTER TABLE team_members DROP COLUMN lifecycle;                    -- 会话策略彻底移除
 
-### 33.5 方案审阅门
+ALTER TABLE rooms ADD COLUMN flow_graph TEXT NOT NULL DEFAULT '';  -- 开房快照（flow 组整图）
+ALTER TABLE rooms ADD COLUMN flow_run TEXT NOT NULL DEFAULT '';    -- 运行状态 JSON；'' = 未开始
+ALTER TABLE rooms DROP COLUMN flow_decl;
+ALTER TABLE rooms DROP COLUMN loop_state;
+ALTER TABLE rooms DROP COLUMN loop_task;
+ALTER TABLE rooms DROP COLUMN plan_review;
 
-- 新工具 **`teamagents_plan_approve({planPath, tasks, note?})`**：只对**任务规划**角色开放（成员工具；工具内按调用者子会话反查名册，角色名不是「任务规划」就三段式拒绝——**Lead 不能代写**）。
-- 写入/合并 `rooms.plan_review`：`{planPath, tasks:[任务标题或编号...], approvedAt, approvedBy, consumed:[]}`。
-- 消费规则：`loop_start({task})` 时若 `requireReview=1`，要求 `tasks` 包含该任务且尚未被消费；通过后把该任务记入 `consumed`。清单耗尽 → 下一次 `loop_start` 要求重新审阅。
-- 用户「方案通过」是任务规划 approve 的输入：它审阅总方案 + 任务拆分后写批准记录；插件不判断方案质量，只判断「有没有合法的批准」。
+DROP TABLE IF EXISTS room_tasks;                                   -- 流水线台账退役
+ALTER TABLE rooms DROP COLUMN pipeline;
+ALTER TABLE rooms DROP COLUMN pipeline_status;
+```
 
-### 33.6 与现有机制的关系
+- **成员推导**：flow 组保存图时，Host 按节点 `roles` 首次出现顺序重写 `team_members`；enable / 名册快照 / 章程沿用既有链路。
+- **无独立 flows 表**（组 = 图）；复用靠「复制任务组」。
+- **不做兼容**：旧的 loop/pipeline 数据直接丢弃；旧房间 `flow_graph=''`、`flow_run=''` → 按普通任务组行为运行。
+- 迁移只追加到 `MIGRATIONS` 末尾；不重写历史迁移文本。
 
-- 循环角色 = 现有的**单任务成员**（task lifecycle）；重置复用 `retireTaskMembers` + 簿记清零（即 `reset_team` 的单成员版）。
-- 循环内自由派发 = 现有 `teamagents_dispatch`（不新增阶段状态机、不加 VERDICT 解析）。
-- 循环外派流程角色 → 拒绝（这是「只能在循环里派」的结构性强制）。
-- 常驻角色（任务规划 / 代码阅读）不受循环约束，循环外也可派。
-- **不改流水线**：`rooms.pipeline` / `room_tasks` / 阶段驱动逻辑保持原样；流水线房间不启用本流程时行为不变。
+### 34.4 图结构（JSON 契约）
 
-### 33.7 边界与已知取舍
+```ts
+interface FlowGraph {
+  nodes: FlowNode[];
+  edges: FlowEdge[];
+}
 
-1. **一房一次一个循环**（任务串行）；并行需求用常驻角色或另开房间。
-2. **循环内允许跳过步骤**（用户已确认）：可以只派开发不派方案细化——插件不判断方案质量，只保证「进循环前审过、循环内角色受控、出循环重置」。
-3. **循环内不自动回退**：角色报问题 → Lead 派谁由 Lead 决定；与「不焊死顺序」一致。
-4. **漏 `loop_end` 的兜底**：`disable` / `reset_team` / 房间重建会清状态；`loop_start` 会因 active 被拒并提示先 end。
-5. **模板极简**：分组表单只有「勾选流程角色」+「进入循环前需要方案审阅」两个设置，不做阶段编辑器。
-6. **方案审阅的批准权在任务规划**：Lead 只能消费、不能签发；用户要亲自把关时，让任务规划把方案给你看，你说过它再 approve。
+interface FlowNode {
+  id: string;                          // n1 / n2 …（图内唯一）
+  type: 'start' | 'end' | 'agent' | 'decision';
+  title: string;                       // 节点名（状态条 / 播报 / 简报）
+  prompt: string;                      // 提示词（必填；进入节点时注入 Lead 与成员）
+  roles: FlowNodeRole[];               // agent 必填 ≥1；decision/start/end 必须为空
+  position: { x: number; y: number };  // 画布坐标（纯展示）
+}
 
-### 33.8 验收标准（M26）
+interface FlowNodeRole {
+  name: string;                        // 角色名（存在、启用、非空、节点内不重复）
+  keepSession: boolean;                // 退出本节点后是否保留该角色会话
+}
 
-- **无流程房间**：v1.12.0 行为逐条不变；`teamagents_dispatch` 不受新闸门影响。
-- **开房**：模板 `roles` 拷进快照；名册缺角色 → 400；`flow:false` 不启用；手选角色开启不启用。
-- **循环**：未 `loop_start` 派流程角色 → 三段式拒绝；`loop_start` 后 → 允许且**任意顺序**；同一角色同一循环内多次派发 → `mode='prompt'` 复用同一 child。
-- **结束**：`loop_end` → 流程角色全部 `ended` + 簿记清零 + 播报；再次 `loop_start` 新任务 → 全新 child（旧会话不复用）。
-- **审阅**：`requireReview=1` 且无批准 → `loop_start` 拒绝；任务规划 `plan_approve` 后放行；清单耗尽后再 `loop_start` 重新要求审阅；Lead 调 `plan_approve` → 拒绝。
-- **UI（v1.13.0 范围）**：配置页分组表单（流程角色勾选 + 「进入循环前需要方案审阅」开关）。**页签顶部的循环状态条 / hero 流程摘要本期不做**（P2）：循环状态可由 Lead 用 `teamagents_loop action:status` 查看、由章程播报；房间级改流程暂时只走 `PUT /teamagents/sessions/:id/flow`。
-- **回归**：typecheck / 测试全绿 / 构建产物 + 目录 / 文档检查四门通过。
+interface FlowEdge {
+  id: string;                          // e1 / e2 …
+  from: string;
+  to: string;
+  branchKey: string;                   // 同源唯一；默认出口固定为 'default'
+  label?: string;                      // 短展示文案（缺省用 branchKey）
+  description?: string;                // 分支说明：一句自然语言「什么情况走这条」；多出口节点的非默认边必填
+  isDefault?: boolean;                 // 每个有出口的节点恰好一条 true
+}
+```
 
-### 33.9 实施拆分
+> **分支条件 = 一段话，不是一个字段值**：每条出口的 `description` 用自然语言写清「走到这里的条件」；
+> 运行到节点结束时由 **Lead（AI）** 读「节点提示词 + 成员产出 + 各出口说明」调用 `decide` 决定走哪条。
+> 不是表达式、不做条件求值器（D87 已改）。
 
-1. **M26-1**：迁移 v12、`flow_template` 校验、开房快照与名册校验、`loop_state/loop_task` 读写。
-2. **M26-2**：`loop_start` / `loop_end` + 角色重置（复用 resetTeam 单成员逻辑）+ 防漏校验。
-3. **M26-3**：`teamagents_plan_approve`（任务规划专用）+ `plan_review` 消费规则。
-4. **M26-4**：`teamagents_dispatch` 角色集合闸门（循环外/集合外拒绝）。
-5. **M26-5**：配置页分组表单两个字段、页签顶部循环条、hero 摘要；测试矩阵 + 文档收口 + 版本 1.13.0。
+**校验规则（保存时三段式拒绝；UI 实时提示）**
 
-## 18. 评审决策点（结论记录；D1–D13 = 2026-12-01 v2 评审，D14–D24 = 实现期决策 / v1.0.0 定稿，D25–D28 = M7 配置管理 / v1.1.x，D29–D34 = M8 一次性成员 / v1.2.0，D35–D38 = M9 角色 Preset / v1.3.0，D39–D42 = M10 数据根 / M11 头像 / v1.4–v1.5，D43–D59 = M12 开发流水线 / v1.6.0 已实施，其中 D57/D58 为修订轮 2、D59 为修订轮 3 按用户反馈新增，D60–D61 = M13 分组级成员会话策略 / v1.7.0 已实施，D62–D68 = M14 宿主能力对齐 / v1.8.0，D69–D70 = M15 复制 / v1.9.0，D71–D72 = M16 团队约定 / v1.10.0，D73–D76 = M17–M20 显示修复、长消息折叠与左右归属 / v1.10.3 已实施、D75 于 v1.10.4 修订，D77 = M21 派发撞名修复 / v1.10.5 已实施，D78 = M22 气泡作者行顶对齐 / v1.10.6 已实施，D79 = M23 成员栏状态词汇 / v1.10.7 已实施，D80 = M24 会话策略归位与单任务语义修正 / v1.11.0 已实施，D81 = M25 气泡时间戳 / v1.12.0 已实施，D82–D84 = M26 房间流程设置 / 待实施）
+1. **节点类型与连接**：恰好一个 `start`、至少一个 `end`；`start` **只有出口、没有入口**；`end` **只有入口、没有出口**；**其它节点必须同时有入口和出口**。
+2. **入口**：任意节点可有**多条入边**（多个节点可汇入同一节点），不限制。
+3. **出口**：每个非 `end` 节点**至少一条出边**；**一条分支（`branchKey`）只能连一个节点**（同源内唯一）；（不同源可以同名，例如每个节点都有 `pass`）。
+4. **默认出口**：每个非 `end` 节点**有且仅有一条** `isDefault: true` 的边；`branchKey='default'`，用于「Lead 没给有效分支 / 判断不出走哪条」的兜底。
+5. **提示词**：`agent` 与 `decision` 节点的 `prompt` 必填（≥1 字，≤2000）；`start`/`end` 的 `prompt` 必须为空。
+6. **分支说明**：节点有 **>1 条出边**时，其**非默认边**的 `description` 必填（≤200），否则 Lead 无从判断；单出口节点可不写。
+7. **角色**：`agent` 节点 `roles` 非空；`decision`/`start`/`end` 的 `roles` 必须为空；角色名存在且处于启用态、节点内不重复。
+8. **可达性**：`start` 可达所有节点；所有节点可达某个 `end`。
+9. **回边/环**：**不做次数限制**（允许回边与自环）；只要求图仍满足 1–8（回边是普通边，**不设 `loopBack` 字段**——「重试 N 次」由运行态 `visitCounts[nodeId]` 推导展示，**不拦执行**）。
+10. **规模**：节点 ≤ 40、边 ≤ 80；超出 400。
+
+> 说明：`start`/`end` 是「特殊节点」，不允许绑定角色；`start` 必须有且仅有一条出边（或一条默认边）？
+> 按用户口径：start 只有出口 —— 至少一条、可多条分支；默认边规则同样适用（§34.4-4）。
+
+### 34.5 运行语义（流程任务组）
+
+房间状态：`flow_run`（JSON，字段以开发案 §2.5 为准）= `{ task, status, nodeId, nodeStartedAt, startedAt, endedAt, endReason, tasks, pending, settled, failed, visitCounts, visitOrder, loopCount, branchKeys, branch }`。
+`pending` 是**并行结算的真正依据**（节点内所有角色 roleId 的待结算集合）。
+
+1. **开始**：Lead `teamagents_flow_run({action:'start', task})` → 校验流程组、无进行中 run、图有效 → 进入 `start` 节点的后继（`start` 只有出口，多条出边时按默认边推进）。
+2. **agent 节点（并行）**：Host 把任务**同时**派发给节点绑定的所有角色（复用 `deliverToMember`）；节点在**全部角色结算后**完成（结算 = subagent/end；派发失败也算结算并记入 `failed`，否则节点会卡死）。
+   **提示词注入**：进入节点时把 `prompt` 拼进每个角色的派发任务（"本步要求 + 出口说明"），并作为 `teamagents_flow_run({action:'status'})` 的 `nodePrompt` 返回给 Lead——Lead 每次都从工具回执里拿到这一步要什么、有哪些出口、每条的说明。
+3. **分支判定（由 Lead 判断，不是表达式）**：
+   1. 节点只有 **1 条出边** → 自动前进（不需要 Lead 操作）。
+   2. 有 **>1 条出边** → 全部角色结算后进入 `waiting_branch`；Lead 读「节点提示词 + 成员产出（`outputs`）+ 各出口 `description`」后调
+      `teamagents_flow_run({action:'decide', branch, reason?})` 决定走哪条。
+   3. Lead 传入未知/空 key，或 `branch:'default'` → 走**默认出口**（回执里 note 一句，不报错）。
+   4. 不存在 `FLOW_BRANCH` 约定：成员在回复里表达意见即可，最终选择权在 Lead。
+4. **decision 节点**：不派发角色；进入即 `waiting_branch`，system 播报「等待 Lead 选择分支：pass / fail / default（附说明）」；Lead `decide` 后推进。
+5. **离开节点**：对所有 `keepSession=false` 的角色执行重置（interrupt 如在跑 → 清 child/状态/计数）；`true` 的保留供后续节点复用；未绑定本节点的角色不动。
+6. **结束**：到 `end` → `status='ended'`、`endReason='end-node'`，播报「任务 X 流程结束（经过 N 个节点）」；**run 记录保留**（供状态条显示「已结束 · 经过 N 个节点」与折叠），直到房间 disable 或下一次 `start` 覆盖。Lead 验收后再 start 下一个任务。
+7. **终止**：Lead `action:'stop'` → `status='ended'`、`endReason='stopped'`；按当前节点同样处理不保留角色的重置（`pending` 中即使 `keepSession=true` 也一并中断重置）。
+8. **手动派发闸门**：流程组房间里 `teamagents_dispatch` 只允许派当前节点绑定的角色；其它角色三段式拒绝（`flow-locked`）。普通任务组无闸门；流程未开始/已结束/坏图时放行。
+9. **用户 @成员**：不拦，system 记一行「用户 @ 绕过了流程节点」。
+
+### 34.6 工具与 REST 契约
+
+**配置面**
+- `teamagents_team`：`kind`（plain/flow）；flow 组收 `graph`（§34.4 JSON）；plain 组传 `graph` → 400。
+- 保存 flow 组：Host 推导成员并重写 `team_members`；角色不存在/停用 → 400。
+- **不新增** `teamagents_flow`；复用 `teamagents_team action:'duplicate'`。
+- REST：`GET/POST /teamagents/teams`、`PUT/DELETE /teams/:id` 增 `kind`/`graph`。
+
+**运行面**
+- `teamagents_flow_run`：`action: status|start|decide|stop`；`start` 需 `task`；`decide` 需 `branch`。
+- REST：`GET /teamagents/sessions/:id/flow-run`；`POST …/flow-run`（start/decide/stop）。
+- `GET /teamagents/sessions/:id` 的 `flow` 字段（顶部状态条唯一数据源）：
+  `{kind, groupName, graphOk, nodeId, nodeTitle, nodeIndex, nodeCount, nodeStatus, nodePrompt, roles:[{name,keepSession,memberStatus}], branches:[{key,label,description,isDefault}], outputs:[{roleName,content,ts}], loopCount, pending, startedAt}`。
+- `flow` 字段在普通任务组房间为 `{kind:'plain'}`。
+
+**退役（直接删除）**：`teamagents_loop`、`teamagents_plan_approve`、`teamagents_pipeline_create|status|control`、`teamagents_reset_team`、`teamagents_reconcile` 中的流水线段、`room_tasks`、`rooms.pipeline*`、`rooms.loop*`、`rooms.plan_review`、`rooms.flow_decl`、`teams.flow_template`、`team_members.lifecycle`。相关 Client 组件（`pipeline-bar`、`pipeline-logic`、loop UI）一并删除。
+
+### 34.7 普通任务组语义
+
+- 编辑：角色阵容 + 团队约定；无会话策略、无图、无节点。
+- 执行：Lead 自由派发；无闸门；角色会话全部复用。
+- 房间不渲染流程状态条；群聊/成员栏/派发/停止/重建行为与旧版一致（除已删的 pipeline/loop 能力）。
+
+### 34.8 交互案（摘要）
+
+完整交互见 [`flow-ux.md`](./flow-ux.md)：
+
+- 配置页「分组」分成两区块：**普通任务组** / **流程任务组**，各自列表与新建入口；无类型切换。
+- 普通任务组 = 简单表单（名称/描述/约定/角色列表）。
+- 流程任务组 = 整页画布编辑器（节点库 + 画布 + 右侧属性面板；组信息在右面板顶部折叠区）；成员由节点推导、只读展示。
+- 连线两条等价路径：**拖节点右侧锚点**（主）与**节点面板「＋ 添加出口」**（键盘/读屏可达）；目标实时绿/红反馈原因，落空白或 `Esc` 取消；选中边可拖端点**重连**（只改目标不新增边）。
+- 分支条件是**一段自然语言说明**：节点写「提示词」（这一步要什么、产出什么），每条出口写「分支说明」（什么情况走这条）；节点结算后由 Lead 读这三方后 `decide`，出边只有 1 条时自动前进；默认出口是判断不出时的兜底。边面板即时校验同源唯一、默认出口单选互斥、多出口节点的非默认边必须写说明；`双击边`就地改文案。
+- 房间顶部 = **节点执行状态条**（八态 / 节点轨道 / 分支 chips / 结束折叠 / 坏图降级）；普通任务组不渲染。
+
+### 34.9 已拍板
+
+1. `agent` 多角色 **并行**（全部结算后节点完成）。
+2. 分支由 **Lead 判断**：节点提示词 + 每个出口的分支说明 + 成员产出 → `decide`；出边 =1 自动前进；未知/空 key → **默认出口**（不暂停）。
+3. 回边**不做次数限制**；不设 `loopBack` 字段，「重试 N 次」由 `visitCounts` 推导展示，不拦执行。
+4. 旧 pipeline/loop **直接删除，不做兼容**（用户将停掉并删除相关会话）。
+5. 两种模式**不能互相转化**；复用只能复制。
+
+### 34.10 验收标准（M28）
+
+- **迁移**：v13 后 teams 有 `kind/graph`、无 `flow_template`；team_members 无 `lifecycle`；rooms 有 `flow_graph/flow_run`、无 loop/pipeline 列；`room_tasks` 表不存在。
+- **普通任务组**：表单只存角色 + 约定；房间无状态条、无闸门、派发与会话复用符合 §34.7。
+- **流程任务组**：画布编辑、6+2 条校验（§34.4）三段式、成员由节点推导落库、保存失败不丢画布。
+- **运行**：start 进入；进入节点时把 `prompt` 注入角色派发与 status 回执；agent 节点并行派发、全部结算才完成；出边 >1 → `waiting_branch` 等 Lead `decide`（未知 key 走默认），出边 =1 自动前进；decision 等 Lead；`keepSession` 退出重置/保留；end 收尾；手动派发闸门；无限回边。
+- **顶部状态条**：八态、轨道符号、角色保留标、分支 chips、结束折叠、坏图降级、普通任务组不渲染。
+- **配色与主题**：颜色**只消费 DSH token**（`--dsw-alias-*` / `--dsw-static-*`），不自定义色板、不写 hex 字面量；亮色（默认）与暗色（`body[data-ds-dark-theme]`）两套主题下均通过对比度与视觉验收（渲染图 `ux/*-light.png` 为亮色对照）。主按钮用 `--dsw-alias-brand-primary`（亮=黑底白字、暗=白底黑字），主题蓝只用于强调（选中、默认边、当前步骤）。
+- **回归**：typecheck / 全量测试 / 构建产物 / 文档检查四门通过。
+
+### 34.11 实施拆分
+
+详见 [`flow-dev-plan.md`](./flow-dev-plan.md)（含文件级改动清单、契约、迁移、测试矩阵与里程碑）。
+
+## 35. 气泡 Markdown 渲染（M28-0，2026-12-09）
+
+> 独立于 §34 的流程任务组：不改数据、不改契约，只把**气泡正文的渲染**从「最小四件」扩到「报告常用」。
+> 视觉稿 [`ux/09-bubble-markdown.png`](./ux/09-bubble-markdown.png)，实现规格见
+> [`flow-dev-plan.md` §18](./flow-dev-plan.md)。
+
+### 35.1 现状与问题
+
+现在 `ui/markdown.ts` 只支持：围栏代码块、行内 `code`、`**bold**`、`[text](url)`、裸链接、文件路径。
+成员回报里高频出现的 **`##` 标题、GFM 表格、列表、引用、分隔线** 全部按原文显示，长报告在气泡里
+变成一堵 `|` 与 `##` 的墙（证据：`ux/09-bubble-markdown.png` 左侧）。
+
+关键事实：**渲染是纯客户端行为**，历史消息不需要迁移——升级后刷新即按新规则显示（含旧会话）。
+
+### 35.2 范围
+
+| 语法 | 渲染 | 备注 |
+|---|---|---|
+| `#`~`######` 标题 | `<div role="heading" aria-level="N" class="ta-md-h">` | 1–3 级有字号差；4–6 级同 3 级、弱化色（气泡里不需要 6 级层次） |
+| GFM 表格 | `.ta-md-table-wrap > table.ta-md-table` | 必须有分隔行 `\|:--\|`；支持 `:--` / `:--:` / `--:` 对齐；首行为表头；横向滚动 |
+| `-` / `*` / `+` / `1.` 列表 | `<ul>/<ol>` + `<li>` | 按缩进（2 空格一层）最多 2 层；不渲染任务列表勾选框 |
+| `>` 引用 | `<blockquote class="ta-md-quote">` | 左侧 3px 竖条 |
+| `---` / `***` / `___` | `<hr class="ta-md-hr">` | 行内 3 个以上 |
+| `*x*` / `_x_` / `~~x~~` | `<em>` / `<del>` | 与 `**bold**` 共存（先解析 `**`） |
+| 已有：围栏代码 / 行内代码 / 链接 / 路径 / @ | 不变 | 新块内的文本仍走同一套行内解析 |
+
+**不做**：图片（`![]()`）、原始 HTML（含 `<br>`）、脚注、数学公式、表格合并单元格、任务列表勾选交互、
+超过 2 层的列表嵌套、表格内换行（`<br>`）与代码块。
+
+### 35.3 安全与降级
+
+- **不引入 `dangerouslySetInnerHTML`**：解析成结构化块/段，渲染成 React 元素；文本天然转义。
+- 链接仍只放行 `http(s)`（`safeHref` 白名单）；表格单元格 / 列表项 / 标题里的链接同样过白名单。
+- 表格列数不设上限，但首行决定列数；后续行列数不齐时**按首行补齐**（缺列渲染空 `<td>`）或截断——
+  取「补齐」，避免右移错位。
+- 未闭合围栏、只有分隔行没有表头、`>` 后空行等畸形输入一律**降级为普通段落**，不抛错。
+
+### 35.4 样式
+
+- 新增 `.ta-md-h` `.ta-md-table-wrap` `.ta-md-table` `.ta-md-th` `.ta-md-td` `.ta-md-ul` `.ta-md-ol`
+  `.ta-md-li` `.ta-md-quote` `.ta-md-hr` `.ta-md-em` `.ta-md-del`。
+- 颜色只用 DSH token（§34.10「配色与主题」）：表头底 `color-mix(label-primary 5%)`、斑马行 3%、边框
+  `--dsw-alias-border-l1/l2`、引用竖条 `--dsw-alias-border-l3`；亮/暗两套主题共用同一份规则。
+- 用户气泡（主色填充）里的行内代码/表格文字需要反差处理：沿用既有 `.ta-bubble-user .ta-md-*` 的
+  覆盖写法（参考 `.ta-md-code` / `.ta-md-link` 现有做法）。
+
+### 35.5 与折叠 / 滚动的交互
+
+- 长消息折叠（`-webkit-line-clamp:3`）不变：表格按真实高度参与测量，展开后正常显示。
+- 表格横向滚动容器 `overflow-x:auto`，**不**撑宽气泡（`max-width:100%` + `min-width:0`）。
+- 折叠态里表格可能只剩表头 —— 可接受（展开即可），不为表格做特殊裁剪。
+
+### 35.6 验收
+
+1. 用 `ux/09-bubble-markdown.png` 右侧那段内容（标题 + 表格 + 引用 + 列表 + 分隔线 + 行内代码）渲染无原始 `#`/`|`/`-` 泄漏。
+2. 旧会话（如 `session-1462693b…` seq 539）刷新后同一气泡按新规则显示，无需迁移、无需重新派发。
+3. 表格超宽时气泡内横向滚动，气泡本身不横向溢出。
+4. 亮/暗两套主题下表格表头、斑马行、引用条都可辨。
+5. `npm run check` 四门通过。
+
+## 18. 评审决策点（结论记录；D1–D13 = 2026-12-01 v2 评审，D14–D24 = 实现期决策 / v1.0.0 定稿，D25–D28 = M7 配置管理 / v1.1.x，D29–D34 = M8 一次性成员 / v1.2.0，D35–D38 = M9 角色 Preset / v1.3.0，D39–D42 = M10 数据根 / M11 头像 / v1.4–v1.5，D43–D59 = M12 开发流水线 / v1.6.0 已实施，其中 D57/D58 为修订轮 2、D59 为修订轮 3 按用户反馈新增，D60–D61 = M13 分组级成员会话策略 / v1.7.0 已实施，D62–D68 = M14 宿主能力对齐 / v1.8.0，D69–D70 = M15 复制 / v1.9.0，D71–D72 = M16 团队约定 / v1.10.0，D73–D76 = M17–M20 显示修复、长消息折叠与左右归属 / v1.10.3 已实施、D75 于 v1.10.4 修订，D77 = M21 派发撞名修复 / v1.10.5 已实施，D78 = M22 气泡作者行顶对齐 / v1.10.6 已实施，D79 = M23 成员栏状态词汇 / v1.10.7 已实施，D80 = M24 会话策略归位与单任务语义修正 / v1.11.0 已实施，D81 = M25 气泡时间戳 / v1.12.0 已实施，D82–D84 = M26 房间流程设置 / v1.13.0 已实施（v1.14 起由 M27 取代），D85–D89 = M27 分组二分与流程图驱动 / 待实施）
 
 | # | 决策 | 结论 |
 |---|---|---|
@@ -1826,6 +1998,11 @@ Lead 仍是编排者；角色只负责自己那份分工 + 把问题抛给 Lead�
 | D82 | 流程 = 循环，只焊边界不焊顺序 | **2026-12-08 用户拍板、待实施（M26）**：房间流程只声明「流程角色集合 + 进入循环前是否需要方案审阅」，**不声明阶段顺序**。循环内 Lead 自由派发（谁先谁后、回退给谁由 Lead 按问题决定），角色只报问题不自动跳转；插件只强制「未进循环不能派流程角色、循环内只能派集合内角色、出循环必须重置」。理由：用户明确「循环中的单个任务流程不用焊死，每个角色负责各自的分工，如果有问题提出问题给 leader，leader 根据问题派发指定的角色处理」（§33.2 / §33.4） |
 | D83 | 循环 = 一个任务，出循环重置 | **2026-12-08 用户拍板、待实施（M26）**：`loop_start` 进入循环（拉起流程角色、记录任务），`loop_end(done|failed)` 退出并把流程角色全部重置（interrupt 在跑 → ended → 清 child/name/状态/计数，复用 `resetTeam` 单成员逻辑），下一个任务重新拉起全新会话。用户口径「这些角色是在单个循环内存在，离开循环则重置」；一次只允许一个循环，active 时再 start 直接 400（§33.4） |
 | D84 | 方案审阅门与批准权 | **2026-12-08 用户拍板、待实施（M26）**：`requireReview` 时 `loop_start` 必须有**未消费**的批准记录；批准只能由「任务规划」用 `teamagents_plan_approve` 写入（工具内按子会话反查角色，Lead 不能代写），记录含方案路径与任务清单，按任务逐个消费，清单耗尽需重新审阅。用户「方案通过」是任务规划 approve 的输入；插件只判「有没有合法批准」，不判方案质量（§33.5） |
+| D85 | 两种模式，编辑与执行分离 | **2026-12-09 用户拍板、UX 已确认、待实施（M28）**：`普通任务组`（`kind=plain`，编辑=角色+提示词表单；执行=Lead 自由派发、无闸门、会话全复用）与 `流程任务组`（`kind=flow`，编辑=流程图；执行=图驱动）。**不做同一表单里的类型切换**：配置页两个列表、两个新建入口；两种模式不互相转换（只能新建/复制）。角色不再有「常驻/单任务」设置（§34.1 / §34.7 / §34.8） |
+| D86 | 流程任务组 = 图本身，成员由节点推导 | **2026-12-09 用户拍板、UX 已确认、待实施（M28）**：流程任务组不再引用独立「流程库」——`teams.graph` 就是那张图；保存时 Host 按节点 `roles` 首次出现顺序**推导并重写** `team_members`，名册/快照/章程沿用既有链路。`agent` 节点必须绑 1..N 个角色并逐个声明 `keepSession`（退出本节点是否保留会话）；`decision` 不绑角色、由 Lead 运行时选分支；`start`/`end` 无角色（§34.2 / §34.3 / §34.4） |
+| D87 | 分支与推进规则 | **2026-12-09 用户拍板、UX 已确认、待实施（M28）**：分支条件**不是表达式、不做求值器**，而是一段话——每个节点有 `prompt`（提示词），每条出口有 `description`（分支说明）。进入节点时工具把提示词注入角色派发任务与 `teamagents_flow_run status` 回执；节点全部结算后若出边 >1 进入 `waiting_branch`，**由 Lead（AI）读提示词 + 成员产出 + 出口说明后调 `decide` 推进**；出边 =1 自动前进；未知/空 key 走默认出口。`decision` 节点不派发角色，进入即等 `decide`。每个非 end 节点恰有一条默认出口。手动 `teamagents_dispatch` 只允许当前节点角色（`flow-locked`）；普通任务组无闸门（§34.4 / §34.5） |
+| D88 | 数据模型与校验 | **2026-12-09 用户拍板、UX 已确认、待实施（M28）**：迁移 v13（破坏性）——`teams.kind/graph`、删 `flow_template` 与 `team_members.lifecycle`；`rooms.flow_graph/flow_run`、删 loop/pipeline 列与 `room_tasks` 表；**直接重构不做兼容**（用户会删除用过旧功能的会话）。图校验：唯一 start/end、start 只有出口、end 只有入口、其它节点必有入口与出口、入边可多条、同源 branchKey 唯一且一条分支只连一个节点、每个非 end 节点恰好一条默认出口、agent 必有角色、可达性；**回边与环不做次数限制**（无 `loopBack` 字段，重试次数由运行态 `visitCounts` 展示）。规模 ≤40 节点 / 80 边（§34.3 / §34.4） |
+| D89 | 顶部节点执行状态条与退役面 | **2026-12-09 用户拍板、UX 已确认、待实施（M28）**：流程任务组房间顶部**必交付**节点执行状态条——流程名、节点 i/N 与标题、绑定角色（保留/重置标）、八态状态（未开始/等待派发/执行中/等待分支/已完成/重试中/已暂停/已结束）、节点轨道（○◉✓↺!⏸）、等待分支 chips、结束折叠、坏图降级；固定条只读（唯一写操作是确认后的结束流程）。普通任务组不渲染。v1.13.0 的 `teamagents_loop`/`teamagents_plan_approve` 随迁移退役；`teamagents_pipeline_*` 标为兼容保留、不再演进（§34.8-D / §34.6） |
 
 
 

@@ -1,0 +1,1156 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<title>TeamAgents 流程任务组 · UX 渲染图</title>
+<style>
+      :root{
+    /* ==== DSH 设计 token：亮色（默认，取自 dsh-client-ui-theme）==== */
+    --dsw-alias-bg-base:#fff;
+    --dsw-alias-bg-layer-1:#fff;
+    --dsw-alias-bg-layer-2:#fff;
+    --dsw-alias-bg-layer-3:#fff;
+    --dsw-alias-bg-overlay:#e9ecf2;
+    --dsw-alias-bg-skeleton:#0000000a;
+    --dsw-alias-border-l1:#0000000a;
+    --dsw-alias-border-l2:#0000001a;
+    --dsw-alias-border-l3:#0000001f;
+    --dsw-alias-border-l4:#00000029;
+    --dsw-alias-label-primary:#0f1115;
+    --dsw-alias-label-secondary:#61666b;
+    --dsw-alias-label-tertiary:#81858c;
+    --dsw-alias-label-caption:#adb2b8;
+    --dsw-alias-label-on-color:#fff;
+    --dsw-alias-brand-primary:#0f1115;
+    --dsw-alias-state-business-primary:#4176e6;
+    --dsw-alias-state-success-primary:#22c55e;
+    --dsw-alias-state-error-primary:#ec1313;
+    --dsw-alias-state-warn-primary:#f59e0b;
+    --dsw-alias-state-warn-label:#dd8629;
+    --dsw-alias-state-done-primary:#7c3aed;
+    --dsw-alias-state-idle-primary:#d4d4d4;
+    --dsw-alias-interactive-bg-hover:#2631480f;
+    --dsw-alias-interactive-bg-hover-solid:#f1f3f5;
+    --dsw-alias-toast-bg:#353638;
+    --dsw-alias-tooltip-bg:#2c2c2e;
+    --dsw-alias-switch-thumb:#adb2b8;
+
+  }
+  /* 暗色：与 DSH 的 body[data-ds-dark-theme] 同口径（只覆盖 token，不再写组件色） */
+  body[data-ds-dark-theme]{
+    --dsw-alias-bg-base:#151517;
+    --dsw-alias-bg-layer-1:#232324;
+    --dsw-alias-bg-layer-2:#2c2c2e;
+    --dsw-alias-bg-layer-3:#353638;
+    --dsw-alias-bg-overlay:#61666b;
+    --dsw-alias-bg-skeleton:#ffffff14;
+    --dsw-alias-border-l1:#ffffff0f;
+    --dsw-alias-border-l2:#ffffff1f;
+    --dsw-alias-border-l3:#ffffff29;
+    --dsw-alias-border-l4:#fff3;
+    --dsw-alias-label-primary:#f9fafb;
+    --dsw-alias-label-secondary:#cfd3d6;
+    --dsw-alias-label-tertiary:#adb2b8;
+    --dsw-alias-label-caption:#81858c;
+    --dsw-alias-brand-primary:#f9fafb;
+    --dsw-alias-state-business-primary:#5686fe;
+    --dsw-alias-state-error-primary:#f25a5a;
+    --dsw-alias-state-done-primary:#a78bfa;
+    --dsw-alias-state-idle-primary:#545557;
+    --dsw-alias-interactive-bg-hover:#ffffff14;
+    --dsw-alias-interactive-bg-hover-solid:#353638;
+    --dsw-alias-toast-bg:#43454a;
+    --dsw-alias-tooltip-bg:#43454a;
+  }
+  /* 暗色：与 DSH 的 body[data-ds-dark-theme] 同口径（只覆盖 token，不再写组件色） */
+  
+  *{box-sizing:border-box}
+  html,body{margin:0;background:var(--dsw-alias-bg-base);color:var(--dsw-alias-label-primary);
+    font-family:"Microsoft YaHei UI","Segoe UI",system-ui,-apple-system,sans-serif;
+    -webkit-font-smoothing:antialiased}
+  .shot{position:relative;overflow:hidden;background:var(--dsw-alias-bg-base);color:var(--dsw-alias-label-primary);
+    font-size:13px;line-height:1.5}
+  .mono{font-family:"Cascadia Mono",Consolas,ui-monospace,monospace}
+  .muted{color:var(--dsw-alias-label-secondary)}
+  .tiny{font-size:10.5px;line-height:1.4}
+  .row{display:flex;align-items:center;gap:8px}
+  .grow{flex:1 1 auto;min-width:0}
+  .chip{display:inline-flex;align-items:center;gap:5px;height:22px;padding:0 8px;border-radius:999px;
+    border:1px solid var(--dsw-alias-border-l2);color:var(--dsw-alias-label-secondary);font-size:10.5px;white-space:nowrap}
+  .btn{display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 12px;border-radius:8px;
+    border:1px solid var(--dsw-alias-border-l2);background:transparent;color:var(--dsw-alias-label-primary);font-size:12px;
+    font-family:inherit;cursor:default}
+  .btn-sm{height:23px;padding:0 8px;font-size:11px;border-radius:6px}
+  .btn-primary{background:var(--dsw-alias-brand-primary);border-color:var(--dsw-alias-brand-primary);color:var(--dsw-alias-bg-base)}
+  .btn-danger{border-color:var(--dsw-alias-state-error-primary);color:var(--dsw-alias-state-error-primary)}
+  .btn-ghost{border-color:transparent;color:var(--dsw-alias-label-secondary)}
+  .dot{width:7px;height:7px;border-radius:50%;flex:none;background:var(--dsw-alias-label-tertiary)}
+  .dot.green{background:var(--dsw-alias-state-success-primary)} .dot.amber{background:var(--dsw-alias-state-warn-primary)}
+  .dot.red{background:var(--dsw-alias-state-error-primary)} .dot.blue{background:var(--dsw-alias-state-business-primary)}
+  .dot.gray{background:var(--dsw-alias-label-tertiary)}
+
+  /* ---------- S1 / S2 : 配置页 ---------- */
+  .cfg{display:flex;flex-direction:column;height:100%;padding:20px 0}
+  .cfg-head{display:flex;align-items:flex-end;gap:16px;padding:0 34px 14px;border-bottom:1px solid var(--dsw-alias-border-l1)}
+  .cfg-title{font-size:19px;font-weight:650;letter-spacing:.2px}
+  .tabs{display:flex;gap:4px;margin-left:6px}
+  .tab{height:28px;padding:0 12px;border-radius:8px;border:1px solid transparent;color:var(--dsw-alias-label-secondary);
+    font-size:12.5px;display:flex;align-items:center;gap:6px}
+  .tab[data-active="true"]{background:var(--dsw-alias-bg-layer-1);border-color:var(--dsw-alias-border-l1);color:var(--dsw-alias-label-primary);font-weight:600}
+  .tab .cnt{font-size:10.5px;color:var(--dsw-alias-label-tertiary);font-variant-numeric:tabular-nums}
+  .cfg-body{flex:1 1 auto;overflow:hidden;padding:22px 34px;display:flex;flex-direction:column;gap:22px}
+  .sect-head{display:flex;align-items:center;gap:10px;margin-bottom:10px}
+  .sect-title{font-size:13px;font-weight:650;letter-spacing:.2px}
+  .sect-title::before{content:"";display:inline-block;width:3px;height:13px;border-radius:2px;
+    background:var(--dsw-alias-state-business-primary);margin-right:8px;vertical-align:-2px}
+  .sect-sub{font-size:11px;color:var(--dsw-alias-label-tertiary)}
+  .card{border:1px solid var(--dsw-alias-border-l1);background:var(--dsw-alias-bg-base);border-radius:10px;padding:12px 14px;
+    display:flex;align-items:center;gap:14px}
+  .card + .card{margin-top:8px}
+  .card-name{font-size:13.5px;font-weight:600}
+  .card-meta{font-size:11px;color:var(--dsw-alias-label-secondary);margin-top:3px;display:flex;gap:10px;align-items:center}
+  .acts{display:flex;gap:6px}
+  .flowcard{border-color:color-mix(in srgb, var(--dsw-alias-state-business-primary) 35%, transparent);background:linear-gradient(180deg,color-mix(in srgb, var(--dsw-alias-state-business-primary) 7%, transparent),color-mix(in srgb, var(--dsw-alias-state-business-primary) 2%, transparent))}
+  .badge-flow{height:19px;padding:0 7px;border-radius:5px;background:color-mix(in srgb, var(--dsw-alias-state-business-primary) 14%, transparent);color:color-mix(in srgb, var(--dsw-alias-state-business-primary) 72%, var(--dsw-alias-label-primary));
+    border:1px solid color-mix(in srgb, var(--dsw-alias-state-business-primary) 40%, transparent);font-size:10px;display:inline-flex;align-items:center;gap:4px}
+  .hint{font-size:11px;color:var(--dsw-alias-label-tertiary)}
+
+  /* ---------- S2 表单 ---------- */
+  .form-wrap{height:100%;padding:26px 34px;display:flex;justify-content:center;align-items:flex-start}
+  .panel{width:760px;border:1px solid var(--dsw-alias-border-l1);background:var(--dsw-alias-bg-base);border-radius:12px;
+    box-shadow:0 18px 50px rgb(0 0 0 / 18%)}
+  .panel-head{display:flex;align-items:center;gap:10px;padding:14px 18px;border-bottom:1px solid var(--dsw-alias-border-l1)}
+  .panel-head .t{font-size:13.5px;font-weight:650}
+  .panel-body{padding:16px 18px;display:flex;flex-direction:column;gap:14px}
+  .field{display:grid;grid-template-columns:112px 1fr;gap:12px;align-items:start}
+  .field > label{font-size:12px;color:var(--dsw-alias-label-secondary);padding-top:7px}
+  .field .req{color:var(--dsw-alias-state-error-primary);margin-left:2px}
+  .input{height:32px;border:1px solid var(--dsw-alias-border-l2);border-radius:8px;background:var(--dsw-alias-bg-layer-1);
+    display:flex;align-items:center;padding:0 10px;font-size:12.5px}
+  .input.ph{color:var(--dsw-alias-label-tertiary)}
+  .textarea{border:1px solid var(--dsw-alias-border-l2);border-radius:8px;background:var(--dsw-alias-bg-layer-1);
+    padding:9px 10px;font-size:12.5px;line-height:1.7;color:var(--dsw-alias-label-secondary);min-height:96px}
+  .counter{font-size:10.5px;color:var(--dsw-alias-label-tertiary);text-align:right;margin-top:4px;font-variant-numeric:tabular-nums}
+  .memlist{border:1px solid var(--dsw-alias-border-l1);border-radius:8px;overflow:hidden;background:var(--dsw-alias-bg-layer-1)}
+  .memrow{display:flex;align-items:center;gap:10px;padding:8px 10px;border-bottom:1px solid var(--dsw-alias-border-l1);font-size:12.5px}
+  .memrow:last-child{border-bottom:0}
+  .memrow .idx{width:18px;color:var(--dsw-alias-label-tertiary);font-size:10.5px;font-variant-numeric:tabular-nums}
+  .iconbtn{width:22px;height:22px;border-radius:6px;border:1px solid transparent;color:var(--dsw-alias-label-secondary);
+    display:flex;align-items:center;justify-content:center;font-size:11px}
+  .iconbtn:hover{background:var(--dsw-alias-bg-layer-2);border-color:var(--dsw-alias-border-l2)}
+  .addrow{display:flex;align-items:center;gap:8px;margin-top:8px}
+  .select{height:32px;min-width:180px;border:1px solid var(--dsw-alias-border-l2);border-radius:8px;background:var(--dsw-alias-bg-layer-1);
+    display:flex;align-items:center;justify-content:space-between;padding:0 10px;font-size:12.5px;color:var(--dsw-alias-label-secondary)}
+  .panel-foot{display:flex;gap:8px;justify-content:flex-end;padding:12px 18px;border-top:1px solid var(--dsw-alias-border-l1)}
+  .note{display:flex;gap:8px;align-items:flex-start;font-size:11px;color:var(--dsw-alias-label-tertiary);
+    background:var(--dsw-alias-bg-layer-1);border:1px dashed var(--dsw-alias-border-l2);border-radius:8px;padding:8px 10px}
+
+  /* ---------- S3 / S4 : 画布编辑器 ---------- */
+  .editor{display:flex;flex-direction:column;height:100%}
+  .etoolbar{display:flex;align-items:center;gap:8px;height:52px;padding:0 16px;background:var(--dsw-alias-bg-base);
+    border-bottom:1px solid var(--dsw-alias-border-l1);flex:none}
+  .etitle{font-size:13.5px;font-weight:650}
+  .etitle .pencil{color:var(--dsw-alias-label-tertiary);font-size:11px;margin-left:6px}
+  .sep{width:1px;height:20px;background:var(--dsw-alias-border-l1);margin:0 4px}
+  .zoom{display:flex;align-items:center;gap:2px;border:1px solid var(--dsw-alias-border-l2);border-radius:8px;height:28px;padding:0 4px}
+  .zoom span{width:24px;height:22px;display:flex;align-items:center;justify-content:center;color:var(--dsw-alias-label-secondary);font-size:13px}
+  .zoom .val{width:44px;justify-content:center;font-size:11.5px;color:var(--dsw-alias-label-primary)}
+  .ebody{flex:1 1 auto;display:flex;min-height:0}
+  .left{width:176px;flex:none;border-right:1px solid var(--dsw-alias-border-l1);background:var(--dsw-alias-bg-base);padding:14px 12px}
+  .left h4{margin:0 0 10px;font-size:10.5px;letter-spacing:.6px;color:var(--dsw-alias-label-tertiary);font-weight:600}
+  .libitem{display:flex;align-items:center;gap:8px;height:32px;padding:0 9px;border-radius:8px;
+    border:1px solid var(--dsw-alias-border-l1);background:var(--dsw-alias-bg-layer-1);font-size:12px;margin-bottom:6px}
+  .libitem .k{width:16px;height:16px;border-radius:4px;display:flex;align-items:center;justify-content:center;
+    font-size:10px;background:var(--dsw-alias-bg-layer-3);color:var(--dsw-alias-label-secondary)}
+  .libitem[data-disabled="true"]{opacity:.45}
+  .leftnote{margin-top:12px;font-size:10.5px;line-height:1.6;color:var(--dsw-alias-label-tertiary)}
+  .canvas{position:relative;flex:1 1 auto;min-width:0;overflow:hidden;
+    background-color:var(--dsw-alias-bg-base);
+    background-image:radial-gradient(circle at 1px 1px, color-mix(in srgb, var(--dsw-alias-label-tertiary) 26%, transparent) 1px, transparent 0);
+    background-size:20px 20px}
+  .canvas svg{position:absolute;inset:0;width:100%;height:100%}
+  .node{position:absolute;width:132px;border-radius:10px;background:var(--dsw-alias-bg-layer-1);
+    border:1px solid var(--dsw-alias-border-l2);padding:7px 9px;box-shadow:0 6px 16px rgb(0 0 0 / 14%)}
+  .node .nt{font-size:12px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .node .ns{font-size:10px;color:var(--dsw-alias-label-tertiary);margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .node[data-kind="start"],.node[data-kind="end"]{border-radius:999px;text-align:center;padding:9px 9px;
+    background:var(--dsw-alias-bg-layer-2);border-color:var(--dsw-alias-border-l3)}
+  .node[data-kind="start"] .nt,.node[data-kind="end"] .nt{font-size:11.5px;letter-spacing:.4px}
+  .node[data-kind="decision"]{background:linear-gradient(180deg,color-mix(in srgb, var(--dsw-alias-state-done-primary) 12%, transparent),color-mix(in srgb, var(--dsw-alias-state-done-primary) 4%, transparent));
+    border-color:color-mix(in srgb, var(--dsw-alias-state-done-primary) 50%, transparent)}
+  .node[data-kind="decision"] .kbadge{position:absolute;top:-8px;right:8px;height:15px;padding:0 5px;border-radius:4px;
+    background:color-mix(in srgb, var(--dsw-alias-state-done-primary) 14%, transparent);border:1px solid color-mix(in srgb, var(--dsw-alias-state-done-primary) 50%, transparent);color:color-mix(in srgb, var(--dsw-alias-state-done-primary) 72%, var(--dsw-alias-label-primary));font-size:9px;
+    display:flex;align-items:center}
+  .node[data-sel="true"]{border-color:var(--dsw-alias-state-business-primary);box-shadow:0 0 0 2px color-mix(in srgb, var(--dsw-alias-state-business-primary) 45%, transparent),0 8px 22px rgb(0 0 0 / 18%)}
+  .node[data-bad="true"]{border-color:var(--dsw-alias-state-error-primary);box-shadow:0 0 0 2px color-mix(in srgb, var(--dsw-alias-state-error-primary) 35%, transparent)}
+  .node .errdot{position:absolute;top:-7px;left:-7px;width:15px;height:15px;border-radius:50%;background:var(--dsw-alias-state-error-primary);
+    color:var(--dsw-alias-label-on-color);font-size:9.5px;display:flex;align-items:center;justify-content:center;font-weight:700}
+  .node .anchor{position:absolute;right:-5px;top:50%;transform:translateY(-50%);width:9px;height:9px;border-radius:50%;
+    background:var(--dsw-alias-bg-base);border:1px solid var(--dsw-alias-border-l2)}
+  .node[data-sel="true"] .anchor{border-color:var(--dsw-alias-state-business-primary);background:var(--dsw-alias-state-business-primary)}
+  .elabel{position:absolute;transform:translate(-50%,-50%);font-size:10px;padding:1px 6px;border-radius:5px;
+    background:var(--dsw-alias-bg-base);border:1px solid var(--dsw-alias-border-l2);color:var(--dsw-alias-label-secondary);white-space:nowrap}
+  .elabel[data-default="true"]{color:color-mix(in srgb, var(--dsw-alias-state-business-primary) 72%, var(--dsw-alias-label-primary));border-color:color-mix(in srgb, var(--dsw-alias-state-business-primary) 50%, transparent);background:color-mix(in srgb, var(--dsw-alias-state-business-primary) 14%, transparent)}
+  .elabel[data-bad="true"]{color:color-mix(in srgb, var(--dsw-alias-state-error-primary) 78%, var(--dsw-alias-label-primary));border-color:color-mix(in srgb, var(--dsw-alias-state-error-primary) 55%, transparent);background:color-mix(in srgb, var(--dsw-alias-state-error-primary) 14%, transparent)}
+  .legend{position:absolute;left:14px;bottom:12px;display:flex;gap:12px;align-items:center;font-size:10px;
+    color:var(--dsw-alias-label-tertiary);background:color-mix(in srgb, var(--dsw-alias-bg-base) 88%, transparent);border:1px solid var(--dsw-alias-border-l1);border-radius:8px;padding:5px 9px}
+  .legend i{display:inline-block;width:16px;height:0;border-top:2px solid var(--dsw-alias-label-tertiary);margin-right:4px;vertical-align:3px}
+  .legend i.dash{border-top-style:dashed;border-top-color:var(--dsw-alias-state-business-primary)}
+  .right{width:330px;flex:none;border-left:1px solid var(--dsw-alias-border-l1);background:var(--dsw-alias-bg-base);
+    padding:14px;display:flex;flex-direction:column;gap:12px;overflow:hidden}
+  .pgroup{border:1px solid var(--dsw-alias-border-l1);border-radius:10px;background:var(--dsw-alias-bg-layer-1);overflow:hidden}
+  .phead{display:flex;align-items:center;gap:6px;padding:9px 11px;font-size:11.5px;font-weight:600;
+    border-bottom:1px solid var(--dsw-alias-border-l1)}
+  .phead .caret{color:var(--dsw-alias-label-tertiary);font-size:9px}
+  .pbody{padding:11px;display:flex;flex-direction:column;gap:10px}
+  .kv{display:grid;grid-template-columns:74px 1fr;gap:8px;font-size:11.5px;align-items:start}
+  .kv > span:first-child{color:var(--dsw-alias-label-secondary);padding-top:1px}
+  .kv .v{color:var(--dsw-alias-label-primary);word-break:break-word}
+  .ro.ro-block{display:block;height:auto;padding:6px 8px;line-height:1.6;overflow-wrap:anywhere;white-space:normal}
+  .ro{overflow-wrap:anywhere;height:26px;border-radius:6px;background:var(--dsw-alias-bg-layer-2);border:1px solid var(--dsw-alias-border-l1);
+    display:flex;align-items:center;padding:0 8px;font-size:11.5px;color:var(--dsw-alias-label-primary)}
+  .roleRow{display:flex;align-items:center;gap:8px;font-size:11.5px;padding:6px 8px;border-radius:7px;background:var(--dsw-alias-bg-layer-2)}
+  .switch{width:28px;height:16px;border-radius:999px;background:var(--dsw-alias-bg-layer-3);position:relative;flex:none}
+  .switch::after{content:"";position:absolute;top:2px;left:2px;width:12px;height:12px;border-radius:50%;
+    background:var(--dsw-alias-switch-thumb);transition:none}
+  .switch[data-on="true"]{background:color-mix(in srgb, var(--dsw-alias-state-business-primary) 55%, transparent)}
+  .switch[data-on="true"]::after{left:14px;background:var(--dsw-alias-label-on-color)}
+  .outlist{display:flex;flex-direction:column;gap:5px;font-size:11px}
+  .outlist .o{display:flex;align-items:center;gap:6px;color:var(--dsw-alias-label-secondary)}
+  .outlist .o b{color:var(--dsw-alias-label-primary);font-weight:600}
+  .outlist .o .d{font-size:9.5px;color:color-mix(in srgb, var(--dsw-alias-state-business-primary) 72%, var(--dsw-alias-label-primary));border:1px solid color-mix(in srgb, var(--dsw-alias-state-business-primary) 50%, transparent);border-radius:4px;padding:0 4px}
+  .radio{width:13px;height:13px;border-radius:50%;border:1px solid var(--dsw-alias-border-l2);flex:none}
+  .radio[data-on="true"]{border-color:var(--dsw-alias-state-business-primary);background:radial-gradient(circle,var(--dsw-alias-state-business-primary) 0 4px,transparent 4.5px)}
+  .dangerText{font-size:10.5px;color:color-mix(in srgb, var(--dsw-alias-state-error-primary) 78%, var(--dsw-alias-label-primary));line-height:1.55}
+  .banner{margin:12px 14px 0;border:1px solid var(--dsw-alias-state-error-primary);border-radius:10px;background:color-mix(in srgb, var(--dsw-alias-state-error-primary) 14%, transparent);
+    padding:10px 12px;display:flex;flex-direction:column;gap:7px}
+  .banner .bt{display:flex;align-items:center;gap:8px;font-size:12px;font-weight:600;color:color-mix(in srgb, var(--dsw-alias-state-error-primary) 78%, var(--dsw-alias-label-primary))}
+  .banner ul{margin:0;padding-left:16px;font-size:11px;line-height:1.65;color:var(--dsw-alias-label-secondary)}
+  .banner ul li b{color:var(--dsw-alias-label-primary)}
+  .banner .more{font-size:10.5px;color:var(--dsw-alias-label-tertiary)}
+  .toast{position:absolute;left:50%;transform:translateX(-50%);bottom:18px;background:var(--dsw-alias-toast-bg);
+    border:1px solid var(--dsw-alias-border-l2);border-radius:9px;padding:8px 14px;font-size:11.5px;display:flex;gap:8px;align-items:center;
+    box-shadow:0 10px 30px rgb(0 0 0 / 22%)}
+
+  /* ---------- S5 / S6 : 房间 ---------- */
+  .room{display:flex;flex-direction:column;height:100%;background:var(--dsw-alias-bg-base)}
+  .roomhead{display:flex;align-items:center;gap:10px;height:46px;padding:0 20px;border-bottom:1px solid var(--dsw-alias-border-l1);
+    background:var(--dsw-alias-bg-base);flex:none}
+  .roomname{font-size:13px;font-weight:650}
+  .roomsub{font-size:10.5px;color:var(--dsw-alias-label-tertiary)}
+  .statusbar{margin:12px 20px 0;border:1px solid color-mix(in srgb, var(--dsw-alias-state-business-primary) 34%, transparent);border-radius:11px;
+    background:linear-gradient(180deg,color-mix(in srgb, var(--dsw-alias-state-business-primary) 10%, transparent),color-mix(in srgb, var(--dsw-alias-state-business-primary) 2%, transparent));flex:none;overflow:hidden}
+  .sb-top{display:flex;align-items:center;gap:10px;padding:9px 12px;border-bottom:1px dashed color-mix(in srgb, var(--dsw-alias-state-business-primary) 22%, transparent)}
+  .sb-name{font-size:12px;font-weight:650}
+  .sb-tag{height:18px;padding:0 6px;border-radius:5px;font-size:9.5px;background:color-mix(in srgb, var(--dsw-alias-state-business-primary) 14%, transparent);
+    border:1px solid color-mix(in srgb, var(--dsw-alias-state-business-primary) 40%, transparent);color:color-mix(in srgb, var(--dsw-alias-state-business-primary) 72%, var(--dsw-alias-label-primary));display:flex;align-items:center;gap:4px}
+  .progress{font-size:11.5px;color:var(--dsw-alias-label-secondary)}
+  .progress b{color:var(--dsw-alias-label-primary);font-weight:650;font-size:12px}
+  .rolechip{display:inline-flex;align-items:center;gap:5px;height:21px;padding:0 7px;border-radius:6px;
+    border:1px solid var(--dsw-alias-border-l1);background:color-mix(in srgb, var(--dsw-alias-label-primary) 6%, transparent);font-size:10.5px;color:var(--dsw-alias-label-secondary)}
+  .rolechip .keep{font-size:9px;color:color-mix(in srgb, var(--dsw-alias-state-business-primary) 72%, var(--dsw-alias-label-primary))}
+  .state{display:inline-flex;align-items:center;gap:6px;font-size:11px;color:color-mix(in srgb, var(--dsw-alias-state-success-primary) 62%, var(--dsw-alias-label-primary));
+    background:color-mix(in srgb, var(--dsw-alias-state-success-primary) 14%, transparent);border:1px solid color-mix(in srgb, var(--dsw-alias-state-success-primary) 40%, transparent);border-radius:7px;padding:2px 8px}
+  .sb-track{display:flex;align-items:center;gap:0;padding:7px 12px;overflow:hidden}
+  .step{display:flex;align-items:center;gap:5px;font-size:10.5px;color:var(--dsw-alias-label-tertiary);white-space:nowrap}
+  .step .sym{font-size:10px;width:13px;text-align:center}
+  .step[data-s="done"]{color:var(--dsw-alias-label-secondary)} .step[data-s="done"] .sym{color:var(--dsw-alias-state-success-primary)}
+  .step[data-s="run"]{color:var(--dsw-alias-label-primary);font-weight:600;background:color-mix(in srgb, var(--dsw-alias-state-business-primary) 14%, transparent);border-radius:6px;padding:2px 7px;margin:0 -2px}
+  .step[data-s="run"] .sym{color:color-mix(in srgb, var(--dsw-alias-state-business-primary) 72%, var(--dsw-alias-label-primary))}
+  .step[data-s="wait"]{color:var(--dsw-alias-label-tertiary)} .step[data-s="wait"] .sym{color:var(--dsw-alias-label-tertiary)}
+  .step[data-s="pause"]{color:color-mix(in srgb, var(--dsw-alias-state-warn-primary) 68%, var(--dsw-alias-label-primary))} .step[data-s="pause"] .sym{color:var(--dsw-alias-state-warn-primary)}
+  .step[data-s="err"]{color:color-mix(in srgb, var(--dsw-alias-state-error-primary) 78%, var(--dsw-alias-label-primary))} .step[data-s="err"] .sym{color:var(--dsw-alias-state-error-primary)}
+  .arrow{width:16px;height:1px;background:var(--dsw-alias-border-l2);margin:0 2px;flex:none}
+  .chat{flex:1 1 auto;overflow:hidden;padding:16px 20px;display:flex;flex-direction:column;gap:14px}
+  .msg{display:flex;gap:9px;max-width:78%}
+  .msg.right{align-self:flex-end;flex-direction:row-reverse}
+  .ava{width:26px;height:26px;border-radius:50%;flex:none;display:flex;align-items:center;justify-content:center;
+    font-size:10.5px;border:1px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-layer-2);color:var(--dsw-alias-label-secondary);margin-top:1px}
+  .msg.right .ava{background:color-mix(in srgb, var(--dsw-alias-state-business-primary) 14%, transparent);border-color:color-mix(in srgb, var(--dsw-alias-state-business-primary) 50%, transparent);color:color-mix(in srgb, var(--dsw-alias-state-business-primary) 72%, var(--dsw-alias-label-primary))}
+  .msgbody{min-width:0}
+  .msghead{display:flex;align-items:center;gap:7px;font-size:10.5px;color:var(--dsw-alias-label-tertiary);margin-bottom:4px}
+  .msg.right .msghead{justify-content:flex-end}
+  .msghead .nm{color:var(--dsw-alias-label-secondary);font-weight:600;font-size:11px}
+  .bubble{border:1px solid var(--dsw-alias-border-l1);background:var(--dsw-alias-bg-layer-1);border-radius:10px;padding:9px 11px;
+    font-size:12.5px;line-height:1.62;color:var(--dsw-alias-label-primary)}
+  .msg.right .bubble{background:color-mix(in srgb, var(--dsw-alias-state-business-primary) 10%, transparent);border-color:color-mix(in srgb, var(--dsw-alias-state-business-primary) 30%, transparent);color:var(--dsw-alias-label-primary)}
+  .fold{display:flex;align-items:center;gap:6px;font-size:10.5px;color:var(--dsw-alias-label-tertiary);margin-top:6px;
+    border-top:1px dashed var(--dsw-alias-border-l1);padding-top:6px}
+  .composer{margin:0 20px 16px;border:1px solid var(--dsw-alias-border-l2);border-radius:11px;background:var(--dsw-alias-bg-layer-1);
+    padding:10px 12px;flex:none}
+  .composer .ph{font-size:12.5px;color:var(--dsw-alias-label-tertiary)}
+  .composer .foot{display:flex;align-items:center;gap:8px;margin-top:9px}
+
+  /* S6 states gallery */
+  .gal{height:100%;padding:22px 26px;display:flex;flex-direction:column;gap:12px;background:var(--dsw-alias-bg-base)}
+  .gal h3{margin:0 0 2px;font-size:12px;color:var(--dsw-alias-label-secondary);font-weight:600;letter-spacing:.3px}
+  .bar{position:relative;border:1px solid var(--dsw-alias-border-l1);border-radius:10px;background:var(--dsw-alias-bg-base);overflow:hidden}
+  .bar[data-tone="run"]{border-color:color-mix(in srgb, var(--dsw-alias-state-business-primary) 34%, transparent);background:linear-gradient(180deg,color-mix(in srgb, var(--dsw-alias-state-business-primary) 9%, transparent),color-mix(in srgb, var(--dsw-alias-state-business-primary) 2%, transparent))}
+  .bar .b1{display:flex;align-items:center;gap:9px;padding:8px 11px}
+  .bar .b2{display:flex;align-items:center;gap:2px;padding:0 11px 8px;font-size:10.5px;color:var(--dsw-alias-label-tertiary)}
+  .narrow{width:392px}
+
+  /* 对比表 */
+  .cmp{border:1px solid var(--dsw-alias-border-l1);border-radius:10px;background:var(--dsw-alias-bg-base);padding:12px 14px}
+  .cmp-title{font-size:11.5px;font-weight:600;color:var(--dsw-alias-label-secondary);margin-bottom:8px}
+  .cmp table{width:100%;border-collapse:collapse;font-size:11.5px}
+  .cmp th,.cmp td{text-align:left;padding:7px 10px;border-bottom:1px solid var(--dsw-alias-border-l1);vertical-align:top}
+  .cmp thead th{font-size:11px;color:var(--dsw-alias-label-tertiary);font-weight:600;padding-top:0}
+  .cmp tbody tr:last-child td{border-bottom:0}
+  .cmp td:first-child{width:96px;color:var(--dsw-alias-label-secondary)}
+  .cmp td{color:var(--dsw-alias-label-primary)}
+  .cmp .warn{color:color-mix(in srgb, var(--dsw-alias-state-error-primary) 78%, var(--dsw-alias-label-primary))}
+
+  /* ---- 连线与分支编辑（S7/S8）---- */
+  .connbar{display:flex;align-items:center;gap:12px;padding:8px 16px;flex:none;
+    background:var(--dsw-alias-bg-layer-1);border-bottom:1px solid var(--dsw-alias-border-l1);
+    font-size:11.5px;color:var(--dsw-alias-label-secondary)}
+  .connbar .k{font-size:10.5px;letter-spacing:.4px;color:var(--dsw-alias-label-tertiary)}
+  .connbar b{color:var(--dsw-alias-label-primary);font-weight:600}
+  .connbar .vsep{width:1px;height:14px;background:var(--dsw-alias-border-l2);flex:none}
+  .node[data-src="true"]{border-color:var(--dsw-alias-state-business-primary);
+    box-shadow:0 0 0 2px color-mix(in srgb, var(--dsw-alias-state-business-primary) 45%, transparent),0 8px 22px rgb(0 0 0 / 18%)}
+  .node[data-src="true"] .anchor{right:-7px;width:13px;height:13px;
+    background:var(--dsw-alias-state-business-primary);border-color:var(--dsw-alias-state-business-primary);
+    box-shadow:0 0 0 4px color-mix(in srgb, var(--dsw-alias-state-business-primary) 18%, transparent)}
+  .node[data-drop="ok"]{border-color:var(--dsw-alias-state-success-primary);
+    box-shadow:0 0 0 2px color-mix(in srgb, var(--dsw-alias-state-success-primary) 42%, transparent)}
+  .node[data-drop="ok"]::after{content:"可连接 · 松开完成";position:absolute;left:50%;bottom:-20px;transform:translateX(-50%);
+    white-space:nowrap;font-size:9.5px;padding:1px 6px;border-radius:5px;
+    color:color-mix(in srgb, var(--dsw-alias-state-success-primary) 70%, var(--dsw-alias-label-primary));
+    background:color-mix(in srgb, var(--dsw-alias-state-success-primary) 14%, transparent);
+    border:1px solid color-mix(in srgb, var(--dsw-alias-state-success-primary) 42%, transparent)}
+  .connect-tip{position:absolute;transform:translate(-50%,-50%);white-space:nowrap;font-size:10px;
+    padding:2px 7px;border-radius:5px;color:var(--dsw-alias-label-primary);
+    background:color-mix(in srgb, var(--dsw-alias-state-business-primary) 16%, var(--dsw-alias-bg-base));
+    border:1px solid color-mix(in srgb, var(--dsw-alias-state-business-primary) 45%, transparent)}
+  .elabel[data-sel="true"]{color:var(--dsw-alias-label-primary);font-weight:600;
+    border-color:var(--dsw-alias-state-business-primary);
+    background:color-mix(in srgb, var(--dsw-alias-state-business-primary) 20%, var(--dsw-alias-bg-base))}
+  .outlist .addoutlet{display:flex;align-items:center;gap:6px;height:26px;padding:0 8px;border-radius:6px;
+    border:1px dashed var(--dsw-alias-border-l2);color:var(--dsw-alias-label-secondary);font-size:11px}
+  .outlist .addoutlet .caret{color:var(--dsw-alias-label-tertiary)}
+  .branch-hint{font-size:10.5px;line-height:1.55;color:var(--dsw-alias-label-tertiary)}
+  .field-hint{font-size:10.5px;line-height:1.5;color:var(--dsw-alias-label-tertiary);margin-top:4px;overflow-wrap:anywhere}
+  .legend span[data-bad="true"]{color:color-mix(in srgb, var(--dsw-alias-state-error-primary) 78%, var(--dsw-alias-label-primary))}
+
+  /* ---- S9 气泡 Markdown 渲染 ---- */
+  .mdpage{padding:24px 26px;display:flex;flex-direction:column;gap:16px}
+  .mdpage-head{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+  .mdpage-title{font-size:15px;font-weight:650}
+  .mdcols{display:grid;grid-template-columns:1fr 1fr;gap:18px;align-items:start}
+  .mdcol{display:flex;flex-direction:column;gap:8px;min-width:0}
+  .mdcol-head{display:flex;align-items:center;gap:8px}
+  .raw{white-space:pre-wrap;font-size:12.5px;line-height:1.62;color:var(--dsw-alias-label-secondary)}
+  .md{display:flex;flex-direction:column;gap:8px;font-size:12.5px;line-height:1.62}
+  .md-p{margin:0;white-space:pre-wrap}
+  .md-h{font-weight:650;color:var(--dsw-alias-label-primary);margin:2px 0 0}
+  .md-h[data-level="1"]{font-size:15px}
+  .md-h[data-level="2"]{font-size:13.5px}
+  .md-h[data-level="3"]{font-size:12.5px}
+  .md-h[data-level="4"],.md-h[data-level="5"],.md-h[data-level="6"]{font-size:12px;color:var(--dsw-alias-label-secondary)}
+  .md-code{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:.92em;padding:0 4px;border-radius:4px;
+    background:color-mix(in srgb, var(--dsw-alias-label-primary) 8%, transparent)}
+  .md-table-wrap{overflow-x:auto;border:1px solid var(--dsw-alias-border-l2);border-radius:8px}
+  .md-table{border-collapse:collapse;width:100%;font-size:11.5px}
+  .md-table th,.md-table td{padding:6px 9px;border-bottom:1px solid var(--dsw-alias-border-l1);vertical-align:top;
+    text-align:left;white-space:normal}
+  .md-table thead th{background:color-mix(in srgb, var(--dsw-alias-label-primary) 5%, transparent);
+    color:var(--dsw-alias-label-secondary);font-weight:600;white-space:nowrap}
+  .md-table tbody tr:last-child td{border-bottom:0}
+  .md-table tbody tr:nth-child(even) td{background:color-mix(in srgb, var(--dsw-alias-label-primary) 3%, transparent)}
+  .md-ul,.md-ol{margin:0;padding-left:20px}
+  .md-ul li,.md-ol li{margin:2px 0}
+  .md-quote{margin:0;padding:2px 0 2px 10px;border-left:3px solid var(--dsw-alias-border-l3);
+    color:var(--dsw-alias-label-secondary)}
+  .md-hr{border:0;border-top:1px solid var(--dsw-alias-border-l2);margin:4px 0}
+  .md-em{font-style:italic}
+  .mdnotes{display:flex;gap:10px}
+  .mdnote{flex:1 1 0;min-width:0;border:1px solid var(--dsw-alias-border-l1);border-radius:8px;
+    background:var(--dsw-alias-bg-layer-1);padding:9px 11px;font-size:10.5px;line-height:1.55;
+    color:var(--dsw-alias-label-secondary)}
+  .mdnote b{display:block;color:var(--dsw-alias-label-primary);font-size:11px;margin-bottom:3px}
+</style>
+</head>
+<body>
+
+<!-- ============ S1 配置页：分组（两种模式） ============ -->
+<section class="shot" id="s1" style="width:1440px;height:860px">
+  <div class="cfg">
+    <div class="cfg-head">
+      <div class="cfg-title">TeamAgents</div>
+      <div class="tabs">
+        <div class="tab">角色 <span class="cnt">6</span></div>
+        <div class="tab" data-active="true">分组 <span class="cnt">3</span></div>
+      </div>
+      <div class="grow"></div>
+      <span class="hint">房间列表在会话侧栏，此处只配置「谁能来、怎么走」</span>
+    </div>
+    <div class="cfg-body">
+      <div>
+        <div class="sect-head">
+          <div class="sect-title">普通任务组</div>
+          <span class="sect-sub">表单配置角色与团队约定，由 Lead 自行编排</span>
+          <div class="grow"></div>
+          <button class="btn btn-primary btn-sm">＋ 新建普通任务组</button>
+        </div>
+        <div class="card">
+          <div class="grow">
+            <div class="card-name">常规任务开发组</div>
+            <div class="card-meta">6 名角色 · 含团队约定 · 由 Lead 自由编排</div>
+          </div>
+          <div class="acts">
+            <button class="btn btn-sm">编辑</button>
+            <button class="btn btn-sm">复制</button>
+            <button class="btn btn-sm btn-danger">删除</button>
+          </div>
+        </div>
+        <div class="card">
+          <div class="grow">
+            <div class="card-name">dsh 插件开发组</div>
+            <div class="card-meta">4 名角色 · 无团队约定</div>
+          </div>
+          <div class="acts">
+            <button class="btn btn-sm">编辑</button>
+            <button class="btn btn-sm">复制</button>
+            <button class="btn btn-sm btn-danger">删除</button>
+          </div>
+        </div>
+      </div>
+
+      <div>
+        <div class="sect-head">
+          <div class="sect-title">流程任务组</div>
+          <span class="sect-sub">用流程图编排每一步的角色与分支，运行时按图强制推进</span>
+          <div class="grow"></div>
+          <button class="btn btn-primary btn-sm">＋ 新建流程任务组</button>
+        </div>
+        <div class="card flowcard">
+          <div class="grow">
+            <div class="row" style="gap:8px">
+              <div class="card-name">标准开发循环</div>
+              <span class="badge-flow">流程图</span>
+            </div>
+            <div class="card-meta">
+              <span>8 节点 · 10 分支</span>
+              <span>成员由节点推导：任务规划、方案细化、代码开发、独立测试、独立审查</span>
+            </div>
+            <div class="card-meta" style="color:var(--dsw-alias-label-tertiary)">
+              <span>被 2 个房间使用（快照运行）</span>
+            </div>
+          </div>
+          <div class="acts">
+            <button class="btn btn-sm">编辑流程图</button>
+            <button class="btn btn-sm">复制</button>
+            <button class="btn btn-sm btn-danger">删除</button>
+          </div>
+        </div>
+        <div class="card flowcard" style="border-style:dashed;background:transparent;border-color:var(--dsw-alias-border-l2)">
+          <div class="grow">
+            <div class="card-name muted">临时修复流程</div>
+            <div class="card-meta"><span>5 节点 · 3 分支 · 未完成（缺少结束节点）</span></div>
+          </div>
+          <div class="acts">
+            <button class="btn btn-sm">编辑流程图</button>
+            <button class="btn btn-sm">复制</button>
+            <button class="btn btn-sm btn-danger">删除</button>
+          </div>
+        </div>
+        <div class="hint" style="margin-top:10px">列表为空时显示：「还没有流程任务组。新建一个，用流程图编排每一步的角色与分支。」+ 新建按钮</div>
+      </div>
+
+      <div class="cmp">
+        <div class="cmp-title">两种模式的区别（同一功能，两套编辑与执行方式）</div>
+        <table>
+          <thead><tr><th></th><th>普通任务组</th><th>流程任务组</th></tr></thead>
+          <tbody>
+            <tr><td>编辑方式</td><td>表单：角色 + 团队约定</td><td>整页画布：节点 + 分支 + 每节点角色与出口</td></tr>
+            <tr><td>执行方式</td><td>Lead 自由编排，无闸门</td><td>按图推进；节点内角色并行；越界派发被拒</td></tr>
+            <tr><td>成员来源</td><td>手工挑选角色</td><td>由节点角色自动推导（去重、按首次出现排序）</td></tr>
+            <tr><td>房间顶部</td><td>不显示状态条</td><td>节点执行状态条：i/N · 轨道 · 分支 chips</td></tr>
+            <tr><td>互相转化</td><td colspan="2" class="warn">不支持。要换模式只能新建，或复制后按新模式重建。</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ S2 普通任务组表单 ============ -->
+<section class="shot" id="s2" style="width:1440px;height:760px">
+  <div class="form-wrap">
+    <div class="panel">
+      <div class="panel-head">
+        <span class="muted">分组</span><span class="muted">/</span>
+        <span class="t">编辑普通任务组</span>
+        <div class="grow"></div>
+        <span class="chip">不含会话策略</span>
+      </div>
+      <div class="panel-body">
+        <div class="field">
+          <label>名称<span class="req">*</span></label>
+          <div class="input">常规任务开发组</div>
+        </div>
+        <div class="field">
+          <label>身份描述</label>
+          <div class="input">任务列表驱动的通用开发组：方案细化 → 代码开发 → 独立测试 → 独立审查</div>
+        </div>
+        <div class="field">
+          <label>团队约定</label>
+          <div>
+            <div class="textarea">每轮流程：任务规划出方案 → 方案细化补细节 → 代码开发写码 → 独立测试回归 → 独立审查只读复核。
+只在自己的写域内改动；不 commit、不改版本号、不 npm install。
+审查发现问题一律回给代码开发修，审查不直接改码；修复后由独立测试复验。</div>
+            <div class="counter">2079 / 4000 字符</div>
+          </div>
+        </div>
+        <div class="field">
+          <label>成员角色</label>
+          <div>
+            <div class="memlist">
+              <div class="memrow"><span class="idx">1</span><div class="grow">任务规划</div><span class="iconbtn">↑</span><span class="iconbtn">↓</span><span class="iconbtn">✕</span></div>
+              <div class="memrow"><span class="idx">2</span><div class="grow">方案细化</div><span class="iconbtn">↑</span><span class="iconbtn">↓</span><span class="iconbtn">✕</span></div>
+              <div class="memrow"><span class="idx">3</span><div class="grow">代码开发</div><span class="iconbtn">↑</span><span class="iconbtn">↓</span><span class="iconbtn">✕</span></div>
+              <div class="memrow"><span class="idx">4</span><div class="grow">独立测试</div><span class="iconbtn">↑</span><span class="iconbtn">↓</span><span class="iconbtn">✕</span></div>
+              <div class="memrow"><span class="idx">5</span><div class="grow">独立审查</div><span class="iconbtn">↑</span><span class="iconbtn">↓</span><span class="iconbtn">✕</span></div>
+              <div class="memrow"><span class="idx">6</span><div class="grow">文档整理</div><span class="iconbtn">↑</span><span class="iconbtn">↓</span><span class="iconbtn">✕</span></div>
+            </div>
+            <div class="addrow">
+              <div class="select"><span>选择角色…</span><span class="muted">▾</span></div>
+              <button class="btn btn-sm">添加</button>
+              <span class="hint">只列角色库中启用的角色</span>
+            </div>
+          </div>
+        </div>
+        <div class="note">
+          <span>ⓘ</span>
+          <div>成员角色自 6 名。会话策略（常驻 / 单任务）已从角色移除，普通任务组的会话行为由 Lead 在派发时决定。</div>
+        </div>
+      </div>
+      <div class="panel-foot">
+        <button class="btn">取消</button>
+        <button class="btn btn-primary">保存</button>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ S3 流程编辑器（正常态） ============ -->
+<section class="shot" id="s3" style="width:1600px;height:1000px">
+  <div class="editor">
+    <div class="etoolbar">
+      <button class="btn btn-sm btn-ghost">← 返回</button>
+      <div class="sep"></div>
+      <div class="etitle">标准开发循环<span class="pencil">✎</span></div>
+      <span class="badge-flow">流程图</span>
+      <div class="sep"></div>
+      <button class="btn btn-sm btn-primary">保存</button>
+      <button class="btn btn-sm">撤销</button>
+      <button class="btn btn-sm">重做</button>
+      <div class="sep"></div>
+      <button class="btn btn-sm">校验</button>
+      <button class="btn btn-sm">自动布局</button>
+      <div class="grow"></div>
+      <span class="hint">8 节点 · 10 分支 · 自动保存已关闭</span>
+      <div class="zoom"><span>−</span><span class="val">100%</span><span>＋</span></div>
+    </div>
+    <div class="ebody">
+      <div class="left">
+        <h4>节点库</h4>
+        <div class="libitem" data-disabled="true"><span class="k">▶</span><div class="grow">开始</div><span class="tiny muted">已存在</span></div>
+        <div class="libitem"><span class="k">◆</span><div class="grow">Agent 节点</div><span class="tiny muted">角色</span></div>
+        <div class="libitem"><span class="k">◇</span><div class="grow">判断节点</div><span class="tiny muted">Lead 选</span></div>
+        <div class="libitem"><span class="k">■</span><div class="grow">结束</div></div>
+        <div class="leftnote">点击在画布中心添加；也可拖入或双击空白处。</div>
+        <div class="leftnote" style="border-top:1px solid var(--dsw-alias-border-l1);padding-top:10px;margin-top:14px">
+          图规则<br />· 开始只有出口，结束只有入口<br />· 其它节点入、出口都要有<br />· 每个节点恰有 1 条默认出口（虚线）
+        </div>
+      </div>
+
+      <div class="canvas" data-graph="ok"></div>
+
+      <div class="right">
+        <div class="pgroup">
+          <div class="phead"><span class="caret">▾</span>组信息</div>
+          <div class="pbody">
+            <div class="kv"><span>名称</span><div class="ro">标准开发循环</div></div>
+            <div class="kv"><span>身份描述</span><div class="ro ro-block">任务列表驱动的流程组</div></div>
+            <div class="kv"><span>团队约定</span><div>
+              <div class="ro ro-block">每轮只在写域内改动；审查问题回代码开发修……</div>
+              <div class="tiny muted" style="margin-top:4px;text-align:right">2079 / 4000 字符</div>
+            </div></div>
+            <div class="kv"><span>成员</span><div>
+              <div class="row" style="flex-wrap:wrap;gap:4px">
+                <span class="chip">任务规划</span><span class="chip">方案细化</span><span class="chip">代码开发</span>
+                <span class="chip">代码审查</span><span class="chip">独立测试</span>
+              </div>
+              <div class="tiny muted" style="margin-top:6px">成员由节点角色自动生成，无需单独配置</div>
+            </div></div>
+          </div>
+        </div>
+
+        <div class="pgroup">
+          <div class="phead"><span class="caret">▾</span>节点 · 代码开发 <span class="badge-flow" style="margin-left:auto">Agent</span></div>
+          <div class="pbody">
+            <div class="kv"><span>标题</span><div class="ro">代码开发</div></div>
+            <div class="kv"><span>类型</span><div class="ro">Agent 节点</div></div>
+            <div class="kv"><span>提示词</span><div class="ro ro-block">只读复核本步产出：列 finding，标 Critical / Important / Minor；给结论 PASS 或 BLOCK。</div></div>
+            <div class="kv"><span>提示词</span><div><div class="ro ro-block">按方案细化 v3 写码：只改方案列出的文件，收敛到 <span class="mono">npm run check</span> 全绿；完成后贴出门禁结果与遗留风险。</div><div class="field-hint">必填 · 进入节点时注入本节点角色与 Lead（status 回执） · 0 / 2000</div></div></div>
+            <div class="kv"><span>角色</span><div style="display:flex;flex-direction:column;gap:6px">
+              <div class="roleRow"><div class="grow">代码开发</div><span class="tiny muted">保留会话</span><span class="switch" data-on="true"></span><span class="iconbtn">✕</span></div>
+              <div class="roleRow"><div class="grow">代码审查</div><span class="tiny muted">保留会话</span><span class="switch" data-on="false"></span><span class="iconbtn">✕</span></div>
+              <div class="tiny muted">并行派发；全部结算后本节点才完成</div>
+            </div></div>
+            <div class="kv"><span>出口</span><div class="outlist">
+              <div class="o"><b>默认</b> → 代码审查 <span class="d">默认出口</span></div>
+            </div></div>
+          </div>
+        </div>
+
+        <div class="note" style="font-size:10.5px">「保留会话」开＝离开本节点后复用该角色会话；关＝离开即重置（默认关）。</div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ S4 流程编辑器（校验错误态 + 边属性） ============ -->
+<section class="shot" id="s4" style="width:1600px;height:1000px">
+  <div class="editor">
+    <div class="etoolbar">
+      <button class="btn btn-sm btn-ghost">← 返回</button>
+      <div class="sep"></div>
+      <div class="etitle">标准开发循环<span class="pencil">✎</span></div>
+      <span class="badge-flow">流程图</span>
+      <div class="sep"></div>
+      <button class="btn btn-sm btn-primary">保存</button>
+      <button class="btn btn-sm">撤销</button>
+      <button class="btn btn-sm">重做</button>
+      <div class="sep"></div>
+      <button class="btn btn-sm">校验</button>
+      <button class="btn btn-sm">自动布局</button>
+      <div class="grow"></div>
+      <span class="hint" style="color:color-mix(in srgb, var(--dsw-alias-state-error-primary) 78%, var(--dsw-alias-label-primary))">校验未通过 · 保存已阻止</span>
+      <div class="zoom"><span>−</span><span class="val">100%</span><span>＋</span></div>
+    </div>
+
+    <div class="banner">
+      <div class="bt">⚠ 流程还有 2 处不合法</div>
+      <ul>
+        <li>节点「代码审查」<b>缺少默认出口</b> —— 给它的一条出边勾上「默认出口」 · 当前 8 节点 · 10 边</li>
+        <li>分支键「<b>pass</b>」在节点「方案确认」内<b>重复</b> —— 改成 fail / rework 等唯一键 · 当前 8 节点 · 10 边</li>
+      </ul>
+      <div class="more">画布上已把问题节点/边标红；点条目可定位。</div>
+    </div>
+
+    <div class="ebody" style="padding-top:10px">
+      <div class="left">
+        <h4>节点库</h4>
+        <div class="libitem" data-disabled="true"><span class="k">▶</span><div class="grow">开始</div><span class="tiny muted">已存在</span></div>
+        <div class="libitem"><span class="k">◆</span><div class="grow">Agent 节点</div><span class="tiny muted">角色</span></div>
+        <div class="libitem"><span class="k">◇</span><div class="grow">判断节点</div><span class="tiny muted">Lead 选</span></div>
+        <div class="libitem"><span class="k">■</span><div class="grow">结束</div></div>
+        <div class="leftnote">错误定位后可直接在画布上改；保存前不会再丢编辑。</div>
+      </div>
+
+      <div class="canvas" data-graph="err"></div>
+
+      <div class="right">
+        <div class="pgroup">
+          <div class="phead"><span class="caret">▾</span>边 · 代码审查 → 独立测试 <span class="badge-flow" style="margin-left:auto">分支</span></div>
+          <div class="pbody">
+            <div class="kv"><span>分支键</span><div class="ro mono">pass</div></div>
+            <div class="kv"><span>显示文案</span><div class="ro">通过</div></div>
+            <div class="kv"><span>分支说明</span><div><div class="ro ro-block">测试通过且无 Critical 时走这里</div><div class="field-hint">多出口节点的非默认边必填；Lead 依据这段说明判断</div></div></div>
+            <div class="kv"><span>默认出口</span><div>
+              <div class="row" style="gap:7px"><span class="radio" data-on="false"></span><span style="font-size:11.5px">设为默认出口</span></div>
+              <div class="dangerText" style="margin-top:6px">本节点当前没有默认出口，保存前必须选一条。</div>
+            </div></div>
+            <div class="row" style="gap:6px;margin-top:2px">
+              <button class="btn btn-sm">设为默认</button>
+              <button class="btn btn-sm btn-danger">删除边</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="pgroup">
+          <div class="phead"><span class="caret">▸</span>组信息</div>
+        </div>
+        <div class="pgroup">
+          <div class="phead"><span class="caret">▸</span>节点 · 代码审查</div>
+        </div>
+        <div class="note" style="font-size:10.5px">校验失败不关闭画布、不丢编辑；点 banner 条目可定位并选中问题对象。</div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ S5 房间：顶部节点执行状态条 + 聊天 ============ -->
+<section class="shot" id="s5" style="width:1440px;height:780px">
+  <div class="room">
+    <div class="roomhead">
+      <div class="roomname">常规任务开发组</div>
+      <span class="chip">流程任务组 · 标准开发循环</span>
+      <div class="grow"></div>
+      <span class="roomsub">房间 · 6 名成员 · Lead 在群内派发</span>
+    </div>
+
+    <div class="statusbar">
+      <div class="sb-top">
+        <span class="dot green"></span>
+        <div class="sb-name">标准开发循环</div>
+        <span class="sb-tag">流程</span>
+        <div class="progress">第 <b>5/8</b> 步 · <b>代码开发</b></div>
+        <div class="row" style="gap:5px;margin-left:6px">
+          <span class="rolechip"><span class="dot green"></span>代码开发 <span class="keep">保留</span> · 运行中</span>
+          <span class="rolechip"><span class="dot gray"></span>代码审查 <span class="keep">重置</span> · 未启动</span>
+        </div>
+        <div class="grow"></div>
+        <span class="state"><span class="dot green"></span>执行中 00:42</span>
+        <button class="btn btn-sm">结束流程</button>
+      </div>
+      <div class="sb-track">
+        <div class="step" data-s="done"><span class="sym">✓</span>开始</div><div class="arrow"></div>
+        <div class="step" data-s="done"><span class="sym">✓</span>任务规划</div><div class="arrow"></div>
+        <div class="step" data-s="done"><span class="sym">✓</span>方案细化</div><div class="arrow"></div>
+        <div class="step" data-s="done"><span class="sym">✓</span>方案确认</div><div class="arrow"></div>
+        <div class="step" data-s="run"><span class="sym">◉</span>代码开发</div><div class="arrow"></div>
+        <div class="step" data-s="wait"><span class="sym">○</span>代码审查</div><div class="arrow"></div>
+        <div class="step" data-s="wait"><span class="sym">○</span>独立测试</div><div class="arrow"></div>
+        <div class="step" data-s="wait"><span class="sym">○</span>结束</div>
+      </div>
+    </div>
+
+    <div class="chat">
+      <div class="msg">
+        <div class="ava">审</div>
+        <div class="msgbody">
+          <div class="msghead"><span class="nm">代码审查</span><span>16:07</span><span class="chip" style="height:17px;font-size:9px">第 4 步产出</span></div>
+          <div class="bubble">审查通过：无 Critical，2 处 Minor 已记入报告。<br />结论 PASS_WITH_FINDINGS，建议进入代码开发。</div>
+        </div>
+      </div>
+      <div class="msg right">
+        <div class="ava">L</div>
+        <div class="msgbody">
+          <div class="msghead"><span>16:08</span><span class="nm">Lead</span></div>
+          <div class="bubble">进入第 5 步「代码开发」：按方案细化 v3 实现 flow.ts 的校验与派发闸门，跑 <span class="mono">npm run check</span> 后回报。</div>
+        </div>
+      </div>
+      <div class="msg">
+        <div class="ava">开</div>
+        <div class="msgbody">
+          <div class="msghead"><span class="nm">代码开发</span><span>16:09</span><span class="chip" style="height:17px;font-size:9px">运行中</span></div>
+          <div class="bubble">收到。先落迁移 v13 与图校验，再改派发闸门；预计两轮内给出 typecheck 结果。</div>
+          <div class="fold">长消息已折叠 · 展开全文</div>
+        </div>
+      </div>
+      <div class="msg right">
+        <div class="ava">L</div>
+        <div class="msgbody">
+          <div class="msghead"><span>16:10</span><span class="nm">Lead</span></div>
+          <div class="bubble">收到。第 6 步前我会先确认测试环境；本节点结束前不要跨到审查角色。</div>
+        </div>
+      </div>
+    </div>
+
+    <div class="composer">
+      <div class="ph">在群里 @ 某个成员……（流程房间中 Lead 只能派发当前节点绑定的角色）</div>
+      <div class="foot">
+        <span class="chip">@</span><span class="chip">/</span>
+        <div class="grow"></div>
+        <span class="hint">当前节点：代码开发（角色：代码开发、代码审查）</span>
+        <button class="btn btn-sm btn-primary">发送</button>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ S6 状态条全态对照 ============ -->
+<section class="shot" id="s6" style="width:1440px;height:770px">
+  <div class="gal">
+    <h3>流程任务组 · 顶部状态条的 8 种状态（末两行为结束折叠与坏图降级）</h3>
+
+    <div class="bar">
+      <div class="b1">
+        <span class="dot gray"></span><div class="sb-name">标准开发循环</div><span class="sb-tag">流程</span>
+        <div class="progress">尚未开始</div>
+        <div class="grow"></div>
+        <span class="state" style="color:var(--dsw-alias-label-secondary);background:var(--dsw-alias-bg-layer-2);border-color:var(--dsw-alias-border-l2)"><span class="dot gray"></span>未开始</span>
+        <span class="chip">开始由 Lead 触发（UI 只读）</span>
+      </div>
+      <div class="b2"><span class="muted">idle：房间刚开启、流程尚未启动；状态条只展示图名与轨道，没有可点按钮</span></div>
+    </div>
+
+    <div class="bar" data-tone="run">
+      <div class="b1">
+        <span class="dot amber"></span><div class="sb-name">标准开发循环</div><span class="sb-tag">流程</span>
+        <div class="progress">第 <b>1/8</b> 步 · <b>等待派发</b></div>
+        <div class="grow"></div>
+        <span class="state" style="color:color-mix(in srgb, var(--dsw-alias-state-warn-primary) 68%, var(--dsw-alias-label-primary));background:color-mix(in srgb, var(--dsw-alias-state-warn-primary) 14%, transparent);border-color:color-mix(in srgb, var(--dsw-alias-state-warn-primary) 40%, transparent)"><span class="dot amber"></span>等待派发</span>
+        <button class="btn btn-sm">结束流程</button>
+      </div>
+      <div class="b2"><span class="muted">waiting_dispatch：节点已进入但角色尚未拉起，Lead 派发后转执行中</span></div>
+    </div>
+
+    <div class="bar" data-tone="run">
+      <div class="b1">
+        <span class="dot green"></span><div class="sb-name">标准开发循环</div><span class="sb-tag">流程</span>
+        <div class="progress">第 <b>5/8</b> 步 · <b>代码开发</b></div>
+        <div class="row" style="gap:5px">
+          <span class="rolechip"><span class="dot green"></span>代码开发 <span class="keep">保留</span> · 运行中</span>
+          <span class="rolechip"><span class="dot green"></span>代码审查 <span class="keep">保留</span> · 运行中</span>
+        </div>
+        <div class="grow"></div>
+        <span class="state"><span class="dot green"></span>执行中 00:42</span>
+        <button class="btn btn-sm">结束流程</button>
+      </div>
+      <div class="b2">
+        <div class="sb-track" style="padding:0">
+          <div class="step" data-s="done"><span class="sym">✓</span>开始</div><div class="arrow"></div>
+          <div class="step" data-s="done"><span class="sym">✓</span>任务规划</div><div class="arrow"></div>
+          <div class="step" data-s="done"><span class="sym">✓</span>方案细化</div><div class="arrow"></div>
+          <div class="step" data-s="done"><span class="sym">✓</span>方案确认</div><div class="arrow"></div>
+          <div class="step" data-s="run"><span class="sym">◉</span>代码开发</div><div class="arrow"></div>
+          <div class="step" data-s="wait"><span class="sym">○</span>代码审查</div><div class="arrow"></div>
+          <div class="step" data-s="wait"><span class="sym">○</span>独立测试</div>
+        </div>
+      </div>
+    </div>
+
+    <div class="bar">
+      <div class="b1">
+        <span class="dot blue"></span><div class="sb-name">标准开发循环</div><span class="sb-tag">流程</span>
+        <div class="progress">第 <b>4/8</b> 步 · <b>方案确认</b></div>
+        <div class="row" style="gap:8px;margin-left:4px">
+          <span class="step" data-s="pause" style="font-size:11px"><span class="sym">⏸</span>等待 Lead 选择分支</span>
+          <span class="chip" style="border-color:color-mix(in srgb, var(--dsw-alias-state-business-primary) 50%, transparent);color:color-mix(in srgb, var(--dsw-alias-state-business-primary) 72%, var(--dsw-alias-label-primary))">pass</span>
+          <span class="chip">fail</span>
+          <span class="chip">默认</span>
+        </div>
+        <div class="grow"></div>
+        <span class="state" style="color:color-mix(in srgb, var(--dsw-alias-state-business-primary) 72%, var(--dsw-alias-label-primary));background:color-mix(in srgb, var(--dsw-alias-state-business-primary) 14%, transparent);border-color:color-mix(in srgb, var(--dsw-alias-state-business-primary) 40%, transparent)"><span class="dot blue"></span>等待分支</span>
+        <button class="btn btn-sm">结束流程</button>
+      </div>
+      <div class="b2"><span class="muted">waiting_branch：任何多出口节点结算后都停在这里；chips 用显示文案，hover 给出分支说明；推进只能由 Lead 调 decide</span></div>
+    </div>
+
+    <div class="bar">
+      <div class="b1">
+        <span class="dot blue"></span><div class="sb-name">标准开发循环</div><span class="sb-tag">流程</span>
+        <div class="progress">第 <b>5/8</b> 步 · <b>代码开发</b></div>
+        <div class="row" style="gap:5px">
+          <span class="rolechip"><span class="dot green"></span>代码开发 <span class="keep">保留</span> · 运行中</span>
+        </div>
+        <div class="grow"></div>
+        <span class="state" style="color:color-mix(in srgb, var(--dsw-alias-state-business-primary) 72%, var(--dsw-alias-label-primary));background:color-mix(in srgb, var(--dsw-alias-state-business-primary) 14%, transparent);border-color:color-mix(in srgb, var(--dsw-alias-state-business-primary) 40%, transparent)"><span class="dot blue"></span>重试中 (2/∞)</span>
+        <button class="btn btn-sm">结束流程</button>
+      </div>
+      <div class="b2">
+        <div class="sb-track" style="padding:0">
+          <div class="step" data-s="done"><span class="sym">✓</span>代码审查</div><div class="arrow"></div>
+          <div class="step" data-s="run"><span class="sym">↺2</span>代码开发 <span class="muted tiny">（回边重试）</span></div><div class="arrow"></div>
+          <div class="step" data-s="wait"><span class="sym">○</span>代码审查</div>
+        </div>
+      </div>
+    </div>
+
+    <div class="bar">
+      <div class="b1">
+        <span class="dot amber"></span><div class="sb-name">标准开发循环</div><span class="sb-tag">流程</span>
+        <div class="progress">第 <b>6/8</b> 步 · <b>独立测试</b></div>
+        <span class="chip">已暂停：角色会话被中断</span>
+        <div class="grow"></div>
+        <span class="state" style="color:color-mix(in srgb, var(--dsw-alias-state-warn-primary) 68%, var(--dsw-alias-label-primary));background:color-mix(in srgb, var(--dsw-alias-state-warn-primary) 14%, transparent);border-color:color-mix(in srgb, var(--dsw-alias-state-warn-primary) 40%, transparent)"><span class="dot amber"></span>已暂停</span>
+        <button class="btn btn-sm">结束流程</button>
+      </div>
+      <div class="b2"><span class="muted">paused：原因见 tooltip；恢复由 Lead 重新派发触发</span></div>
+    </div>
+
+    <div class="bar">
+      <div class="b1">
+        <span class="dot green"></span><div class="sb-name">标准开发循环</div><span class="sb-tag">流程</span>
+        <div class="progress" style="color:color-mix(in srgb, var(--dsw-alias-state-success-primary) 62%, var(--dsw-alias-label-primary))">已结束 · 经过 8 个节点</div>
+        <div class="grow"></div>
+        <span class="state"><span>✓</span>完成</span>
+        <button class="btn btn-sm btn-ghost">展开</button>
+      </div>
+    </div>
+
+    <div class="bar" style="opacity:.85">
+      <div class="b1">
+        <span class="dot gray"></span>
+        <span style="font-size:11.5px;color:var(--dsw-alias-label-secondary)">流程已结束（点击展开）</span>
+        <div class="grow"></div>
+        <span class="hint">结束 5 秒后自动折叠为一行</span>
+      </div>
+    </div>
+
+    <div class="bar" style="border-color:color-mix(in srgb, var(--dsw-alias-state-error-primary) 50%, transparent);background:color-mix(in srgb, var(--dsw-alias-state-error-primary) 14%, transparent)">
+      <div class="b1">
+        <span class="dot red"></span>
+        <span style="font-size:11.5px;color:color-mix(in srgb, var(--dsw-alias-state-error-primary) 78%, var(--dsw-alias-label-primary))">流程不可用：快照缺失（房间创建时引用的图已被删除）；本房间按普通任务组继续</span>
+        <div class="grow"></div>
+        <span class="chip">无闸门</span>
+      </div>
+    </div>
+
+    <div class="row" style="gap:14px;align-items:flex-start;margin-top:4px">
+      <div class="narrow">
+        <div class="tiny muted" style="margin-bottom:6px">窄容器 &lt; 640px：只留「流程名 · i/N · 状态」，其余收进「展开」</div>
+        <div class="bar" data-tone="run" style="width:392px">
+          <div class="b1" style="gap:7px">
+            <span class="dot green"></span>
+            <div class="sb-name">标准开发循环</div>
+            <span class="progress">5/8 代码开发</span>
+            <div class="grow"></div>
+            <span class="state" style="padding:1px 6px"><span class="dot green"></span>执行中</span>
+            <span class="chip" style="height:20px">展开</span>
+          </div>
+        </div>
+        <div class="tiny muted" style="margin-top:8px">普通任务组房间不渲染状态条（无闸门，Lead 自行编排）。</div>
+      </div>
+      <div style="flex:1 1 auto">
+        <div class="tiny muted" style="margin-bottom:6px">图例：○ 未到 · ◉ 执行中 · ✓ 已完成 · ↺ 回边重试（附次数）· ! 出错 · ⏸ 等待分支</div>
+        <div class="bar" style="padding:10px 12px">
+          <div class="sb-track" style="padding:0;flex-wrap:wrap;gap:6px 14px">
+            <div class="step" data-s="wait"><span class="sym">○</span>未到</div>
+            <div class="step" data-s="run"><span class="sym">◉</span>执行中</div>
+            <div class="step" data-s="done"><span class="sym">✓</span>已完成</div>
+            <div class="step" data-s="run"><span class="sym">↺2</span>回边重试</div>
+            <div class="step" data-s="err"><span class="sym">!</span>出错</div>
+            <div class="step" data-s="pause"><span class="sym">⏸</span>等待分支</div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ S7 连线：拖拽锚点 + 面板添加 ============ -->
+<section class="shot" id="s7" style="width:1600px;height:1000px">
+  <div class="editor">
+    <div class="etoolbar">
+      <button class="btn btn-sm btn-ghost">← 返回</button>
+      <div class="sep"></div>
+      <div class="etitle">标准开发循环<span class="pencil">✎</span></div>
+      <span class="badge-flow">流程图</span>
+      <div class="sep"></div>
+      <button class="btn btn-sm btn-primary">保存</button>
+      <button class="btn btn-sm">撤销</button>
+      <button class="btn btn-sm">重做</button>
+      <div class="sep"></div>
+      <button class="btn btn-sm">校验</button>
+      <button class="btn btn-sm">自动布局</button>
+      <div class="grow"></div>
+      <span class="hint" style="color:color-mix(in srgb, var(--dsw-alias-state-business-primary) 72%, var(--dsw-alias-label-primary))">正在连线 · Esc 取消</span>
+      <div class="zoom"><span>−</span><span class="val">100%</span><span>＋</span></div>
+    </div>
+
+    <div class="connbar">
+      <span class="k">连线方式</span>
+      <span>① 从节点<b>右侧锚点</b>按下，拖到目标节点松开</span>
+      <span class="vsep"></span>
+      <span>② 选中节点 → 右侧「出口」→ <b>＋ 添加出口</b>（键盘可达）</span>
+      <div class="grow"></div>
+      <span class="hint">连到空白＝取消；不能连自己 / 不能从「结束」出发 / 不能连到「开始」</span>
+    </div>
+
+    <div class="ebody">
+      <div class="left">
+        <h4>节点库</h4>
+        <div class="libitem" data-disabled="true"><span class="k">▶</span><div class="grow">开始</div><span class="tiny muted">已存在</span></div>
+        <div class="libitem"><span class="k">◆</span><div class="grow">Agent 节点</div><span class="tiny muted">角色</span></div>
+        <div class="libitem"><span class="k">◇</span><div class="grow">判断节点</div><span class="tiny muted">Lead 选</span></div>
+        <div class="libitem"><span class="k">■</span><div class="grow">结束</div></div>
+        <div class="leftnote">连线完成即自动命名 <span class="mono">pass / fail / branch-N</span>；节点的第一条出边自动成为默认出口。</div>
+        <div class="leftnote" style="border-top:1px solid var(--dsw-alias-border-l1);padding-top:10px;margin-top:14px">
+          入边可多条（多个节点汇入同一步）；一条分支只连一个目标。
+        </div>
+      </div>
+
+      <div class="canvas" data-graph="connect"></div>
+
+      <div class="right">
+        <div class="pgroup">
+          <div class="phead"><span class="caret">▾</span>节点 · 代码审查 <span class="badge-flow" style="margin-left:auto">Agent</span></div>
+          <div class="pbody">
+            <div class="kv"><span>标题</span><div class="ro">代码审查</div></div>
+            <div class="kv"><span>类型</span><div class="ro">Agent 节点</div></div>
+            <div class="kv"><span>提示词</span><div class="ro ro-block">只读复核本步产出：列 finding，标 Critical / Important / Minor；给结论 PASS 或 BLOCK。</div></div>
+            <div class="kv"><span>角色</span><div style="display:flex;flex-direction:column;gap:6px">
+              <div class="roleRow"><div class="grow">独立审查</div><span class="tiny muted">保留会话</span><span class="switch" data-on="true"></span><span class="iconbtn">✕</span></div>
+            </div></div>
+            <div class="kv"><span>出口</span><div class="outlist">
+              <div class="o"><b>默认</b> → 独立测试 <span class="d">默认出口</span></div>
+              <div class="o"><b>rework</b> → 代码开发</div>
+              <div class="addoutlet"><span>＋ 添加出口</span><span class="caret">▾ 选择目标节点</span></div>
+              <div class="field-hint">与画布拖拽等价；连好后在「边属性」里改分支键与显示文案。</div>
+            </div></div>
+          </div>
+        </div>
+        <div class="pgroup"><div class="phead"><span class="caret">▸</span>组信息</div></div>
+        <div class="note"><span>ⓘ</span><div>目标节点亮绿＝可连接；亮红＝不可连（附原因）。松开在空白处或按 <span class="mono">Esc</span> 取消，不产生边。</div></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ S8 分支条件编辑（边属性） ============ -->
+<section class="shot" id="s8" style="width:1600px;height:1000px">
+  <div class="editor">
+    <div class="etoolbar">
+      <button class="btn btn-sm btn-ghost">← 返回</button>
+      <div class="sep"></div>
+      <div class="etitle">标准开发循环<span class="pencil">✎</span></div>
+      <span class="badge-flow">流程图</span>
+      <div class="sep"></div>
+      <button class="btn btn-sm btn-primary">保存</button>
+      <button class="btn btn-sm">撤销</button>
+      <button class="btn btn-sm">重做</button>
+      <div class="sep"></div>
+      <button class="btn btn-sm">校验</button>
+      <button class="btn btn-sm">自动布局</button>
+      <div class="grow"></div>
+      <span class="hint">8 节点 · 10 分支 · 自动保存已关闭</span>
+      <div class="zoom"><span>−</span><span class="val">100%</span><span>＋</span></div>
+    </div>
+
+    <div class="ebody">
+      <div class="left">
+        <h4>节点库</h4>
+        <div class="libitem" data-disabled="true"><span class="k">▶</span><div class="grow">开始</div><span class="tiny muted">已存在</span></div>
+        <div class="libitem"><span class="k">◆</span><div class="grow">Agent 节点</div><span class="tiny muted">角色</span></div>
+        <div class="libitem"><span class="k">◇</span><div class="grow">判断节点</div><span class="tiny muted">Lead 选</span></div>
+        <div class="libitem"><span class="k">■</span><div class="grow">结束</div></div>
+        <div class="leftnote">「分支条件」就是一段话：节点写<b>提示词</b>，出口写<b>分支说明</b>；<b>Lead 判断后调 decide</b> 推进，不是表达式。</div>
+        <div class="leftnote" style="border-top:1px solid var(--dsw-alias-border-l1);padding-top:10px;margin-top:14px">
+          每个节点必有一条<b>默认出口</b>（虚线）：没写标记、标记不匹配、或 Lead 没 decide 时走它。
+        </div>
+      </div>
+
+      <div class="canvas" data-graph="edge">
+        <div class="toast"><span>✓</span><span>已把「pass → 独立测试」设为默认出口</span></div>
+      </div>
+
+      <div class="right">
+        <div class="pgroup">
+          <div class="phead"><span class="caret">▾</span>边 · 代码审查 → 代码开发 <span class="badge-flow" style="margin-left:auto">分支</span></div>
+          <div class="pbody">
+            <div class="kv"><span>连接</span><div class="ro mono" style="font-size:11px">代码审查 → 代码开发</div></div>
+            <div class="kv"><span>分支键</span><div>
+              <div class="ro mono">fail</div>
+              <div class="field-hint">Lead 用 <span class="mono">teamagents_flow_run decide('fail')</span> 选中本出口。</div>
+            </div></div>
+            <div class="kv"><span>显示文案</span><div>
+              <div class="ro">未通过</div>
+              <div class="field-hint">画布/状态条上的短标签。</div>
+            </div></div>
+            <div class="kv"><span>分支说明</span><div>
+              <div class="ro ro-block">测试或审查发现 Critical、或方案与实现不一致时走这里，回到开发返修。</div>
+              <div class="field-hint">必填（多出口节点的非默认边）；Lead 读这段说明 + 成员产出后选择。</div>
+            </div></div>
+            <div class="kv"><span>默认出口</span><div>
+              <div class="row" style="gap:7px"><span class="radio" data-on="false"></span><span style="font-size:11.5px">设为默认出口</span></div>
+              <div class="field-hint">本节点已有默认出口：<span class="mono">pass</span> → 独立测试（虚线）。勾选会解除原默认边；Lead 没给有效分支时走它。</div>
+            </div></div>
+            <div class="kv"><span>同源唯一</span><div>
+              <div class="branch-hint">同节点内分支键不可重复；改成 <span class="mono">pass</span> 会与已有出口冲突，保存前被校验拦下。</div>
+            </div></div>
+            <div class="row" style="gap:6px;margin-top:2px">
+              <button class="btn btn-sm">重新连接</button>
+              <button class="btn btn-sm btn-danger">删除边</button>
+            </div>
+          </div>
+        </div>
+        <div class="pgroup"><div class="phead"><span class="caret">▸</span>组信息</div></div>
+        <div class="note"><span>ⓘ</span><div>画布上<b>双击边</b>可直接改显示文案；拖边两端的圆点可换目标节点（松开在空白处取消）。</div></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ S9 气泡 Markdown 渲染（M28-0） ============ -->
+<section class="shot" id="s9" style="width:1600px;height:620px">
+  <div class="mdpage">
+    <div class="mdpage-head">
+      <div class="mdpage-title">气泡 Markdown 渲染</div>
+      <span class="badge-flow">M28-0</span>
+      <span class="hint">同一段成员回报：左边是现在（v1.13）的气泡，右边是改后。历史消息不迁移，升级后刷新即按新渲染显示。</span>
+    </div>
+
+    <div class="mdcols">
+      <div class="mdcol">
+        <div class="mdcol-head"><span class="chip">现状 · v1.13</span><span class="hint">标题/表格/列表原样显示</span></div>
+        <div class="msg" style="max-width:100%">
+          <div class="ava">开</div>
+          <div class="msgbody" style="flex:1 1 auto">
+            <div class="msghead"><span class="nm">代码开发</span><span>17:02</span></div>
+            <div class="bubble" style="max-width:100%">
+              <div class="raw">返修完成，门禁全绿。以下是逐条回报。
+
+## 状态
+
+<b>DONE_WITH_CONCERNS</b>（F1–F8 全部修完；唯一保留项：F1–F5 的<b>页面行为未做真实浏览器点验</b>）
+
+## 已完成（finding → 改法 → 证据）
+
+| # | 改法（现码行号） | 证据 |
+|:--|:--|:--|
+| F1 | 新增 rebuildRequestActive（web/console.js:955-959） | 7 组状态 × 在飞与否 + 逐 tick 时序 |
+| F2 | applyRebuildButtonState()（:981-987） | W13 静态锁四条断言 |
+
+- npm run build 0
+- npm test 1245 tests / 1244 pass
+- 删除 p3 四文件单跑 49/20/10/16 = 95</div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="mdcol">
+        <div class="mdcol-head"><span class="chip" style="border-color:color-mix(in srgb, var(--dsw-alias-state-business-primary) 45%, transparent);color:color-mix(in srgb, var(--dsw-alias-state-business-primary) 72%, var(--dsw-alias-label-primary))">目标 · M28-0</span><span class="hint">标题分层、表格、列表、引用、分隔线</span></div>
+        <div class="msg" style="max-width:100%">
+          <div class="ava">开</div>
+          <div class="msgbody" style="flex:1 1 auto">
+            <div class="msghead"><span class="nm">代码开发</span><span>17:02</span></div>
+            <div class="bubble" style="max-width:100%">
+              <div class="md">
+                <p class="md-p">返修完成，门禁全绿。以下是逐条回报。</p>
+                <div class="md-h" data-level="2" role="heading" aria-level="2">状态</div>
+                <p class="md-p"><strong>DONE_WITH_CONCERNS</strong>（F1–F8 全部修完；唯一保留项：F1–F5 的<strong>页面行为未做真实浏览器点验</strong>）</p>
+                <div class="md-h" data-level="2" role="heading" aria-level="2">已完成（finding → 改法 → 证据）</div>
+                <div class="md-table-wrap">
+                  <table class="md-table">
+                    <thead><tr><th style="text-align:left">#</th><th style="text-align:left">改法（现码行号）</th><th style="text-align:left">证据</th></tr></thead>
+                    <tbody>
+                      <tr><td><strong>F1</strong></td><td>新增 <code class="md-code">rebuildRequestActive</code>（<code class="md-code">web/console.js:955-959</code>）</td><td>7 组状态 × 在飞与否 + 逐 tick 时序</td></tr>
+                      <tr><td><strong>F2</strong></td><td><code class="md-code">applyRebuildButtonState()</code>（<code class="md-code">:981-987</code>）</td><td>W13 静态锁四条断言</td></tr>
+                    </tbody>
+                  </table>
+                </div>
+                <blockquote class="md-quote">唯一保留项：页面行为未做真实浏览器点验——建议收口前人工点一次。</blockquote>
+                <ul class="md-ul">
+                  <li><code class="md-code">npm run build</code> 0</li>
+                  <li><code class="md-code">npm test</code> 1245 tests / 1244 pass / 1 skip</li>
+                </ul>
+                <hr class="md-hr" />
+                <p class="md-p muted" style="font-size:11px">结论：<em class="md-em">可按此收口</em>，遗留项见上。</p>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="mdnotes">
+      <div class="mdnote"><b>渲染范围</b>标题 h1–h6、表格（含对齐与横向滚动）、有序/无序列表（2 层）、引用、分隔线、粗体/斜体/删除线、行内代码、围栏代码、链接、路径</div>
+      <div class="mdnote"><b>不做</b>图片、原始 HTML、脚注、数学公式、任务列表勾选交互、表格合并单元格</div>
+      <div class="mdnote"><b>安全</b>结构化解析 + React 文本节点，无 <span class="mono">dangerouslySetInnerHTML</span>；链接只放行 http(s)</div>
+    </div>
+  </div>
+</section>
+
+<script data-ux-theme-boot>/* 主题：默认亮色；#dark 用 DSH 的 body[data-ds-dark-theme] */
+if (location.hash === '#dark') document.body.setAttribute('data-ds-dark-theme', '');</script>
+<script src="./graph.js"></script>
+</body>
+</html>
