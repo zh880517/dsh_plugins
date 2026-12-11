@@ -437,6 +437,44 @@ describe('画布：空图 / 连线态 / 校验标红 / 多选 / a11y', () => {
     );
     expect(html).toContain('translate(13px, -3px) scale(0.8734)');
   });
+
+  // M28 用户反馈：多个出口要能在右边缘竖排，方便挑着连。
+  it('出口端口竖排：每条出边一枚（按 edges 顺序、带分支键），末尾多一个「添加出口」，end 节点没有端口', () => {
+    const html = render(React.createElement(FlowCanvasView, canvasProps({ graph: branching() })));
+    // branching()：n1(start) 1 条出边、n2(agent) 3 条出边、n3..n5(end) 0 条
+    expect(html.match(/data-port="outlet"/g)?.length).toBe(4);
+    expect(html.match(/data-port="add"/g)?.length).toBe(2);
+    // 分支键按 graph.edges 顺序落位（同源内从上到下就是 edges 顺序）
+    const order = [...html.matchAll(/data-branch="([^"]+)"/g)].map((match) => match[1]);
+    expect(order).toEqual(['default', 'default', 'pass', 'fail']);
+    // 同一节点内端口自下而上递增排列（跨节点各自重新居中，所以只比单个节点的切片）
+    const block = (nodeId: string): string => {
+      const start = html.indexOf(`data-node-id="${nodeId}"`);
+      const next = html.indexOf('data-node-id="', start + 1);
+      return html.slice(start, next < 0 ? undefined : next);
+    };
+    const topsOf = (nodeId: string): number[] =>
+      [...block(nodeId).matchAll(/class="ta-flow-anchor"[^>]*style="top:([\d.]+)px"/g)].map((match) => Number(match[1]));
+    const n2Tops = topsOf('n2');
+    expect(n2Tops.length).toBe(4);
+    for (let index = 1; index < n2Tops.length; index += 1) expect(n2Tops[index]!).toBeGreaterThan(n2Tops[index - 1]!);
+    // 整排以节点竖直中线对称（4 个端口 → 中线两侧各两个）
+    expect(n2Tops[0]! + n2Tops[3]!).toBeCloseTo(n2Tops[1]! + n2Tops[2]!, 6);
+    // 结束节点没有端口
+    expect((block('n3').match(/ta-flow-anchor/g) ?? []).length).toBe(0);
+    // 出口端口带分支文案（悬停显示），「添加出口」端口没有
+    expect(html.match(/class="ta-flow-port-label"/g)?.length).toBe(4);
+  });
+
+  it('从已有出口端口拖出 = 重连那条分支；端口把 edgeId 交给容器（源码护栏）', () => {
+    const canvas = fs.readFileSync(path.join(SRC, 'flow-canvas.tsx'), 'utf8');
+    expect(canvas).toContain('onAnchorPointerDown?.(node.id, { edgeId: port.edge?.id ?? null }, event)');
+    expect(canvas).toContain("data-port={port.edge === null ? 'add' : 'outlet'}");
+    const editor = fs.readFileSync(path.join(SRC, 'flow-editor.tsx'), 'utf8');
+    // startConnect 收到 edgeId 时走 startReconnect（只改 to，不新增边）
+    expect(editor).toContain('if (port !== undefined && port.edgeId !== null) {');
+    expect(editor).toContain('startReconnect(port.edgeId);');
+  });
 });
 
 // ———————————————— ③ 节点面板 ————————————————

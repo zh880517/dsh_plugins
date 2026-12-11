@@ -227,6 +227,7 @@ var ZH = {
 	"flow.node.addRole": "＋ 添加角色",
 	"flow.node.addRoleEmpty": "没有可添加的启用角色",
 	"flow.node.addOutlet": "＋ 添加出口",
+	"flow.port.outletTitle": "{key} → {target}",
 	"flow.node.addOutletHint": "与画布拖拽等价；连好后在「边属性」里改分支键与显示文案。",
 	"flow.node.addOutletEmpty": "没有可连的目标",
 	"flow.node.noOutlets": "该节点还没有出口；至少加一条并设为默认出口",
@@ -635,6 +636,7 @@ var EN = {
 	"flow.node.addRole": "＋ Add role",
 	"flow.node.addRoleEmpty": "No enabled roles to add",
 	"flow.node.addOutlet": "＋ Add outlet",
+	"flow.port.outletTitle": "{key} → {target}",
 	"flow.node.addOutletHint": "Equivalent to dragging on the canvas; edit the branch key and label in the edge panel afterwards.",
 	"flow.node.addOutletEmpty": "No connectable targets",
 	"flow.node.noOutlets": "This node has no outlets yet; add at least one and make it the default outlet",
@@ -1689,9 +1691,18 @@ button.ta-md-mention:focus-visible{outline:2px solid var(--dsw-alias-brand-prima
 .ta-flow-node-flag{position:absolute;left:-7px;top:-7px;display:flex;align-items:center;justify-content:center;
   width:16px;height:16px;border-radius:50%;font-size:10px;font-weight:700;
   background:var(--dsw-alias-state-error-primary);color:var(--dsw-alias-label-on-color)}
-.ta-flow-anchor{position:absolute;right:-6px;top:50%;width:12px;height:12px;margin-top:-6px;padding:0;
+.ta-flow-anchor{position:absolute;right:-6px;width:12px;height:12px;margin-top:-6px;padding:0;
   box-sizing:border-box;border-radius:50%;border:2px solid var(--dsw-alias-bg-base);
   background:var(--dsw-alias-border-l3);cursor:crosshair;opacity:0}
+/* 出口端口按分支竖排在右边缘：已有出口常驻半透明（挑着连），末尾「添加出口」虚线、悬停才显形 */
+.ta-flow-anchor[data-port="outlet"]{opacity:.55}
+.ta-flow-anchor[data-port="add"]{border-style:dashed}
+.ta-flow-port-label{position:absolute;left:calc(100% + 10px);transform:translateY(-50%);
+  max-width:88px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:0 5px;
+  border-radius:999px;background:var(--dsw-alias-bg-base);color:var(--dsw-alias-label-tertiary);
+  font-size:9px;line-height:1.5;opacity:0;pointer-events:none;transition:opacity .12s}
+.ta-flow-node:hover .ta-flow-port-label,.ta-flow-node[data-selected="true"] .ta-flow-port-label,
+.ta-flow-node[data-src="true"] .ta-flow-port-label{opacity:1}
 .ta-flow-node:hover .ta-flow-anchor,.ta-flow-node[data-selected="true"] .ta-flow-anchor,
 .ta-flow-node[data-src="true"] .ta-flow-anchor{opacity:1}
 .ta-flow-node[data-src="true"] .ta-flow-anchor{background:var(--dsw-alias-state-business-primary);
@@ -3649,9 +3660,10 @@ function nodeAtPoint(graph, point) {
 	return null;
 }
 /** 边的控制点计算（源 = 右锚点、目标 = 左锚点） */
-function edgeGeometry(fromNode, toNode) {
-	const x1 = fromNode.position.x + 168;
-	const y1 = fromNode.position.y + 32;
+function edgeGeometry(fromNode, toNode, fromAnchor) {
+	const start = fromAnchor ?? nodeOutletAnchor(fromNode);
+	const x1 = start.x;
+	const y1 = start.y;
 	const x2 = toNode.position.x;
 	const y2 = toNode.position.y + 32;
 	const back = x2 < x1 + 24;
@@ -3701,6 +3713,39 @@ function nodeInletAnchor(node) {
 		x: node.position.x,
 		y: node.position.y + 32
 	};
+}
+/** 节点右侧的端口数量 = 出边数 + 1（非 end 节点末尾多一个「＋ 添加出口」端口） */
+function outletPortCount(node, outletCount) {
+	return outletCount + (node.type === "end" ? 0 : 1);
+}
+/**
+* 第 `index` 个端口的竖向中心（相对节点顶边）：整排以节点竖直中线为轴对称分布，
+* 出边按 `graph.edges` 顺序从上到下，末尾是「添加出口」端口。
+*/
+function outletPortOffset(index, count) {
+	if (count <= 1) return 32;
+	return 32 + (index - (count - 1) / 2) * 16;
+}
+/** 第 `index` 个出口端口（连线起点，世界坐标） */
+function nodeOutletPortAnchor(node, index, count) {
+	return {
+		x: node.position.x + 168,
+		y: node.position.y + outletPortOffset(index, count)
+	};
+}
+/** 节点在当前图里的出边（顺序即端口从上到下的顺序） */
+function outletEdges(graph, nodeId) {
+	return graph.edges.filter((edge) => edge.from === nodeId);
+}
+/** 全部节点的出边索引（一次 O(E) 建表，画布按节点取端口用） */
+function outletEdgesByNode(graph) {
+	const map = /* @__PURE__ */ new Map();
+	for (const edge of graph.edges) {
+		const list = map.get(edge.from);
+		if (list === void 0) map.set(edge.from, [edge]);
+		else list.push(edge);
+	}
+	return map;
 }
 /** 加节点被拒 → 展示文案 */
 function addNodeRejectionText(code, t) {
@@ -3925,10 +3970,19 @@ function FlowCanvasView(props) {
 	const nodeById = new Map(graph.nodes.map((node) => [node.id, node]));
 	const multiSet = new Set(multi);
 	const roleName = props.roleName ?? ((roleId) => roleId);
+	const outletsByNode = outletEdgesByNode(graph);
+	const outletsOf = (nodeId) => outletsByNode.get(nodeId) ?? [];
 	const connectNode = connect === null ? void 0 : nodeById.get(connect.from);
 	const connectEdge = connect !== null && connect.fromEdge !== null ? graph.edges.find((edge) => edge.id === connect.fromEdge) : void 0;
 	const previewSource = connectEdge === void 0 ? connectNode : nodeById.get(connectEdge.from);
-	const previewStart = connect === null || previewSource === void 0 ? null : nodeOutletAnchor(previewSource);
+	const previewSourceOutlets = previewSource === void 0 ? [] : outletsOf(previewSource.id);
+	const previewPortCount = previewSource === void 0 ? 1 : outletPortCount(previewSource, previewSourceOutlets.length);
+	const previewPortIndex = (() => {
+		if (connect === null || connect.fromEdge === null) return previewSourceOutlets.length;
+		const index = previewSourceOutlets.findIndex((edge) => edge.id === connect.fromEdge);
+		return index < 0 ? previewSourceOutlets.length : index;
+	})();
+	const previewStart = connect === null || previewSource === void 0 ? null : nodeOutletPortAnchor(previewSource, previewPortIndex, previewPortCount);
 	const previewTarget = connect === null || connect.target === null ? void 0 : nodeById.get(connect.target);
 	const previewEnd = connect === null ? null : previewTarget === void 0 ? connect.cursor : nodeInletAnchor(previewTarget);
 	const nodeMeta = (node) => {
@@ -3981,7 +4035,8 @@ function FlowCanvasView(props) {
 		const fromNode = nodeById.get(edge.from);
 		const toNode = nodeById.get(edge.to);
 		if (fromNode === void 0 || toNode === void 0) return null;
-		const geometry = edgeGeometry(fromNode, toNode);
+		const siblings = outletsOf(edge.from);
+		const geometry = edgeGeometry(fromNode, toNode, nodeOutletPortAnchor(fromNode, Math.max(0, siblings.findIndex((entry) => entry.id === edge.id)), outletPortCount(fromNode, siblings.length)));
 		const selected = selection !== null && selection.kind === "edge" && selection.id === edge.id;
 		const invalid = invalidEdges.has(edge.id);
 		const stroke = invalid ? colors.error : selected || edge.isDefault === true ? colors.accent : colors.line;
@@ -4086,6 +4141,9 @@ function FlowCanvasView(props) {
 		const selected = selection !== null && selection.kind === "node" && selection.id === node.id;
 		const isSource = connect !== null && connect.from === node.id;
 		const isDropTarget = connect !== null && connect.target === node.id;
+		const outlets = outletsOf(node.id);
+		const portCount = outletPortCount(node, outlets.length);
+		const ports = node.type === "end" ? [] : [...outlets.map((edge) => ({ edge })), { edge: null }];
 		return /* @__PURE__ */ react.createElement("div", {
 			key: node.id,
 			className: "ta-flow-node",
@@ -4114,14 +4172,30 @@ function FlowCanvasView(props) {
 		}, /* @__PURE__ */ react.createElement("span", { className: "ta-flow-node-head" }, /* @__PURE__ */ react.createElement("span", { className: "ta-flow-node-title" }, nodeLabel(node)), t(`flow.node.type.${node.type}`) !== nodeLabel(node) && /* @__PURE__ */ react.createElement("span", { className: "ta-flow-node-type" }, t(`flow.node.type.${node.type}`))), nodeMeta(node) !== "" && /* @__PURE__ */ react.createElement("span", { className: "ta-flow-node-meta" }, nodeMeta(node)), invalidNodes.has(node.id) && /* @__PURE__ */ react.createElement("span", {
 			className: "ta-flow-node-flag",
 			"aria-hidden": "true"
-		}, "!"), node.type !== "end" && /* @__PURE__ */ react.createElement("button", {
-			type: "button",
-			className: "ta-flow-anchor",
-			"data-side": "out",
-			"aria-label": t("flow.node.addOutlet"),
-			title: t("flow.node.addOutlet"),
-			tabIndex: -1,
-			onPointerDown: (event) => props.onAnchorPointerDown?.(node.id, event)
+		}, "!"), ports.map((port, index) => {
+			const offset = outletPortOffset(index, portCount);
+			const target = port.edge === null ? void 0 : nodeById.get(port.edge.to);
+			const portTitle = port.edge === null ? t("flow.node.addOutlet") : t("flow.port.outletTitle", {
+				key: port.edge.branchKey,
+				target: target === void 0 ? "" : nodeLabel(target)
+			});
+			return /* @__PURE__ */ react.createElement(react.Fragment, { key: port.edge === null ? "add" : port.edge.id }, /* @__PURE__ */ react.createElement("button", {
+				type: "button",
+				className: "ta-flow-anchor",
+				"data-side": "out",
+				"data-port": port.edge === null ? "add" : "outlet",
+				"data-branch": port.edge === null ? void 0 : port.edge.branchKey,
+				"data-edge-id": port.edge === null ? void 0 : port.edge.id,
+				"aria-label": portTitle,
+				title: portTitle,
+				tabIndex: -1,
+				style: { top: offset },
+				onPointerDown: (event) => props.onAnchorPointerDown?.(node.id, { edgeId: port.edge?.id ?? null }, event)
+			}), port.edge !== null && /* @__PURE__ */ react.createElement("span", {
+				className: "ta-flow-port-label",
+				"aria-hidden": "true",
+				style: { top: offset }
+			}, port.edge.label ?? port.edge.branchKey));
 		}), isDropTarget && connect.drop !== null && /* @__PURE__ */ react.createElement("span", { className: "ta-flow-drop" }, dropBadge));
 	}), marquee !== null && /* @__PURE__ */ react.createElement("div", {
 		className: "ta-flow-marquee",
@@ -4351,12 +4425,12 @@ function FlowCanvas(props) {
 		props.onBeginNodeDrag(nodeId, flushed);
 		begin("node", event, nodeId);
 	};
-	const onAnchorPointerDown = (nodeId, event) => {
+	const onAnchorPointerDown = (nodeId, port, event) => {
 		if (panIfSpace(event)) return;
 		if (event.button !== 0) return;
 		event.preventDefault();
 		event.stopPropagation();
-		props.onConnectStart(nodeId);
+		props.onConnectStart(nodeId, port);
 		begin("connect", event, nodeId);
 	};
 	const onEdgePointerDown = (edgeId, event) => {
@@ -5400,10 +5474,15 @@ function FlowEditor(props) {
 		}));
 		setDrafts({});
 	};
-	const startConnect = (from) => {
+	const startConnect = (from, port) => {
+		if (port !== void 0 && port.edgeId !== null) {
+			startReconnect(port.edgeId);
+			return;
+		}
 		flushDrafts();
 		const node = editor.graph.nodes.find((entry) => entry.id === from);
 		if (node === void 0) return;
+		const outlets = outletEdges(editor.graph, from);
 		setEditor((prev) => ({
 			...prev,
 			selection: {
@@ -5416,7 +5495,7 @@ function FlowEditor(props) {
 		setConnect({
 			from,
 			fromEdge: null,
-			cursor: nodeOutletAnchor(node),
+			cursor: nodeOutletPortAnchor(node, outlets.length, outletPortCount(node, outlets.length)),
 			target: null,
 			drop: null,
 			reason: null

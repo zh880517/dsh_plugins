@@ -595,12 +595,18 @@ interface EditorState {
 
 **路径 A：拖拽锚点（主路径）**
 
+> **端口竖排（v1.14.2 修订）**：节点右边缘不再只有一枚锚点，而是**每个出口一枚端口**，按 `graph.edges`
+> 顺序从上到下竖排、以节点竖直中线对称分布（间距 16px），末尾多一枚虚线「＋ 添加出口」端口。
+> 已有出口端口常驻半透明可见、悬停/选中时显示分支文案（`label ?? branchKey`）；`end` 节点无端口。
+> **从已有出口端口拖出 = 重连那条分支**（只改 `to`，不新增边）；**从末尾「＋ 添加出口」端口拖出 = 新增出口**
+> （自动命名 + 首条自动默认，同下）。边的起笔点落在它自己的端口上，多条分支不再挤在同一点。
+
 | 阶段 | 触发 | 状态 | 表现 |
 |---|---|---|---|
-| idle | — | — | 锚点仅 hover/选中时显形 |
-| armed | `pointerdown` 节点右侧锚点 | `connect = { from, fromEdge?: edgeId, cursor }` | 源节点 `data-src`，锚点放大；工具条出现「正在连线 · Esc 取消」 |
+| idle | — | — | 已有出口端口常驻 `opacity:.55`；「添加出口」端口与端口文案 hover/选中时显形 |
+| armed | `pointerdown` 某个出口端口 | `connect = { from, fromEdge?: edgeId, cursor }`（`edgeId` 非空 = 重连该分支） | 源节点 `data-src`，端口放大；工具条出现「正在连线 · Esc 取消」/「正在重新连接 · Esc 取消」 |
 | 移动 | `pointermove` | 同上 | `elementFromPoint` 命中最近 `.ta-flow-node`：合法 → `data-drop="ok"`（绿环 + 「可连接 · 松开完成」）；非法 → `data-drop="bad"`（红环 + 原因徽标） |
-| 落下 | `pointerup` 命中节点 | → `canConnect()` | 通过 → 加边/改边、选中、压历史；不通过 → toast 原因 |
+| 落下 | `pointerup` 命中节点 | `fromEdge` 非空 → `reconnectEdge()`；否则 `canConnect()` | 通过 → 改边/加边、选中、压历史（每节点一条）；不通过 → toast 原因 |
 | 取消 | `pointerup` 空白 / `Esc` / 右键 | idle | 无副作用（重连时还原原边） |
 
 **路径 B：面板添加（键盘/读屏可达，等价）**
@@ -1300,3 +1306,24 @@ export type MarkdownInline =
 | §12.3 | 删除清单含 `tools-reset.test.ts` | 该文件**未删除**：`teamagents_reset_team` 保留并被重写（去掉 pipeline 分支），测试仍绿 |
 | §18.4 | 表格分隔行 `{3,}` 连字符；行短补齐 | 分隔行**每列 ≥1 连字符**（GFM）；**表头列数 ≥ 分隔行列数**（否则按段落），缺的分隔列对齐按 `left`；表头定列数，行短补齐、行多截断 |
 | §18.5 | `para` 渲染成 `<div>` | 实际是 **`<p class="ta-md-para">`**；空引用丢弃（不渲染空 `<blockquote>`）、CRLF/裸 CR 归一 `\n`（见 design §35.7） |
+
+
+## 20. v1.14.2 修订：出口端口竖排（2026-12-11 用户反馈）
+
+> 用户原话：「我希望多个出口端口可以垂直排列显示，这样我可以方便选择节点连接」。
+
+**改了什么**（实现见 `ui/flow-logic.ts` 的 `outletPort*` 与 `ui/flow-canvas.tsx` 的端口渲染）：
+
+| # | 项 | 口径 |
+|---|---|---|
+| 1 | 端口数量 | 每个出口一枚端口（按 `graph.edges` 顺序），非 `end` 节点末尾再加一枚虚线「＋ 添加出口」端口；`end` 节点零端口 |
+| 2 | 排布 | 右边缘竖排，以节点竖直中线对称，间距 `OUTLET_PORT_GAP = 16px`；端口常驻半透明（出口）／悬停显形（添加），悬停与选中时在端口外侧显示分支文案 `label ?? branchKey` |
+| 3 | 拖已有出口端口 | **重连该分支**：`connect.fromEdge = 该边 id` → `reconnectEdge()`，只改 `to`、不新增边、不改 `branchKey` |
+| 4 | 拖末尾虚线端口 | **新增出口**：`connect.fromEdge = null` → `connectNodes()`，自动命名 + 首条自动默认（同 §8.9） |
+| 5 | 边的起笔点 | `edgeGeometry(from, to, anchor)` 支持显式起点；每条边从**自己的端口**出发，不再全部挤在节点右边缘中点 |
+| 6 | 悬停文案 | 端口 `title` = `{分支键} → {目标标题}`（`flow.port.outletTitle`）；「添加出口」端口沿用 `flow.node.addOutlet` |
+| 7 | 未变的约束 | `canConnect` 五拒绝、同源唯一、默认出口不变式、面板「＋ 添加出口」等价路径、键盘可达路径全部照旧 |
+
+**新增类名**：`.ta-flow-port-label`（出口文案胶囊）；`.ta-flow-anchor[data-port="outlet"|"add"]` 变体用于区分常驻/虚线。
+
+**测试**：`flow-graph-ops.test.ts` 新增 5 例（端口数、对称间距、锚点坐标、出边分组顺序、显式起点几何）；`flow-editor-render.test.ts` 新增 2 例（竖排渲染与分支键顺序、端口的 `edgeId` 交接与编辑器分派）。

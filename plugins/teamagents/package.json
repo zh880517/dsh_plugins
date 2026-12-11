@@ -1,6 +1,6 @@
 {
   "name": "@teamagents/dsh-plugin",
-  "version": "1.14.1",
+  "version": "1.14.2",
   "private": true,
   "type": "module",
   "description": "把一个普通会话升级成角色化多 Agent 群聊：任务组二分——普通任务组 = 角色阵容 + 团队约定（Lead 自由派发、无闸门），流程任务组 = 一张流程图（画布编辑器、节点绑定角色、默认出口、分支由 Lead 判断、节点执行状态条）；角色绑定 Agent preset 获得专属技能与工具集，@成员定向协作，会话临时目录与产物识别",

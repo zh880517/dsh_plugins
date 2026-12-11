@@ -26,6 +26,10 @@ import {
   nodeInletAnchor,
   nodeLabel,
   nodeOutletAnchor,
+  nodeOutletPortAnchor,
+  outletEdgesByNode,
+  outletPortCount,
+  outletPortOffset,
   screenToWorld,
   type FlowPoint,
   type FlowRect,
@@ -141,7 +145,8 @@ export interface FlowCanvasViewProps {
   rootRef?: React.Ref<HTMLDivElement>;
   onNodePointerDown?: (nodeId: string, event: React.PointerEvent<HTMLDivElement>) => void;
   onNodeKeyDown?: (nodeId: string, event: React.KeyboardEvent<HTMLDivElement>) => void;
-  onAnchorPointerDown?: (nodeId: string, event: React.PointerEvent<HTMLButtonElement>) => void;
+  /** 出口端口按下：`port.edgeId` 非空 = 从该分支重连（只改 `to`）；`null` = 新增出口 */
+  onAnchorPointerDown?: (nodeId: string, port: { edgeId: string | null }, event: React.PointerEvent<HTMLButtonElement>) => void;
   onEdgePointerDown?: (edgeId: string, event: React.PointerEvent<Element>) => void;
   onEdgeDoubleClick?: (edgeId: string) => void;
   onEdgeHandlePointerDown?: (edgeId: string, event: React.PointerEvent<HTMLButtonElement>) => void;
@@ -170,11 +175,21 @@ export function FlowCanvasView(props: FlowCanvasViewProps): React.ReactElement {
   const nodeById = new Map(graph.nodes.map((node) => [node.id, node]));
   const multiSet = new Set(multi);
   const roleName = props.roleName ?? ((roleId: string) => roleId);
+  const outletsByNode = outletEdgesByNode(graph);
+  const outletsOf = (nodeId: string): FlowEdge[] => outletsByNode.get(nodeId) ?? [];
   const connectNode = connect === null ? undefined : nodeById.get(connect.from);
   const connectEdge = connect !== null && connect.fromEdge !== null ? graph.edges.find((edge) => edge.id === connect.fromEdge) : undefined;
-  // 重连的预览从「边的源节点右锚点」出发；新连线从被按下的锚点出发
+  // 重连的预览从「被重连那条边自己的端口」出发；新连线从末尾的「＋ 添加出口」端口出发
   const previewSource = connectEdge === undefined ? connectNode : nodeById.get(connectEdge.from);
-  const previewStart = connect === null || previewSource === undefined ? null : nodeOutletAnchor(previewSource);
+  const previewSourceOutlets = previewSource === undefined ? [] : outletsOf(previewSource.id);
+  const previewPortCount = previewSource === undefined ? 1 : outletPortCount(previewSource, previewSourceOutlets.length);
+  const previewPortIndex = (() => {
+    if (connect === null || connect.fromEdge === null) return previewSourceOutlets.length; // 添加出口端口
+    const index = previewSourceOutlets.findIndex((edge) => edge.id === connect.fromEdge);
+    return index < 0 ? previewSourceOutlets.length : index;
+  })();
+  const previewStart =
+    connect === null || previewSource === undefined ? null : nodeOutletPortAnchor(previewSource, previewPortIndex, previewPortCount);
   const previewTarget = connect === null || connect.target === null ? undefined : nodeById.get(connect.target);
   const previewEnd = connect === null ? null : previewTarget === undefined ? connect.cursor : nodeInletAnchor(previewTarget);
 
@@ -223,7 +238,11 @@ export function FlowCanvasView(props: FlowCanvasViewProps): React.ReactElement {
             const fromNode = nodeById.get(edge.from);
             const toNode = nodeById.get(edge.to);
             if (fromNode === undefined || toNode === undefined) return null;
-            const geometry = edgeGeometry(fromNode, toNode);
+            // 边的起点落在它自己的端口上（多个出口竖排后，线从各自的端口出发）
+            const siblings = outletsOf(edge.from);
+            const portIndex = Math.max(0, siblings.findIndex((entry) => entry.id === edge.id));
+            const portCount = outletPortCount(fromNode, siblings.length);
+            const geometry = edgeGeometry(fromNode, toNode, nodeOutletPortAnchor(fromNode, portIndex, portCount));
             const selected = selection !== null && selection.kind === 'edge' && selection.id === edge.id;
             const invalid = invalidEdges.has(edge.id);
             // §11.1-6：默认出口虚线也走强调色（不是普通线色）
@@ -343,6 +362,10 @@ export function FlowCanvasView(props: FlowCanvasViewProps): React.ReactElement {
           const selected = selection !== null && selection.kind === 'node' && selection.id === node.id;
           const isSource = connect !== null && connect.from === node.id;
           const isDropTarget = connect !== null && connect.target === node.id;
+          // 出口端口：每个出边一枚（按 graph.edges 顺序从上到下），非 end 节点末尾再加一枚「＋ 添加出口」
+          const outlets = outletsOf(node.id);
+          const portCount = outletPortCount(node, outlets.length);
+          const ports = node.type === 'end' ? [] : [...outlets.map((edge) => ({ edge })), { edge: null }];
           return (
             <div
               key={node.id}
@@ -379,17 +402,39 @@ export function FlowCanvasView(props: FlowCanvasViewProps): React.ReactElement {
                   !
                 </span>
               )}
-              {node.type !== 'end' && (
-                <button
-                  type="button"
-                  className="ta-flow-anchor"
-                  data-side="out"
-                  aria-label={t('flow.node.addOutlet')}
-                  title={t('flow.node.addOutlet')}
-                  tabIndex={-1}
-                  onPointerDown={(event) => props.onAnchorPointerDown?.(node.id, event)}
-                />
-              )}
+              {ports.map((port, index) => {
+                const offset = outletPortOffset(index, portCount);
+                const target = port.edge === null ? undefined : nodeById.get(port.edge.to);
+                const portTitle =
+                  port.edge === null
+                    ? t('flow.node.addOutlet')
+                    : t('flow.port.outletTitle', {
+                        key: port.edge.branchKey,
+                        target: target === undefined ? '' : nodeLabel(target),
+                      });
+                return (
+                  <React.Fragment key={port.edge === null ? 'add' : port.edge.id}>
+                    <button
+                      type="button"
+                      className="ta-flow-anchor"
+                      data-side="out"
+                      data-port={port.edge === null ? 'add' : 'outlet'}
+                      data-branch={port.edge === null ? undefined : port.edge.branchKey}
+                      data-edge-id={port.edge === null ? undefined : port.edge.id}
+                      aria-label={portTitle}
+                      title={portTitle}
+                      tabIndex={-1}
+                      style={{ top: offset }}
+                      onPointerDown={(event) => props.onAnchorPointerDown?.(node.id, { edgeId: port.edge?.id ?? null }, event)}
+                    />
+                    {port.edge !== null && (
+                      <span className="ta-flow-port-label" aria-hidden="true" style={{ top: offset }}>
+                        {port.edge.label ?? port.edge.branchKey}
+                      </span>
+                    )}
+                  </React.Fragment>
+                );
+              })}
               {isDropTarget && connect.drop !== null && <span className="ta-flow-drop">{dropBadge}</span>}
             </div>
           );
@@ -518,7 +563,7 @@ export interface FlowCanvasProps extends Omit<
   onEndNodeDrag: (moved: boolean) => void;
   onMarqueeChange: (rect: FlowRect | null) => void;
   onMarqueeEnd: (rect: FlowRect) => void;
-  onConnectStart: (from: string) => void;
+  onConnectStart: (from: string, port?: { edgeId: string | null }) => void;
   onConnectMove: (world: FlowPoint, target: string | null) => void;
   onConnectDrop: (target: string | null) => void;
   onConnectCancel: () => void;
@@ -721,12 +766,16 @@ export function FlowCanvas(props: FlowCanvasProps): React.ReactElement {
     begin('node', event, nodeId);
   };
 
-  const onAnchorPointerDown = (nodeId: string, event: React.PointerEvent<HTMLButtonElement>): void => {
+  const onAnchorPointerDown = (
+    nodeId: string,
+    port: { edgeId: string | null },
+    event: React.PointerEvent<HTMLButtonElement>,
+  ): void => {
     if (panIfSpace(event)) return;
     if (event.button !== 0) return;
     event.preventDefault();
     event.stopPropagation();
-    props.onConnectStart(nodeId);
+    props.onConnectStart(nodeId, port);
     begin('connect', event, nodeId);
   };
 

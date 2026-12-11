@@ -17,6 +17,15 @@ import {
   setEdgeBranchKey,
   setEdgeDefault,
   undoHistory,
+  outletPortCount,
+  OUTLET_PORT_GAP,
+  outletPortOffset,
+  nodeOutletPortAnchor,
+  outletEdgesByNode,
+  outletEdges,
+  edgeGeometry,
+  NODE_HEIGHT,
+  NODE_WIDTH,
   FLOW_HISTORY_LIMIT,
   FLOW_EDGE_LIMIT,
   FLOW_NODE_LIMIT,
@@ -388,5 +397,63 @@ describe('确定性（同一输入两次结果一致）', () => {
     const la = autoLayout(graph);
     const lb = autoLayout(graph);
     expect(la).toEqual(lb);
+  });
+});
+
+// 出口端口几何（M28 用户反馈：多个出口在右边缘竖排，挑着连）
+describe('出口端口：竖排几何与端口↔分支的对应', () => {
+  const anchorNode = (): FlowNode => node('n1', 'agent', { title: '代码开发' });
+
+  it('端口数 = 出边数 + 1（非 end 多一个「添加出口」）；end 节点没有端口', () => {
+    expect(outletPortCount(anchorNode(), 0)).toBe(1);
+    expect(outletPortCount(anchorNode(), 3)).toBe(4);
+    expect(outletPortCount(node('n9', 'end'), 0)).toBe(0);
+  });
+
+  it('端口以节点竖直中线对称分布，间距 = OUTLET_PORT_GAP', () => {
+    expect(outletPortOffset(0, 1)).toBe(NODE_HEIGHT / 2);
+    const offsets = [0, 1, 2].map((index) => outletPortOffset(index, 3));
+    expect(offsets[1]! - offsets[0]!).toBe(OUTLET_PORT_GAP);
+    expect(offsets[2]! - offsets[1]!).toBe(OUTLET_PORT_GAP);
+    // 中线对称
+    expect(offsets[0]! + offsets[2]!).toBeCloseTo(NODE_HEIGHT, 6);
+  });
+
+  it('端口锚点贴在节点右边缘，y 随端口序号变化', () => {
+    const target = anchorNode();
+    const first = nodeOutletPortAnchor(target, 0, 3);
+    const last = nodeOutletPortAnchor(target, 2, 3);
+    expect(first.x).toBe(target.position.x + NODE_WIDTH);
+    expect(last.x).toBe(first.x);
+    expect(last.y - first.y).toBe(OUTLET_PORT_GAP * 2);
+  });
+
+  it('出边按 graph.edges 顺序分组（端口从上到下的顺序就是它）', () => {
+    const graph: FlowGraph = {
+      nodes: [node('n1', 'agent'), node('n2', 'end'), node('n3', 'end')],
+      edges: [
+        { id: 'e1', from: 'n1', to: 'n2', branchKey: 'default', isDefault: true },
+        { id: 'e2', from: 'n1', to: 'n3', branchKey: 'pass' },
+        { id: 'e3', from: 'n3', to: 'n2', branchKey: 'late' },
+      ],
+    };
+    const byNode = outletEdgesByNode(graph);
+    expect((byNode.get('n1') ?? []).map((edge) => edge.id)).toEqual(['e1', 'e2']);
+    expect((byNode.get('n3') ?? []).map((edge) => edge.id)).toEqual(['e3']);
+    expect(outletEdges(graph, 'n1').map((edge) => edge.branchKey)).toEqual(['default', 'pass']);
+  });
+
+  it('edgeGeometry 可用显式起点：线从各自的端口出发，而不是永远从节点中线', () => {
+    const graph: FlowGraph = {
+      nodes: [node('n1', 'agent'), node('n2', 'end')],
+      edges: [{ id: 'e1', from: 'n1', to: 'n2', branchKey: 'default', isDefault: true }],
+    };
+    const from = graph.nodes[0]!;
+    const to = graph.nodes[1]!;
+    const centered = edgeGeometry(from, to);
+    const port = edgeGeometry(from, to, nodeOutletPortAnchor(from, 0, 3));
+    expect(centered.y1).toBe(from.position.y + NODE_HEIGHT / 2);
+    expect(port.y1).toBe(outletPortOffset(0, 3) + from.position.y);
+    expect(port.y1).not.toBe(centered.y1);
   });
 });

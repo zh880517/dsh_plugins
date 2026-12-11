@@ -41,7 +41,10 @@ import {
   nodeInletAnchor,
   nodeLabel,
   nodeOutletAnchor,
+  nodeOutletPortAnchor,
   nodesInRect,
+  outletEdges,
+  outletPortCount,
   patchEdge,
   patchNode,
   reconnectEdge,
@@ -735,14 +738,27 @@ export function FlowEditor(props: FlowEditorProps): React.ReactElement {
 
   // ———————— 连线（§8.8） ————————
 
-  const startConnect = (from: string): void => {
+  const startConnect = (from: string, port?: { edgeId: string | null }): void => {
+    // 从某个已有出口端口拖出 = 重连那条分支（只改 to）；从末尾「＋ 添加出口」端口拖出 = 新增出口
+    if (port !== undefined && port.edgeId !== null) {
+      startReconnect(port.edgeId);
+      return;
+    }
     flushDrafts();
     const node = editor.graph.nodes.find((entry) => entry.id === from);
     if (node === undefined) return;
+    const outlets = outletEdges(editor.graph, from);
     setEditor((prev) => ({ ...prev, selection: { kind: 'node', id: from } }));
     setMulti([]);
     setDrafts({});
-    setConnect({ from, fromEdge: null, cursor: nodeOutletAnchor(node), target: null, drop: null, reason: null });
+    setConnect({
+      from,
+      fromEdge: null,
+      cursor: nodeOutletPortAnchor(node, outlets.length, outletPortCount(node, outlets.length)),
+      target: null,
+      drop: null,
+      reason: null,
+    });
   };
 
   const startReconnect = (edgeId: string): void => {

@@ -750,9 +750,18 @@ button.ta-md-mention:focus-visible{outline:2px solid var(--dsw-alias-brand-prima
 .ta-flow-node-flag{position:absolute;left:-7px;top:-7px;display:flex;align-items:center;justify-content:center;
   width:16px;height:16px;border-radius:50%;font-size:10px;font-weight:700;
   background:var(--dsw-alias-state-error-primary);color:var(--dsw-alias-label-on-color)}
-.ta-flow-anchor{position:absolute;right:-6px;top:50%;width:12px;height:12px;margin-top:-6px;padding:0;
+.ta-flow-anchor{position:absolute;right:-6px;width:12px;height:12px;margin-top:-6px;padding:0;
   box-sizing:border-box;border-radius:50%;border:2px solid var(--dsw-alias-bg-base);
   background:var(--dsw-alias-border-l3);cursor:crosshair;opacity:0}
+/* 出口端口按分支竖排在右边缘：已有出口常驻半透明（挑着连），末尾「添加出口」虚线、悬停才显形 */
+.ta-flow-anchor[data-port="outlet"]{opacity:.55}
+.ta-flow-anchor[data-port="add"]{border-style:dashed}
+.ta-flow-port-label{position:absolute;left:calc(100% + 10px);transform:translateY(-50%);
+  max-width:88px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:0 5px;
+  border-radius:999px;background:var(--dsw-alias-bg-base);color:var(--dsw-alias-label-tertiary);
+  font-size:9px;line-height:1.5;opacity:0;pointer-events:none;transition:opacity .12s}
+.ta-flow-node:hover .ta-flow-port-label,.ta-flow-node[data-selected="true"] .ta-flow-port-label,
+.ta-flow-node[data-src="true"] .ta-flow-port-label{opacity:1}
 .ta-flow-node:hover .ta-flow-anchor,.ta-flow-node[data-selected="true"] .ta-flow-anchor,
 .ta-flow-node[data-src="true"] .ta-flow-anchor{opacity:1}
 .ta-flow-node[data-src="true"] .ta-flow-anchor{background:var(--dsw-alias-state-business-primary);

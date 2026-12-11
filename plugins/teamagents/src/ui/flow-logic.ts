@@ -892,9 +892,10 @@ export interface FlowEdgeGeometry {
 }
 
 /** 边的控制点计算（源 = 右锚点、目标 = 左锚点） */
-export function edgeGeometry(fromNode: FlowNode, toNode: FlowNode): FlowEdgeGeometry {
-  const x1 = fromNode.position.x + NODE_WIDTH;
-  const y1 = fromNode.position.y + NODE_HEIGHT / 2;
+export function edgeGeometry(fromNode: FlowNode, toNode: FlowNode, fromAnchor?: FlowPoint): FlowEdgeGeometry {
+  const start = fromAnchor ?? nodeOutletAnchor(fromNode);
+  const x1 = start.x;
+  const y1 = start.y;
   const x2 = toNode.position.x;
   const y2 = toNode.position.y + NODE_HEIGHT / 2;
   const back = x2 < x1 + 24;
@@ -942,6 +943,46 @@ export function nodeOutletAnchor(node: FlowNode): FlowPoint {
 
 export function nodeInletAnchor(node: FlowNode): FlowPoint {
   return { x: node.position.x, y: node.position.y + NODE_HEIGHT / 2 };
+}
+
+// ———————— 出口端口（M28 反馈：多个出口要能在右边缘竖排，挑着连） ————————
+
+/** 相邻出口端口的竖向间距（px） */
+export const OUTLET_PORT_GAP = 16;
+
+/** 节点右侧的端口数量 = 出边数 + 1（非 end 节点末尾多一个「＋ 添加出口」端口） */
+export function outletPortCount(node: FlowNode, outletCount: number): number {
+  return outletCount + (node.type === 'end' ? 0 : 1);
+}
+
+/**
+ * 第 `index` 个端口的竖向中心（相对节点顶边）：整排以节点竖直中线为轴对称分布，
+ * 出边按 `graph.edges` 顺序从上到下，末尾是「添加出口」端口。
+ */
+export function outletPortOffset(index: number, count: number): number {
+  if (count <= 1) return NODE_HEIGHT / 2;
+  return NODE_HEIGHT / 2 + (index - (count - 1) / 2) * OUTLET_PORT_GAP;
+}
+
+/** 第 `index` 个出口端口（连线起点，世界坐标） */
+export function nodeOutletPortAnchor(node: FlowNode, index: number, count: number): FlowPoint {
+  return { x: node.position.x + NODE_WIDTH, y: node.position.y + outletPortOffset(index, count) };
+}
+
+/** 节点在当前图里的出边（顺序即端口从上到下的顺序） */
+export function outletEdges(graph: FlowGraph, nodeId: string): FlowEdge[] {
+  return graph.edges.filter((edge) => edge.from === nodeId);
+}
+
+/** 全部节点的出边索引（一次 O(E) 建表，画布按节点取端口用） */
+export function outletEdgesByNode(graph: FlowGraph): Map<string, FlowEdge[]> {
+  const map = new Map<string, FlowEdge[]>();
+  for (const edge of graph.edges) {
+    const list = map.get(edge.from);
+    if (list === undefined) map.set(edge.from, [edge]);
+    else list.push(edge);
+  }
+  return map;
 }
 
 // ———————— §8.4 / §8.10 图编辑操作（不可变；编辑器 applyGraph 的输入） ————————
