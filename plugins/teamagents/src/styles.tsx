@@ -803,6 +803,25 @@ button.ta-md-mention:focus-visible{outline:2px solid var(--dsw-alias-brand-prima
   font-size:11.5px;line-height:1.35;text-align:left;cursor:pointer}
 .ta-flow-addmenu-item:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover-solid)}
 .ta-flow-addmenu-item:disabled{opacity:.45;cursor:default}
+/* 右键菜单（v1.14.4）：删除 / 复制 / 粘贴 + 「添加节点」二级菜单 */
+.ta-flow-menu{position:absolute;z-index:12;display:flex;flex-direction:column;gap:2px;min-width:168px;padding:6px;
+  border:1px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-md, 12px);
+  background:var(--dsw-alias-bg-layer-1);box-shadow:0 8px 24px rgb(0 0 0 / 35%)}
+.ta-flow-menu-item{display:flex;align-items:center;gap:8px;padding:5px 8px;border:none;
+  border-radius:var(--dsw-radius-sm, 8px);background:transparent;color:var(--dsw-alias-label-primary);
+  font-family:inherit;font-size:11.5px;line-height:1.35;text-align:left;white-space:nowrap;cursor:pointer}
+.ta-flow-menu-item:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover-solid)}
+.ta-flow-menu-item:disabled{opacity:.45;cursor:default}
+.ta-flow-menu-item[data-danger="true"]{color:var(--dsw-alias-state-error-primary)}
+.ta-flow-menu-count{margin-left:auto;padding:0 5px;border-radius:999px;background:var(--dsw-alias-bg-layer-3);
+  color:var(--dsw-alias-label-secondary);font-size:9.5px;font-variant-numeric:tabular-nums}
+.ta-flow-menu-sep{height:1px;margin:3px 4px;background:var(--dsw-alias-border-l1)}
+.ta-flow-menu-group{position:relative}
+.ta-flow-menu-arrow{margin-left:auto;font-size:10px;color:var(--dsw-alias-label-tertiary)}
+.ta-flow-menu-sub{position:absolute;left:100%;top:-6px;margin-left:4px;display:flex;flex-direction:column;
+  gap:2px;min-width:140px;padding:6px;border:1px solid var(--dsw-alias-border-l2);
+  border-radius:var(--dsw-radius-md, 12px);background:var(--dsw-alias-bg-layer-1);
+  box-shadow:0 8px 24px rgb(0 0 0 / 35%)}
 /* 右：属性面板（组信息 / 节点 / 边 / 多选互斥；固定 330px） */
 .ta-flow-inspector{display:flex;flex-direction:column;gap:10px;width:330px;flex:none;min-height:0;
   overflow-y:auto;padding:10px;border-left:1px solid var(--dsw-alias-border-l1);

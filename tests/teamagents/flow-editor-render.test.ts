@@ -26,7 +26,7 @@ import {
   type FlowEditorProps,
   type FlowToolbarViewProps,
 } from '../../plugins/teamagents/src/ui/flow-editor.js';
-import { FlowCanvasView, FlowLibraryView, type FlowCanvasViewProps } from '../../plugins/teamagents/src/ui/flow-canvas.js';
+import { FlowCanvasView, FlowContextMenuView, FlowLibraryView, type FlowCanvasViewProps } from '../../plugins/teamagents/src/ui/flow-canvas.js';
 import { FlowInspectorView, type FlowInspectorViewProps } from '../../plugins/teamagents/src/ui/flow-inspector.js';
 import {
   FLOW_EDGE_LIMIT,
@@ -1245,3 +1245,91 @@ function toolbarProps(overrides: Partial<FlowToolbarViewProps> = {}): FlowToolba
     ...overrides,
   };
 }
+
+// 右键菜单（v1.14.4）：删除 / 复制 / 粘贴 + 「添加节点」二级菜单
+describe('右键菜单', () => {
+  const menuState = (overrides: Partial<{ kind: 'node' | 'edge' | 'canvas'; id: string | null }> = {}) => ({
+    screen: { x: 40, y: 60 },
+    world: { x: 200, y: 300 },
+    target: { kind: 'node' as const, id: 'n2', ...overrides },
+  });
+
+  /** 菜单项的开标签（标签后面可能还有子节点，不能用「>label</button>」定位） */
+  const attrsOf = (html: string, label: string): string => {
+    const at = html.indexOf('>' + label);
+    expect(at, `缺少菜单项「${label}」`).toBeGreaterThan(-1);
+    const start = html.lastIndexOf('<button', at);
+    return html.slice(start, html.indexOf('>', start) + 1);
+  };
+
+  function menuProps(overrides: Record<string, unknown> = {}): Parameters<typeof FlowContextMenuView>[0] {
+    return {
+      t: tr(),
+      menu: menuState(),
+      selectedCount: 1,
+      canDelete: true,
+      canCopy: true,
+      canPaste: true,
+      canAdd: true,
+      startExists: true,
+      submenuOpen: false,
+      ...overrides,
+    } as Parameters<typeof FlowContextMenuView>[0];
+  }
+
+  it('四项：删除 / 复制 / 粘贴 / 添加节点（二级菜单默认收起）', () => {
+    const html = render(React.createElement(FlowContextMenuView, menuProps()));
+    for (const label of ['删除', '复制', '粘贴', '添加节点']) expect(html, label).toContain(label);
+    expect(html).toContain('aria-haspopup="menu"');
+    expect(html).toContain('aria-expanded="false"');
+    expect(html).not.toContain('ta-flow-menu-sub');
+    // 定位用屏幕坐标（相对画布）
+    expect(html).toContain('left:40px');
+    expect(html).toContain('top:60px');
+  });
+
+  it('二级菜单展开：四类节点，已有开始节点时「开始」置灰', () => {
+    const html = render(React.createElement(FlowContextMenuView, menuProps({ submenuOpen: true })));
+    expect(html).toContain('ta-flow-menu-sub');
+    expect(html).toContain('aria-expanded="true"');
+    for (const label of ['开始', 'Agent 节点', '判断节点', '结束']) expect(html, label).toContain(label);
+    expect(html).toContain('data-type="start"');
+    // 开始已有 → 置灰 + 原因
+    const startButton = html.slice(html.indexOf('data-type="start"'));
+    expect(startButton.slice(0, 200)).toContain('disabled=""');
+    expect(html).toContain('已有开始节点');
+  });
+
+  it('置灰规则：画布空白不能删除/复制、剪贴板空不能粘贴、节点满不能添加', () => {
+    const canvas = render(
+      React.createElement(FlowContextMenuView, menuProps({ menu: menuState({ kind: 'canvas', id: null }), canDelete: false, canCopy: false })),
+    );
+    expect(attrsOf(canvas, '删除')).toContain('disabled=""');
+    expect(attrsOf(canvas, '复制')).toContain('disabled=""');
+
+    const noClipboard = render(React.createElement(FlowContextMenuView, menuProps({ canPaste: false })));
+    expect(attrsOf(noClipboard, '粘贴')).toContain('disabled=""');
+    expect(noClipboard).toContain('剪贴板是空的');
+
+    const full = render(React.createElement(FlowContextMenuView, menuProps({ canAdd: false, submenuOpen: true })));
+    expect(attrsOf(full, '添加节点')).toContain('disabled=""');
+    expect(full).not.toContain('ta-flow-menu-sub');
+  });
+
+  it('多选复制显示数量徽标；画布把命中对象（node/edge/canvas）与世界坐标交给容器（源码护栏）', () => {
+    const multi = render(React.createElement(FlowContextMenuView, menuProps({ selectedCount: 3 })));
+    expect(multi).toContain('ta-flow-menu-count');
+    expect(multi).toContain('>3</span>');
+
+    const canvas = fs.readFileSync(path.join(SRC, 'flow-canvas.tsx'), 'utf8');
+    expect(canvas).toContain("element?.closest?.('.ta-flow-node')");
+    expect(canvas).toContain("element?.closest?.('[data-edge-hit], [data-edge-label]')");
+    expect(canvas).toContain('props.onContextMenu({ screen, world: screenToWorld(props.view, screen.x, screen.y), target })');
+    const editor = fs.readFileSync(path.join(SRC, 'flow-editor.tsx'), 'utf8');
+    // 四项都接到编辑器：删除/复制/粘贴/添加节点
+    expect(editor).toContain('onContextMenuDelete={contextDelete}');
+    expect(editor).toContain('onContextMenuCopy={contextCopy}');
+    expect(editor).toContain('onContextMenuPaste={contextPaste}');
+    expect(editor).toContain('onContextMenuAddNode={contextAddNode}');
+  });
+});

@@ -1350,3 +1350,27 @@ export type MarkdownInline =
 
 **测试**：`flow-editor-render.test.ts` 的 P2-1 用例改为「名称空**不**禁用保存」，另加一例钉住「聚焦 + toast +
 不置 saveBlocked」的源码契约（`flow.editor.nameMissing` 行内红字与 toast 共用同一键）。
+
+
+## 22. v1.14.4 修订：画布右键菜单（2026-12-11 用户反馈）
+
+> 用户原话：「添加一下右键编辑菜单（删除、复制、粘贴、添加节点，添加节点需要二级菜单）」。
+
+**交互口径**（实现：`ui/flow-canvas.tsx` 的 `FlowContextMenuView` + `ui/flow-editor.tsx` 的 `context*` 处理 + `ui/flow-logic.ts` 的 `copyNodes` / `pasteNodes`）：
+
+| # | 项 | 口径 |
+|---|---|---|
+| 1 | 打开 | 画布 `contextmenu`：命中节点 → 选中该节点（若已在多选里保留多选）；命中边 → 选中该边；空白 → 不改选区。**连线中右键仍是取消连线**，不开菜单 |
+| 2 | 删除 | 节点（含相连边；多选时批量）/ 边；`end`/`start` 无特殊处理，走既有删除语义与确认弹层 |
+| 3 | 复制 | 编辑器内剪贴板（不碰系统剪贴板）：`copyNodes(graph, ids)` 只带**两端都在选区内**的边；toast「已复制 N 个节点」 |
+| 4 | 粘贴 | `pasteNodes(graph, clipboard, menu.world)`：以右键落点为整组包围盒中心（吸附 8px、整组夹回世界层内），节点/边 **id 重生成**、分支键/说明/默认标记原样，跨出去的连线不恢复；粘贴后选中整组并 toast 份数 |
+| 5 | 添加节点 | 二级菜单四类（`FLOW_LIBRARY_TYPES`），落点为右键位置；与节点库点击/拖入、双击空白菜单共用 `addNode`（`start` 唯一、节点 ≤40） |
+| 6 | 置灰 | 画布空白：删除/复制置灰；剪贴板空：粘贴置灰（tooltip `flow.menu.pasteEmpty`）；节点满 40：添加节点置灰；已有 `start`：二级菜单「开始」置灰 |
+| 7 | 关闭 | `Esc`（优先级：连线 → 菜单 → 加节点菜单 → 清多选 → 清选中）、点画布空白/节点/边、执行任一菜单项 |
+| 8 | 定位 | 屏幕坐标（相对画布）；贴边时 `editor.measure()` 收进画布内（画布 `overflow:hidden` 会裁） |
+| 9 | 键盘/读屏 | 菜单 `role="menu"` + 每项 `role="menuitem"`、二级菜单 `aria-haspopup="menu"` + `aria-expanded`；`:disabled` 项不可聚焦 |
+| 10 | 新类名 | `.ta-flow-menu` `.ta-flow-menu-item` `.ta-flow-menu-sub` `.ta-flow-menu-group` `.ta-flow-menu-sep` `.ta-flow-menu-arrow` `.ta-flow-menu-count`（均在 `/* == flow-ui == */` 段内，只用 token） |
+
+**新增 i18n 键**：`flow.menu.label` / `delete` / `copy` / `paste` / `add` / `copied` / `pasted` / `pasteEmpty`。
+
+**测试**：`flow-graph-ops.test.ts` +5 例（复制只带内部边、深拷贝、粘贴 id 重生成与相对位移、三种拒绝码、越界整组回推）；`flow-editor-render.test.ts` +4 例（四项与二级菜单、开始置灰、空白/剪贴板/满员置灰、多选份数徽标与容器接线）。

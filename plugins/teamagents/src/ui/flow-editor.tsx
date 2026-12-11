@@ -59,10 +59,15 @@ import {
   snapValue,
   nodeAtPoint,
   zoomViewportAt,
+  copyNodes,
+  pasteNodes,
+  pasteRejectionText,
   pruneExistingIds,
+  FLOW_NODE_LIMIT,
   undoHistory,
   validateGraph,
   worldToScreen,
+  type FlowClipboard,
   type FlowHistoryState,
   type FlowIssue,
   type FlowPoint,
@@ -73,6 +78,7 @@ import {
   FlowCanvas,
   FlowLibraryView,
   type FlowConnectState,
+  type FlowContextMenuState,
   type FlowSelection,
 } from './flow-canvas.js';
 import { FlowInspectorView, type FlowInspectorDrafts } from './flow-inspector.js';
@@ -512,6 +518,10 @@ export function FlowEditor(props: FlowEditorProps): React.ReactElement {
   const [drafts, setDrafts] = React.useState<FlowInspectorDrafts>({});
   const [editing, setEditing] = React.useState<{ edgeId: string; value: string } | null>(null);
   const [addMenu, setAddMenu] = React.useState<AddMenuState | null>(null);
+  // 右键菜单（v1.14.4）：编辑器内剪贴板 + 二级菜单开合
+  const [contextMenu, setContextMenu] = React.useState<FlowContextMenuState | null>(null);
+  const [contextSubOpen, setContextSubOpen] = React.useState(false);
+  const [clipboard, setClipboard] = React.useState<FlowClipboard | null>(null);
   const [confirm, setConfirm] = React.useState<PendingConfirm | null>(null);
   const [saveBlocked, setSaveBlocked] = React.useState(false);
   const [justSaved, setJustSaved] = React.useState(false);
@@ -638,6 +648,7 @@ export function FlowEditor(props: FlowEditorProps): React.ReactElement {
     setDrafts({});
     setEditing(null);
     setAddMenu(null);
+    closeContextMenu();
     return flushed;
   };
 
@@ -648,6 +659,7 @@ export function FlowEditor(props: FlowEditorProps): React.ReactElement {
     setDrafts({});
     setEditing(null);
     setAddMenu(null);
+    closeContextMenu();
   };
 
   const selectBackground = (): void => {
@@ -657,6 +669,7 @@ export function FlowEditor(props: FlowEditorProps): React.ReactElement {
     setDrafts({});
     setEditing(null);
     setAddMenu(null);
+    closeContextMenu();
   };
 
   // ———————— 视口（§8.5） ————————
@@ -854,6 +867,84 @@ export function FlowEditor(props: FlowEditorProps): React.ReactElement {
     const menu = addMenu;
     setAddMenu(null);
     if (menu !== null) addNodeAt(type, menu.world);
+  };
+
+  // ———————— 右键菜单（v1.14.4）：删除 / 复制 / 粘贴 / 添加节点（二级菜单） ————————
+
+  const closeContextMenu = (): void => {
+    setContextMenu(null);
+    setContextSubOpen(false);
+  };
+
+  const openContextMenu = (menu: FlowContextMenuState): void => {
+    flushDrafts();
+    if (menu.target.kind === 'node' && menu.target.id !== null) {
+      const id = menu.target.id;
+      // 右键点在已选中的多选块上→保留多选（删除/复制按选区走）；否则单选它
+      if (!(multi.length > 1 && multi.includes(id))) {
+        setEditor((prev) => ({ ...prev, selection: { kind: 'node', id } }));
+        setMulti([]);
+      }
+      setDrafts({});
+    } else if (menu.target.kind === 'edge' && menu.target.id !== null) {
+      setEditor((prev) => ({ ...prev, selection: { kind: 'edge', id: menu.target.id as string } }));
+      setMulti([]);
+      setDrafts({});
+    }
+    // 贴着画布边缘时把菜单往回收（画布是 overflow:hidden，露出去就被裁）
+    const size = measure();
+    setContextMenu({
+      ...menu,
+      screen: { x: Math.max(4, Math.min(menu.screen.x, size.width - 200)), y: Math.max(4, Math.min(menu.screen.y, size.height - 190)) },
+    });
+    setContextSubOpen(false);
+  };
+
+  const contextDelete = (): void => {
+    const menu = contextMenu;
+    closeContextMenu();
+    if (menu === null) return;
+    if (menu.target.kind === 'edge' && menu.target.id !== null) {
+      removeEdge(menu.target.id);
+      return;
+    }
+    if (menu.target.kind === 'node' && menu.target.id !== null) {
+      if (multi.length > 1 && multi.includes(menu.target.id)) requestDeleteSelection();
+      else requestDeleteNode(menu.target.id);
+    }
+  };
+
+  const contextCopy = (): void => {
+    const menu = contextMenu;
+    closeContextMenu();
+    if (menu === null || menu.target.kind !== 'node' || menu.target.id === null) return;
+    const ids = multi.length > 1 && multi.includes(menu.target.id) ? multi : [menu.target.id];
+    const copied = copyNodes(flushDrafts(), ids);
+    setClipboard(copied);
+    flash(t('flow.menu.copied', { count: copied.nodes.length }));
+  };
+
+  const contextPaste = (): void => {
+    const menu = contextMenu;
+    closeContextMenu();
+    if (menu === null || clipboard === null) return;
+    const result = pasteNodes(flushDrafts(), clipboard, menu.world);
+    if (!result.ok) {
+      flash(pasteRejectionText(result.code, t));
+      return;
+    }
+    applyGraph(result.graph);
+    setMulti(result.nodes.map((node) => node.id));
+    const first = result.nodes[0];
+    setEditor((prev) => ({ ...prev, selection: first === undefined ? null : { kind: 'node', id: first.id } }));
+    flash(t('flow.menu.pasted', { count: result.nodes.length }));
+  };
+
+  const contextAddNode = (type: FlowNodeType): void => {
+    const menu = contextMenu;
+    closeContextMenu();
+    if (menu === null) return;
+    addNodeAt(type, menu.world);
   };
 
   // ———————— 删除（§8.15） ————————
@@ -1207,6 +1298,10 @@ export function FlowEditor(props: FlowEditorProps): React.ReactElement {
           setConnect(null);
           return;
         }
+        if (contextMenu !== null) {
+          closeContextMenu();
+          return;
+        }
         if (addMenu !== null) {
           setAddMenu(null);
           return;
@@ -1413,6 +1508,17 @@ export function FlowEditor(props: FlowEditorProps): React.ReactElement {
           addMenu={addMenu === null ? null : { x: addMenu.x, y: addMenu.y }}
           onAddMenuPick={addNodeAtMenu}
           onDropNode={addNodeAt}
+          contextMenu={contextMenu}
+          onContextMenu={openContextMenu}
+          onContextMenuClose={closeContextMenu}
+          contextMenuSubOpen={contextSubOpen}
+          onContextMenuSubOpen={setContextSubOpen}
+          onContextMenuDelete={contextDelete}
+          onContextMenuCopy={contextCopy}
+          onContextMenuPaste={contextPaste}
+          onContextMenuAddNode={contextAddNode}
+          clipboardReady={clipboard !== null && clipboard.nodes.length > 0}
+          nodeLimitReached={editor.graph.nodes.length >= FLOW_NODE_LIMIT}
         />
         <FlowInspectorView
           t={t}

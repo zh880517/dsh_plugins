@@ -19,6 +19,10 @@ import {
   undoHistory,
   outletPortCount,
   OUTLET_PORT_GAP,
+  copyNodes,
+  pasteNodes,
+  WORLD_WIDTH,
+  WORLD_HEIGHT,
   outletPortOffset,
   nodeOutletPortAnchor,
   outletEdgesByNode,
@@ -455,5 +459,90 @@ describe('出口端口：竖排几何与端口↔分支的对应', () => {
     expect(centered.y1).toBe(from.position.y + NODE_HEIGHT / 2);
     expect(port.y1).toBe(outletPortOffset(0, 3) + from.position.y);
     expect(port.y1).not.toBe(centered.y1);
+  });
+});
+
+// 右键菜单的复制 / 粘贴（v1.14.4）：整组复制、id 重生成、跨出去的连线不带走
+describe('右键菜单：复制 / 粘贴', () => {
+  const sample = (): FlowGraph => ({
+    nodes: [
+      node('n1', 'start', { title: '开始' }),
+      node('n2', 'agent', { title: '代码开发', position: { x: 300, y: 0 } }),
+      node('n3', 'end', { title: '结束', position: { x: 600, y: 0 } }),
+    ],
+    edges: [
+      { id: 'e1', from: 'n1', to: 'n2', branchKey: 'default', isDefault: true },
+      { id: 'e2', from: 'n2', to: 'n3', branchKey: 'pass', label: '通过', description: '测试通过', isDefault: true },
+    ],
+  });
+
+  it('copyNodes：只带两端都在集合内的边（跨出去的连线不复制）', () => {
+    const copied = copyNodes(sample(), ['n2']);
+    expect(copied.nodes.map((entry) => entry.id)).toEqual(['n2']);
+    expect(copied.edges).toEqual([]);
+    const both = copyNodes(sample(), ['n2', 'n3']);
+    expect(both.nodes.map((entry) => entry.id)).toEqual(['n2', 'n3']);
+    expect(both.edges.map((edge) => edge.id)).toEqual(['e2']);
+  });
+
+  it('copyNodes：深拷贝，不与原图共享引用', () => {
+    const graph = sample();
+    const copied = copyNodes(graph, ['n2']);
+    copied.nodes[0]!.title = '改了副本';
+    expect(graph.nodes[1]!.title).toBe('代码开发');
+  });
+
+  it('pasteNodes：id 重生成、保留分支键/说明/默认标记、相对排布不变', () => {
+    const graph = sample();
+    const copied = copyNodes(graph, ['n2', 'n3']);
+    const pasted = pasteNodes(graph, copied, { x: 1000, y: 600 });
+    if (!pasted.ok) throw new Error('unreachable');
+    const [first, second] = pasted.nodes;
+    expect(pasted.nodes.map((entry) => entry.id)).not.toContain('n2');
+    expect(pasted.graph.nodes.length).toBe(5);
+    // 相对位移保持不变（整组平移）
+    expect(second!.position.x - first!.position.x).toBe(300);
+    // 内部边恢复：id 重生成、端点指向新节点、分支键与说明原样
+    const restored = pasted.graph.edges[pasted.graph.edges.length - 1]!;
+    expect(restored.id).not.toBe('e2');
+    expect(restored.from).toBe(first!.id);
+    expect(restored.to).toBe(second!.id);
+    expect(restored.branchKey).toBe('pass');
+    expect(restored.description).toBe('测试通过');
+    expect(restored.isDefault).toBe(true);
+  });
+
+  it('pasteNodes：已有 start 时粘贴 start → start-exists；剪贴板空 → empty；超限 → too-large', () => {
+    const graph = sample();
+    const onlyStart = copyNodes(graph, ['n1']);
+    const dupStart = pasteNodes(graph, onlyStart, { x: 10, y: 10 });
+    expect(dupStart.ok).toBe(false);
+    if (!dupStart.ok) expect(dupStart.code).toBe('start-exists');
+
+    const empty = pasteNodes(graph, { nodes: [], edges: [] }, { x: 10, y: 10 });
+    expect(empty.ok).toBe(false);
+    if (!empty.ok) expect(empty.code).toBe('empty');
+
+    const big = copyNodes(graph, ['n2', 'n3']);
+    const full: FlowGraph = {
+      nodes: Array.from({ length: FLOW_NODE_LIMIT - 1 }, (_, index) => node(`n${index + 1}`, 'agent')),
+      edges: [],
+    };
+    const over = pasteNodes(full, big, { x: 0, y: 0 });
+    expect(over.ok).toBe(false);
+    if (!over.ok) expect(over.code).toBe('too-large');
+  });
+
+  it('pasteNodes：落点越界时整组推回世界层内', () => {
+    const graph = sample();
+    const copied = copyNodes(graph, ['n2', 'n3']);
+    const pasted = pasteNodes(graph, copied, { x: 99999, y: 99999 });
+    if (!pasted.ok) throw new Error('unreachable');
+    for (const entry of pasted.nodes) {
+      expect(entry.position.x).toBeGreaterThanOrEqual(0);
+      expect(entry.position.y).toBeGreaterThanOrEqual(0);
+      expect(entry.position.x + NODE_WIDTH).toBeLessThanOrEqual(WORLD_WIDTH);
+      expect(entry.position.y + NODE_HEIGHT).toBeLessThanOrEqual(WORLD_HEIGHT);
+    }
   });
 });

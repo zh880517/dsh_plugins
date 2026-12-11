@@ -228,6 +228,14 @@ var ZH = {
 	"flow.node.addRoleEmpty": "没有可添加的启用角色",
 	"flow.node.addOutlet": "＋ 添加出口",
 	"flow.port.outletTitle": "{key} → {target}",
+	"flow.menu.label": "节点与画布操作",
+	"flow.menu.delete": "删除",
+	"flow.menu.copy": "复制",
+	"flow.menu.paste": "粘贴",
+	"flow.menu.add": "添加节点",
+	"flow.menu.copied": "已复制 {count} 个节点",
+	"flow.menu.pasted": "已粘贴 {count} 个节点",
+	"flow.menu.pasteEmpty": "剪贴板是空的：先「复制」一个节点",
 	"flow.node.addOutletHint": "与画布拖拽等价；连好后在「边属性」里改分支键与显示文案。",
 	"flow.node.addOutletEmpty": "没有可连的目标",
 	"flow.node.noOutlets": "该节点还没有出口；至少加一条并设为默认出口",
@@ -287,7 +295,7 @@ var ZH = {
 	"flow.connect.startTarget": "开始节点不能有入口",
 	"flow.connect.tooLarge": "流程过大（节点 ≤40、边 ≤80）",
 	"flow.connect.missingNode": "节点不存在（可能已被删除），请刷新后重试",
-	"flow.connect.help": "连线方式：① 从节点右侧锚点按下，拖到目标节点松开；② 选中节点 → 右侧「出口」→＋ 添加出口（键盘可达）",
+	"flow.connect.help": "连线方式：① 从节点右边缘的出口端口按下，拖到目标节点松开（每条分支一枚端口，末尾虚线端口 = 新增出口）；② 选中节点 → 右侧「出口」→＋ 添加出口（键盘可达）",
 	"flow.connect.legend": "拖右侧圆点连线 · 空格拖拽平移 · 滚轮缩放",
 	"flow.canvas.label": "流程画布，{nodes} 个节点，{edges} 条连线",
 	"flow.canvas.nodeLabel": "{title}，{type}，{count} 个角色",
@@ -637,6 +645,14 @@ var EN = {
 	"flow.node.addRoleEmpty": "No enabled roles to add",
 	"flow.node.addOutlet": "＋ Add outlet",
 	"flow.port.outletTitle": "{key} → {target}",
+	"flow.menu.label": "Node and canvas actions",
+	"flow.menu.delete": "Delete",
+	"flow.menu.copy": "Copy",
+	"flow.menu.paste": "Paste",
+	"flow.menu.add": "Add node",
+	"flow.menu.copied": "Copied nodes: {count}",
+	"flow.menu.pasted": "Pasted nodes: {count}",
+	"flow.menu.pasteEmpty": "Clipboard is empty — copy a node first",
 	"flow.node.addOutletHint": "Equivalent to dragging on the canvas; edit the branch key and label in the edge panel afterwards.",
 	"flow.node.addOutletEmpty": "No connectable targets",
 	"flow.node.noOutlets": "This node has no outlets yet; add at least one and make it the default outlet",
@@ -696,8 +712,8 @@ var EN = {
 	"flow.connect.startTarget": "Start nodes cannot have inlets",
 	"flow.connect.tooLarge": "Flow is too large (nodes ≤40, edges ≤80)",
 	"flow.connect.missingNode": "The node no longer exists (it may have been deleted); refresh and try again",
-	"flow.connect.help": "Two ways to connect: ① drag from the node’s right-side anchor onto a target node; ② select a node → “Outlets” on the right → ＋ Add outlet (keyboard accessible)",
-	"flow.connect.legend": "Drag the right-side dot to connect · hold Space to pan · scroll to zoom",
+	"flow.connect.help": "Two ways to connect: ① drag from an outlet port on the node’s right edge onto a target node (each branch has its own port; the trailing dashed port adds an outlet); ② select a node → “Outlets” on the right → ＋ Add outlet (keyboard accessible)",
+	"flow.connect.legend": "Drag an outlet port to connect · hold Space to pan · scroll to zoom",
 	"flow.canvas.label": "Flow canvas, {nodes} nodes, {edges} connections",
 	"flow.canvas.nodeLabel": "{title}, {type}, {count} roles",
 	"flow.node.agentMeta": "{count} roles · {names}",
@@ -1744,6 +1760,25 @@ button.ta-md-mention:focus-visible{outline:2px solid var(--dsw-alias-brand-prima
   font-size:11.5px;line-height:1.35;text-align:left;cursor:pointer}
 .ta-flow-addmenu-item:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover-solid)}
 .ta-flow-addmenu-item:disabled{opacity:.45;cursor:default}
+/* 右键菜单（v1.14.4）：删除 / 复制 / 粘贴 + 「添加节点」二级菜单 */
+.ta-flow-menu{position:absolute;z-index:12;display:flex;flex-direction:column;gap:2px;min-width:168px;padding:6px;
+  border:1px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-md, 12px);
+  background:var(--dsw-alias-bg-layer-1);box-shadow:0 8px 24px rgb(0 0 0 / 35%)}
+.ta-flow-menu-item{display:flex;align-items:center;gap:8px;padding:5px 8px;border:none;
+  border-radius:var(--dsw-radius-sm, 8px);background:transparent;color:var(--dsw-alias-label-primary);
+  font-family:inherit;font-size:11.5px;line-height:1.35;text-align:left;white-space:nowrap;cursor:pointer}
+.ta-flow-menu-item:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover-solid)}
+.ta-flow-menu-item:disabled{opacity:.45;cursor:default}
+.ta-flow-menu-item[data-danger="true"]{color:var(--dsw-alias-state-error-primary)}
+.ta-flow-menu-count{margin-left:auto;padding:0 5px;border-radius:999px;background:var(--dsw-alias-bg-layer-3);
+  color:var(--dsw-alias-label-secondary);font-size:9.5px;font-variant-numeric:tabular-nums}
+.ta-flow-menu-sep{height:1px;margin:3px 4px;background:var(--dsw-alias-border-l1)}
+.ta-flow-menu-group{position:relative}
+.ta-flow-menu-arrow{margin-left:auto;font-size:10px;color:var(--dsw-alias-label-tertiary)}
+.ta-flow-menu-sub{position:absolute;left:100%;top:-6px;margin-left:4px;display:flex;flex-direction:column;
+  gap:2px;min-width:140px;padding:6px;border:1px solid var(--dsw-alias-border-l2);
+  border-radius:var(--dsw-radius-md, 12px);background:var(--dsw-alias-bg-layer-1);
+  box-shadow:0 8px 24px rgb(0 0 0 / 35%)}
 /* 右：属性面板（组信息 / 节点 / 边 / 多选互斥；固定 330px） */
 .ta-flow-inspector{display:flex;flex-direction:column;gap:10px;width:330px;flex:none;min-height:0;
   overflow-y:auto;padding:10px;border-left:1px solid var(--dsw-alias-border-l1);
@@ -3786,6 +3821,102 @@ function addNode(graph, type, title, position) {
 		node
 	};
 }
+/** 粘贴被拒 → 展示文案（复用既有键，空剪贴板单独一条） */
+function pasteRejectionText(code, t) {
+	if (code === "empty") return t("flow.menu.pasteEmpty");
+	if (code === "too-large") return t("flow.connect.tooLarge");
+	return t("flow.library.startExists");
+}
+/** 复制选中的节点（深拷贝；只带集合内部的边，跨出去的连线不带） */
+function copyNodes(graph, nodeIds) {
+	const wanted = new Set(nodeIds);
+	return {
+		nodes: graph.nodes.filter((node) => wanted.has(node.id)).map((node) => structuredClone(node)),
+		edges: graph.edges.filter((edge) => wanted.has(edge.from) && wanted.has(edge.to)).map((edge) => structuredClone(edge))
+	};
+}
+/** 图内下一个可用 id（给定已用集合；与 `nextNodeId` 同口径，但可连续分配） */
+function takeId(prefix, used) {
+	for (let n = 1;; n += 1) {
+		const candidate = `${prefix}_${n}`;
+		if (!used.has(candidate)) {
+			used.add(candidate);
+			return candidate;
+		}
+	}
+}
+/**
+* 粘贴（§8.4 的镜像语义）：整组以 `anchor` 为中心落位（吸附 8px、整组夹在世界层内），
+* 节点/边 id 重生成（图内唯一），保留节点内容与分支键/说明/默认标记；跨出去的连线不恢复。
+*/
+function pasteNodes(graph, clipboard, anchor) {
+	if (clipboard.nodes.length === 0) return {
+		ok: false,
+		code: "empty",
+		message: "剪贴板是空的"
+	};
+	if (graph.nodes.length + clipboard.nodes.length > 40) return {
+		ok: false,
+		code: "too-large",
+		message: `流程过大（节点 ≤40、边 ≤80）`
+	};
+	if (graph.edges.length + clipboard.edges.length > 80) return {
+		ok: false,
+		code: "too-large",
+		message: `流程过大（节点 ≤40、边 ≤80）`
+	};
+	if (clipboard.nodes.some((node) => node.type === "start") && graph.nodes.some((node) => node.type === "start")) return {
+		ok: false,
+		code: "start-exists",
+		message: "已有开始节点"
+	};
+	const minX = Math.min(...clipboard.nodes.map((node) => node.position.x));
+	const minY = Math.min(...clipboard.nodes.map((node) => node.position.y));
+	const maxX = Math.max(...clipboard.nodes.map((node) => node.position.x)) + 168;
+	const maxY = Math.max(...clipboard.nodes.map((node) => node.position.y)) + 64;
+	let dx = snapValue(anchor.x - (minX + maxX) / 2);
+	let dy = snapValue(anchor.y - (minY + maxY) / 2);
+	if (minX + dx < 0) dx = -minX;
+	if (minY + dy < 0) dy = -minY;
+	if (maxX + dx > 4e3) dx = WORLD_WIDTH - maxX;
+	if (maxY + dy > 3e3) dy = WORLD_HEIGHT - maxY;
+	const usedNodes = new Set(graph.nodes.map((node) => node.id));
+	const usedEdges = new Set(graph.edges.map((edge) => edge.id));
+	const nodeIdMap = /* @__PURE__ */ new Map();
+	const edges = [];
+	const nodes = clipboard.nodes.map((node) => {
+		const id = takeId("n", usedNodes);
+		nodeIdMap.set(node.id, id);
+		return {
+			...structuredClone(node),
+			id,
+			position: clampNodePosition({
+				x: node.position.x + dx,
+				y: node.position.y + dy
+			})
+		};
+	});
+	for (const edge of clipboard.edges) {
+		const from = nodeIdMap.get(edge.from);
+		const to = nodeIdMap.get(edge.to);
+		const id = takeId("e", usedEdges);
+		if (from === void 0 || to === void 0) continue;
+		edges.push({
+			...structuredClone(edge),
+			id,
+			from,
+			to
+		});
+	}
+	return {
+		ok: true,
+		graph: cloneGraph({
+			nodes: [...graph.nodes, ...nodes],
+			edges: [...graph.edges, ...edges]
+		}),
+		nodes
+	};
+}
 /** 改节点字段（浅合并；roles/position 深拷贝，保证与入参不共享引用） */
 function patchNode(graph, nodeId, patch) {
 	return cloneGraph({
@@ -3957,6 +4088,87 @@ function previewPath(from, to) {
 		back: false
 	});
 }
+/** 右键菜单的四类节点（二级菜单项） */
+var CONTEXT_ADD_TYPES = [
+	"start",
+	"agent",
+	"decision",
+	"end"
+];
+/**
+* 右键菜单（v1.14.4）：删除 / 复制 / 粘贴 / 添加节点（二级菜单）。
+* 纯展示：可点与置灰全部由 props 决定；二级菜单的开合由容器持有（`submenuOpen`）。
+*/
+function FlowContextMenuView(props) {
+	const { t, menu } = props;
+	return /* @__PURE__ */ react.createElement("div", {
+		className: "ta-flow-menu",
+		role: "menu",
+		"aria-label": t("flow.menu.label"),
+		style: {
+			left: menu.screen.x,
+			top: menu.screen.y
+		},
+		onPointerDown: (event) => event.stopPropagation(),
+		onContextMenu: (event) => {
+			event.preventDefault();
+			event.stopPropagation();
+		}
+	}, /* @__PURE__ */ react.createElement("button", {
+		type: "button",
+		role: "menuitem",
+		className: "ta-flow-menu-item",
+		"data-danger": "true",
+		disabled: !props.canDelete,
+		onClick: props.onDelete
+	}, t("flow.menu.delete")), /* @__PURE__ */ react.createElement("button", {
+		type: "button",
+		role: "menuitem",
+		className: "ta-flow-menu-item",
+		disabled: !props.canCopy,
+		onClick: props.onCopy
+	}, t("flow.menu.copy"), props.canCopy && props.selectedCount > 1 && /* @__PURE__ */ react.createElement("span", { className: "ta-flow-menu-count" }, props.selectedCount)), /* @__PURE__ */ react.createElement("button", {
+		type: "button",
+		role: "menuitem",
+		className: "ta-flow-menu-item",
+		disabled: !props.canPaste,
+		title: props.canPaste ? "" : t("flow.menu.pasteEmpty"),
+		onClick: props.onPaste
+	}, t("flow.menu.paste")), /* @__PURE__ */ react.createElement("div", {
+		className: "ta-flow-menu-sep",
+		role: "separator"
+	}), /* @__PURE__ */ react.createElement("div", { className: "ta-flow-menu-group" }, /* @__PURE__ */ react.createElement("button", {
+		type: "button",
+		role: "menuitem",
+		"aria-haspopup": "menu",
+		"aria-expanded": props.submenuOpen,
+		"data-open": props.submenuOpen,
+		className: "ta-flow-menu-item",
+		disabled: !props.canAdd,
+		onMouseEnter: () => props.onSubmenuOpen?.(true),
+		onFocus: () => props.onSubmenuOpen?.(true),
+		onClick: () => props.onSubmenuOpen?.(!props.submenuOpen)
+	}, t("flow.menu.add"), /* @__PURE__ */ react.createElement("span", {
+		className: "ta-flow-menu-arrow",
+		"aria-hidden": "true"
+	}, "▸")), props.submenuOpen && props.canAdd && /* @__PURE__ */ react.createElement("div", {
+		className: "ta-flow-menu-sub",
+		role: "menu",
+		"aria-label": t("flow.menu.add")
+	}, CONTEXT_ADD_TYPES.map((type) => {
+		const disabled = type === "start" && props.startExists;
+		return /* @__PURE__ */ react.createElement("button", {
+			key: type,
+			type: "button",
+			role: "menuitem",
+			className: "ta-flow-menu-item",
+			"data-type": type,
+			disabled,
+			title: disabled ? t("flow.library.startExists") : "",
+			onClick: () => props.onAddNode?.(type)
+		}, t(`flow.library.${type}`));
+	}))));
+}
 /**
 * 纯展示画布：`screen = world * zoom + pan` 由 world 层的 transform 表达；
 * 世界层内按 z 序依次是 svg 边 → 边文案/连线预览 → 节点 → 框选 → 重连圆点。
@@ -4018,9 +4230,36 @@ function FlowCanvasView(props) {
 		onDragOver: props.onDragOver,
 		onDrop: props.onDrop,
 		onContextMenu: (event) => {
-			if (connect === null) return;
+			if (connect !== null) {
+				event.preventDefault();
+				props.onConnectCancel?.();
+				return;
+			}
+			if (props.onContextMenu === void 0) return;
 			event.preventDefault();
-			props.onConnectCancel?.();
+			const rect = event.currentTarget.getBoundingClientRect();
+			const screen = {
+				x: event.clientX - rect.left,
+				y: event.clientY - rect.top
+			};
+			const element = event.target;
+			const nodeEl = element?.closest?.(".ta-flow-node") ?? null;
+			const edgeEl = element?.closest?.("[data-edge-hit], [data-edge-label]") ?? null;
+			const target = nodeEl !== null ? {
+				kind: "node",
+				id: nodeEl.getAttribute("data-node-id")
+			} : edgeEl !== null ? {
+				kind: "edge",
+				id: edgeEl.getAttribute("data-edge-hit") ?? edgeEl.getAttribute("data-edge-label")
+			} : {
+				kind: "canvas",
+				id: null
+			};
+			props.onContextMenu({
+				screen,
+				world: screenToWorld(props.view, screen.x, screen.y),
+				target
+			});
 		}
 	}, /* @__PURE__ */ react.createElement("div", {
 		className: "ta-flow-world",
@@ -4239,7 +4478,22 @@ function FlowCanvasView(props) {
 			title: disabled ? t("flow.library.startExists") : "",
 			onClick: () => props.onAddMenuPick?.(type)
 		}, t(`flow.library.${type}`));
-	})));
+	})), props.contextMenu !== null && props.contextMenu !== void 0 && /* @__PURE__ */ react.createElement(FlowContextMenuView, {
+		t,
+		menu: props.contextMenu,
+		selectedCount: multi.length,
+		canDelete: props.contextMenu.target.kind !== "canvas",
+		canCopy: props.contextMenu.target.kind === "node",
+		canPaste: props.clipboardReady === true,
+		canAdd: props.nodeLimitReached !== true,
+		startExists: graph.nodes.some((node) => node.type === "start"),
+		submenuOpen: props.contextMenuSubOpen === true,
+		onSubmenuOpen: props.onContextMenuSubOpen,
+		onDelete: props.onContextMenuDelete,
+		onCopy: props.onContextMenuCopy,
+		onPaste: props.onContextMenuPaste,
+		onAddNode: props.onContextMenuAddNode
+	}));
 }
 /** 节点类型数据（HTML5 drag 的 dataTransfer 里是字符串，落点前先验一次） */
 var FLOW_NODE_TYPE_VALUES = [
@@ -5226,6 +5480,9 @@ function FlowEditor(props) {
 	const [drafts, setDrafts] = react.useState({});
 	const [editing, setEditing] = react.useState(null);
 	const [addMenu, setAddMenu] = react.useState(null);
+	const [contextMenu, setContextMenu] = react.useState(null);
+	const [contextSubOpen, setContextSubOpen] = react.useState(false);
+	const [clipboard, setClipboard] = react.useState(null);
 	const [confirm, setConfirm] = react.useState(null);
 	const [saveBlocked, setSaveBlocked] = react.useState(false);
 	const [justSaved, setJustSaved] = react.useState(false);
@@ -5346,6 +5603,7 @@ function FlowEditor(props) {
 		setDrafts({});
 		setEditing(null);
 		setAddMenu(null);
+		closeContextMenu();
 		return flushed;
 	};
 	const selectEdge = (edgeId) => {
@@ -5361,6 +5619,7 @@ function FlowEditor(props) {
 		setDrafts({});
 		setEditing(null);
 		setAddMenu(null);
+		closeContextMenu();
 	};
 	const selectBackground = () => {
 		flushDrafts();
@@ -5372,6 +5631,7 @@ function FlowEditor(props) {
 		setDrafts({});
 		setEditing(null);
 		setAddMenu(null);
+		closeContextMenu();
 	};
 	const zoomBy = (factor, anchor) => {
 		const size = measure();
@@ -5601,6 +5861,95 @@ function FlowEditor(props) {
 		const menu = addMenu;
 		setAddMenu(null);
 		if (menu !== null) addNodeAt(type, menu.world);
+	};
+	const closeContextMenu = () => {
+		setContextMenu(null);
+		setContextSubOpen(false);
+	};
+	const openContextMenu = (menu) => {
+		flushDrafts();
+		if (menu.target.kind === "node" && menu.target.id !== null) {
+			const id = menu.target.id;
+			if (!(multi.length > 1 && multi.includes(id))) {
+				setEditor((prev) => ({
+					...prev,
+					selection: {
+						kind: "node",
+						id
+					}
+				}));
+				setMulti([]);
+			}
+			setDrafts({});
+		} else if (menu.target.kind === "edge" && menu.target.id !== null) {
+			setEditor((prev) => ({
+				...prev,
+				selection: {
+					kind: "edge",
+					id: menu.target.id
+				}
+			}));
+			setMulti([]);
+			setDrafts({});
+		}
+		const size = measure();
+		setContextMenu({
+			...menu,
+			screen: {
+				x: Math.max(4, Math.min(menu.screen.x, size.width - 200)),
+				y: Math.max(4, Math.min(menu.screen.y, size.height - 190))
+			}
+		});
+		setContextSubOpen(false);
+	};
+	const contextDelete = () => {
+		const menu = contextMenu;
+		closeContextMenu();
+		if (menu === null) return;
+		if (menu.target.kind === "edge" && menu.target.id !== null) {
+			removeEdge(menu.target.id);
+			return;
+		}
+		if (menu.target.kind === "node" && menu.target.id !== null) {
+			if (multi.length > 1 && multi.includes(menu.target.id)) requestDeleteSelection();
+			else requestDeleteNode(menu.target.id);
+		}
+	};
+	const contextCopy = () => {
+		const menu = contextMenu;
+		closeContextMenu();
+		if (menu === null || menu.target.kind !== "node" || menu.target.id === null) return;
+		const ids = multi.length > 1 && multi.includes(menu.target.id) ? multi : [menu.target.id];
+		const copied = copyNodes(flushDrafts(), ids);
+		setClipboard(copied);
+		flash(t("flow.menu.copied", { count: copied.nodes.length }));
+	};
+	const contextPaste = () => {
+		const menu = contextMenu;
+		closeContextMenu();
+		if (menu === null || clipboard === null) return;
+		const result = pasteNodes(flushDrafts(), clipboard, menu.world);
+		if (!result.ok) {
+			flash(pasteRejectionText(result.code, t));
+			return;
+		}
+		applyGraph(result.graph);
+		setMulti(result.nodes.map((node) => node.id));
+		const first = result.nodes[0];
+		setEditor((prev) => ({
+			...prev,
+			selection: first === void 0 ? null : {
+				kind: "node",
+				id: first.id
+			}
+		}));
+		flash(t("flow.menu.pasted", { count: result.nodes.length }));
+	};
+	const contextAddNode = (type) => {
+		const menu = contextMenu;
+		closeContextMenu();
+		if (menu === null) return;
+		addNodeAt(type, menu.world);
 	};
 	const removeEdge = (edgeId) => {
 		const result = deleteEdge(flushDrafts(), edgeId);
@@ -5958,6 +6307,10 @@ function FlowEditor(props) {
 					setConnect(null);
 					return;
 				}
+				if (contextMenu !== null) {
+					closeContextMenu();
+					return;
+				}
 				if (addMenu !== null) {
 					setAddMenu(null);
 					return;
@@ -6176,7 +6529,18 @@ function FlowEditor(props) {
 			y: addMenu.y
 		},
 		onAddMenuPick: addNodeAtMenu,
-		onDropNode: addNodeAt
+		onDropNode: addNodeAt,
+		contextMenu,
+		onContextMenu: openContextMenu,
+		onContextMenuClose: closeContextMenu,
+		contextMenuSubOpen: contextSubOpen,
+		onContextMenuSubOpen: setContextSubOpen,
+		onContextMenuDelete: contextDelete,
+		onContextMenuCopy: contextCopy,
+		onContextMenuPaste: contextPaste,
+		onContextMenuAddNode: contextAddNode,
+		clipboardReady: clipboard !== null && clipboard.nodes.length > 0,
+		nodeLimitReached: editor.graph.nodes.length >= 40
 	}), /* @__PURE__ */ react.createElement(FlowInspectorView, {
 		t,
 		graph: editor.graph,

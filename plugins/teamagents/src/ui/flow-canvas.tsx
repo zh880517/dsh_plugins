@@ -160,6 +160,131 @@ export interface FlowCanvasViewProps {
   onInlineLabelChange?: (value: string) => void;
   onInlineLabelCommit?: () => void;
   onInlineLabelCancel?: () => void;
+  /** 右键菜单（v1.14.4）：位置 + 世界坐标 + 命中对象；`null` = 关闭 */
+  contextMenu?: FlowContextMenuState | null;
+  onContextMenu?: (menu: FlowContextMenuState) => void;
+  onContextMenuClose?: () => void;
+  contextMenuSubOpen?: boolean;
+  onContextMenuSubOpen?: (open: boolean) => void;
+  onContextMenuDelete?: () => void;
+  onContextMenuCopy?: () => void;
+  onContextMenuPaste?: () => void;
+  onContextMenuAddNode?: (type: FlowNodeType) => void;
+  /** 剪贴板是否可粘贴 / 节点数是否已满（菜单项置灰依据） */
+  clipboardReady?: boolean;
+  nodeLimitReached?: boolean;
+}
+
+/** 右键菜单的四类节点（二级菜单项） */
+const CONTEXT_ADD_TYPES: readonly FlowNodeType[] = ['start', 'agent', 'decision', 'end'];
+
+/**
+ * 右键菜单（v1.14.4）：删除 / 复制 / 粘贴 / 添加节点（二级菜单）。
+ * 纯展示：可点与置灰全部由 props 决定；二级菜单的开合由容器持有（`submenuOpen`）。
+ */
+export function FlowContextMenuView(props: {
+  t: Translate;
+  menu: FlowContextMenuState;
+  selectedCount: number;
+  canDelete: boolean;
+  canCopy: boolean;
+  canPaste: boolean;
+  canAdd: boolean;
+  startExists: boolean;
+  submenuOpen: boolean;
+  onSubmenuOpen?: (open: boolean) => void;
+  onDelete?: () => void;
+  onCopy?: () => void;
+  onPaste?: () => void;
+  onAddNode?: (type: FlowNodeType) => void;
+}): React.ReactElement {
+  const { t, menu } = props;
+  return (
+    <div
+      className="ta-flow-menu"
+      role="menu"
+      aria-label={t('flow.menu.label')}
+      style={{ left: menu.screen.x, top: menu.screen.y }}
+      onPointerDown={(event) => event.stopPropagation()}
+      onContextMenu={(event) => {
+        event.preventDefault();
+        event.stopPropagation();
+      }}
+    >
+      <button
+        type="button"
+        role="menuitem"
+        className="ta-flow-menu-item"
+        data-danger="true"
+        disabled={!props.canDelete}
+        onClick={props.onDelete}
+      >
+        {t('flow.menu.delete')}
+      </button>
+      <button type="button" role="menuitem" className="ta-flow-menu-item" disabled={!props.canCopy} onClick={props.onCopy}>
+        {t('flow.menu.copy')}
+        {props.canCopy && props.selectedCount > 1 && <span className="ta-flow-menu-count">{props.selectedCount}</span>}
+      </button>
+      <button
+        type="button"
+        role="menuitem"
+        className="ta-flow-menu-item"
+        disabled={!props.canPaste}
+        title={props.canPaste ? '' : t('flow.menu.pasteEmpty')}
+        onClick={props.onPaste}
+      >
+        {t('flow.menu.paste')}
+      </button>
+      <div className="ta-flow-menu-sep" role="separator" />
+      <div className="ta-flow-menu-group">
+        <button
+          type="button"
+          role="menuitem"
+          aria-haspopup="menu"
+          aria-expanded={props.submenuOpen}
+          data-open={props.submenuOpen}
+          className="ta-flow-menu-item"
+          disabled={!props.canAdd}
+          onMouseEnter={() => props.onSubmenuOpen?.(true)}
+          onFocus={() => props.onSubmenuOpen?.(true)}
+          onClick={() => props.onSubmenuOpen?.(!props.submenuOpen)}
+        >
+          {t('flow.menu.add')}
+          <span className="ta-flow-menu-arrow" aria-hidden="true">
+            ▸
+          </span>
+        </button>
+        {props.submenuOpen && props.canAdd && (
+          <div className="ta-flow-menu-sub" role="menu" aria-label={t('flow.menu.add')}>
+            {CONTEXT_ADD_TYPES.map((type) => {
+              const disabled = type === 'start' && props.startExists;
+              return (
+                <button
+                  key={type}
+                  type="button"
+                  role="menuitem"
+                  className="ta-flow-menu-item"
+                  data-type={type}
+                  disabled={disabled}
+                  title={disabled ? t('flow.library.startExists') : ''}
+                  onClick={() => props.onAddNode?.(type)}
+                >
+                  {t(`flow.library.${type}`)}
+                </button>
+              );
+            })}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/** 右键菜单状态：`screen` 相对画布左上角，`world` 是「添加节点 / 粘贴」的落点 */
+export interface FlowContextMenuState {
+  screen: FlowPoint;
+  world: FlowPoint;
+  target: { kind: 'node' | 'edge' | 'canvas'; id: string | null };
 }
 
 /**
@@ -167,8 +292,7 @@ export interface FlowCanvasViewProps {
  * 世界层内按 z 序依次是 svg 边 → 边文案/连线预览 → 节点 → 框选 → 重连圆点。
  * 所有交互回调都是可选的（渲染测试只关心标记结构时不必提供）。
  */
-export function FlowCanvasView(props: FlowCanvasViewProps): React.ReactElement {
-  const { t, graph, selection, multi, connect, marquee, view } = props;
+export function FlowCanvasView(props: FlowCanvasViewProps): React.ReactElement {  const { t, graph, selection, multi, connect, marquee, view } = props;
   const colors = props.colors ?? DEFAULT_COLORS;
   const invalidNodes = React.useMemo(() => new Set(props.invalidNodes ?? []), [props.invalidNodes]);
   const invalidEdges = React.useMemo(() => new Set(props.invalidEdges ?? []), [props.invalidEdges]);
@@ -227,9 +351,29 @@ export function FlowCanvasView(props: FlowCanvasViewProps): React.ReactElement {
       onDragOver={props.onDragOver}
       onDrop={props.onDrop}
       onContextMenu={(event) => {
-        if (connect === null) return;
+        // 连线中右键 = 取消（§8.8）；否则开右键菜单（v1.14.4）
+        if (connect !== null) {
+          event.preventDefault();
+          props.onConnectCancel?.();
+          return;
+        }
+        if (props.onContextMenu === undefined) return;
         event.preventDefault();
-        props.onConnectCancel?.();
+        const rect = event.currentTarget.getBoundingClientRect();
+        const screen = { x: event.clientX - rect.left, y: event.clientY - rect.top };
+        const element = event.target as Element | null;
+        const nodeEl = element?.closest?.('.ta-flow-node') ?? null;
+        const edgeEl = element?.closest?.('[data-edge-hit], [data-edge-label]') ?? null;
+        const target =
+          nodeEl !== null
+            ? ({ kind: 'node', id: nodeEl.getAttribute('data-node-id') } as const)
+            : edgeEl !== null
+              ? ({
+                  kind: 'edge',
+                  id: edgeEl.getAttribute('data-edge-hit') ?? edgeEl.getAttribute('data-edge-label'),
+                } as const)
+              : ({ kind: 'canvas', id: null } as const);
+        props.onContextMenu({ screen, world: screenToWorld(props.view, screen.x, screen.y), target });
       }}
     >
       <div className="ta-flow-world" style={{ transform: `translate(${Math.round(view.x)}px, ${Math.round(view.y)}px) scale(${view.zoom})` }}>
@@ -498,6 +642,25 @@ export function FlowCanvasView(props: FlowCanvasViewProps): React.ReactElement {
             );
           })}
         </div>
+      )}
+
+      {props.contextMenu !== null && props.contextMenu !== undefined && (
+        <FlowContextMenuView
+          t={t}
+          menu={props.contextMenu}
+          selectedCount={multi.length}
+          canDelete={props.contextMenu.target.kind !== 'canvas'}
+          canCopy={props.contextMenu.target.kind === 'node'}
+          canPaste={props.clipboardReady === true}
+          canAdd={props.nodeLimitReached !== true}
+          startExists={graph.nodes.some((node) => node.type === 'start')}
+          submenuOpen={props.contextMenuSubOpen === true}
+          onSubmenuOpen={props.onContextMenuSubOpen}
+          onDelete={props.onContextMenuDelete}
+          onCopy={props.onContextMenuCopy}
+          onPaste={props.onContextMenuPaste}
+          onAddNode={props.onContextMenuAddNode}
+        />
       )}
     </div>
   );

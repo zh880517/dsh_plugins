@@ -1010,8 +1010,7 @@ export function addNode(graph: FlowGraph, type: FlowNodeType, title: string, pos
   }
   if (type === 'start' && graph.nodes.some((node) => node.type === 'start')) {
     return { ok: false, code: 'start-exists', message: '已有开始节点' };
-  }
-  const node: FlowNode = {
+  }  const node: FlowNode = {
     id: nextNodeId(graph),
     type,
     title,
@@ -1020,6 +1019,104 @@ export function addNode(graph: FlowGraph, type: FlowNodeType, title: string, pos
     position: clampNodePosition({ x: snapValue(position.x), y: snapValue(position.y) }),
   };
   return { ok: true, graph: cloneGraph({ nodes: [...graph.nodes, node], edges: graph.edges }), node };
+}
+
+// ———————— 右键菜单：删除 / 复制 / 粘贴 / 添加节点（v1.14.4） ————————
+
+/** 编辑器内剪贴板：只存节点与「两端都在集合内」的边（跨出去的连线不复制） */
+export interface FlowClipboard {
+  nodes: FlowNode[];
+  edges: FlowEdge[];
+}
+
+export type PasteRejectCode = 'empty' | 'too-large' | 'start-exists';
+
+export type PasteResult =
+  | { ok: true; graph: FlowGraph; nodes: FlowNode[] }
+  | { ok: false; code: PasteRejectCode; message: string };
+
+/** 粘贴被拒 → 展示文案（复用既有键，空剪贴板单独一条） */
+export function pasteRejectionText(code: PasteRejectCode, t: Translate): string {
+  if (code === 'empty') return t('flow.menu.pasteEmpty');
+  if (code === 'too-large') return t('flow.connect.tooLarge');
+  return t('flow.library.startExists');
+}
+
+/** 复制选中的节点（深拷贝；只带集合内部的边，跨出去的连线不带） */
+export function copyNodes(graph: FlowGraph, nodeIds: readonly string[]): FlowClipboard {
+  const wanted = new Set(nodeIds);
+  return {
+    nodes: graph.nodes.filter((node) => wanted.has(node.id)).map((node) => structuredClone(node)),
+    edges: graph.edges
+      .filter((edge) => wanted.has(edge.from) && wanted.has(edge.to))
+      .map((edge) => structuredClone(edge)),
+  };
+}
+
+/** 图内下一个可用 id（给定已用集合；与 `nextNodeId` 同口径，但可连续分配） */
+function takeId(prefix: 'n' | 'e', used: Set<string>): string {
+  for (let n = 1; ; n += 1) {
+    const candidate = `${prefix}_${n}`;
+    if (!used.has(candidate)) {
+      used.add(candidate);
+      return candidate;
+    }
+  }
+}
+
+/**
+ * 粘贴（§8.4 的镜像语义）：整组以 `anchor` 为中心落位（吸附 8px、整组夹在世界层内），
+ * 节点/边 id 重生成（图内唯一），保留节点内容与分支键/说明/默认标记；跨出去的连线不恢复。
+ */
+export function pasteNodes(graph: FlowGraph, clipboard: FlowClipboard, anchor: FlowPoint): PasteResult {
+  if (clipboard.nodes.length === 0) return { ok: false, code: 'empty', message: '剪贴板是空的' };
+  if (graph.nodes.length + clipboard.nodes.length > FLOW_NODE_LIMIT) {
+    return { ok: false, code: 'too-large', message: `流程过大（节点 ≤${FLOW_NODE_LIMIT}、边 ≤${FLOW_EDGE_LIMIT}）` };
+  }
+  if (graph.edges.length + clipboard.edges.length > FLOW_EDGE_LIMIT) {
+    return { ok: false, code: 'too-large', message: `流程过大（节点 ≤${FLOW_NODE_LIMIT}、边 ≤${FLOW_EDGE_LIMIT}）` };
+  }
+  if (clipboard.nodes.some((node) => node.type === 'start') && graph.nodes.some((node) => node.type === 'start')) {
+    return { ok: false, code: 'start-exists', message: '已有开始节点' };
+  }
+
+  // 整组包围盒 → 中心对齐 anchor（相对排布不变），再整体推回世界层内
+  const minX = Math.min(...clipboard.nodes.map((node) => node.position.x));
+  const minY = Math.min(...clipboard.nodes.map((node) => node.position.y));
+  const maxX = Math.max(...clipboard.nodes.map((node) => node.position.x)) + NODE_WIDTH;
+  const maxY = Math.max(...clipboard.nodes.map((node) => node.position.y)) + NODE_HEIGHT;
+  let dx = snapValue(anchor.x - (minX + maxX) / 2);
+  let dy = snapValue(anchor.y - (minY + maxY) / 2);
+  if (minX + dx < 0) dx = -minX;
+  if (minY + dy < 0) dy = -minY;
+  if (maxX + dx > WORLD_WIDTH) dx = WORLD_WIDTH - maxX;
+  if (maxY + dy > WORLD_HEIGHT) dy = WORLD_HEIGHT - maxY;
+
+  const usedNodes = new Set(graph.nodes.map((node) => node.id));
+  const usedEdges = new Set(graph.edges.map((edge) => edge.id));
+  const nodeIdMap = new Map<string, string>();
+  const edges: FlowEdge[] = [];
+  const nodes = clipboard.nodes.map((node) => {
+    const id = takeId('n', usedNodes);
+    nodeIdMap.set(node.id, id);
+    return {
+      ...structuredClone(node),
+      id,
+      position: clampNodePosition({ x: node.position.x + dx, y: node.position.y + dy }),
+    };
+  });
+  for (const edge of clipboard.edges) {
+    const from = nodeIdMap.get(edge.from);
+    const to = nodeIdMap.get(edge.to);
+    const id = takeId('e', usedEdges);
+    if (from === undefined || to === undefined) continue; // 防御：集合外的端点不恢复
+    edges.push({ ...structuredClone(edge), id, from, to });
+  }
+  return {
+    ok: true,
+    graph: cloneGraph({ nodes: [...graph.nodes, ...nodes], edges: [...graph.edges, ...edges] }),
+    nodes,
+  };
 }
 
 /** 改节点字段（浅合并；roles/position 深拷贝，保证与入参不共享引用） */
