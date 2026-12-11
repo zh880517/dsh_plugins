@@ -441,9 +441,9 @@ describe('画布：空图 / 连线态 / 校验标红 / 多选 / a11y', () => {
   // M28 用户反馈：多个出口要能在右边缘竖排，方便挑着连。
   it('出口端口竖排：每条出边一枚（按 edges 顺序、带分支键），末尾多一个「添加出口」，end 节点没有端口', () => {
     const html = render(React.createElement(FlowCanvasView, canvasProps({ graph: branching() })));
-    // branching()：n1(start) 1 条出边、n2(agent) 3 条出边、n3..n5(end) 0 条
+    // branching()：n1(start) 1 条出边（开始节点恰 1 条 → 没有「添加出口」端口）、n2(agent) 3 条、n3..n5(end) 0 条
     expect(html.match(/data-port="outlet"/g)?.length).toBe(4);
-    expect(html.match(/data-port="add"/g)?.length).toBe(2);
+    expect(html.match(/data-port="add"/g)?.length).toBe(1);
     // 分支键按 graph.edges 顺序落位（同源内从上到下就是 edges 顺序）
     const order = [...html.matchAll(/data-branch="([^"]+)"/g)].map((match) => match[1]);
     expect(order).toEqual(['default', 'default', 'pass', 'fail']);
@@ -466,8 +466,27 @@ describe('画布：空图 / 连线态 / 校验标红 / 多选 / a11y', () => {
     expect(html.match(/class="ta-flow-port-label"/g)?.length).toBe(4);
   });
 
-  it('从已有出口端口拖出 = 重连那条分支；端口把 edgeId 交给容器（源码护栏）', () => {
-    const canvas = fs.readFileSync(path.join(SRC, 'flow-canvas.tsx'), 'utf8');
+  // v1.14.5 用户口径：开始节点恰 1 条出口，只有分支节点（Agent / 判断）能动态加出口
+  it('开始节点只有 1 条出口：有出口时不再给「添加出口」端口，还没出口时给一枚', () => {
+    const withOutlet = render(
+      React.createElement(FlowCanvasView, canvasProps({
+        graph: { nodes: [node('n1', 'start', { title: '开始' }), node('n2', 'end', { title: '结束' })], edges: [edge('e1', 'n1', 'n2')] },
+      })),
+    );
+    const startPorts = withOutlet.match(/data-port="outlet"/g)?.length ?? 0;
+    expect(startPorts).toBe(1);
+    expect(withOutlet).not.toContain('data-port="add"');
+
+    const noOutlet = render(
+      React.createElement(FlowCanvasView, canvasProps({
+        graph: { nodes: [node('n1', 'start', { title: '开始' })], edges: [] },
+      })),
+    );
+    expect(noOutlet.match(/data-port="add"/g)?.length).toBe(1);
+    expect(noOutlet.match(/data-port="outlet"/g)).toBeNull();
+  });
+
+  it('从已有出口端口拖出 = 重连那条分支；端口把 edgeId 交给容器（源码护栏）', () => {    const canvas = fs.readFileSync(path.join(SRC, 'flow-canvas.tsx'), 'utf8');
     expect(canvas).toContain('onAnchorPointerDown?.(node.id, { edgeId: port.edge?.id ?? null }, event)');
     expect(canvas).toContain("data-port={port.edge === null ? 'add' : 'outlet'}");
     const editor = fs.readFileSync(path.join(SRC, 'flow-editor.tsx'), 'utf8');
@@ -573,7 +592,7 @@ describe('节点属性面板（§8.10）', () => {
     const start = render(
       React.createElement(FlowInspectorView, inspectorProps({ selection: { kind: 'node', id: 'n1' } })),
     );
-    expect(start).toContain('开始节点只读：只能有出口');
+    expect(start).toContain('开始节点只读：恰好 1 条出口');
     expect(start).not.toContain('data-kind="add-outlet"');
     expect(start).toContain('任务规划');
 
@@ -1184,7 +1203,7 @@ describe('P2 回归（本轮审查小项）', () => {
     const start = render(
       React.createElement(FlowInspectorView, inspectorProps({ selection: { kind: 'node', id: 'n1' } })),
     );
-    expect(start.match(/开始节点只读：只能有出口/g)?.length).toBe(1);
+    expect(start.match(/开始节点只读：恰好 1 条出口/g)?.length).toBe(1);
 
     const selectedEdge = render(
       React.createElement(FlowCanvasView, flowCanvasProps({ selection: { kind: 'edge', id: 'e2' } })),

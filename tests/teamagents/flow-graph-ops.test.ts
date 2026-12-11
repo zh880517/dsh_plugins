@@ -58,10 +58,18 @@ function chain(): FlowGraph {
   };
 }
 
+/** 分支源是 Agent（开始节点恰 1 条出口，v1.14.5）：n2 可挂多条出口，n3/n4/n5 是目标 */
+function fan(): FlowGraph {
+  return {
+    nodes: [node('n1', 'start'), node('n2', 'agent'), node('n3', 'end'), node('n4', 'agent'), node('n5', 'agent')],
+    edges: [edge('e1', 'n1', 'n2')],
+  };
+}
+
 describe('canConnect（§8.8 五种拒绝）', () => {
   it('各拒绝带 reason code 与文案；合法返回 {ok:true}', () => {
-    const graph = chain();
-    expect(canConnect(graph, 'n1', 'n2')).toEqual({ ok: true });
+    const graph = fan();
+    expect(canConnect(graph, 'n2', 'n4')).toEqual({ ok: true });
 
     const self = canConnect(graph, 'n2', 'n2');
     expect(self).toMatchObject({ ok: false, reason: 'self-loop' });
@@ -75,7 +83,14 @@ describe('canConnect（§8.8 五种拒绝）', () => {
     expect(startTarget).toMatchObject({ ok: false, reason: 'start-target' });
     expect(startTarget.ok === false && startTarget.message).toContain('开始节点不能有入口');
 
-    const duplicate = canConnect(graph, 'n1', 'n2', 'default');
+    // 开始节点恰 1 条出口（v1.14.5）：n1 已有 e1 → 再连一条被拒
+    const startOutlet = canConnect(graph, 'n1', 'n3');
+    expect(startOutlet).toMatchObject({ ok: false, reason: 'start-outlet' });
+    expect(startOutlet.ok === false && startOutlet.message).toContain('开始节点只能有 1 条出口');
+
+    const dupGraph = chain();
+    dupGraph.nodes.push(node('n4', 'agent'));
+    const duplicate = canConnect(dupGraph, 'n2', 'n4', 'default');
     expect(duplicate).toMatchObject({ ok: false, reason: 'duplicate-branch' });
     expect(duplicate.ok === false && duplicate.message).toContain('分支键「default」在本节点内已存在');
 
@@ -84,8 +99,11 @@ describe('canConnect（§8.8 五种拒绝）', () => {
     expect(canConnect(tooManyNodes, 'n0', 'n1')).toMatchObject({ ok: false, reason: 'too-large' });
 
     const manyEdges = chain();
-    for (let index = 0; index < FLOW_EDGE_LIMIT; index += 1) manyEdges.edges.push(edge(`x${index}`, 'n1', 'n2'));
-    const tooLarge = canConnect(manyEdges, 'n1', 'n2');
+    // 边数溢出用 Agent 作源（开始节点恰 1 条，v1.14.5），并用未被占用的显式键跳过 duplicate-branch
+    for (let index = 0; index < FLOW_EDGE_LIMIT; index += 1) {
+      manyEdges.edges.push(edge(`x${index}`, 'n2', 'n3', { branchKey: `b${index}`, isDefault: false }));
+    }
+    const tooLarge = canConnect(manyEdges, 'n2', 'n3', 'zzz');
     expect(tooLarge).toMatchObject({ ok: false, reason: 'too-large' });
     expect(tooLarge.ok === false && tooLarge.message).toContain(`边 ≤${FLOW_EDGE_LIMIT}`);
   });
@@ -93,48 +111,54 @@ describe('canConnect（§8.8 五种拒绝）', () => {
 
 describe('connectNodes：自动命名与首条默认边（§8.8 / §8.9）', () => {
   it('首条出边 = default + isDefault；其后 pass / fail / branch-3（跳过已占用键）', () => {
-    let graph: FlowGraph = { nodes: [node('n1', 'start'), node('n2', 'agent'), node('n3', 'agent'), node('n4', 'agent'), node('n5', 'end')], edges: [] };
-    const first = connectNodes(graph, 'n1', 'n2');
+    // 分支源是 Agent（开始节点恰 1 条，v1.14.5）：先给 n1 连上唯一出口，再从 n2 连多出口
+    let graph: FlowGraph = fan();
+    expect(graph.nodes[0]!.type).toBe('start');
+    const first = connectNodes(graph, 'n2', 'n3');
     expect(first.ok).toBe(true);
     if (!first.ok) throw new Error('unreachable');
     graph = first.graph;
-    expect(first.edge).toMatchObject({ branchKey: 'default', isDefault: true, from: 'n1', to: 'n2' });
+    expect(first.edge).toMatchObject({ branchKey: 'default', isDefault: true, from: 'n2', to: 'n3' });
 
-    const second = connectNodes(graph, 'n1', 'n3');
+    const second = connectNodes(graph, 'n2', 'n4');
     if (!second.ok) throw new Error('unreachable');
     graph = second.graph;
     expect(second.edge.branchKey).toBe('pass');
     expect(second.edge.isDefault).toBe(false);
 
-    const third = connectNodes(graph, 'n1', 'n4');
+    const third = connectNodes(graph, 'n2', 'n5');
     if (!third.ok) throw new Error('unreachable');
     graph = third.graph;
     expect(third.edge.branchKey).toBe('fail');
 
-    const fourth = connectNodes(graph, 'n1', 'n5');
+    const fourth = connectNodes(graph, 'n2', 'n3');
     if (!fourth.ok) throw new Error('unreachable');
     expect(fourth.edge.branchKey).toBe('branch-3');
-    expect(nextBranchKey(fourth.graph, 'n1')).toBe('branch-4');
+    expect(nextBranchKey(fourth.graph, 'n2')).toBe('branch-4');
   });
 
   it('跳过已占用的 pass：手动改键后自动命名让位', () => {
-    let graph = chain();
+    // 分支源是 Agent（开始节点恰 1 条，v1.14.5）
+    let graph = fan();
     const blocked = connectNodes(graph, 'n2', 'n1');
     expect(blocked).toMatchObject({ ok: false, reason: 'start-target' });
-    // n1 已有 default → 下一条自动键 pass；追加到新目标确认
-    graph.nodes.push(node('n4', 'agent'));
-    const second = connectNodes(graph, 'n1', 'n4');
+    const first = connectNodes(graph, 'n2', 'n3');
+    if (!first.ok) throw new Error('unreachable');
+    expect(first.edge.branchKey).toBe('default');
+    graph = first.graph;
+    // n2 已有 default → 下一条自动键 pass
+    const second = connectNodes(graph, 'n2', 'n4');
     if (!second.ok) throw new Error('unreachable');
     expect(second.edge.branchKey).toBe('pass');
     graph = second.graph;
     // 再来一条 → fail；把 pass 改名为 branch-9 后，自动键仍从 fail 开始（不重复）
-    const third = connectNodes(graph, 'n1', 'n4');
+    const third = connectNodes(graph, 'n2', 'n5');
     if (!third.ok) throw new Error('unreachable');
     expect(third.edge.branchKey).toBe('fail');
     const renamed = setEdgeBranchKey(third.graph, second.edge.id, 'branch-9');
     if (!renamed.ok) throw new Error('unreachable');
     // pass 已被释放 → 自动命名回到 pass（跳过已占用键、不重发已占用的 fail）
-    expect(nextBranchKey(renamed.graph, 'n1')).toBe('pass');
+    expect(nextBranchKey(renamed.graph, 'n2')).toBe('pass');
   });
 
   it('首个失败即返回：self-loop 与 too-large 同时成立时返回 self-loop（判定顺序 §8.8 表）', () => {
@@ -377,11 +401,12 @@ describe('分支键格式镜像（M28-5 补齐）：中文 / 空格 / 超长一�
 describe('确定性（同一输入两次结果一致）', () => {
   it('connectNodes / reconnectEdge 返回的图与入参不共享引用（改结果不影响源图）', () => {
     const graph = chain();
+    graph.nodes.push(node('n4', 'agent'));
     const before = JSON.stringify(graph);
-    const connected = connectNodes(graph, 'n1', 'n2');
+    const connected = connectNodes(graph, 'n2', 'n4');
     if (!connected.ok) throw new Error('unreachable');
-    connected.graph.nodes[0]!.title = '改标题';
-    connected.graph.edges[0]!.branchKey = 'changed';
+    connected.graph.nodes[1]!.title = '改标题';
+    connected.graph.edges[connected.graph.edges.length - 1]!.branchKey = 'changed';
     expect(JSON.stringify(graph)).toBe(before);
     // 源图的变化也不会回流到结果（结果在返回时已快照）
     graph.nodes[1]!.title = '源图改标题';
@@ -408,10 +433,14 @@ describe('确定性（同一输入两次结果一致）', () => {
 describe('出口端口：竖排几何与端口↔分支的对应', () => {
   const anchorNode = (): FlowNode => node('n1', 'agent', { title: '代码开发' });
 
-  it('端口数 = 出边数 + 1（非 end 多一个「添加出口」）；end 节点没有端口', () => {
+  it('端口数 = 出边数 + 1（分支节点多一个「添加出口」）；开始节点恰 1 条 / end 无端口', () => {
     expect(outletPortCount(anchorNode(), 0)).toBe(1);
     expect(outletPortCount(anchorNode(), 3)).toBe(4);
     expect(outletPortCount(node('n9', 'end'), 0)).toBe(0);
+    // 开始节点：还没有出口时给一枚（用来连第一条）；有了出口就不再给「添加出口」（v1.14.5）
+    expect(outletPortCount(node('n8', 'start'), 0)).toBe(1);
+    expect(outletPortCount(node('n8', 'start'), 1)).toBe(1);
+    expect(outletPortCount(node('n8', 'start'), 2)).toBe(2); // 脏图：端口只按现有出边显示，报告交给校验
   });
 
   it('端口以节点竖直中线对称分布，间距 = OUTLET_PORT_GAP', () => {

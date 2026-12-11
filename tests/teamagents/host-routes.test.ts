@@ -580,7 +580,8 @@ describe('teams 路由与角色级联', () => {
       ],
       edges: [
         { id: 'e1', from: 'n1', to: 'n2', branchKey: 'default', isDefault: true },
-        { id: 'e2', from: 'n1', to: 'n3', branchKey: 'pass', isDefault: false, description: '并行测试' },
+        // 多出口挂在 Agent 上（开始节点恰 1 条出口，v1.14.5）
+        { id: 'e2', from: 'n2', to: 'n3', branchKey: 'pass', isDefault: false, description: '并行测试' },
         { id: 'e3', from: 'n2', to: 'n4', branchKey: 'default', isDefault: true },
         { id: 'e4', from: 'n3', to: 'n4', branchKey: 'default', isDefault: true },
       ],

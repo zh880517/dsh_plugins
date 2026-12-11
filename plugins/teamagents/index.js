@@ -423,6 +423,7 @@ var FLOW_ISSUE_STATE_LABEL = {
 	"start-count": "开始节点异常",
 	"start-inlet": "开始节点有入边",
 	"end-outlet": "结束节点有出边",
+	"start-outlet": "开始节点出口过多",
 	"no-outlet": "缺少出口",
 	"no-inlet": "缺少入口",
 	"branch-duplicate": "分支键重复",
@@ -450,7 +451,7 @@ function nodeLabel$1(node) {
 * 规则覆盖（§2.2 I1–I11 / §34.4）：
 * - I1 起止：`start-count`（恰好 1 个；end ≥1 由 `dead-end` 兜底——无 end 时所有节点都到不了结束）；
 * - I2 起止连接：`start-inlet` / `end-outlet`；
-* - I3 出口与默认边：`no-outlet` / `default-count`（含默认边键必须为 `default`）；
+* - I3 出口与默认边：`start-outlet`（开始节点恰 1 条出口）/ `no-outlet` / `default-count`（含默认边键必须为 `default`）；
 * - I4 入口：`no-inlet`；
 * - I5/I6 分支键：`branch-duplicate`；
 * - I7 自连：`self-loop`；
@@ -495,6 +496,10 @@ function validateFlowGraph(graph, rolesById) {
 	for (const node of nodes) {
 		if (node.type !== "end" || outOf(node.id).length === 0) continue;
 		push("end-outlet", "结束节点不能有出边", "删掉从「结束」出发的连线", { nodeId: node.id });
+	}
+	for (const node of nodes) {
+		if (node.type !== "start" || outOf(node.id).length <= 1) continue;
+		push("start-outlet", `开始节点只能有 1 条出口（当前 ${outOf(node.id).length} 条）`, "删掉多余的连线；要按分支走，请把分支挂到 Agent / 判断节点上", { nodeId: node.id });
 	}
 	for (const node of nodes) {
 		if (node.type === "end" || outOf(node.id).length > 0) continue;

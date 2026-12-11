@@ -509,7 +509,11 @@ export function FlowCanvasView(props: FlowCanvasViewProps): React.ReactElement {
           // 出口端口：每个出边一枚（按 graph.edges 顺序从上到下），非 end 节点末尾再加一枚「＋ 添加出口」
           const outlets = outletsOf(node.id);
           const portCount = outletPortCount(node, outlets.length);
-          const ports = node.type === 'end' ? [] : [...outlets.map((edge) => ({ edge })), { edge: null }];
+          // 末尾的「＋ 添加出口」端口只出现在「还能加出口」的节点上（开始节点恰 1 条、结束节点 0 条）
+          const ports: Array<{ edge: FlowEdge | null }> = [
+            ...outlets.map((edge) => ({ edge })),
+            ...(portCount > outlets.length ? [{ edge: null }] : []),
+          ];
           return (
             <div
               key={node.id}

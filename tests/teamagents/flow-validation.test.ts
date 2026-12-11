@@ -86,6 +86,17 @@ describe('§3.2 规则（各 1 合法 + 1 非法）', () => {
     expect(issuesOf(graph, 'end-outlet')).toHaveLength(1);
   });
 
+  it('3.5 start-outlet：开始节点恰 1 条出口（多出口只能挂在分支节点上）', () => {
+    expect(codesOf(baseline())).not.toContain('start-outlet');
+    const graph = baseline();
+    graph.edges.push(edge('e9', 'n1', 'n3', { branchKey: 'pass', isDefault: false, description: '多出来的出口' }));
+    const issues = issuesOf(graph, 'start-outlet');
+    expect(issues).toHaveLength(1);
+    expect(issues[0]!.nodeId).toBe('n1');
+    expect(issues[0]!.summary).toContain('只能有 1 条出口');
+    expect(issues[0]!.hint).toContain('Agent');
+  });
+
   it('4 no-outlet：非 end 节点至少一条出边', () => {
     const graph = baseline();
     graph.nodes.push(node('n9', 'decision'));
@@ -193,14 +204,15 @@ describe('排序与三段式', () => {
       edges: [
         edge('e1', 'n1', 'n2'),
         edge('e2', 'n2', 'n3'),
-        edge('e3', 'n1', 'n4', { branchKey: 'pass', isDefault: false }),
+        // 多出口挂在 Agent 上（开始节点恰 1 条，v1.14.5）
+        edge('e3', 'n2', 'n4', { branchKey: 'pass', isDefault: false }),
       ],
     };
     graph.nodes[0]!.prompt = '多余';
     const codes = codesOf(graph);
-    // 同源 start 两条出边不触发 no-outlet；n4 无出边 → no-outlet；n4 无默认 → default-count；
-    // n4 无角色 → role-empty；n4 到不了结束 → dead-end；n1 提示词 → prompt-forbidden（n1 在
-    // nodes 里先于 n2）；n2 空提示词 → prompt-empty；start 的 pass 边缺说明 → branch-desc-missing。
+    // n4 无出边 → no-outlet；n4 无默认 → default-count；n4 无角色 → role-empty；n4 到不了结束 →
+    // dead-end；n1 提示词 → prompt-forbidden（n1 在 nodes 里先于 n2）；n2 空提示词 → prompt-empty；
+    // n2 的 pass 边缺说明 → branch-desc-missing。
     expect(codes).toEqual([
       'no-outlet',
       'default-count',
