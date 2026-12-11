@@ -217,7 +217,7 @@ export function FlowCanvasView(props: FlowCanvasViewProps): React.ReactElement {
         props.onConnectCancel?.();
       }}
     >
-      <div className="ta-flow-world" style={{ transform: `translate(${view.x}px, ${view.y}px) scale(${view.zoom})` }}>
+      <div className="ta-flow-world" style={{ transform: `translate(${Math.round(view.x)}px, ${Math.round(view.y)}px) scale(${view.zoom})` }}>
         <svg className="ta-flow-edges" width={WORLD_WIDTH} height={WORLD_HEIGHT} aria-hidden="true" focusable="false">
           {graph.edges.map((edge) => {
             const fromNode = nodeById.get(edge.from);
@@ -367,7 +367,11 @@ export function FlowCanvasView(props: FlowCanvasViewProps): React.ReactElement {
             >
               <span className="ta-flow-node-head">
                 <span className="ta-flow-node-title">{nodeLabel(node)}</span>
-                <span className="ta-flow-node-type">{t(`flow.node.type.${node.type}`)}</span>
+                {/* 类型标签只在「有信息量」时显示：默认标题就是类型名（开始 / 结束 / Agent 节点 / 判断节点），
+                    两段同字并排会被读成一团糊字（M28 用户反馈「节点文字模糊」）。 */}
+                {t(`flow.node.type.${node.type}`) !== nodeLabel(node) && (
+                  <span className="ta-flow-node-type">{t(`flow.node.type.${node.type}`)}</span>
+                )}
               </span>
               {nodeMeta(node) !== '' && <span className="ta-flow-node-meta">{nodeMeta(node)}</span>}
               {invalidNodes.has(node.id) && (

@@ -143,4 +143,13 @@ describe('§11.5 类名契约：编辑器状态字用 .ta-flow-toolbar-status，
       expect(selector).toContain('.ta-flow-bar');
     }
   });
+
+  // 世界层不含 will-change:transform——那会把整层提升成合成层、按 1x 光栅化后交给 GPU 缩放，
+  // 非 100% 缩放下节点文字发虚（M28 用户反馈「节点文字模糊」）。
+  it('世界层不得声明 will-change:transform（会把节点文字缩放成糊字）', () => {
+    const rules = withoutComments(section);
+    const world = rules.match(/\.ta-flow-world\s*\{([^}]*)\}/);
+    expect(world, '缺少 .ta-flow-world 规则').not.toBeNull();
+    expect(world![1]).not.toMatch(/will-change/);
+  });
 });

@@ -398,6 +398,45 @@ describe('画布：空图 / 连线态 / 校验标红 / 多选 / a11y', () => {
     expect(html).toContain('class="ta-flow-marquee"');
     expect(html).toContain('width:110px');
   });
+
+  // M28 用户反馈「节点文字模糊」：默认标题与类型名同字并排（开始 开始）会被读成一团糊字。
+  it('节点类型标签只在标题≠类型名时显示（默认标题不重复渲染「开始 开始」）', () => {
+    const plain = {
+      nodes: [node('n1', 'start', { title: '开始' }), node('n2', 'end', { title: '结束' })],
+      edges: [edge('e1', 'n1', 'n2')],
+    };
+    const def = render(React.createElement(FlowCanvasView, canvasProps({ graph: plain })));
+    expect(def).not.toContain('class="ta-flow-node-type"');
+    // 开始节点的可见文字只有一处「开始」（不再有第二段同字标签）
+    expect(def.match(/>开始</g)?.length).toBe(1);
+
+    const renamed = render(
+      React.createElement(
+        FlowCanvasView,
+        canvasProps({
+          graph: {
+            nodes: [node('n1', 'start', { title: '入口' }), node('n2', 'end', { title: '结束' })],
+            edges: [edge('e1', 'n1', 'n2')],
+          },
+        }),
+      ),
+    );
+    // 改名后的开始节点保留类型标签（信息还在）；结束节点标题仍等于类型名 → 不重复
+    expect(renamed.match(/class="ta-flow-node-type"/g)?.length).toBe(1);
+    expect(renamed).toContain('>入口</span>');
+    expect(renamed).toContain('>开始</span>');
+  });
+
+  // 同一反馈的另一半：世界层平移取整，避免子像素平移把文字糊成半像素。
+  it('世界层 transform 的平移取整（scale 保持精确）', () => {
+    const html = render(
+      React.createElement(
+        FlowCanvasView,
+        canvasProps({ view: { x: 12.6, y: -3.4, zoom: 0.8734 } }),
+      ),
+    );
+    expect(html).toContain('translate(13px, -3px) scale(0.8734)');
+  });
 });
 
 // ———————————————— ③ 节点面板 ————————————————

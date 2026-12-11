@@ -1636,7 +1636,9 @@ button.ta-md-mention:focus-visible{outline:2px solid var(--dsw-alias-brand-prima
 .ta-flow-canvas[data-space="true"]:active{cursor:grabbing}
 .ta-flow-canvas[data-connected="true"]{cursor:crosshair}
 .ta-flow-canvas:focus-visible{outline:2px solid var(--dsw-alias-state-business-primary);outline-offset:-2px}
-.ta-flow-world{position:absolute;left:0;top:0;transform-origin:0 0;will-change:transform}
+/* 世界层：不放 will-change:transform——它会把整层提升成合成层，浏览器按 1x 光栅化后由 GPU 缩放，
+   非 100% 缩放下节点文字立刻发虚（M28 用户反馈「节点文字模糊」）。去掉后由浏览器按最终缩放重栅格化。 */
+.ta-flow-world{position:absolute;left:0;top:0;transform-origin:0 0}
 .ta-flow-edges{position:absolute;left:0;top:0;overflow:visible;pointer-events:none}
 .ta-flow-edge{pointer-events:none}
 .ta-flow-edge-hit{pointer-events:stroke;cursor:pointer}
@@ -3968,7 +3970,7 @@ function FlowCanvasView(props) {
 		}
 	}, /* @__PURE__ */ react.createElement("div", {
 		className: "ta-flow-world",
-		style: { transform: `translate(${view.x}px, ${view.y}px) scale(${view.zoom})` }
+		style: { transform: `translate(${Math.round(view.x)}px, ${Math.round(view.y)}px) scale(${view.zoom})` }
 	}, /* @__PURE__ */ react.createElement("svg", {
 		className: "ta-flow-edges",
 		width: WORLD_WIDTH,
@@ -4109,7 +4111,7 @@ function FlowCanvasView(props) {
 			},
 			onPointerDown: (event) => props.onNodePointerDown?.(node.id, event),
 			onKeyDown: (event) => props.onNodeKeyDown?.(node.id, event)
-		}, /* @__PURE__ */ react.createElement("span", { className: "ta-flow-node-head" }, /* @__PURE__ */ react.createElement("span", { className: "ta-flow-node-title" }, nodeLabel(node)), /* @__PURE__ */ react.createElement("span", { className: "ta-flow-node-type" }, t(`flow.node.type.${node.type}`))), nodeMeta(node) !== "" && /* @__PURE__ */ react.createElement("span", { className: "ta-flow-node-meta" }, nodeMeta(node)), invalidNodes.has(node.id) && /* @__PURE__ */ react.createElement("span", {
+		}, /* @__PURE__ */ react.createElement("span", { className: "ta-flow-node-head" }, /* @__PURE__ */ react.createElement("span", { className: "ta-flow-node-title" }, nodeLabel(node)), t(`flow.node.type.${node.type}`) !== nodeLabel(node) && /* @__PURE__ */ react.createElement("span", { className: "ta-flow-node-type" }, t(`flow.node.type.${node.type}`))), nodeMeta(node) !== "" && /* @__PURE__ */ react.createElement("span", { className: "ta-flow-node-meta" }, nodeMeta(node)), invalidNodes.has(node.id) && /* @__PURE__ */ react.createElement("span", {
 			className: "ta-flow-node-flag",
 			"aria-hidden": "true"
 		}, "!"), node.type !== "end" && /* @__PURE__ */ react.createElement("button", {
