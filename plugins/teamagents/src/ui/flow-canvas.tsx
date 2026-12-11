@@ -201,7 +201,7 @@ export function FlowContextMenuView(props: {
   const { t, menu } = props;
   return (
     <div
-      className="ta-flow-menu"
+      className="ta-flow-context"
       role="menu"
       aria-label={t('flow.menu.label')}
       style={{ left: menu.screen.x, top: menu.screen.y }}
@@ -214,48 +214,48 @@ export function FlowContextMenuView(props: {
       <button
         type="button"
         role="menuitem"
-        className="ta-flow-menu-item"
+        className="ta-flow-context-item"
         data-danger="true"
         disabled={!props.canDelete}
         onClick={props.onDelete}
       >
         {t('flow.menu.delete')}
       </button>
-      <button type="button" role="menuitem" className="ta-flow-menu-item" disabled={!props.canCopy} onClick={props.onCopy}>
+      <button type="button" role="menuitem" className="ta-flow-context-item" disabled={!props.canCopy} onClick={props.onCopy}>
         {t('flow.menu.copy')}
-        {props.canCopy && props.selectedCount > 1 && <span className="ta-flow-menu-count">{props.selectedCount}</span>}
+        {props.canCopy && props.selectedCount > 1 && <span className="ta-flow-context-count">{props.selectedCount}</span>}
       </button>
       <button
         type="button"
         role="menuitem"
-        className="ta-flow-menu-item"
+        className="ta-flow-context-item"
         disabled={!props.canPaste}
         title={props.canPaste ? '' : t('flow.menu.pasteEmpty')}
         onClick={props.onPaste}
       >
         {t('flow.menu.paste')}
       </button>
-      <div className="ta-flow-menu-sep" role="separator" />
-      <div className="ta-flow-menu-group">
+      <div className="ta-flow-context-sep" role="separator" />
+      <div className="ta-flow-context-group">
         <button
           type="button"
           role="menuitem"
           aria-haspopup="menu"
           aria-expanded={props.submenuOpen}
           data-open={props.submenuOpen}
-          className="ta-flow-menu-item"
+          className="ta-flow-context-item"
           disabled={!props.canAdd}
           onMouseEnter={() => props.onSubmenuOpen?.(true)}
           onFocus={() => props.onSubmenuOpen?.(true)}
           onClick={() => props.onSubmenuOpen?.(!props.submenuOpen)}
         >
           {t('flow.menu.add')}
-          <span className="ta-flow-menu-arrow" aria-hidden="true">
+          <span className="ta-flow-context-arrow" aria-hidden="true">
             ▸
           </span>
         </button>
         {props.submenuOpen && props.canAdd && (
-          <div className="ta-flow-menu-sub" role="menu" aria-label={t('flow.menu.add')}>
+          <div className="ta-flow-context-sub" role="menu" aria-label={t('flow.menu.add')}>
             {CONTEXT_ADD_TYPES.map((type) => {
               const disabled = type === 'start' && props.startExists;
               return (
@@ -263,7 +263,7 @@ export function FlowContextMenuView(props: {
                   key={type}
                   type="button"
                   role="menuitem"
-                  className="ta-flow-menu-item"
+                  className="ta-flow-context-item"
                   data-type={type}
                   disabled={disabled}
                   title={disabled ? t('flow.library.startExists') : ''}

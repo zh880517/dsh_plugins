@@ -153,3 +153,37 @@ describe('§11.5 类名契约：编辑器状态字用 .ta-flow-toolbar-status，
     expect(world![1]).not.toMatch(/will-change/);
   });
 });
+
+// v1.14.4 把画布右键菜单写成 `.ta-flow-menu`，与属性面板里 `<details class="ta-flow-menu">`
+// （类型/加角色/加出口）同名：菜单的 `position:absolute` 漏到面板，三个下拉叠成一坨（用户截图）。
+// 修法 = 画布浮层改用 `.ta-flow-context*`；这条护栏把「面板下拉绝不绝对定位」钉死。
+describe('§8.10 面板下拉与画布右键菜单类名分离（v1.14.6 重叠修复）', () => {
+  const rules = withoutComments(section);
+  const pairs = [...rules.matchAll(/([^{}]+)\{([^{}]*)\}/g)].map((match) => ({
+    selector: match[1]!.trim(),
+    body: match[2]!,
+  }));
+
+  it('画布右键菜单根规则 .ta-flow-context 是绝对定位浮层', () => {
+    const context = pairs.find((rule) => rule.selector === '.ta-flow-context');
+    expect(context, '缺少 .ta-flow-context 根规则').not.toBeUndefined();
+    expect(context!.body).toMatch(/position\s*:\s*absolute/);
+  });
+
+  it('面板下拉 .ta-flow-menu* 一律不得绝对定位（否则三个下拉会叠在面板同一处）', () => {
+    const menuRules = pairs.filter((rule) => /(^|[\s,>])\.ta-flow-menu(?![\w-])/.test(rule.selector));
+    expect(menuRules.length, '缺少 .ta-flow-menu 规则').toBeGreaterThan(0);
+    for (const rule of menuRules) {
+      expect(rule.body, `${rule.selector} 不能绝对定位`).not.toMatch(/position\s*:\s*absolute/);
+    }
+  });
+
+  it('两个组件各用各的类名（画布 ta-flow-context / 面板 ta-flow-menu）', () => {
+    const canvas = fs.readFileSync(path.resolve(import.meta.dirname, '..', '..', 'plugins', 'teamagents', 'src', 'ui', 'flow-canvas.tsx'), 'utf8');
+    expect(canvas).toContain('className="ta-flow-context"');
+    expect(canvas).not.toContain('className="ta-flow-menu"');
+    const inspector = fs.readFileSync(path.resolve(import.meta.dirname, '..', '..', 'plugins', 'teamagents', 'src', 'ui', 'flow-inspector.tsx'), 'utf8');
+    expect(inspector).toContain('className="ta-flow-menu"');
+    expect(inspector).not.toContain('className="ta-flow-context"');
+  });
+});

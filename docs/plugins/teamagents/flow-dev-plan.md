@@ -1395,3 +1395,20 @@ export type MarkdownInline =
 | 7 | 兼容 | 已存在于库里的「多出口 start」流程图在保存/校验时报 `start-outlet`，按 hint 删掉多余连线即可；不需要迁移（图是 JSON 快照，运行时 `start` 只走默认边） |
 
 **测试**：`flow-validation` +1（3.5 start-outlet）、`flow-validation-parity` +1 fixture、`flow-graph-ops` 补 canConnect/端口数断言、`flow-editor-render` +1（有出口的 start 无「添加出口」端口）、`host-routes` 的 flow 建组夹具改为「分支挂在 Agent 上」。
+
+## 24. v1.14.6 修订：属性面板控件重叠（2026-12-11 用户反馈）
+
+> 用户现象（截图）：流程编辑器右侧属性面板里，「类型」的「改类型」按钮压住标签、「角色」的「＋ 添加角色」压住角色行、「出口」的「＋ 添加出口」压住出口行，三处控件叠在一起。
+
+**根因**：类名撞车。v1.14.2 的面板内联下拉是 `<details class="ta-flow-menu">`（普通流内、靠 `display:inline-block` 排版）；v1.14.4 加右键菜单时把浮层根节点也写成 `.ta-flow-menu`，并给了 `position:absolute`。后写的 `.ta-flow-menu{display:inline-block}` 只覆盖了 display，**没有覆盖 position**，于是面板里三个 `<details>` 全部绝对定位到同一处，视觉上就是重叠。
+
+**口径**：
+
+| # | 项 | 新口径 |
+|---|---|---|
+| 1 | 画布浮层 | 右键菜单根节点与子项改用 `.ta-flow-context` / `-item` / `-count` / `-sep` / `-group` / `-arrow` / `-sub`，绝对定位只属于这一族 |
+| 2 | 面板下拉 | 保留 `.ta-flow-menu`（`details`）/ `-list` / `-item` / `-empty`；`.ta-flow-menu` 只有 `display:inline-block`，**不得出现 position** |
+| 3 | 护栏 | `flow-style-guard` +3：`.ta-flow-context` 根规则必须 `position:absolute`；所有 `.ta-flow-menu*` 规则不得 `position:absolute`；`flow-canvas.tsx` 与 `flow-inspector.tsx` 各用各的类名（源码断言，防再次撞车） |
+| 4 | 测试 | `flow-editor-render` 里右键菜单的类名断言 `ta-flow-menu-sub` / `ta-flow-menu-count` → `ta-flow-context-*` |
+
+**测试**：`flow-style-guard` +3、`flow-editor-render` 类名断言 4 处更新；typecheck / 全量 vitest / check:plugin 均通过。

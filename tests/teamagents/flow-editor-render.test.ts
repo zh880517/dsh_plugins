@@ -1301,7 +1301,7 @@ describe('右键菜单', () => {
     for (const label of ['删除', '复制', '粘贴', '添加节点']) expect(html, label).toContain(label);
     expect(html).toContain('aria-haspopup="menu"');
     expect(html).toContain('aria-expanded="false"');
-    expect(html).not.toContain('ta-flow-menu-sub');
+    expect(html).not.toContain('ta-flow-context-sub');
     // 定位用屏幕坐标（相对画布）
     expect(html).toContain('left:40px');
     expect(html).toContain('top:60px');
@@ -1309,7 +1309,7 @@ describe('右键菜单', () => {
 
   it('二级菜单展开：四类节点，已有开始节点时「开始」置灰', () => {
     const html = render(React.createElement(FlowContextMenuView, menuProps({ submenuOpen: true })));
-    expect(html).toContain('ta-flow-menu-sub');
+    expect(html).toContain('ta-flow-context-sub');
     expect(html).toContain('aria-expanded="true"');
     for (const label of ['开始', 'Agent 节点', '判断节点', '结束']) expect(html, label).toContain(label);
     expect(html).toContain('data-type="start"');
@@ -1332,12 +1332,12 @@ describe('右键菜单', () => {
 
     const full = render(React.createElement(FlowContextMenuView, menuProps({ canAdd: false, submenuOpen: true })));
     expect(attrsOf(full, '添加节点')).toContain('disabled=""');
-    expect(full).not.toContain('ta-flow-menu-sub');
+    expect(full).not.toContain('ta-flow-context-sub');
   });
 
   it('多选复制显示数量徽标；画布把命中对象（node/edge/canvas）与世界坐标交给容器（源码护栏）', () => {
     const multi = render(React.createElement(FlowContextMenuView, menuProps({ selectedCount: 3 })));
-    expect(multi).toContain('ta-flow-menu-count');
+    expect(multi).toContain('ta-flow-context-count');
     expect(multi).toContain('>3</span>');
 
     const canvas = fs.readFileSync(path.join(SRC, 'flow-canvas.tsx'), 'utf8');

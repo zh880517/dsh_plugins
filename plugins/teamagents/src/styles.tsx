@@ -803,22 +803,25 @@ button.ta-md-mention:focus-visible{outline:2px solid var(--dsw-alias-brand-prima
   font-size:11.5px;line-height:1.35;text-align:left;cursor:pointer}
 .ta-flow-addmenu-item:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover-solid)}
 .ta-flow-addmenu-item:disabled{opacity:.45;cursor:default}
-/* 右键菜单（v1.14.4）：删除 / 复制 / 粘贴 + 「添加节点」二级菜单 */
-.ta-flow-menu{position:absolute;z-index:12;display:flex;flex-direction:column;gap:2px;min-width:168px;padding:6px;
+/* 右键菜单（v1.14.4）：删除 / 复制 / 粘贴 + 「添加节点」二级菜单。
+   类名用 ctx 前缀：v1.14.4 曾把它写成 .ta-flow-menu，与属性面板里的
+   <details class="ta-flow-menu">（类型/加角色/加出口三个下拉）同名，绝对定位漏进面板，
+   三个控件叠在一起（v1.14.6 修复）。面板下拉保持 ta-flow-menu*，画布浮层用 ta-flow-context*。 */
+.ta-flow-context{position:absolute;z-index:12;display:flex;flex-direction:column;gap:2px;min-width:168px;padding:6px;
   border:1px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-md, 12px);
   background:var(--dsw-alias-bg-layer-1);box-shadow:0 8px 24px rgb(0 0 0 / 35%)}
-.ta-flow-menu-item{display:flex;align-items:center;gap:8px;padding:5px 8px;border:none;
+.ta-flow-context-item{display:flex;align-items:center;gap:8px;padding:5px 8px;border:none;
   border-radius:var(--dsw-radius-sm, 8px);background:transparent;color:var(--dsw-alias-label-primary);
   font-family:inherit;font-size:11.5px;line-height:1.35;text-align:left;white-space:nowrap;cursor:pointer}
-.ta-flow-menu-item:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover-solid)}
-.ta-flow-menu-item:disabled{opacity:.45;cursor:default}
-.ta-flow-menu-item[data-danger="true"]{color:var(--dsw-alias-state-error-primary)}
-.ta-flow-menu-count{margin-left:auto;padding:0 5px;border-radius:999px;background:var(--dsw-alias-bg-layer-3);
+.ta-flow-context-item:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover-solid)}
+.ta-flow-context-item:disabled{opacity:.45;cursor:default}
+.ta-flow-context-item[data-danger="true"]{color:var(--dsw-alias-state-error-primary)}
+.ta-flow-context-count{margin-left:auto;padding:0 5px;border-radius:999px;background:var(--dsw-alias-bg-layer-3);
   color:var(--dsw-alias-label-secondary);font-size:9.5px;font-variant-numeric:tabular-nums}
-.ta-flow-menu-sep{height:1px;margin:3px 4px;background:var(--dsw-alias-border-l1)}
-.ta-flow-menu-group{position:relative}
-.ta-flow-menu-arrow{margin-left:auto;font-size:10px;color:var(--dsw-alias-label-tertiary)}
-.ta-flow-menu-sub{position:absolute;left:100%;top:-6px;margin-left:4px;display:flex;flex-direction:column;
+.ta-flow-context-sep{height:1px;margin:3px 4px;background:var(--dsw-alias-border-l1)}
+.ta-flow-context-group{position:relative}
+.ta-flow-context-arrow{margin-left:auto;font-size:10px;color:var(--dsw-alias-label-tertiary)}
+.ta-flow-context-sub{position:absolute;left:100%;top:-6px;margin-left:4px;display:flex;flex-direction:column;
   gap:2px;min-width:140px;padding:6px;border:1px solid var(--dsw-alias-border-l2);
   border-radius:var(--dsw-radius-md, 12px);background:var(--dsw-alias-bg-layer-1);
   box-shadow:0 8px 24px rgb(0 0 0 / 35%)}
@@ -866,6 +869,8 @@ details.ta-flow-group[open] > summary.ta-flow-group-title::before{content:"▾ "
 .ta-flow-outlet-arrow{flex:none;color:var(--dsw-alias-label-tertiary)}
 .ta-flow-outlet-target{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .ta-flow-badge-default{border-style:dashed;color:var(--dsw-alias-state-business-primary)}
+/* 面板内联下拉（类型 / 加角色 / 加出口）：普通流内 details，**不得绝对定位**——否则三个下拉
+   会叠在面板同一位置（v1.14.6 修的正是这个：画布右键菜单曾占用同名 .ta-flow-menu）。 */
 .ta-flow-menu{display:inline-block;min-width:0}
 .ta-flow-menu > summary{display:inline-flex;align-items:center;gap:4px;list-style:none;cursor:pointer}
 .ta-flow-menu > summary::-webkit-details-marker{display:none}
