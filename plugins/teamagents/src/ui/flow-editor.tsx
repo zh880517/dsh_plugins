@@ -348,9 +348,9 @@ export function FlowToolbarView(props: FlowToolbarViewProps): React.ReactElement
   const saveDisabled =
     props.phase === 'saving' ||
     props.graphBroken === true ||
-    props.canPersist === false ||
-    // P2-1：名称空时保存直接 disabled（Ctrl+S 仍会给出「请填写分组名称」并聚焦）
-    props.name.trim() === '';
+    props.canPersist === false;
+  // 名称空**不禁用**保存：禁用后点下去没有任何反馈（用户实测「保存无效」）。按 §8.17 走
+  // 「点击 → 聚焦名称 + 红字 + toast」，按钮本身只在 saving / 图损坏 / 无法落库时禁用。
   return (
     <div className="ta-flow-toolbar">
       <button type="button" className="ta-btn" disabled={props.phase === 'saving'} onClick={props.onBack}>
@@ -1107,10 +1107,16 @@ export function FlowEditor(props: FlowEditorProps): React.ReactElement {
     const graph = flushDrafts();
     const check = flowSaveBlockers({ name: editor.name, graph, roleIds: enabledRoleIds, graphError: props.graphError });
     setNameMissing(check.nameMissing);
+    if (check.nameMissing) {
+      // 名称属于「还没填」而不是「图不合法」：聚焦 + 输入框红字 + toast，不挂「校验未通过」状态字
+      nameRef.current?.focus();
+      flash(t('flow.editor.nameMissing'));
+      setEditor((prev) => ({ ...prev, phase: 'ready' }));
+      return;
+    }
     if (check.blocked) {
       setEditor((prev) => ({ ...prev, issues: check.issues, phase: 'ready' }));
       setSaveBlocked(true);
-      if (check.nameMissing) nameRef.current?.focus();
       return;
     }
     setEditor((prev) => ({ ...prev, phase: 'saving', issues: [], notice: null }));

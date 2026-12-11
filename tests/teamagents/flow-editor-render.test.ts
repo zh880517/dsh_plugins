@@ -1040,14 +1040,28 @@ describe('R5 指针平移模式（纯函数直测）', () => {
 });
 
 describe('P2 回归（本轮审查小项）', () => {
-  it('P2-1 保存按钮名称为空即 disabled；返回按钮 saving 时 disabled；名称 maxlength=60', () => {
+  it('P2-1 返回按钮 saving 时 disabled；名称输入 maxlength=60；名称空**不**禁用保存（点击给反馈而不是无响应）', () => {
     const emptyName = render(React.createElement(FlowToolbarView, toolbarProps({ name: '' })));
-    expect(buttonTag(emptyName, '保存')).toContain('disabled=""');
+    // 用户实测「保存无效」：禁用后点下去毫无反馈。名称空时按钮必须可点，由 save() 聚焦 + 红字 + toast
+    expect(buttonTag(emptyName, '保存')).not.toContain('disabled=""');
     const saving = render(React.createElement(FlowToolbarView, toolbarProps({ phase: 'saving' })));
     expect(buttonTag(saving, '← 返回')).toContain('disabled=""');
+    expect(buttonTag(saving, '保存')).toContain('disabled=""');
     const named = render(React.createElement(FlowToolbarView, toolbarProps()));
     expect(buttonTag(named, '保存')).not.toContain('disabled=""');
     expect(named).toContain('maxLength="60"');
+  });
+
+  it('名称空点保存：聚焦名称 + 红字 + toast（不是静默 return，也不挂「校验未通过」）', () => {
+    const editor = fs.readFileSync(path.join(SRC, 'flow-editor.tsx'), 'utf8');
+    // 名称缺失走独立分支：先聚焦再 toast，且**不**设置 saveBlocked（那是图不合法才有的状态字）
+    expect(editor).toContain('if (check.nameMissing) {');
+    expect(editor).toContain("flash(t('flow.editor.nameMissing'))");
+    const branch = editor.slice(editor.indexOf('if (check.nameMissing) {'), editor.indexOf('if (check.blocked) {'));
+    expect(branch).toContain('nameRef.current?.focus()');
+    expect(branch).not.toContain('setSaveBlocked(true)');
+    // 工具栏不再按名称空禁用保存
+    expect(editor).not.toContain("props.name.trim() === ''");
   });
 
   it('P2-2 空格平移在节点/边/锚点上不被 stopPropagation 吞掉（源码护栏）', () => {

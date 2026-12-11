@@ -540,7 +540,7 @@ interface EditorState {
 |---|---|---|---|---|
 | ← 返回 | 脏则确认后关闭 | saving | — | 确认弹层 |
 | 名称输入 | 就地改名 | — | — | 失焦即更新 `name` |
-| 保存 | `validateGraph` → 有问题则 banner，否则 POST/PUT | saving / 名称空 | `Ctrl+S` | 成功 toast「流程已保存（N 节点 · M 分支，成员：…）」3s；失败 banner |
+| 保存 | `validateGraph` → 有问题则 banner，否则 POST/PUT | saving / 图损坏（`graphError`） | `Ctrl+S` | 成功 toast「流程已保存（N 节点 · M 分支，成员：…）」3s；失败 banner；**名称空不禁用**：点击后聚焦名称 + 红字「请填写分组名称」+ toast（见 §21） |
 | 撤销 / 重做 | 历史前后 | 栈底/栈顶 | `Ctrl+Z` / `Ctrl+Shift+Z` | 图表更新，选择保留（对象不存在则清空） |
 | 校验 | 跑规则，写 `issues`，标红 | — | — | banner + 画布标红 |
 | 自动布局 | 重排版（一次性压入历史） | 节点 <2 | — | 视口 `fitView` |
@@ -1327,3 +1327,26 @@ export type MarkdownInline =
 **新增类名**：`.ta-flow-port-label`（出口文案胶囊）；`.ta-flow-anchor[data-port="outlet"|"add"]` 变体用于区分常驻/虚线。
 
 **测试**：`flow-graph-ops.test.ts` 新增 5 例（端口数、对称间距、锚点坐标、出边分组顺序、显式起点几何）；`flow-editor-render.test.ts` 新增 2 例（竖排渲染与分支键顺序、端口的 `edgeId` 交接与编辑器分派）。
+
+
+## 21. v1.14.3 修订：保存按钮不再因「名称为空」而禁用（2026-12-11 用户反馈）
+
+> 用户原话：「保存无效」+ 截图：新建流程任务组（名称框仍显示占位「未命名流程任务组」）点「保存」毫无反应。
+
+**根因**：M28-5 审查把 §8.3 的「名称空 → 保存禁用」落成了 `disabled`。禁用按钮点下去**没有任何反馈**，
+用户无法从界面上得知「要先填名称」——§8.17 要求的正是「名称空 → 聚焦到名称 + 红字『请填写分组名称』」，
+而 disabled 让这条反馈路径根本走不到。
+
+**口径（v1.14.3 起）**：
+
+| 状态 | 保存按钮 | 点击行为 |
+|---|---|---|
+| `phase==='saving'` | 禁用 | — |
+| 图损坏（编辑态 `graphError`） | 禁用（`title` 说明） | — |
+| 无法落库（`canPersist===false`） | 禁用 | — |
+| **名称空** | **可点** | 聚焦名称输入 + 输入框红框 + 行内红字「请填写分组名称」+ 同名 toast；**不**置「校验未通过 · 保存已阻止」状态字（那是图不合法才有的） |
+| 图不合法 | 可点 | 校验 banner + 状态字「校验未通过 · 保存已阻止」 |
+| 正常 | 可点 | POST/PUT → toast「流程已保存…」+ 留驻编辑器 |
+
+**测试**：`flow-editor-render.test.ts` 的 P2-1 用例改为「名称空**不**禁用保存」，另加一例钉住「聚焦 + toast +
+不置 saveBlocked」的源码契约（`flow.editor.nameMissing` 行内红字与 toast 共用同一键）。

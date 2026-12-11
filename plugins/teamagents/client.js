@@ -5092,7 +5092,7 @@ function FlowToolbarView(props) {
 		status = t("flow.editor.saved");
 		tone = "ok";
 	}
-	const saveDisabled = props.phase === "saving" || props.graphBroken === true || props.canPersist === false || props.name.trim() === "";
+	const saveDisabled = props.phase === "saving" || props.graphBroken === true || props.canPersist === false;
 	return /* @__PURE__ */ react.createElement("div", { className: "ta-flow-toolbar" }, /* @__PURE__ */ react.createElement("button", {
 		type: "button",
 		className: "ta-btn",
@@ -5853,6 +5853,15 @@ function FlowEditor(props) {
 			graphError: props.graphError
 		});
 		setNameMissing(check.nameMissing);
+		if (check.nameMissing) {
+			nameRef.current?.focus();
+			flash(t("flow.editor.nameMissing"));
+			setEditor((prev) => ({
+				...prev,
+				phase: "ready"
+			}));
+			return;
+		}
 		if (check.blocked) {
 			setEditor((prev) => ({
 				...prev,
@@ -5860,7 +5869,6 @@ function FlowEditor(props) {
 				phase: "ready"
 			}));
 			setSaveBlocked(true);
-			if (check.nameMissing) nameRef.current?.focus();
 			return;
 		}
 		setEditor((prev) => ({
