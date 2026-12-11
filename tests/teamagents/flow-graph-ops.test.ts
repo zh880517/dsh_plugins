@@ -58,10 +58,10 @@ function chain(): FlowGraph {
   };
 }
 
-/** 分支源是 Agent（开始节点恰 1 条出口，v1.14.5）：n2 可挂多条出口，n3/n4/n5 是目标 */
+/** 分支源是判断节点（开始节点恰 1 条、Agent 节点恰 1 条，v1.14.5 / v1.14.7）：n2 可挂多条出口 */
 function fan(): FlowGraph {
   return {
-    nodes: [node('n1', 'start'), node('n2', 'agent'), node('n3', 'end'), node('n4', 'agent'), node('n5', 'agent')],
+    nodes: [node('n1', 'start'), node('n2', 'decision'), node('n3', 'end'), node('n4', 'agent'), node('n5', 'agent')],
     edges: [edge('e1', 'n1', 'n2')],
   };
 }
@@ -88,8 +88,16 @@ describe('canConnect（§8.8 五种拒绝）', () => {
     expect(startOutlet).toMatchObject({ ok: false, reason: 'start-outlet' });
     expect(startOutlet.ok === false && startOutlet.message).toContain('开始节点只能有 1 条出口');
 
-    const dupGraph = chain();
-    dupGraph.nodes.push(node('n4', 'agent'));
+    // Agent 节点也只走一条默认出口（v1.14.7）：n2 已有 e2 → 再连一条被拒
+    const agentGraph = chain();
+    agentGraph.nodes.push(node('n4', 'agent'));
+    const agentOutlet = canConnect(agentGraph, 'n2', 'n4');
+    expect(agentOutlet).toMatchObject({ ok: false, reason: 'agent-outlet' });
+    expect(agentOutlet.ok === false && agentOutlet.message).toContain('Agent 节点只能有 1 条出口');
+
+    // duplicate-branch 用判断节点作源（multi-outlet 只属它）
+    const dupGraph = fan();
+    dupGraph.edges.push(edge('d1', 'n2', 'n5'));
     const duplicate = canConnect(dupGraph, 'n2', 'n4', 'default');
     expect(duplicate).toMatchObject({ ok: false, reason: 'duplicate-branch' });
     expect(duplicate.ok === false && duplicate.message).toContain('分支键「default」在本节点内已存在');
@@ -99,11 +107,12 @@ describe('canConnect（§8.8 五种拒绝）', () => {
     expect(canConnect(tooManyNodes, 'n0', 'n1')).toMatchObject({ ok: false, reason: 'too-large' });
 
     const manyEdges = chain();
-    // 边数溢出用 Agent 作源（开始节点恰 1 条，v1.14.5），并用未被占用的显式键跳过 duplicate-branch
+    // 边数溢出用判断节点作源（Agent 恰 1 条出口，v1.14.7），并用未被占用的显式键跳过 duplicate-branch
+    manyEdges.nodes.push(node('d2', 'decision'));
     for (let index = 0; index < FLOW_EDGE_LIMIT; index += 1) {
-      manyEdges.edges.push(edge(`x${index}`, 'n2', 'n3', { branchKey: `b${index}`, isDefault: false }));
+      manyEdges.edges.push(edge(`x${index}`, 'd2', 'n3', { branchKey: `b${index}`, isDefault: false }));
     }
-    const tooLarge = canConnect(manyEdges, 'n2', 'n3', 'zzz');
+    const tooLarge = canConnect(manyEdges, 'd2', 'n3', 'zzz');
     expect(tooLarge).toMatchObject({ ok: false, reason: 'too-large' });
     expect(tooLarge.ok === false && tooLarge.message).toContain(`边 ≤${FLOW_EDGE_LIMIT}`);
   });
@@ -400,8 +409,7 @@ describe('分支键格式镜像（M28-5 补齐）：中文 / 空格 / 超长一�
 
 describe('确定性（同一输入两次结果一致）', () => {
   it('connectNodes / reconnectEdge 返回的图与入参不共享引用（改结果不影响源图）', () => {
-    const graph = chain();
-    graph.nodes.push(node('n4', 'agent'));
+    const graph = fan();
     const before = JSON.stringify(graph);
     const connected = connectNodes(graph, 'n2', 'n4');
     if (!connected.ok) throw new Error('unreachable');
@@ -433,14 +441,19 @@ describe('确定性（同一输入两次结果一致）', () => {
 describe('出口端口：竖排几何与端口↔分支的对应', () => {
   const anchorNode = (): FlowNode => node('n1', 'agent', { title: '代码开发' });
 
-  it('端口数 = 出边数 + 1（分支节点多一个「添加出口」）；开始节点恰 1 条 / end 无端口', () => {
-    expect(outletPortCount(anchorNode(), 0)).toBe(1);
-    expect(outletPortCount(anchorNode(), 3)).toBe(4);
+  it('端口数 = 出边数 + 1（判断节点多一个「添加出口」）；开始 / Agent 恰 1 条、end 无端口', () => {
+    // 判断节点：唯一能加出口的节点
+    expect(outletPortCount(node('n7', 'decision'), 0)).toBe(1);
+    expect(outletPortCount(node('n7', 'decision'), 3)).toBe(4);
     expect(outletPortCount(node('n9', 'end'), 0)).toBe(0);
     // 开始节点：还没有出口时给一枚（用来连第一条）；有了出口就不再给「添加出口」（v1.14.5）
     expect(outletPortCount(node('n8', 'start'), 0)).toBe(1);
     expect(outletPortCount(node('n8', 'start'), 1)).toBe(1);
     expect(outletPortCount(node('n8', 'start'), 2)).toBe(2); // 脏图：端口只按现有出边显示，报告交给校验
+    // Agent 节点同口径（v1.14.7）：恰 1 条默认出口，没有「添加出口」端口
+    expect(outletPortCount(anchorNode(), 0)).toBe(1);
+    expect(outletPortCount(anchorNode(), 1)).toBe(1);
+    expect(outletPortCount(anchorNode(), 3)).toBe(3); // 脏图同上
   });
 
   it('端口以节点竖直中线对称分布，间距 = OUTLET_PORT_GAP', () => {

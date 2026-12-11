@@ -96,6 +96,7 @@ export type ConnectRejectReason =
   | 'end-source'
   | 'start-target'
   | 'start-outlet'
+  | 'agent-outlet'
   | 'duplicate-branch'
   | 'too-large'
   | 'missing-node';
@@ -126,6 +127,8 @@ export function rejectionText(rejection: ConnectRejection, t: Translate): string
       return t('flow.connect.startTarget');
     case 'start-outlet':
       return t('flow.connect.startOutlet');
+    case 'agent-outlet':
+      return t('flow.connect.agentOutlet');
     case 'duplicate-branch':
       return t('flow.edge.branchKeyConflict', { key: rejection.key ?? '' });
     case 'too-large':
@@ -153,9 +156,13 @@ export function canConnect(graph: FlowGraph, from: string, to: string, branchKey
   if (from === to) return { ok: false, reason: 'self-loop', message: '节点不能连到自己' };
   if (fromNode.type === 'end') return { ok: false, reason: 'end-source', message: '结束节点不能有出口' };
   if (toNode.type === 'start') return { ok: false, reason: 'start-target', message: '开始节点不能有入口' };
-  // 开始节点恰 1 条出口（用户口径 v1.14.5）：多条分支只能挂在 Agent / 判断节点上
+  // 开始节点恰 1 条出口（用户口径 v1.14.5）：多条分支只能挂在判断节点上
   if (fromNode.type === 'start' && outgoingOf(graph, from).length >= 1) {
     return { ok: false, reason: 'start-outlet', message: '开始节点只能有 1 条出口' };
+  }
+  // Agent 节点也只走一条默认出口（用户口径 v1.14.7）：要分叉就在它后面加判断节点
+  if (fromNode.type === 'agent' && outgoingOf(graph, from).length >= 1) {
+    return { ok: false, reason: 'agent-outlet', message: 'Agent 节点只能有 1 条出口' };
   }
   const proposed = branchKey ?? nextBranchKey(graph, from);
   if (outgoingOf(graph, from).some((edge) => edge.branchKey === proposed)) {
@@ -431,6 +438,7 @@ export type FlowIssueCode =
   | 'start-inlet'
   | 'end-outlet'
   | 'start-outlet'
+  | 'agent-outlet'
   | 'no-outlet'
   | 'no-inlet'
   | 'branch-duplicate'
@@ -461,6 +469,7 @@ const FLOW_ISSUE_STATE_LABEL: Readonly<Record<FlowIssueCode, string>> = {
   'start-inlet': '开始节点有入边',
   'end-outlet': '结束节点有出边',
   'start-outlet': '开始节点出口过多',
+  'agent-outlet': 'Agent 节点出口过多',
   'no-outlet': '缺少出口',
   'no-inlet': '缺少入口',
   'branch-duplicate': '分支键重复',
@@ -520,13 +529,22 @@ export function validateGraph(graph: FlowGraph, roleIds: readonly string[]): Flo
     if (node.type !== 'end' || outOf(node.id).length === 0) continue;
     push('end-outlet', '结束节点不能有出边', '删掉从「结束」出发的连线', { nodeId: node.id });
   }
-  // 开始节点恰 1 条出口（多出口是分支节点 Agent / 判断的能力；与 Host validateFlowGraph 同序）
+  // 开始节点恰 1 条出口、Agent 节点也只走一条默认出口（多出口只属判断节点；与 Host validateFlowGraph 同序）
   for (const node of nodes) {
     if (node.type !== 'start' || outOf(node.id).length <= 1) continue;
     push(
       'start-outlet',
       `开始节点只能有 1 条出口（当前 ${outOf(node.id).length} 条）`,
-      '删掉多余的连线；要按分支走，请把分支挂到 Agent / 判断节点上',
+      '删掉多余的连线；要按分支走，请把分支挂到判断节点上',
+      { nodeId: node.id },
+    );
+  }
+  for (const node of nodes) {
+    if (node.type !== 'agent' || outOf(node.id).length <= 1) continue;
+    push(
+      'agent-outlet',
+      `Agent 节点只能有 1 条出口（当前 ${outOf(node.id).length} 条）`,
+      '删掉多余的连线；要按条件走分支，请在它后面加一个判断节点，由判断节点分叉',
       { nodeId: node.id },
     );
   }
@@ -975,11 +993,13 @@ export function nodeInletAnchor(node: FlowNode): FlowPoint {
 /** 相邻出口端口的竖向间距（px） */
 export const OUTLET_PORT_GAP = 16;
 
-/** 节点右侧的端口数量 = 出边数 + 1（非 end 节点末尾多一个「＋ 添加出口」端口） */
+/** 节点右侧的端口数量 = 出边数 + 1（**判断节点**末尾多一个「＋ 添加出口」端口） */
 export function outletPortCount(node: FlowNode, outletCount: number): number {
-  // 「＋ 添加出口」端口只给**分支节点**（Agent / 判断）：开始节点恰 1 条出口（已有出口就不再给添加入口），
-  // 结束节点没有出口（v1.14.5 用户口径）。
-  const canAdd = node.type !== 'end' && (node.type !== 'start' || outletCount === 0);
+  // 「＋ 添加出口」端口只给**判断节点**（唯一的分支节点）；开始 / Agent 节点恰 1 条出口，
+  // 只在还没有出口时给一枚端口用于连第一条；结束节点没有出口（v1.14.5 + v1.14.7 用户口径）。
+  const canAdd =
+    node.type === 'decision' ||
+    ((node.type === 'start' || node.type === 'agent') && outletCount === 0);
   return outletCount + (canAdd ? 1 : 0);
 }
 

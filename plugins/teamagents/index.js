@@ -424,6 +424,7 @@ var FLOW_ISSUE_STATE_LABEL = {
 	"start-inlet": "开始节点有入边",
 	"end-outlet": "结束节点有出边",
 	"start-outlet": "开始节点出口过多",
+	"agent-outlet": "Agent 节点出口过多",
 	"no-outlet": "缺少出口",
 	"no-inlet": "缺少入口",
 	"branch-duplicate": "分支键重复",
@@ -499,7 +500,11 @@ function validateFlowGraph(graph, rolesById) {
 	}
 	for (const node of nodes) {
 		if (node.type !== "start" || outOf(node.id).length <= 1) continue;
-		push("start-outlet", `开始节点只能有 1 条出口（当前 ${outOf(node.id).length} 条）`, "删掉多余的连线；要按分支走，请把分支挂到 Agent / 判断节点上", { nodeId: node.id });
+		push("start-outlet", `开始节点只能有 1 条出口（当前 ${outOf(node.id).length} 条）`, "删掉多余的连线；要按分支走，请把分支挂到判断节点上", { nodeId: node.id });
+	}
+	for (const node of nodes) {
+		if (node.type !== "agent" || outOf(node.id).length <= 1) continue;
+		push("agent-outlet", `Agent 节点只能有 1 条出口（当前 ${outOf(node.id).length} 条）`, "删掉多余的连线；要按条件走分支，请在它后面加一个判断节点，由判断节点分叉", { nodeId: node.id });
 	}
 	for (const node of nodes) {
 		if (node.type === "end" || outOf(node.id).length > 0) continue;

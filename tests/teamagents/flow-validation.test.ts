@@ -86,7 +86,7 @@ describe('§3.2 规则（各 1 合法 + 1 非法）', () => {
     expect(issuesOf(graph, 'end-outlet')).toHaveLength(1);
   });
 
-  it('3.5 start-outlet：开始节点恰 1 条出口（多出口只能挂在分支节点上）', () => {
+  it('3.5 start-outlet：开始节点恰 1 条出口（多出口只能挂在判断节点上）', () => {
     expect(codesOf(baseline())).not.toContain('start-outlet');
     const graph = baseline();
     graph.edges.push(edge('e9', 'n1', 'n3', { branchKey: 'pass', isDefault: false, description: '多出来的出口' }));
@@ -94,7 +94,18 @@ describe('§3.2 规则（各 1 合法 + 1 非法）', () => {
     expect(issues).toHaveLength(1);
     expect(issues[0]!.nodeId).toBe('n1');
     expect(issues[0]!.summary).toContain('只能有 1 条出口');
-    expect(issues[0]!.hint).toContain('Agent');
+    expect(issues[0]!.hint).toContain('判断节点');
+  });
+
+  it('3.6 agent-outlet：Agent 节点也恰 1 条出口（v1.14.7）', () => {
+    expect(codesOf(baseline())).not.toContain('agent-outlet');
+    const graph = baseline();
+    graph.edges.push(edge('e9', 'n2', 'n3', { branchKey: 'pass', isDefault: false, description: '多出来的出口' }));
+    const issues = issuesOf(graph, 'agent-outlet');
+    expect(issues).toHaveLength(1);
+    expect(issues[0]!.nodeId).toBe('n2');
+    expect(issues[0]!.summary).toContain('Agent 节点只能有 1 条出口');
+    expect(issues[0]!.hint).toContain('判断节点');
   });
 
   it('4 no-outlet：非 end 节点至少一条出边', () => {
@@ -212,8 +223,9 @@ describe('排序与三段式', () => {
     const codes = codesOf(graph);
     // n4 无出边 → no-outlet；n4 无默认 → default-count；n4 无角色 → role-empty；n4 到不了结束 →
     // dead-end；n1 提示词 → prompt-forbidden（n1 在 nodes 里先于 n2）；n2 空提示词 → prompt-empty；
-    // n2 的 pass 边缺说明 → branch-desc-missing。
+    // n2 的 pass 边缺说明 → branch-desc-missing；n2 有两条出口 → agent-outlet（v1.14.7）。
     expect(codes).toEqual([
+      'agent-outlet',
       'no-outlet',
       'default-count',
       'role-empty',

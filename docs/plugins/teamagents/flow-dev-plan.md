@@ -92,7 +92,7 @@ export interface Team {
 |---|---|
 | I1 | 恰好 1 个 `start`；`end` ≥1 |
 | I2 | `start` 无入边；`end` 无出边 |
-| I3 | 每个非 `end` 节点 ≥1 条出边，且**恰有 1 条** `isDefault=true`；`start` **恰 1 条**出边（多出口只属 Agent / 判断节点） |
+| I3 | 每个非 `end` 节点 ≥1 条出边，且**恰有 1 条** `isDefault=true`；`start` 与 `agent` **恰 1 条**出边（多出口只属判断节点 `decision`） |
 | I4 | 每个非 `start` 节点（含 `end`）≥1 条入边 |
 | I5 | 同一源节点内 `branchKey` 唯一；默认边 `branchKey` 恒为 `'default'` |
 | I6 | 一条边唯一确定源→目标；同源同分支不得有两条边；**同源不同分支可指向同一目标** |
@@ -184,7 +184,8 @@ export interface FlowRun {
 | 1 | `start-count` | start 数 ≠ 1 | 流程必须有且只有一个开始节点（当前 2 个） | 删掉多余的开始节点，或把它的类型改成 Agent/判断节点 |
 | 2 | `start-inlet` | start 有入边 | 开始节点不能有入边 | 删掉指向「开始」的连线；分支只能指向 Agent/判断/结束节点 |
 | 3 | `end-outlet` | end 有出边 | 结束节点不能有出边 | 删掉从「结束」出发的连线 |
-| 3.5 | `start-outlet` | start 出边 >1 | 开始节点只能有 1 条出口（当前 N 条） | 删掉多余的连线；要按分支走，请把分支挂到 Agent / 判断节点上 |
+| 3.5 | `start-outlet` | start 出边 >1 | 开始节点只能有 1 条出口（当前 N 条） | 删掉多余的连线；要按分支走，请把分支挂到判断节点上 |
+| 3.6 | `agent-outlet` | agent 出边 >1 | Agent 节点只能有 1 条出口（当前 N 条） | 删掉多余的连线；要按条件走分支，请在它后面加一个判断节点，由判断节点分叉 |
 | 4 | `no-outlet` | 非 end 且出边 0 | 节点「X」缺少出口 | 给它加一条出边，并把其中一条设为默认出口 |
 | 5 | `no-inlet` | 非 start 且入边 0 | 节点「X」没有入口 | 从上游节点连一条边进来 |
 | 6 | `branch-duplicate` | 同源 branchKey 重复 | 节点「X」的分支键「pass」重复（2 条） | 改成 fail / rework 等唯一键 |
@@ -623,7 +624,8 @@ interface EditorState {
 | 1 | `from !== to` | `self-loop` | 节点不能连到自己 |
 | 2 | `from.type !== 'end'` | `end-source` | 结束节点不能有出口 |
 | 3 | `to.type !== 'start'` | `start-target` | 开始节点不能有入口 |
-| 4 | `from.type !== 'start'` 或尚无出边 | `start-outlet` | 开始节点只能有 1 条出口；多出口请挂在 Agent / 判断节点上 |
+| 4 | `from.type !== 'start'` 或尚无出边 | `start-outlet` | 开始节点只能有 1 条出口；要分叉请加判断节点 |
+| 4.5 | `from.type !== 'agent'` 或尚无出边 | `agent-outlet` | Agent 节点只能有 1 条出口；要分叉请加判断节点 |
 | 5 | 同源 `branchKey` 未重复 | `duplicate-branch` | 分支键「{key}」在本节点内已存在 |
 | 6 | 节点 ≤40 / 边 ≤80 | `too-large` | 流程过大（节点 ≤40、边 ≤80） |
 
@@ -1412,3 +1414,21 @@ export type MarkdownInline =
 | 4 | 测试 | `flow-editor-render` 里右键菜单的类名断言 `ta-flow-menu-sub` / `ta-flow-menu-count` → `ta-flow-context-*` |
 
 **测试**：`flow-style-guard` +3、`flow-editor-render` 类名断言 4 处更新；typecheck / 全量 vitest / check:plugin 均通过。
+
+## 25. v1.14.7 修订：Agent 节点也恰 1 条出口（2026-12-11 用户反馈）
+
+> 用户原话：「Agent节点不要扩展出口，只用一个默认的就可以了，只有分支节点才可以扩展」。
+
+**原设计**（§34.4-3，v1.14.5 修订后）是「`start` 恰 1 条，多出口属 `agent` / `decision`」。**本次收紧**：`agent` 也只走一条默认出口，**多出口只属判断节点**。
+
+| # | 项 | 新口径 |
+|---|---|---|
+| 1 | 出口数 | `start` 恰 1、`agent` 恰 1（>1 不合法）、`decision` ≥1 可多、`end` 0；默认边规则不变（§34.4-4） |
+| 2 | 校验 | 新增 issue code **`agent-outlet`**（紧随 `start-outlet`，Host `validateFlowGraph` 与 Client `validateGraph` 同序同文案）：summary「Agent 节点只能有 1 条出口（当前 N 条）」/ hint「删掉多余的连线；要按条件走分支，请在它后面加一个判断节点，由判断节点分叉」 |
+| 3 | 连线的 `canConnect` | 新增拒绝 `agent-outlet`（顺序：self-loop → end-source → start-target → start-outlet → **agent-outlet** → duplicate-branch → too-large） |
+| 4 | 画布端口 | `outletPortCount`：`decision` → 出口数 + 1（末尾「＋」）；`start` / `agent` → 出口数，**仅在 0 出口时给 1 枚端口**用于连第一条；`end` → 0 |
+| 5 | 面板 | 只有 `decision` 显示「＋ 添加出口」；`agent` 的出口区改为只读提示「Agent 节点只走 1 条默认出口；要按条件分叉，请在它后面加一个判断节点」 |
+| 6 | 运行时 | 引擎不用改：单出口节点本来就在完成时自动沿唯一出边前进（`completeNode` 的 `edges.length === 1` 分支）；多出口 agent 图属于坏图，房间会按坏图暂停 |
+| 7 | 兼容 | 存量的「Agent 多出口」图在保存/校验时报 `agent-outlet`，按 hint 删掉多余连线（需要分叉就补一个判断节点）即可，不做数据迁移 |
+
+**测试**：`flow-validation` 补 `agent-outlet` 用例、`flow-validation-parity` 补 fixture（同序同文案）、`flow-graph-ops` 补 canConnect / `outletPortCount` 断言、`flow-editor-render` 补「agent 面板无添加出口、decision 有」。

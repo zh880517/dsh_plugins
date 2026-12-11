@@ -74,6 +74,11 @@ const FIXTURES = [
     graph.edges.push(edge('e9', 'n1', 'n3', { branchKey: 'pass', isDefault: false, description: '多出来的出口' }));
     return graph;
   })()),
+  fixture('Agent 节点多个出口（恰 1 条，v1.14.7）', (() => {
+    const graph = baseline();
+    graph.edges.push(edge('e9', 'n2', 'n3', { branchKey: 'pass', isDefault: false, description: '多出来的出口' }));
+    return graph;
+  })()),
   fixture('角色为空 / 角色停用 / 判断节点带角色', (() => {
     const graph = baseline();
     graph.nodes.push(node('n4', 'decision', { roles: [{ roleId: 'role-b', keepSession: false }] }));

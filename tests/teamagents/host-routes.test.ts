@@ -576,13 +576,15 @@ describe('teams 路由与角色级联', () => {
         { id: 'n1', type: 'start', title: '开始', prompt: '', roles: [], position: { x: 40, y: 40 } },
         { id: 'n2', type: 'agent', title: '开发', prompt: '写代码', roles: [{ roleId: dev.id, keepSession: false }], position: { x: 300, y: 40 } },
         { id: 'n3', type: 'agent', title: '测试', prompt: '跑测试', roles: [{ roleId: qa.id, keepSession: true }], position: { x: 300, y: 150 } },
-        { id: 'n4', type: 'end', title: '结束', prompt: '', roles: [], position: { x: 560, y: 40 } },
+        { id: 'n5', type: 'decision', title: '要不要测', prompt: '看开发结果决定是否进入测试', roles: [], position: { x: 560, y: 40 } },
+        { id: 'n4', type: 'end', title: '结束', prompt: '', roles: [], position: { x: 820, y: 40 } },
       ],
       edges: [
         { id: 'e1', from: 'n1', to: 'n2', branchKey: 'default', isDefault: true },
-        // 多出口挂在 Agent 上（开始节点恰 1 条出口，v1.14.5）
-        { id: 'e2', from: 'n2', to: 'n3', branchKey: 'pass', isDefault: false, description: '并行测试' },
-        { id: 'e3', from: 'n2', to: 'n4', branchKey: 'default', isDefault: true },
+        { id: 'e2', from: 'n2', to: 'n5', branchKey: 'default', isDefault: true },
+        // 多出口只挂在判断节点上（Agent 恰 1 条出口，v1.14.7）
+        { id: 'e5', from: 'n5', to: 'n3', branchKey: 'pass', isDefault: false, description: '需要测试' },
+        { id: 'e3', from: 'n5', to: 'n4', branchKey: 'default', isDefault: true },
         { id: 'e4', from: 'n3', to: 'n4', branchKey: 'default', isDefault: true },
       ],
     };

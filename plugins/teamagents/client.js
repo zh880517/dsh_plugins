@@ -199,7 +199,7 @@ var ZH = {
 	"flow.library.end": "结束",
 	"flow.library.startExists": "已有开始节点",
 	"flow.library.existing": "已存在",
-	"flow.library.rules": "图规则：开始只有出口且恰 1 条，结束只有入口；其它节点入、出口都要有（多出口只在 Agent / 判断节点上）；每个节点恰有 1 条默认出口（虚线）",
+	"flow.library.rules": "图规则：开始只有出口且恰 1 条，结束只有入口；其它节点入、出口都要有（多出口只在判断节点上：Agent 节点恰 1 条默认出口）；每个节点恰有 1 条默认出口（虚线）",
 	"flow.library.hint": "点击在画布中心添加；也可拖入画布，或双击空白处选择类型。",
 	"flow.library.tag.agent": "角色",
 	"flow.library.tag.decision": "Lead 选",
@@ -248,7 +248,8 @@ var ZH = {
 	"flow.node.selectedMulti": "已选 {count} 个节点",
 	"flow.node.deleteMulti": "删除所选节点",
 	"flow.node.multiHint": "多选只支持整组拖动与删除；角色请在单个节点的属性里改。",
-	"flow.node.startReadonly": "开始节点只读：恰好 1 条出口（多出口请挂在 Agent / 判断节点上）",
+	"flow.node.startReadonly": "开始节点只读：恰好 1 条出口（要分叉请加判断节点）",
+	"flow.node.singleOutletHint": "Agent 节点只走 1 条默认出口；要按条件分叉，请在它后面加一个判断节点。",
 	"flow.node.endReadonly": "结束节点只读：只能有入口",
 	"flow.node.type.agent": "Agent 节点",
 	"flow.node.type.decision": "判断节点",
@@ -293,10 +294,11 @@ var ZH = {
 	"flow.connect.selfLoop": "节点不能连到自己",
 	"flow.connect.endSource": "结束节点不能有出口",
 	"flow.connect.startTarget": "开始节点不能有入口",
-	"flow.connect.startOutlet": "开始节点只能有 1 条出口；多出口请挂在 Agent / 判断节点上",
+	"flow.connect.startOutlet": "开始节点只能有 1 条出口；要分叉请加判断节点",
+	"flow.connect.agentOutlet": "Agent 节点只能有 1 条出口；要分叉请加判断节点",
 	"flow.connect.tooLarge": "流程过大（节点 ≤40、边 ≤80）",
 	"flow.connect.missingNode": "节点不存在（可能已被删除），请刷新后重试",
-	"flow.connect.help": "连线方式：① 从节点右边缘的出口端口按下，拖到目标节点松开（每条分支一枚端口，末尾虚线端口 = 新增出口）；② 选中节点 → 右侧「出口」→＋ 添加出口（键盘可达）",
+	"flow.connect.help": "连线方式：① 从节点右边缘的出口端口按下，拖到目标节点松开（每条分支一枚端口；只有判断节点末尾有虚线端口 = 新增出口）；② 选中判断节点 → 右侧「出口」→＋ 添加出口（键盘可达）",
 	"flow.connect.legend": "拖右侧圆点连线 · 空格拖拽平移 · 滚轮缩放",
 	"flow.canvas.label": "流程画布，{nodes} 个节点，{edges} 条连线",
 	"flow.canvas.nodeLabel": "{title}，{type}，{count} 个角色",
@@ -617,7 +619,7 @@ var EN = {
 	"flow.library.end": "End",
 	"flow.library.startExists": "A start node already exists",
 	"flow.library.existing": "Exists",
-	"flow.library.rules": "Graph rules: Start has only one outlet and no inlets, End has only inlets; every other node needs both, and multiple outlets are only allowed on Agent / Decision nodes; each node has exactly one default outlet (dashed).",
+	"flow.library.rules": "Graph rules: Start has exactly one outlet and no inlets, End has only inlets; every other node needs both; only Decision nodes may have multiple outlets (Agent nodes have exactly one default outlet); each node has exactly one default outlet (dashed).",
 	"flow.library.hint": "Click to add at the canvas center; you can also drag it in, or double-click empty space to pick a type.",
 	"flow.library.tag.agent": "Roles",
 	"flow.library.tag.decision": "Lead picks",
@@ -666,7 +668,8 @@ var EN = {
 	"flow.node.selectedMulti": "{count} nodes selected",
 	"flow.node.deleteMulti": "Delete selected nodes",
 	"flow.node.multiHint": "Multi-selection only supports group dragging and deletion; edit roles on a single node.",
-	"flow.node.startReadonly": "Start node is read-only: exactly one outlet (use Agent / Decision nodes for branches)",
+	"flow.node.startReadonly": "Start node is read-only: exactly one outlet (add a Decision node to branch)",
+	"flow.node.singleOutletHint": "Agent nodes have exactly one default outlet; add a Decision node after it to branch on conditions.",
 	"flow.node.endReadonly": "End node is read-only: inlets only",
 	"flow.node.type.agent": "Agent node",
 	"flow.node.type.decision": "Decision node",
@@ -711,10 +714,11 @@ var EN = {
 	"flow.connect.selfLoop": "A node cannot connect to itself",
 	"flow.connect.endSource": "End nodes cannot have outlets",
 	"flow.connect.startTarget": "Start nodes cannot have inlets",
-	"flow.connect.startOutlet": "The start node has exactly one outlet; put branches on Agent / Decision nodes",
+	"flow.connect.startOutlet": "The start node has exactly one outlet; add a Decision node to branch",
+	"flow.connect.agentOutlet": "Agent nodes have exactly one outlet; add a Decision node to branch",
 	"flow.connect.tooLarge": "Flow is too large (nodes ≤40, edges ≤80)",
 	"flow.connect.missingNode": "The node no longer exists (it may have been deleted); refresh and try again",
-	"flow.connect.help": "Two ways to connect: ① drag from an outlet port on the node’s right edge onto a target node (each branch has its own port; the trailing dashed port adds an outlet); ② select a node → “Outlets” on the right → ＋ Add outlet (keyboard accessible)",
+	"flow.connect.help": "Two ways to connect: ① drag from an outlet port on the node’s right edge onto a target node (one port per outlet; only Decision nodes have a trailing dashed port that adds an outlet); ② select a Decision node → “Outlets” on the right → ＋ Add outlet (keyboard accessible)",
 	"flow.connect.legend": "Drag an outlet port to connect · hold Space to pan · scroll to zoom",
 	"flow.canvas.label": "Flow canvas, {nodes} nodes, {edges} connections",
 	"flow.canvas.nodeLabel": "{title}, {type}, {count} roles",
@@ -3007,6 +3011,7 @@ function rejectionText(rejection, t) {
 		case "end-source": return t("flow.connect.endSource");
 		case "start-target": return t("flow.connect.startTarget");
 		case "start-outlet": return t("flow.connect.startOutlet");
+		case "agent-outlet": return t("flow.connect.agentOutlet");
 		case "duplicate-branch": return t("flow.edge.branchKeyConflict", { key: rejection.key ?? "" });
 		case "too-large": return t("flow.connect.tooLarge");
 		case "missing-node": return t("flow.connect.missingNode");
@@ -3046,6 +3051,11 @@ function canConnect(graph, from, to, branchKey) {
 		ok: false,
 		reason: "start-outlet",
 		message: "开始节点只能有 1 条出口"
+	};
+	if (fromNode.type === "agent" && outgoingOf(graph, from).length >= 1) return {
+		ok: false,
+		reason: "agent-outlet",
+		message: "Agent 节点只能有 1 条出口"
 	};
 	const proposed = branchKey ?? nextBranchKey(graph, from);
 	if (outgoingOf(graph, from).some((edge) => edge.branchKey === proposed)) return {
@@ -3335,6 +3345,7 @@ var FLOW_ISSUE_STATE_LABEL = {
 	"start-inlet": "开始节点有入边",
 	"end-outlet": "结束节点有出边",
 	"start-outlet": "开始节点出口过多",
+	"agent-outlet": "Agent 节点出口过多",
 	"no-outlet": "缺少出口",
 	"no-inlet": "缺少入口",
 	"branch-duplicate": "分支键重复",
@@ -3394,7 +3405,11 @@ function validateGraph(graph, roleIds) {
 	}
 	for (const node of nodes) {
 		if (node.type !== "start" || outOf(node.id).length <= 1) continue;
-		push("start-outlet", `开始节点只能有 1 条出口（当前 ${outOf(node.id).length} 条）`, "删掉多余的连线；要按分支走，请把分支挂到 Agent / 判断节点上", { nodeId: node.id });
+		push("start-outlet", `开始节点只能有 1 条出口（当前 ${outOf(node.id).length} 条）`, "删掉多余的连线；要按分支走，请把分支挂到判断节点上", { nodeId: node.id });
+	}
+	for (const node of nodes) {
+		if (node.type !== "agent" || outOf(node.id).length <= 1) continue;
+		push("agent-outlet", `Agent 节点只能有 1 条出口（当前 ${outOf(node.id).length} 条）`, "删掉多余的连线；要按条件走分支，请在它后面加一个判断节点，由判断节点分叉", { nodeId: node.id });
 	}
 	for (const node of nodes) {
 		if (node.type === "end" || outOf(node.id).length > 0) continue;
@@ -3767,9 +3782,9 @@ function nodeInletAnchor(node) {
 		y: node.position.y + 32
 	};
 }
-/** 节点右侧的端口数量 = 出边数 + 1（非 end 节点末尾多一个「＋ 添加出口」端口） */
+/** 节点右侧的端口数量 = 出边数 + 1（**判断节点**末尾多一个「＋ 添加出口」端口） */
 function outletPortCount(node, outletCount) {
-	return outletCount + (node.type !== "end" && (node.type !== "start" || outletCount === 0) ? 1 : 0);
+	return outletCount + (node.type === "decision" || (node.type === "start" || node.type === "agent") && outletCount === 0 ? 1 : 0);
 }
 /**
 * 第 `index` 个端口的竖向中心（相对节点顶边）：整排以节点竖直中线为轴对称分布，
@@ -5030,7 +5045,7 @@ function NodePanel(props) {
 			targetTitle: target === void 0 ? edge.to : nodeLabel(target),
 			onSelect: props.onSelect
 		});
-	}), node.type !== "start" ? /* @__PURE__ */ react.createElement("details", {
+	}), node.type === "decision" ? /* @__PURE__ */ react.createElement("details", {
 		className: "ta-flow-menu",
 		"data-kind": "add-outlet"
 	}, /* @__PURE__ */ react.createElement("summary", { className: "ta-btn ta-btn-mini" }, t("flow.node.addOutlet")), /* @__PURE__ */ react.createElement("ul", { className: "ta-flow-menu-list" }, targets.length === 0 && /* @__PURE__ */ react.createElement("li", { className: "ta-flow-menu-empty" }, t("flow.node.addOutletEmpty")), targets.map((target) => {
@@ -5042,7 +5057,10 @@ function NodePanel(props) {
 			title: check.ok ? "" : rejectionText(check, t),
 			onClick: () => props.onOutletAdd?.(node.id, target.id)
 		}, nodeLabel(target)));
-	})), /* @__PURE__ */ react.createElement("p", { className: "ta-field-hint" }, t("flow.node.addOutletHint"))) : null), node.type === "end" && /* @__PURE__ */ react.createElement("div", {
+	})), /* @__PURE__ */ react.createElement("p", { className: "ta-field-hint" }, t("flow.node.addOutletHint"))) : node.type === "agent" ? /* @__PURE__ */ react.createElement("p", {
+		className: "ta-field-hint",
+		"data-kind": "single-outlet"
+	}, t("flow.node.singleOutletHint")) : null), node.type === "end" && /* @__PURE__ */ react.createElement("div", {
 		className: "ta-field",
 		"data-kind": "inlets"
 	}, /* @__PURE__ */ react.createElement("span", { className: "ta-field-label" }, t("flow.node.inlets")), inlets.length === 0 ? /* @__PURE__ */ react.createElement("p", { className: "ta-field-hint" }, t("flow.node.noInlets")) : inlets.map((edge) => {

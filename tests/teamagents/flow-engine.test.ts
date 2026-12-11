@@ -275,38 +275,43 @@ function graphParallel(roleIds: Record<string, string>): FlowGraph {
   };
 }
 
-/** G3：start → 开发（pass / fail 两条出口）→ 审查 / end（两条出口 = 必须 Lead decide） */
+/** G3：start → 开发（单出口）→ 判断节点（pass / default 两条出口）→ 审查 / end
+ *  v1.14.7 起 Agent 节点恰 1 条出口，分叉只能挂在判断节点上。 */
 function graphBranch(roleIds: Record<string, string>): FlowGraph {
   return {
     nodes: [
       node('s1', 'start', '开始'),
       node('n1', 'agent', '代码开发', '实现功能并自测。', [{ roleId: roleIds['开发']! }]),
+      node('d1', 'decision', '要不要放行', '读开发产出：测试全绿且无 Critical 就走 pass，否则走默认。'),
       node('n2', 'agent', '代码审查', '审查实现。', [{ roleId: roleIds['审查']! }]),
       node('e1', 'end', '结束'),
     ],
     edges: [
       edge('e1', 's1', 'n1'),
-      edge('e2', 'n1', 'n2', 'pass', { label: '通过', description: '测试全绿、无 Critical' }),
-      edge('e3', 'n1', 'e1', DEFAULT_BRANCH_KEY, { description: '还有未解决的问题' }),
-      edge('e4', 'n2', 'e1'),
+      edge('e2', 'n1', 'd1'),
+      edge('e3', 'd1', 'n2', 'pass', { label: '通过', description: '测试全绿、无 Critical' }),
+      edge('e4', 'd1', 'e1', DEFAULT_BRANCH_KEY, { description: '还有未解决的问题' }),
+      edge('e5', 'n2', 'e1'),
     ],
   };
 }
 
-/** G4：start → 开发（保留会话）→ 审查（默认回 end，fail 回开发 = 回边） */
+/** G4：start → 开发（保留会话）→ 审查 → 判断节点（默认回 end，fail 回开发 = 回边） */
 function graphLoop(roleIds: Record<string, string>): FlowGraph {
   return {
     nodes: [
       node('s1', 'start', '开始'),
       node('n1', 'agent', '代码开发', '改代码。', [{ roleId: roleIds['开发']!, keepSession: true }]),
       node('n2', 'agent', '代码审查', '审查代码。', [{ roleId: roleIds['审查']! }]),
+      node('d1', 'decision', '审查结论', '审查通过走默认，仍有问题走 fail 打回开发。'),
       node('e1', 'end', '结束'),
     ],
     edges: [
       edge('e1', 's1', 'n1'),
       edge('e2', 'n1', 'n2'),
-      edge('e3', 'n2', 'e1'),
-      edge('e4', 'n2', 'n1', 'fail', { label: '不通过', description: '仍有问题，打回开发' }),
+      edge('e3', 'n2', 'd1'),
+      edge('e4', 'd1', 'e1'),
+      edge('e5', 'd1', 'n1', 'fail', { label: '不通过', description: '仍有问题，打回开发' }),
     ],
   };
 }
@@ -338,33 +343,33 @@ const PURE_ROLES = { 开发: 'r-dev', 审查: 'r-review' };
 describe('纯逻辑：resolveBranch', () => {
   it('命中 branchKey / 命中 label / 空与 default 走默认 / 未知 key 落默认 / 无默认边返回 null', () => {
     const graph = graphBranch(PURE_ROLES);
-    expect(resolveBranch(graph, 'n1', 'pass')).toMatchObject({ matched: 'key', edge: { id: 'e2' } });
-    expect(resolveBranch(graph, 'n1', '通过')).toMatchObject({ matched: 'label', edge: { id: 'e2' } });
-    expect(resolveBranch(graph, 'n1', '')).toMatchObject({ matched: 'default', edge: { id: 'e3' } });
-    expect(resolveBranch(graph, 'n1', 'default')).toMatchObject({ matched: 'default', edge: { id: 'e3' } });
-    expect(resolveBranch(graph, 'n1', 'nope')).toMatchObject({ matched: 'fallback-default', edge: { id: 'e3' } });
+    expect(resolveBranch(graph, 'd1', 'pass')).toMatchObject({ matched: 'key', edge: { id: 'e3' } });
+    expect(resolveBranch(graph, 'd1', '通过')).toMatchObject({ matched: 'label', edge: { id: 'e3' } });
+    expect(resolveBranch(graph, 'd1', '')).toMatchObject({ matched: 'default', edge: { id: 'e4' } });
+    expect(resolveBranch(graph, 'd1', 'default')).toMatchObject({ matched: 'default', edge: { id: 'e4' } });
+    expect(resolveBranch(graph, 'd1', 'nope')).toMatchObject({ matched: 'fallback-default', edge: { id: 'e4' } });
     // 修复轮 F11：**不**忽略大小写——`Pass` 不是 key 也不是 label → 走默认出口（行为可预期）
-    expect(resolveBranch(graph, 'n1', 'Pass')).toMatchObject({ matched: 'fallback-default', edge: { id: 'e3' } });
+    expect(resolveBranch(graph, 'd1', 'Pass')).toMatchObject({ matched: 'fallback-default', edge: { id: 'e4' } });
     // 同源 pass / PASS 可共存时也各自精确命中（不互相顶替）
     const twins: FlowGraph = {
       nodes: graph.nodes,
-      edges: [...graph.edges.filter((entry) => entry.id !== 'e2'), edge('upper', 'n1', 'n2', 'PASS', { description: '大写键' })],
+      edges: [...graph.edges.filter((entry) => entry.id !== 'e3'), edge('upper', 'd1', 'n2', 'PASS', { description: '大写键' })],
     };
-    expect(resolveBranch(twins, 'n1', 'pass')).toMatchObject({ matched: 'fallback-default', edge: { id: 'e3' } });
-    expect(resolveBranch(twins, 'n1', 'PASS')).toMatchObject({ matched: 'key', edge: { id: 'upper' } });
-    expect(resolveBranch(twins, 'n1', 'Pass')).toMatchObject({ matched: 'fallback-default', edge: { id: 'e3' } });
+    expect(resolveBranch(twins, 'd1', 'pass')).toMatchObject({ matched: 'fallback-default', edge: { id: 'e4' } });
+    expect(resolveBranch(twins, 'd1', 'PASS')).toMatchObject({ matched: 'key', edge: { id: 'upper' } });
+    expect(resolveBranch(twins, 'd1', 'Pass')).toMatchObject({ matched: 'fallback-default', edge: { id: 'e4' } });
     // 去掉默认边 → 未知 key 无出口（坏图 → paused）
-    const noDefault: FlowGraph = { nodes: graph.nodes, edges: graph.edges.filter((entry) => entry.id !== 'e3') };
-    expect(resolveBranch(noDefault, 'n1', 'nope')).toEqual({ edge: null, matched: 'none' });
+    const noDefault: FlowGraph = { nodes: graph.nodes, edges: graph.edges.filter((entry) => entry.id !== 'e4') };
+    expect(resolveBranch(noDefault, 'd1', 'nope')).toEqual({ edge: null, matched: 'none' });
   });
 });
 
 describe('纯逻辑：nextNode', () => {
   it('沿分支走；不传分支走默认出口；悬空边 / 无出口按失败返回', () => {
     const graph = graphBranch(PURE_ROLES);
-    expect(nextNode(graph, 'n1', 'pass')).toMatchObject({ ok: true, node: { id: 'n2' } });
-    expect(nextNode(graph, 'n1', null)).toMatchObject({ ok: true, node: { id: 'e1' } });
-    expect(nextNode(graph, 'n1')).toMatchObject({ ok: true, node: { id: 'e1' } });
+    expect(nextNode(graph, 'd1', 'pass')).toMatchObject({ ok: true, node: { id: 'n2' } });
+    expect(nextNode(graph, 'd1', null)).toMatchObject({ ok: true, node: { id: 'e1' } });
+    expect(nextNode(graph, 'd1')).toMatchObject({ ok: true, node: { id: 'e1' } });
     expect(nextNode(graph, 'missing')).toEqual({ ok: false, reason: 'node-not-found' });
     const dangling: FlowGraph = {
       nodes: [node('s1', 'start', '开始'), node('n1', 'agent', '开发', 'p', [{ roleId: 'r-dev' }])],
@@ -566,8 +571,9 @@ describe('start 与并行派发', () => {
     const run = readFlowState(fixture.db, fixture.roomId)!;
     expect(run.status).toBe('waiting_branch');
     expect(run.pending).toEqual([]);
-    expect(run.failed).toEqual([dev]);
-    expect(run.settled).toEqual([dev]);
+    // 失败结算已落账：节点完成后自动前进到判断节点，当前节点的 settled/failed 瞬时集合随之清空，
+    // 跨节点可查的是 failedNodes（轨道「!」的数据源）
+    expect(run.failedNodes).toEqual(['n1']);
     // 成员行先按真实状态机落到 error，离开节点时再被 keepSession=false 重置
     expect(systemTexts(fixture.db, fixture.roomId).some((text) => text.includes('执行出错'))).toBe(true);
   });
@@ -589,7 +595,8 @@ describe('start 与并行派发', () => {
       { key: 'pass', label: '通过', description: '测试全绿、无 Critical', isDefault: false },
       { key: 'default', label: null, description: '还有未解决的问题', isDefault: true },
     ]);
-    const waiting = systemTexts(fixture.db, fixture.roomId).filter((text) => text.startsWith('等待 Lead 选择分支：'));
+    // 判断节点进入即 waiting_branch：播报是「进入第 N 步 · 要不要放行 · 判断节点…等待 Lead 选择分支：…」
+    const waiting = systemTexts(fixture.db, fixture.roomId).filter((text) => text.includes('等待 Lead 选择分支：'));
     expect(waiting).toHaveLength(1);
     expect(waiting[0]).toContain('pass');
     expect(waiting[0]).toContain('测试全绿、无 Critical');
@@ -686,10 +693,11 @@ describe('start 与并行派发', () => {
     });
     settle(fixture, fixture.roleIds['开发']!);
     const run = readFlowState(fixture.db, fixture.roomId)!;
-    // 仍然是「等待 Lead 选择分支」，没有按 FLOW_BRANCH 自动走 pass
+    // 仍然是「等待 Lead 选择分支」，没有按 FLOW_BRANCH 自动走 pass（开发节点自动前进到判断节点 d1）
     expect(run.status).toBe('waiting_branch');
-    expect(run.nodeId).toBe('n1');
-    expect(run.branch).toBeNull();
+    expect(run.nodeId).toBe('d1');
+    // n1 只有一条默认出口，自动前进记的是 default；成员文本里的 FLOW_BRANCH: pass 没有被解析
+    expect(run.branch).toBe('default');
     expect(run.branchKeys).toEqual(['pass', 'default']);
   });
 });
@@ -883,8 +891,8 @@ describe('回边（不限次数）', () => {
     expect(run.nodeId).toBe('n1');
     expect(run.status).toBe('running');
     expect(run.loopCount).toBe(1);
-    expect(run.visitCounts).toEqual({ n1: 2, n2: 1 });
-    expect(run.visitOrder).toEqual(['n1', 'n2']);
+    expect(run.visitCounts).toEqual({ n1: 2, n2: 1, d1: 1 });
+    expect(run.visitOrder).toEqual(['n1', 'n2', 'd1']);
     expect(run.pending).toEqual([dev]);
     // M28-7：同一节点第二次进入（回边）→ 引擎派生 retrying；存储态仍是 running
     const retryView = flowSnapshot(fixture.db, fixture.roomId);
@@ -899,7 +907,7 @@ describe('回边（不限次数）', () => {
     decideFlow(fixture.flow.deps, { roomId: fixture.roomId, branch: '不通过' });
     run = readFlowState(fixture.db, fixture.roomId)!;
     expect(run.loopCount).toBe(2);
-    expect(run.visitCounts).toEqual({ n1: 3, n2: 2 });
+    expect(run.visitCounts).toEqual({ n1: 3, n2: 2, d1: 2 });
     // 默认出口收尾
     settle(fixture, dev);
     settle(fixture, review);
@@ -907,7 +915,7 @@ describe('回边（不限次数）', () => {
     run = readFlowState(fixture.db, fixture.roomId)!;
     expect(run.status).toBe('ended');
     expect(run.endReason).toBe('end-node');
-    expect(systemTexts(fixture.db, fixture.roomId)).toContain('流程结束 · 经过 3 个节点');
+    expect(systemTexts(fixture.db, fixture.roomId)).toContain('流程结束 · 经过 4 个节点');
   });
 });
 
@@ -1257,7 +1265,7 @@ describe('派发闸门', () => {
     expect(rejected.summary).toContain('流程锁定：当前节点「代码开发」只派发 开发');
     expect(rejected.hint).toContain('teamagents_flow_run');
     expect(rejected.hint).toContain('decide/stop');
-    expect(rejected.state).toContain('当前第 2/4 步 · 代码开发 · 执行中');
+    expect(rejected.state).toContain('当前第 2/5 步 · 代码开发 · 执行中');
     expect(rejected.state).toContain('房间：常规任务开发组（流程任务组）');
 
     // dispatchToMember 集成：闸门拒绝 → DispatchError('flow-locked')（三段式原样带出）
@@ -1277,7 +1285,7 @@ describe('派发闸门', () => {
     );
     expect(error).toBeInstanceOf(DispatchError);
     expect((error as DispatchError).code).toBe('flow-locked');
-    expect((error as DispatchError).state).toContain('当前第 2/4 步');
+    expect((error as DispatchError).state).toContain('当前第 2/5 步');
   });
 
   it('坏图 → 放行 + 每房间只播报一次「流程不可用，按普通组继续」', async () => {

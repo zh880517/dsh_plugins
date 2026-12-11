@@ -382,7 +382,7 @@ function NodePanel(props: {
               );
             })
           )}
-          {node.type !== 'start' ? (
+          {node.type === 'decision' ? (
             <details className="ta-flow-menu" data-kind="add-outlet">
               <summary className="ta-btn ta-btn-mini">{t('flow.node.addOutlet')}</summary>
               <ul className="ta-flow-menu-list">
@@ -406,6 +406,11 @@ function NodePanel(props: {
               </ul>
               <p className="ta-field-hint">{t('flow.node.addOutletHint')}</p>
             </details>
+          ) : node.type === 'agent' ? (
+            // 只有判断节点能加出口（v1.14.7）：Agent 节点恰 1 条默认出口，分叉请在后面加判断节点
+            <p className="ta-field-hint" data-kind="single-outlet">
+              {t('flow.node.singleOutletHint')}
+            </p>
           ) : null}
         </div>
       )}

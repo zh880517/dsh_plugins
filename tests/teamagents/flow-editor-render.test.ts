@@ -134,7 +134,7 @@ function branching(): FlowGraph {
 /** 边数打满（80）：节点面板的「添加出口」全部置灰（too-large） */
 function edgeFull(): FlowGraph {
   const graph: FlowGraph = {
-    nodes: [node('n1', 'start', { title: '开始' }), node('n2', 'agent', { title: '代码开发' }), node('n3', 'end', { title: '结束' })],
+    nodes: [node('n1', 'start', { title: '开始' }), node('n2', 'decision', { title: '代码开发' }), node('n3', 'end', { title: '结束' })],
     edges: [edge('e0', 'n1', 'n2')],
   };
   for (let index = 1; index < FLOW_EDGE_LIMIT; index += 1) {
@@ -439,9 +439,12 @@ describe('画布：空图 / 连线态 / 校验标红 / 多选 / a11y', () => {
   });
 
   // M28 用户反馈：多个出口要能在右边缘竖排，方便挑着连。
-  it('出口端口竖排：每条出边一枚（按 edges 顺序、带分支键），末尾多一个「添加出口」，end 节点没有端口', () => {
-    const html = render(React.createElement(FlowCanvasView, canvasProps({ graph: branching() })));
-    // branching()：n1(start) 1 条出边（开始节点恰 1 条 → 没有「添加出口」端口）、n2(agent) 3 条、n3..n5(end) 0 条
+  it('出口端口竖排：每条出边一枚（按 edges 顺序、带分支键），判断节点末尾多一个「添加出口」，end 节点没有端口', () => {
+    // 多出口只属判断节点（v1.14.7）：把 branching() 的分叉源换成 decision
+    const portGraph = branching();
+    portGraph.nodes[1] = node('n2', 'decision', { title: '代码开发' });
+    const html = render(React.createElement(FlowCanvasView, canvasProps({ graph: portGraph })));
+    // n1(start) 1 条出边（开始节点恰 1 条 → 没有「添加出口」端口）、n2(decision) 3 条 + 1 个「添加出口」、n3..n5(end) 0 条
     expect(html.match(/data-port="outlet"/g)?.length).toBe(4);
     expect(html.match(/data-port="add"/g)?.length).toBe(1);
     // 分支键按 graph.edges 顺序落位（同源内从上到下就是 edges 顺序）
@@ -560,8 +563,10 @@ describe('节点属性面板（§8.10）', () => {
     expect(html).toContain('该节点还没有角色；至少添加 1 个');
   });
 
-  it('出口列表 +「＋ 添加出口」下拉：列目标，不可连置灰并给 title 原因（与拖拽同一 canConnect）', () => {
+  it('出口列表 +「＋ 添加出口」下拉（判断节点）：列目标，不可连置灰并给 title 原因（与拖拽同一 canConnect）', () => {
+    // 多出口只属判断节点（v1.14.7）
     const graph = branching();
+    graph.nodes[1] = node('n2', 'decision', { title: '代码开发' });
     const html = render(
       React.createElement(FlowInspectorView, inspectorProps({ graph, selection: { kind: 'node', id: 'n2' } })),
     );
@@ -577,6 +582,13 @@ describe('节点属性面板（§8.10）', () => {
     expect(menu).toContain('结束B');
     expect(menu).toContain('结束C');
     expect(menu).not.toContain('开始');
+
+    // Agent 节点没有「添加出口」入口，只给只读提示
+    const agentHtml = render(
+      React.createElement(FlowInspectorView, inspectorProps({ graph: branching(), selection: { kind: 'node', id: 'n2' } })),
+    );
+    expect(agentHtml).not.toContain('data-kind="add-outlet"');
+    expect(agentHtml).toContain('Agent 节点只走 1 条默认出口');
 
     // 打满边数后：同一目标置灰 + title 给原因
     const full = render(
