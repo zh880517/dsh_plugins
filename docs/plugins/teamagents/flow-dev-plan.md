@@ -1485,3 +1485,17 @@ protocol.handle('dsh-app', (request) => {
 | 4 | 影响面 | 组件侧不动：所有 REST 都经 `taJson → taUrl → resolveEndpoint`。kinemesh / stock-push / aiworkflow 的 `endpoint.ts` 仍是旧三协议分支，同一坑待同步修（本轮只改 teamagents） |
 
 **测试**：`client-fetch` +1；typecheck / 全量 vitest / check:plugin / check:docs 均通过。
+## v1.15.0 流程结构编辑接口与 AI 说明书（§37 / §38，D91–D92，已实施）
+
+| # | 改动 | 落点 |
+|---|---|---|
+| 1 | 纯布局：BFS 定层（回边不参与）+ 层内行序，确定性纯函数 | `src/flow-layout.ts` |
+| 2 | 纯变换：add/update/remove node、add/update/remove edge，拒绝一律 `FlowOpReject(summary,hint)` | `src/flow-ops.ts` |
+| 3 | 工具：`teamagents_flow`（10 个 action）——读图 → 变换 → `updateTeam` 整图写回（同一套 12 条校验，零新写路径） | `src/flow-tools.ts`、`src/host.ts` |
+| 4 | 说明书：七章数据随 `index.js` 内联 + `teamagents_guide`（list/get，`section` 关键字过滤） | `src/guide-data.ts`、`src/guide-tools.ts` |
+| 5 | 防漂移：导出 `FLOW_ACTIONS` / `FLOW_ISSUE_CODES`，测试双向断言（代码新增而说明书漏写即挂） | `src/flow-tools.ts`、`src/validation.ts`、`tests/teamagents/guide.test.ts` |
+| 6 | 测试：布局 6、ops 15、工具 9、说明书 10；`host-routes` 工具清单与可见性矩阵补两件新工具 | `tests/teamagents/{flow-layout,flow-ops,flow-tools,guide,host-routes}.test.ts` |
+
+**关键语义**：op 的产出始终合法（拼接插删、默认出口原子转移、多出口非默认边必须带说明）；id 与坐标归 Host（`n_`/`e_` + 8hex，单调不复用）；`create` 不传图（`start→end` 种子）；`validate` 零写入；画布整图 PUT 与 op 序列 parity（存储字节相同）。
+
+**测试**：typecheck / 全量 vitest 2454 / check:plugin / check:docs 均通过。

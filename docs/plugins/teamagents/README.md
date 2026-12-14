@@ -157,15 +157,23 @@ git+https://github.com/zh880517/dsh_plugins.git#main&path:/plugins/teamagents
 - 本地投放：技能放 `~/.dsh/role-skills/<角色>/<技能名>/SKILL.md`，在 profile 的 `cordis.patch.yml` 里声明 preset。
   **新增/修改 preset 需重启 DSH**；角色绑定本身保存即生效。
 
-### AI 配置管理（在任意会话里直接说）
+### AI 配置管理（v1.15.0：结构化接口 + 按需说明书）
 
 - 在任意普通会话（或房间 Lead）里让 Agent 直接增删改查角色与任务组——`teamagents_role` / `teamagents_team`
   两件工具（对房间成员子代理不可见，叶子工人不该改全局配置）。
+- **流程组不再让 AI 手写整图 JSON**：`teamagents_flow` 提供
+  `create / get / add-node / update-node / remove-node / add-edge / update-edge / remove-edge / layout / validate`，
+  一次改一个节点或一条边；id、默认出口与坐标都由 Host 维护（见 [design.md §37](./design.md)）。
+- **说明书不预注入上下文**：`teamagents_guide` 先 `list` 给七章目录（overview / roles / teams-plain /
+  teams-flow / flow-ops / prompts / troubleshooting），再 `get {topic}` 取正文；正文随包内联、按需获取
+  （见 [design.md §38](./design.md)）。
+- **装好后对 AI 说一句话就够**：「用 `teamagents_guide` 取 `overview`，然后帮我配一个开发组」——
+  Agent 会自己按目录取流程与字段说明，不需要你复制长提示词。
 - 删除要 `confirm: true`（缺省拒绝并列出影响面）；写回执带 `changed`（这次实际改了哪些字段），
   角色列表/回执带 `teams`（该角色在哪些任务组里）。
 - 与配置页同口径：工具与 REST 共用同一服务层（同一份字段校验、同一套三段式错误）。
 
-### Agent 工具清单（10 件，按调用者身份条件可见）
+### Agent 工具清单（12 件，按调用者身份条件可见）
 
 | 工具 | 谁能用 | 作用 |
 |---|---|---|
@@ -179,6 +187,8 @@ git+https://github.com/zh880517/dsh_plugins.git#main&path:/plugins/teamagents
 | `teamagents_mention` | 成员 | 成员间 @ 交接 |
 | `teamagents_role` | 任意非房间成员会话 | 角色增删改查（AI 配置管理） |
 | `teamagents_team` | 任意非房间成员会话 | 任务组增删改查 + 复制（`kind` / `graph`；`list` 不含图，`includeGraph:true` 才给） |
+| `teamagents_flow` | 任意非房间成员会话 | **流程结构编辑**：一次一个节点/边（Host 管 id/默认出口/坐标），`validate` 只校验不写 |
+| `teamagents_guide` | 任意非房间成员会话 | **配置说明书**：`list` 章节目录、`get {topic}` 取正文（不预注入上下文） |
 
 ### Host REST（与宿主同源 `/teamagents` 前缀）
 

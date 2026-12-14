@@ -1,140 +1,78 @@
-// 自动布局守门（v1.14 / M28 / flow-dev-plan §8.16）：
-// BFS 分层、列内顺序、坐标公式、环上未访问节点追加 maxDepth+1 列、确定性、只改 position。
+// 流程自动布局守门（§37.4）：分层、回边不推层、孤岛垫底、确定性、不改入参。
 import { describe, expect, it } from 'vitest';
 import type { FlowEdge, FlowGraph, FlowNode } from '../../plugins/teamagents/src/db.js';
-import {
-  LAYOUT_COLUMN_WIDTH,
-  LAYOUT_ROW_HEIGHT,
-  LAYOUT_X0,
-  LAYOUT_Y0,
-  autoLayout,
-} from '../../plugins/teamagents/src/ui/flow-logic.js';
+import { LAYOUT_COLUMN_GAP, LAYOUT_ORIGIN_X, LAYOUT_ORIGIN_Y, LAYOUT_ROW_GAP, layoutGraph, layoutPositions } from '../../plugins/teamagents/src/flow-layout.js';
 
-function node(id: string, type: FlowNode['type'], extra: Partial<FlowNode> = {}): FlowNode {
-  return {
-    id,
-    type,
-    title: extra.title ?? id,
-    prompt: extra.prompt ?? (type === 'agent' || type === 'decision' ? '做这一步' : ''),
-    roles: extra.roles ?? (type === 'agent' ? [{ roleId: 'role-a', keepSession: false }] : []),
-    position: extra.position ?? { x: 999, y: 999 },
-  };
+function node(id: string, type: FlowNode['type']): FlowNode {
+  return { id, type, title: id, prompt: type === 'agent' || type === 'decision' ? 'p' : '', roles: [], position: { x: -1, y: -1 } };
 }
 
-function edge(id: string, from: string, to: string, extra: Partial<FlowEdge> = {}): FlowEdge {
-  return { id, from, to, branchKey: extra.branchKey ?? 'default', isDefault: extra.isDefault ?? true, ...extra };
+function edge(id: string, from: string, to: string, isDefault = true): FlowEdge {
+  return { id, from, to, branchKey: isDefault ? 'default' : `k-${id}`, isDefault };
 }
 
-function positionOf(graph: FlowGraph, id: string): { x: number; y: number } {
-  return graph.nodes.find((entry) => entry.id === id)!.position;
-}
-
-function xOf(depth: number): number {
-  return LAYOUT_X0 + depth * LAYOUT_COLUMN_WIDTH;
-}
-
-describe('BFS 分层与坐标公式', () => {
-  it('start → agent → end 三层：x 按 depth、y 从 40 起', () => {
+describe('layoutPositions', () => {
+  it('线性链按层递增，层 0 在原点', () => {
     const graph: FlowGraph = {
-      nodes: [node('n1', 'start'), node('n2', 'agent'), node('n3', 'end')],
-      edges: [edge('e1', 'n1', 'n2'), edge('e2', 'n2', 'n3')],
+      nodes: [node('s', 'start'), node('a', 'agent'), node('b', 'agent'), node('e', 'end')],
+      edges: [edge('1', 's', 'a'), edge('2', 'a', 'b'), edge('3', 'b', 'e')],
     };
-    const laid = autoLayout(graph);
-    expect(positionOf(laid, 'n1')).toEqual({ x: xOf(0), y: LAYOUT_Y0 });
-    expect(positionOf(laid, 'n2')).toEqual({ x: xOf(1), y: LAYOUT_Y0 });
-    expect(positionOf(laid, 'n3')).toEqual({ x: xOf(2), y: LAYOUT_Y0 });
-    expect(LAYOUT_X0).toBe(40);
-    expect(LAYOUT_ROW_HEIGHT).toBe(110);
+    const positions = layoutPositions(graph);
+    expect(positions.get('s')).toEqual({ x: LAYOUT_ORIGIN_X, y: LAYOUT_ORIGIN_Y });
+    expect(positions.get('a')!.x).toBe(LAYOUT_ORIGIN_X + LAYOUT_COLUMN_GAP);
+    expect(positions.get('b')!.x).toBe(LAYOUT_ORIGIN_X + LAYOUT_COLUMN_GAP * 2);
+    expect(positions.get('e')!.x).toBe(LAYOUT_ORIGIN_X + LAYOUT_COLUMN_GAP * 3);
   });
 
-  it('同层多节点按 nodes 顺序纵向排（y = 40 + i*110）', () => {
+  it('回边不推层（连回上游的边不改变目标层）', () => {
     const graph: FlowGraph = {
-      nodes: [node('n1', 'start'), node('n2', 'agent'), node('n3', 'agent'), node('n4', 'end')],
-      edges: [
-        edge('e1', 'n1', 'n2'),
-        edge('e2', 'n1', 'n3', { branchKey: 'pass', isDefault: false, description: '分支' }),
-        edge('e3', 'n2', 'n4'),
-        edge('e4', 'n3', 'n4'),
-      ],
+      nodes: [node('s', 'start'), node('d', 'agent'), node('c', 'decision'), node('e', 'end')],
+      edges: [edge('1', 's', 'd'), edge('2', 'd', 'c'), edge('3', 'c', 'e'), edge('4', 'c', 'd', false)],
     };
-    const laid = autoLayout(graph);
-    expect(positionOf(laid, 'n2')).toEqual({ x: xOf(1), y: LAYOUT_Y0 });
-    expect(positionOf(laid, 'n3')).toEqual({ x: xOf(1), y: LAYOUT_Y0 + LAYOUT_ROW_HEIGHT });
-    expect(positionOf(laid, 'n4')).toEqual({ x: xOf(2), y: LAYOUT_Y0 });
+    const positions = layoutPositions(graph);
+    expect(positions.get('d')!.x).toBe(LAYOUT_ORIGIN_X + LAYOUT_COLUMN_GAP);
+    expect(positions.get('c')!.x).toBe(LAYOUT_ORIGIN_X + LAYOUT_COLUMN_GAP * 2);
+    expect(positions.get('e')!.x).toBe(LAYOUT_ORIGIN_X + LAYOUT_COLUMN_GAP * 3);
   });
 
-  it('深链每层递增 260px', () => {
-    const nodes: FlowNode[] = [node('n0', 'start')];
-    const edges: FlowEdge[] = [];
-    for (let index = 1; index <= 4; index += 1) {
-      nodes.push(node(`n${index}`, index === 4 ? 'end' : 'agent'));
-      edges.push(edge(`e${index}`, `n${index - 1}`, `n${index}`));
-    }
-    const laid = autoLayout({ nodes, edges });
-    for (let index = 0; index <= 4; index += 1) {
-      expect(positionOf(laid, `n${index}`).x).toBe(xOf(index));
-    }
+  it('同层多个节点纵向排开（行距）', () => {
+    const graph: FlowGraph = {
+      nodes: [node('s', 'start'), node('a', 'agent'), node('b', 'agent'), node('e', 'end')],
+      edges: [edge('1', 's', 'a'), edge('2', 's', 'b', false), edge('3', 'a', 'e'), edge('4', 'b', 'e', false)],
+    };
+    const positions = layoutPositions(graph);
+    expect(positions.get('a')!.y).toBe(LAYOUT_ORIGIN_Y);
+    expect(positions.get('b')!.y).toBe(LAYOUT_ORIGIN_Y + LAYOUT_ROW_GAP);
+  });
+
+  it('从 start 不可达的节点垫到最深可达层的下一层', () => {
+    const graph: FlowGraph = {
+      nodes: [node('s', 'start'), node('e', 'end'), node('island', 'agent')],
+      edges: [edge('1', 's', 'e')],
+    };
+    const positions = layoutPositions(graph);
+    expect(positions.get('island')!.x).toBe(LAYOUT_ORIGIN_X + LAYOUT_COLUMN_GAP * 2);
   });
 });
 
-describe('环与不可达节点', () => {
-  it('环上的节点只走一次；未被 BFS 访问的节点追加到 maxDepth+1 列', () => {
+describe('layoutGraph', () => {
+  it('返回新图并重写全部坐标，入参不变', () => {
     const graph: FlowGraph = {
-      nodes: [node('n1', 'start'), node('n2', 'agent'), node('n3', 'end'), node('n4', 'agent'), node('n5', 'agent')],
-      edges: [
-        edge('e1', 'n1', 'n2'),
-        edge('e2', 'n2', 'n3'),
-        // 环：n2 ↔ n4（两者都能被 BFS 到达，环不丢节点）
-        edge('e3', 'n2', 'n4', { branchKey: 'pass', isDefault: false, description: '重试' }),
-        edge('e4', 'n4', 'n2', { branchKey: 'pass', isDefault: false, description: '回' }),
-        // n5 完全孤立（不可达）→ 追加到 maxDepth+1 = 3
-      ],
-    };
-    const laid = autoLayout(graph);
-    expect(laid.nodes).toHaveLength(5);
-    expect(positionOf(laid, 'n2').x).toBe(xOf(1));
-    expect(positionOf(laid, 'n4').x).toBe(xOf(2));
-    expect(positionOf(laid, 'n5').x).toBe(xOf(3));
-    expect(positionOf(laid, 'n5').y).toBe(LAYOUT_Y0);
-  });
-
-  it('无开始节点：所有节点落到第 1 列（fallback），不丢节点', () => {
-    const graph: FlowGraph = {
-      nodes: [node('n1', 'agent'), node('n2', 'agent')],
-      edges: [],
-    };
-    const laid = autoLayout(graph);
-    expect(laid.nodes.map((entry) => entry.position.x)).toEqual([xOf(1), xOf(1)]);
-    expect(laid.nodes.map((entry) => entry.position.y)).toEqual([LAYOUT_Y0, LAYOUT_Y0 + LAYOUT_ROW_HEIGHT]);
-  });
-});
-
-describe('确定性与不变量', () => {
-  it('同一图两次布局结果逐字段相同（确定性）', () => {
-    const graph: FlowGraph = {
-      nodes: [node('n1', 'start'), node('n2', 'agent'), node('n3', 'agent'), node('n4', 'end')],
-      edges: [
-        edge('e1', 'n1', 'n2'),
-        edge('e2', 'n1', 'n3', { branchKey: 'pass', isDefault: false, description: '分支' }),
-        edge('e3', 'n2', 'n4'),
-        edge('e4', 'n3', 'n4'),
-      ],
-    };
-    expect(autoLayout(graph)).toEqual(autoLayout(graph));
-  });
-
-  it('只改 position：节点/边数量与内容不变、原图不被修改', () => {
-    const graph: FlowGraph = {
-      nodes: [node('n1', 'start'), node('n2', 'agent'), node('n3', 'end')],
-      edges: [edge('e1', 'n1', 'n2'), edge('e2', 'n2', 'n3')],
+      nodes: [node('s', 'start'), node('e', 'end')],
+      edges: [edge('1', 's', 'e')],
     };
     const before = JSON.stringify(graph);
-    const laid = autoLayout(graph);
-    expect(JSON.stringify(graph)).toBe(before); // 纯函数：不改入参
-    expect(laid.nodes.map((entry) => entry.id)).toEqual(graph.nodes.map((entry) => entry.id));
-    expect(laid.edges).toEqual(graph.edges);
-    expect(laid.nodes.map((entry) => entry.title)).toEqual(graph.nodes.map((entry) => entry.title));
-    // 原坐标仍是哨兵值（确认没有被就地改写）
-    expect(graph.nodes.map((entry) => entry.position.x)).toEqual([999, 999, 999]);
+    const laid = layoutGraph(graph);
+    expect(JSON.stringify(graph)).toBe(before);
+    expect(laid.nodes.find((entry) => entry.id === 's')!.position).toEqual({ x: LAYOUT_ORIGIN_X, y: LAYOUT_ORIGIN_Y });
+    expect(laid).not.toBe(graph);
+  });
+
+  it('确定性：同一张图两次布局逐字节相同', () => {
+    const graph: FlowGraph = {
+      nodes: [node('s', 'start'), node('a', 'agent'), node('c', 'decision'), node('e', 'end')],
+      edges: [edge('1', 's', 'a'), edge('2', 'a', 'c'), edge('3', 'c', 'e'), edge('4', 'c', 'a', false)],
+    };
+    expect(JSON.stringify(layoutGraph(graph))).toBe(JSON.stringify(layoutGraph(graph)));
   });
 });
