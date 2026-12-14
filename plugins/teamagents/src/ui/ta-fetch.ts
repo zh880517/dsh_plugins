@@ -1,8 +1,8 @@
 // ta-fetch：TeamAgents Client 半的 HTTP 底座（设计 §11.5「endpoint 抄 stock-push 三协议版」）。
 //
-// - 基址解析（resolveEndpoint）：页面在 http(s) 上时用同源相对路径；桌面壳 file:// 渲染器
-//   借 `__DSH_TRANSPORT__.streamBaseUrl` 报出的 HTTP 源（ws/wss 协议翻成 http/https）。
-//   与 aiworkflow/kinemesh 的 endpoint.ts 同一套三协议分支。
+// - 基址解析（resolveEndpoint）：**同源优先**——`http(s)`（dsh web / 远程连接）与
+//   `dsh-app:`（v0.3.0 桌面壳，文档源 `dsh-app://app/`）都拼同源相对路径；只有老桌面壳的
+//   `file://` 渲染器才借 `__DSH_TRANSPORT__.streamBaseUrl` 报出的 HTTP 源（ws/wss 翻成 http/https）。
 // - REST 客户端（taJson）：统一走 `/teamagents/*` 前缀（constants.ROUTE_PREFIX），JSON 出入，
 //   错误一律折叠成 TaHttpError——服务端 4xx/5xx 带三段式 `error.{summary, hint, state}` 原文；
 //   网络失败 / 返回体不是契约形状时三段式为 null，由展示层回退到 locale 文案。
@@ -105,10 +105,29 @@ export async function fetchAgentPresets(): Promise<AgentPresetCatalog> {
   return parseAgentPresetCatalog(body) ?? { available: false, presets: [] };
 }
 
-/** 数据端点解析：http(s) 同源相对路径；file:// 壳走 transport 报出的 HTTP 源（照 aiworkflow） */
+/**
+ * 数据端点解析：**同源优先**，只有 `file://` 老桌面壳才改用 transport 报出的 HTTP 源。
+ *
+ * 三种页面源：
+ * - `http(s):` —— `dsh web` / 远程连接：同源相对路径；
+ * - `dsh-app:` —— v0.3.0 桌面壳（文档源 `dsh-app://app/`）：桌面主进程
+ *   `protocol.handle('dsh-app')` 把 `/`、`/index.html`、`/assets/*` 之外的路径**转发给 Host
+ *   并补上 host cookie**（`forwardWebRequest`，同时剥掉 `origin`/`sec-fetch-site`），
+ *   所以同源相对路径是唯一能带认证的走法；
+ * - `file:` —— 老桌面壳渲染器：`document.baseURI` 是 file URL、fetch 不能用，
+ *   只能读 `__DSH_TRANSPORT__.streamBaseUrl`（ws/wss → http/https）。
+ *
+ * v1.14.8 事故（1.14.9 修）：0.2.x 的桌面页是 `file://`，于是「非 http(s) 就走 transport」
+ * 的写法把绝对 `http://127.0.0.1:<port>` 拼了出来；0.3.0 页面换成 `dsh-app://app/` 后，
+ * 这种跨源直连被 Host 的 Origin 判定挡下（403 且无 ACAO）→ 浏览器按 CORS 失败抛 TypeError
+ * → 面板显示「连不上 TeamAgents 路由」。现在 `dsh-app:` 与 http(s) 同走同源分支。
+ *
+ * @param relativePath - 以 `/` 开头的同源路径（`taUrl` 传入 `/teamagents/...`）。
+ * @returns 绝对 URL；`dsh-app:` 下保留该协议（fetch 由桌面壳的 protocol handler 接管）。
+ */
 export function resolveEndpoint(relativePath: string): URL {
   const protocol = globalThis.location?.protocol;
-  if (protocol === 'http:' || protocol === 'https:') {
+  if (protocol !== 'file:') {
     return new URL(relativePath, document.baseURI);
   }
   const transport = (globalThis as { __DSH_TRANSPORT__?: { streamBaseUrl?: unknown } }).__DSH_TRANSPORT__;

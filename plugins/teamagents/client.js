@@ -2185,10 +2185,28 @@ async function fetchAgentPresets() {
 		presets: []
 	};
 }
-/** 数据端点解析：http(s) 同源相对路径；file:// 壳走 transport 报出的 HTTP 源（照 aiworkflow） */
+/**
+* 数据端点解析：**同源优先**，只有 `file://` 老桌面壳才改用 transport 报出的 HTTP 源。
+*
+* 三种页面源：
+* - `http(s):` —— `dsh web` / 远程连接：同源相对路径；
+* - `dsh-app:` —— v0.3.0 桌面壳（文档源 `dsh-app://app/`）：桌面主进程
+*   `protocol.handle('dsh-app')` 把 `/`、`/index.html`、`/assets/*` 之外的路径**转发给 Host
+*   并补上 host cookie**（`forwardWebRequest`，同时剥掉 `origin`/`sec-fetch-site`），
+*   所以同源相对路径是唯一能带认证的走法；
+* - `file:` —— 老桌面壳渲染器：`document.baseURI` 是 file URL、fetch 不能用，
+*   只能读 `__DSH_TRANSPORT__.streamBaseUrl`（ws/wss → http/https）。
+*
+* v1.14.8 事故（1.14.9 修）：0.2.x 的桌面页是 `file://`，于是「非 http(s) 就走 transport」
+* 的写法把绝对 `http://127.0.0.1:<port>` 拼了出来；0.3.0 页面换成 `dsh-app://app/` 后，
+* 这种跨源直连被 Host 的 Origin 判定挡下（403 且无 ACAO）→ 浏览器按 CORS 失败抛 TypeError
+* → 面板显示「连不上 TeamAgents 路由」。现在 `dsh-app:` 与 http(s) 同走同源分支。
+*
+* @param relativePath - 以 `/` 开头的同源路径（`taUrl` 传入 `/teamagents/...`）。
+* @returns 绝对 URL；`dsh-app:` 下保留该协议（fetch 由桌面壳的 protocol handler 接管）。
+*/
 function resolveEndpoint(relativePath) {
-	const protocol = globalThis.location?.protocol;
-	if (protocol === "http:" || protocol === "https:") return new URL(relativePath, document.baseURI);
+	if (globalThis.location?.protocol !== "file:") return new URL(relativePath, document.baseURI);
 	const raw = globalThis.__DSH_TRANSPORT__?.streamBaseUrl;
 	if (typeof raw === "string" && raw !== "") try {
 		const base = new URL(raw);
