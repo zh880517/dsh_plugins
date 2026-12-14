@@ -1,5 +1,5 @@
-// ta-fetch 基址解析测试：同源 http(s) / 桌面壳 file:// + streamBaseUrl（ws/wss → http/https）
-// / transport 缺失退 baseURI 三条分支（设计 §11.5「endpoint 抄 stock-push 三协议版」）。
+// ta-fetch 基址解析测试：同源 http(s) / v0.3.0 桌面壳 dsh-app:（同源转发）/ 老桌面壳 file:// +
+// streamBaseUrl（ws/wss → http/https）/ transport 缺失退 baseURI（设计 §11.5）。
 // globalThis.location / document / __DSH_TRANSPORT__ 都是调用时读取，vi.stubGlobal 即可注入。
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
@@ -29,6 +29,17 @@ describe('resolveEndpoint：同源分支', () => {
     vi.stubGlobal('document', { baseURI: 'http://127.0.0.1:52684/' });
     vi.stubGlobal('__DSH_TRANSPORT__', { streamBaseUrl: 'ws://10.0.0.9:1/stream' });
     expect(resolveEndpoint('/teamagents/roles').toString()).toBe('http://127.0.0.1:52684/teamagents/roles');
+  });
+
+  // v1.14.9 回归：0.3.0 桌面壳的文档源是 dsh-app://app/，桌面主进程把非静态路径转发给 Host
+  // 并补 host cookie。拼绝对 http://127.0.0.1:<port> 会被 Host 的 Origin 判定挡下（403 无 ACAO）
+  // → 浏览器按 CORS 失败抛 TypeError → 面板「连不上 TeamAgents 路由」。
+  it('dsh-app:（v0.3.0 桌面壳）也走同源分支，且不读 transport', () => {
+    vi.stubGlobal('location', { protocol: 'dsh-app:' });
+    vi.stubGlobal('document', { baseURI: 'dsh-app://app/' });
+    vi.stubGlobal('__DSH_TRANSPORT__', { streamBaseUrl: 'http://127.0.0.1:51310' });
+    expect(resolveEndpoint('/teamagents/roles').toString()).toBe('dsh-app://app/teamagents/roles');
+    expect(taUrl('/roles')).toBe('dsh-app://app/teamagents/roles');
   });
 });
 

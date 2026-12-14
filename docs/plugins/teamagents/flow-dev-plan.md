@@ -1459,3 +1459,29 @@ this.config = new Proxy({}, {
 | 4 | 护栏 | 生产路径不再出现 `deps?.`；将来若要读插件配置，必须声明 `Config` schema 走 cordis 配置通道，不许再从 `apply` 第二参旁路 |
 
 **测试**：`client-registration` +1（Proxy 回归），typecheck / 全量 vitest / check:plugin / check:docs 均通过。
+## 27. v1.14.9 修复：v0.3.0 桌面壳（`dsh-app://`）下 REST 基址必须同源（2026-12-14 用户反馈）
+
+> 现象：1.14.8 修好同步后，配置页报「连不上 TeamAgents 路由，请确认 DSH 正在运行。」（`TaHttpError(0)`）。
+
+**根因**：DSH 0.3.0 桌面壳把应用文档从 `http://127.0.0.1:<port>/` 换成了自定义协议 **`dsh-app://app/`**（`protocol.registerSchemesAsPrivileged([{scheme:'dsh-app', privileges:{standard,secure,supportFetchAPI,corsEnabled,stream,codeCache}}])`）。桌面主进程的协议处理器只服务 `/`、`/index.html`、`/assets/*`、`/favicon.svg`、`/manifest.webmanifest`，**其余路径一律转发给 Host 并补 `cookie: <hostCookie>`**，同时剥掉 `origin` / `sec-fetch-site`：
+
+```js
+protocol.handle('dsh-app', (request) => {
+  ...
+  if (url.hostname === 'app') {
+    if (静态路径) return serveWebDocument(...)
+    return forwardWebRequest(request, hostUrl, hostCookie) // ← /teamagents/* 走这里
+  }
+})
+```
+
+而 `ta-fetch.ts:resolveEndpoint` 沿用的是 v0.2.x 口径「非 http(s) 就借 `__DSH_TRANSPORT__.streamBaseUrl` 拼绝对源」。0.2.x 的桌面页是 `file://`，那样写是对的；0.3.0 页面变成 `dsh-app://app/` 后，拼出来的 `http://127.0.0.1:<port>/teamagents/…` 是**跨源直连**：Host 的 Origin 判定返回 403 且不带 ACAO → 浏览器按 CORS 失败抛 TypeError → 面板落 `status 0`（连不上）。实测：无 cookie 直连 `GET /teamagents/presets` = 401；带 `Origin: dsh-app://app` 直连 = 403。
+
+| # | 项 | 新口径 |
+|---|---|---|
+| 1 | 基址解析 | `resolveEndpoint` 改为**同源优先**：`protocol !== 'file:'`（http / https / dsh-app / 无 location）→ `new URL(relative, document.baseURI)`；只有 `file:` 老壳才读 transport（ws/wss → http/https 的分支原样保留） |
+| 2 | 为什么同源就对 | `dsh-app://app/teamagents/*` 命中协议处理器的转发分支：Host 收到的是带 host cookie 的请求，且 `origin` 被剥掉 → 不会被自己的 Origin 判定挡下 |
+| 3 | 回归测试 | `client-fetch` 新增 dsh-app 用例：`protocol: 'dsh-app:'` + `baseURI: 'dsh-app://app/'` + 有 transport 时，`resolveEndpoint('/teamagents/roles')` 与 `taUrl('/roles')` 都必须等于 `dsh-app://app/teamagents/roles`（不是 `http://127.0.0.1:…`） |
+| 4 | 影响面 | 组件侧不动：所有 REST 都经 `taJson → taUrl → resolveEndpoint`。kinemesh / stock-push / aiworkflow 的 `endpoint.ts` 仍是旧三协议分支，同一坑待同步修（本轮只改 teamagents） |
+
+**测试**：`client-fetch` +1；typecheck / 全量 vitest / check:plugin / check:docs 均通过。
