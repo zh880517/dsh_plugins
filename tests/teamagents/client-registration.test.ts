@@ -7,7 +7,7 @@
 // （conversation.view 同属 session 作用域，报告 §一.2）。
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { apply } from '../../plugins/teamagents/src/client.js';
+import { apply, applyWithDeps } from '../../plugins/teamagents/src/client.js';
 import { TEXTS, interpolate } from '../../plugins/teamagents/src/ui/i18n.js';
 import type { MemberInterruptApi } from '../../plugins/teamagents/src/ui/room-logic.js';
 import { createTaMemberApi, createTaRoomApi } from '../../plugins/teamagents/src/ui/room-api.js';
@@ -36,7 +36,12 @@ function enabledState(): unknown {
 /** fetch 脚本：按 URL 返回响应体；`{ status, body }` 形态表达非 2xx */
 type Script = (url: string) => unknown | { status: number; body?: unknown };
 
-function rig() {
+/**
+ * 搭一套 fake ctx + 桩 fetch。
+ * @param config - 传入时按生产路径调用 `apply(ctx, config)`（用于「第二参是 DSH synced-config Proxy」回归）；
+ *   缺省走 `applyWithDeps`，注入建造中的 tracker / memberApi 供断言。
+ */
+function rig(config?: unknown) {
   vi.stubGlobal('location', { protocol: 'http:' });
   vi.stubGlobal('document', {
     baseURI: 'http://127.0.0.1:52684/',
@@ -88,7 +93,8 @@ function rig() {
   };
   const tracker: RoomTracker = createRoomTracker({ api: createTaRoomApi() }); // 生产同款 IO（taJson → 桩 fetch）
   const memberApi: MemberInterruptApi = { interrupt: vi.fn(async () => ({ ok: true, member: { name: 'A', status: 'ended' } })) };
-  apply(ctx, { tracker, memberApi });
+  if (config === undefined) applyWithDeps(ctx, { tracker, memberApi });
+  else apply(ctx, config);
   return {
     registrations,
     fetches,
@@ -129,6 +135,36 @@ describe('client 注册面（apply）', () => {
     // 状态探测返回未开启：页签与 @按钮都不注册
     expect(registrations.get('conversation.view:teamagents-chat')).toBeUndefined();
     expect(registrations.get('conversation.composer.dock:teamagents-mention')).toBeUndefined();
+    dispose();
+  });
+
+  it('第二参是 DSH 0.3.0 的 synced-config Proxy 时不得被当成依赖注入（v1.14.8 回归）', async () => {
+    // DSH 0.3.0 起 apply 的第二参是 SyncedConfigActivation.config：任意字符串键都返回一个 ref 对象
+    // （get / getSnapshot / subscribe），**不是** undefined。旧写法 `deps?.tracker ?? …` 会命中它，
+    // 随后 `ref.getSnapshot()` 得到 undefined → `undefined.enabled` → TypeError，整个 client 条目同步失败。
+    const values: Record<string, unknown> = {};
+    const config = new Proxy({}, {
+      get: (_target, property) => (typeof property === 'string'
+        ? { get: () => values[property], getSnapshot: () => values[property], subscribe: () => () => undefined }
+        : undefined),
+    });
+    const { registrations, setScript, dispose } = rig(config);
+    // apply 跑到底：常驻四面照常注册（旧写法会在这里抛 TypeError）
+    expect(registrations.get('sidebar.panellist:teamagents')).toBeDefined();
+    expect(registrations.get('main:teamagents')).toBeDefined();
+    expect(registrations.get('conversation.hero.options:teamagents-hero')).toBeDefined();
+    // 会话捕获条目拿到的是**真实 tracker**（快照有 enabled 布尔），不是 config 上的 ref
+    const capture = registrations.get('conversation.session.header.utilities:teamagents-session')!;
+    const element = capture.comp({ sessionId: null }) as { props: { tracker: RoomTracker } };
+    const tracker = element.props.tracker;
+    expect(typeof tracker.getSnapshot).toBe('function');
+    expect(tracker.getSnapshot().enabled).toBe(false);
+    // 真实 tracker 仍能驱动条件注册：发现 enabled 后页签 + @按钮照常出现
+    setScript((url) => (url.includes('/messages') ? { messages: [], lastSeq: 0 } : enabledState()));
+    tracker.setSession('s1');
+    await vi.advanceTimersByTimeAsync(0);
+    expect(registrations.get('conversation.view:teamagents-chat')).toBeDefined();
+    expect(registrations.get('conversation.composer.dock:teamagents-mention')).toBeDefined();
     dispose();
   });
 

@@ -1432,3 +1432,30 @@ export type MarkdownInline =
 | 7 | 兼容 | 存量的「Agent 多出口」图在保存/校验时报 `agent-outlet`，按 hint 删掉多余连线（需要分叉就补一个判断节点）即可，不做数据迁移 |
 
 **测试**：`flow-validation` 补 `agent-outlet` 用例、`flow-validation-parity` 补 fixture（同序同文案）、`flow-graph-ops` 补 canConnect / `outletPortCount` 断言、`flow-editor-render` 补「agent 面板无添加出口、decision 有」。
+## 26. v1.14.8 修复：DSH 0.3.0 的 synced-config Proxy 被当成依赖注入（2026-12-14 用户反馈）
+
+> 用户原话：「dsh 更新到最新版后，teamAgent插件启动失败……`TypeError: Cannot read properties of undefined (reading 'enabled')`」（插件页卡片：本页面的插件未能完成同步；服务端的启用状态保持不变）。
+
+**根因**：DSH 0.3.0（`@deepseek-ai/dsh-client-modules`）给每个 client 插件的 `apply(ctx, config)` 下发的不再是 `{}` / `undefined`，而是 **synced-config Proxy**（`src/client/synced-config.ts` 的 `SyncedConfigActivation.config`）：
+
+```js
+this.config = new Proxy({}, {
+  get: (_target, property) => typeof property === 'string' ? this.ref(property) : undefined, // ← 任意字符串键都返回一个 ref
+  ...
+})
+```
+
+即**任意字符串属性都返回 `SyncedConfigReference`（`{get, getSnapshot, subscribe}`），永远不是 undefined**。v1.14.7 的测试注入写法 `const tracker = deps?.tracker ?? createRoomTracker(...)` 于是命中 `deps.tracker` = 一个 ref（truthy）→ `ref.getSnapshot()` 返回该字段的配置值（本插件没有 Config，故 `undefined`）→ `undefined.enabled` → TypeError；`ClientEntries.reconcile()` 把它记成**该条目**的同步失败，卡片显示这条 TypeError。
+
+**为什么只有 teamagents**：仓库里其余四个插件（aiworkflow / handoff / kinemesh / stock-push）的 client 入口都是 `apply(ctx)`，不读第二参 —— 与用户观察「只有 teamagents 报错」一致。
+
+**定位手段**：把 `client.js` 的 factory / apply 各包一层 try/catch，把 `Error.stack` 塞进抛出的 Error（卡片文案就是 `String(error)`），栈直接指到 `syncRoomSurfaces` 的 `tracker.getSnapshot().enabled`（`client.tsx:135`）。
+
+| # | 项 | 新口径 |
+|---|---|---|
+| 1 | 入口签名 | `apply(ctx, _config?)`：**只忽略**第二参，不得从 config 读任何字段（含「可选依赖注入」） |
+| 2 | 测试注入 | 新增出口 `applyWithDeps(ctx, deps?)` + `ApplyDeps` 接口；`tests/teamagents/client-registration.test.ts` 改走它 |
+| 3 | 回归测试 | 新增用例：第二参用与 DSH 同形的 Proxy（任意字符串键返回 ref）调 `apply`，断言不抛错、常驻四面照常注册、会话捕获条目里的 tracker 是真实 tracker（`getSnapshot().enabled === false`），且 enabled 翻转后页签 / @按钮照常注册 |
+| 4 | 护栏 | 生产路径不再出现 `deps?.`；将来若要读插件配置，必须声明 `Config` schema 走 cordis 配置通道，不许再从 `apply` 第二参旁路 |
+
+**测试**：`client-registration` +1（Proxy 回归），typecheck / 全量 vitest / check:plugin / check:docs 均通过。

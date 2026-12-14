@@ -1918,6 +1918,7 @@ interface FlowEdge {
 23. **新增类名**：`.ta-flow-toolbar-status`（编辑器状态字，避免与状态条 `.ta-flow-status` 冲突）、`.ta-flow-dot` / `.ta-flow-tag` / `.ta-flow-step-*` / `.ta-flow-role*` / `.ta-flow-branches` / `.ta-flow-live` / `.ta-flow-bar-*` / `.ta-flow-folded-btn` 等；`.ta-memberbar-reset*` 也在 `/* == flow-ui == */` 段内。
 24. **`flow_run` 的 `pauseReason`、`failedNodes` 是 M28-7 补的字段**（§34.5 原表与开发案 §2.5 未列）：`pauseReason` 让 paused tooltip 有数据；`failedNodes` 让跨节点的 `!` 标得出来（`failed` 是角色 id 且每次进节点清空）。
 25. **测试现状**：`npm test` = 132 files / 2420 tests（M28-7 收口时）；本轮新增核心测试文件 `flow-migration` / `flow-validation` / `flow-validation-parity` / `flow-derive` / `flow-graph-ops` / `flow-layout` / `flow-engine` / `flow-rest` / `flow-tools` / `flow-team-rest` / `flow-editor-render` / `flow-style-guard` / `flow-status-render` / `groups-view-render`。
+26. **client 入口第二参是 DSH 的 Config Proxy（v1.14.8 修复）**：DSH 0.3.0 起 `apply(ctx, config)` 的 config 由 `@deepseek-ai/dsh-client-modules` 的 synced-config 机制下发（`src/client/synced-config.ts:77-87`），是一个**任意字符串键都返回 `SyncedConfigReference`（`{get,getSnapshot,subscribe}`）的 Proxy**，不存在「未配置 = undefined」。入口因此改为 `apply(ctx, _config?)`：**一律不读 config 的任何字段**；测试注入拆到独立出口 `applyWithDeps(ctx, deps?)`（`ApplyDeps`）。旧写法 `deps?.tracker ?? …` 会把 ref 当 tracker，`ref.getSnapshot()` 返回 undefined → `undefined.enabled` → TypeError → 整个 client 条目同步失败（插件页「本页面的插件未能完成同步」）。
 
 ## 35. 气泡 Markdown 渲染（M28-0，2026-12-09）
 
@@ -2083,7 +2084,6 @@ interface FlowEdge {
 | D87 | 分支与推进规则 | **2026-12-09 用户拍板、UX 已确认、待实施（M28）**：分支条件**不是表达式、不做求值器**，而是一段话——每个节点有 `prompt`（提示词），每条出口有 `description`（分支说明）。进入节点时工具把提示词注入角色派发任务与 `teamagents_flow_run status` 回执；节点全部结算后若出边 >1 进入 `waiting_branch`，**由 Lead（AI）读提示词 + 成员产出 + 出口说明后调 `decide` 推进**；出边 =1 自动前进；未知/空 key 走默认出口。`decision` 节点不派发角色，进入即等 `decide`。每个非 end 节点恰有一条默认出口。手动 `teamagents_dispatch` 只允许当前节点角色（`flow-locked`）；普通任务组无闸门（§34.4 / §34.5） |
 | D88 | 数据模型与校验 | **2026-12-09 用户拍板、UX 已确认、待实施（M28）**：迁移 v13（破坏性）——`teams.kind/graph`、删 `flow_template` 与 `team_members.lifecycle`；`rooms.flow_graph/flow_run`、删 loop/pipeline 列与 `room_tasks` 表；**直接重构不做兼容**（用户会删除用过旧功能的会话）。图校验：唯一 start/end、start 只有出口、end 只有入口、其它节点必有入口与出口、入边可多条、同源 branchKey 唯一且一条分支只连一个节点、每个非 end 节点恰好一条默认出口、agent 必有角色、可达性；**回边与环不做次数限制**（无 `loopBack` 字段，重试次数由运行态 `visitCounts` 展示）。规模 ≤40 节点 / 80 边（§34.3 / §34.4） |
 | D89 | 顶部节点执行状态条与退役面 | **2026-12-09 用户拍板、UX 已确认、待实施（M28）**：流程任务组房间顶部**必交付**节点执行状态条——流程名、节点 i/N 与标题、绑定角色（保留/重置标）、八态状态（未开始/等待派发/执行中/等待分支/已完成/重试中/已暂停/已结束）、节点轨道（○◉✓↺!⏸）、等待分支 chips、结束折叠、坏图降级；固定条只读（唯一写操作是确认后的结束流程）。普通任务组不渲染。v1.13.0 的 `teamagents_loop`/`teamagents_plan_approve` 随迁移退役；`teamagents_pipeline_*` 标为兼容保留、不再演进（§34.8-D / §34.6） |
-
 
 
 
