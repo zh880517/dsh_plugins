@@ -12293,10 +12293,29 @@ function SessionCapture(props) {
 }
 /**
 * 插件入口：注册字典、左侧导航行、主区域面板、会话捕获、hero 分组选择与（条件的）群聊页签 / @按钮。
+*
+* **第二个参数一律忽略**（v1.14.8 事故修复）：DSH 0.3.0 起 `apply(ctx, config)` 的 config 是
+* `@deepseek-ai/dsh-client-modules` 的 synced-config Proxy
+* （`src/client/synced-config.ts` 的 `SyncedConfigActivation.config`）——任意**字符串**属性都返回一个
+* `SyncedConfigReference`（`{ get, getSnapshot, subscribe }`），不存在「未配置就是 undefined」。
+* 旧写法 `deps?.tracker ?? createRoomTracker(...)` 会把这个 ref 当成注入的 tracker，
+* `ref.getSnapshot()` 返回 `values['tracker']`（undefined），随后 `undefined.enabled`
+* → `TypeError: Cannot read properties of undefined (reading 'enabled')`，整个
+* `@teamagents/dsh-plugin` client 条目同步失败（插件页「本页面的插件未能完成同步」）。
+* 测试注入改走 {@link applyWithDeps}，生产路径不再读 config 的任何字段。
+*
 * @param ctx - Client 上下文（依赖的服务已注入）。
-* @param deps - 可选依赖注入（测试驱动 tracker / IO；生产缺省自建）。
+* @param _config - DSH 下发的 Config 对象；本插件不声明 Config，值一律不读（见上）。
 */
-function apply(ctx, deps) {
+function apply(ctx, _config) {
+	runApply(ctx, void 0);
+}
+/** 测试入口：显式注入 tracker / IO（生产入口 {@link apply} 不注入）。 */
+function applyWithDeps(ctx, deps) {
+	runApply(ctx, deps);
+}
+/** 两个入口的共同实现。 */
+function runApply(ctx, deps) {
 	const disposeTexts = registerTexts(ctx);
 	const t = bindTranslate(ctx);
 	const tracker = deps?.tracker ?? createRoomTracker({ api: createTaRoomApi() });
@@ -12418,6 +12437,7 @@ function apply(ctx, deps) {
 }
 //#endregion
 exports.apply = apply;
+exports.applyWithDeps = applyWithDeps;
 exports.inject = inject;
     })(module, module.exports, require);
     return module.exports;
