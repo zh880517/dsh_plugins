@@ -12,6 +12,9 @@ import { randomUUID } from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { dirname, resolve } from 'node:path';
 import { readTeamStoredShape, readTeamStoredShapes, registerConfigTools, type StoredTeamShape } from './config-tools.js';
+import { registerFlowTools } from './flow-tools.js';
+import type { FlowIdGen } from './flow-ops.js';
+import { registerGuideTools } from './guide-tools.js';
 import { ROLE_ID_PREFIX, ROUTE_PREFIX, TEAM_ID_PREFIX } from './constants.js';
 import {
   DuplicateRoleNameError,
@@ -93,6 +96,15 @@ const idGen: IdGen = {
   roleId: () => `${ROLE_ID_PREFIX}${randomUUID()}`,
   teamId: () => `${TEAM_ID_PREFIX}${randomUUID()}`,
   now: () => new Date().toISOString(),
+};
+
+/**
+ * 流程图内的节点/边 id（§37 / D91）：形状与画布一致（`n_` / `e_` + uuid 前 8 位）。
+ * 由 Host 生成，AI 不产出 id；碰撞由 flow-ops 的 freshId 兜底（取新值重试）。
+ */
+const flowIds: FlowIdGen = {
+  nodeId: () => `n_${randomUUID().slice(0, 8)}`,
+  edgeId: () => `e_${randomUUID().slice(0, 8)}`,
 };
 
 /** 请求本身坏掉（JSON 不合法/过大）：数据未改动，state 固定 */
@@ -343,6 +355,23 @@ export function apply(ctx: any): void {
     registerConfigTools(ctx, {
       openDb,
       gen: idGen,
+    }),
+  );
+
+  // v1.15.0 / §37：流程结构编辑（teamagents_flow）——结构化 op 取代「让模型手写整图 JSON」。
+  // 与配置工具同口径：非房间成员子代理可见；写路径复用 updateTeam（同一套 12 条校验）。
+  ctx.effect(() =>
+    registerFlowTools(ctx, {
+      openDb,
+      gen: idGen,
+      flowIds,
+    }),
+  );
+
+  // v1.15.0 / §38：AI 说明书（teamagents_guide）——目录常驻、正文按 topic 现取（不预注入上下文）。
+  ctx.effect(() =>
+    registerGuideTools(ctx, {
+      openDb,
     }),
   );
 

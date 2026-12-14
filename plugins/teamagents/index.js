@@ -440,6 +440,7 @@ var FLOW_ISSUE_STATE_LABEL = {
 	"prompt-forbidden": "多余提示词",
 	"branch-desc-missing": "缺少分支说明"
 };
+Object.keys(FLOW_ISSUE_STATE_LABEL);
 /** 节点展示名（标题空 = 用 id；标题不参与校验，只影响文案） */
 function nodeLabel$1(node) {
 	const title = node.title.trim();
@@ -2002,7 +2003,7 @@ function rosterSummary(db, sessionId) {
 					seq: last.seq,
 					kind: last.kind,
 					ts: last.ts,
-					content: digest(last.content)
+					content: digest$1(last.content)
 				}
 			};
 		})
@@ -2030,7 +2031,7 @@ function roomContext(db, sessionId, limit) {
 }
 /** 名册摘要里每条消息的内容截断（摘要语义，不搬全文） */
 var ROSTER_DIGEST_CHARS = 160;
-function digest(content) {
+function digest$1(content) {
 	return content.length <= ROSTER_DIGEST_CHARS ? content : `${content.slice(0, 159)}…`;
 }
 /** 三段式的 state 段（路由 400 与工具自愈共用同一份文案，按 code 选用） */
@@ -2062,7 +2063,7 @@ function describeRoomError(error) {
 //#endregion
 //#region
 /** 角色/预分组工具的动作（list/create/update/delete + M15 复制；enum 与 description 共用同一份定义） */
-var ACTIONS = [
+var ACTIONS$2 = [
 	"list",
 	"create",
 	"update",
@@ -2097,7 +2098,7 @@ var TEAM_INPUT_FIELDS = [
 	"graph"
 ];
 /** action 的统一说明（两个工具共用：必填项随动作变化） */
-var ACTION_DESCRIPTION = "动作：list 查看（无其它必填）、create 新建（name 必填）、update 修改（id 必填）、delete 删除（id 与 confirm: true 必填）、duplicate 复制（id 必填；name 可选，省略则自动 `<原名>-副本`，被占用时递增 -副本2/-副本3…）";
+var ACTION_DESCRIPTION$1 = "动作：list 查看（无其它必填）、create 新建（name 必填）、update 修改（id 必填）、delete 删除（id 与 confirm: true 必填）、duplicate 复制（id 必填；name 可选，省略则自动 `<原名>-副本`，被占用时递增 -副本2/-副本3…）";
 /** 角色视图 schema（list 摘要与写回执共用；prompt 只在 includePrompt/写回执时出现） */
 var ROLE_VIEW_SCHEMA = {
 	type: "object",
@@ -2284,13 +2285,13 @@ function isRoomMemberAgent(deps, agentId) {
 * :358 才写库）——窗口内 `when` 判不出来，成员照样会拿到工具。这里再查一次（同 mention.ts
 * 的二次校验纪律），命中即三段式拒绝且不读写任何配置。
 */
-function rejectRoomMemberCaller(deps, exec) {
+function rejectRoomMemberCaller$1(deps, exec) {
 	const agentId = exec.agent?.id;
 	if (typeof agentId !== "string" || agentId === "") return;
 	if (!isRoomMemberAgent(deps, agentId)) return;
 	toolError$1("房间成员（子代理）不能管理全局角色/预分组配置。", "这两件工具只对非房间成员可见：请让房间 Lead 或用户来改配置；你只需完成本轮被派发的成员任务。", `调用者「${agentId}」是某个 TeamAgents 房间的成员；本次调用没有读写任何配置。`);
 }
-function textResult$1(value) {
+function textResult$2(value) {
 	return [{
 		type: "text",
 		text: typeof value === "string" ? value : JSON.stringify(value, null, 2)
@@ -2305,11 +2306,11 @@ function toolError$1(summary, hint, state) {
 	].filter((part) => part !== "").join("\n"));
 }
 /** 工具返回值必须可无损 JSON 化（undefined 字段会被宿主序列化拒绝，统一过一遍） */
-function jsonSafe$1(value) {
+function jsonSafe$2(value) {
 	return JSON.parse(JSON.stringify(value));
 }
 /** args 归一成对象（宿主按 schema 校验，这里只防御非对象形态） */
-function argsOf(args) {
+function argsOf$2(args) {
 	return args !== null && typeof args === "object" && !Array.isArray(args) ? args : {};
 }
 /** 只取出现的字段（未出现的键由 db 层保持原值/补默认值） */
@@ -2319,7 +2320,7 @@ function pickFields(input, fields) {
 	return picked;
 }
 /** 打开数据库；失败转三段式（提示检查数据文件权限/占用） */
-function openOrExplain$1(deps) {
+function openOrExplain$2(deps) {
 	try {
 		return deps.openDb();
 	} catch (error) {
@@ -2328,9 +2329,9 @@ function openOrExplain$1(deps) {
 	}
 }
 /** 校验 action（未知/缺失 → 400 三段式，hint 说明各动作必填什么；白名单取 ACTIONS，不手写第二份） */
-function actionOf(deps, input) {
+function actionOf$1(deps, input) {
 	const action = input.action;
-	if (!ACTIONS.includes(action)) toolError$1(`未知 action ${typeof action === "string" ? `「${action}」` : JSON.stringify(action) ?? "（未传）"}（可用：${ACTIONS.join("、")}）。`, `${ACTION_DESCRIPTION}。`, libraryState(deps));
+	if (!ACTIONS$2.includes(action)) toolError$1(`未知 action ${typeof action === "string" ? `「${action}」` : JSON.stringify(action) ?? "（未传）"}（可用：${ACTIONS$2.join("、")}）。`, `${ACTION_DESCRIPTION$1}。`, libraryState(deps));
 	return action;
 }
 /** update/delete/duplicate 的 id 必填校验（list/create 返回空串） */
@@ -2600,8 +2601,8 @@ function roleTool(deps) {
 			properties: {
 				action: {
 					type: "string",
-					enum: [...ACTIONS],
-					description: ACTION_DESCRIPTION
+					enum: [...ACTIONS$2],
+					description: ACTION_DESCRIPTION$1
 				},
 				id: {
 					type: "string",
@@ -2693,31 +2694,31 @@ function roleTool(deps) {
 				required: ["ok"],
 				additionalProperties: false
 			},
-			render: (_args, value) => textResult$1(value)
+			render: (_args, value) => textResult$2(value)
 		},
 		async execute(args, exec) {
-			rejectRoomMemberCaller(deps, exec);
-			const input = argsOf(args);
-			const action = actionOf(deps, input);
+			rejectRoomMemberCaller$1(deps, exec);
+			const input = argsOf$2(args);
+			const action = actionOf$1(deps, input);
 			const id = requiredIdOf(deps, input, action, "role");
-			const db = openOrExplain$1(deps);
+			const db = openOrExplain$2(deps);
 			try {
 				if (action === "list") {
 					const includePrompt = input.includePrompt === true;
 					const teamsByRole = teamNamesByRole(db);
-					return jsonSafe$1({
+					return jsonSafe$2({
 						ok: true,
 						roles: listRoles(db).map((role) => roleView(role, includePrompt, teamsByRole.get(role.id) ?? []))
 					});
 				}
-				if (action === "create") return jsonSafe$1({
+				if (action === "create") return jsonSafe$2({
 					ok: true,
 					role: roleView(createRole(db, pickFields(input, ROLE_INPUT_FIELDS), deps.gen), true, [])
 				});
 				if (action === "duplicate") {
 					const role = duplicateRole(db, readDuplicateInput(duplicateBodyOf(input, id), "role"), deps.gen);
 					if (role === void 0) throwNotFound(deps, db, "role", id);
-					return jsonSafe$1({
+					return jsonSafe$2({
 						ok: true,
 						role: roleView(role, true, [])
 					});
@@ -2728,7 +2729,7 @@ function roleTool(deps) {
 					const patch = pickFields(input, ROLE_INPUT_FIELDS);
 					const role = updateRole(db, id, patch, deps.gen);
 					if (role === void 0) throwNotFound(deps, db, "role", id);
-					return jsonSafe$1({
+					return jsonSafe$2({
 						ok: true,
 						role: roleView(role, true, teamNamesByRole(db).get(role.id) ?? []),
 						changed: changedFields(roleFields(before), roleFields(role), patch)
@@ -2739,7 +2740,7 @@ function roleTool(deps) {
 				if (role === void 0) throwNotFound(deps, db, "role", id);
 				const result = deleteRole(db, id);
 				if (result === void 0) throwNotFound(deps, db, "role", id);
-				return jsonSafe$1({
+				return jsonSafe$2({
 					ok: true,
 					deleted: true,
 					role: {
@@ -2763,8 +2764,8 @@ function teamTool(deps) {
 			properties: {
 				action: {
 					type: "string",
-					enum: [...ACTIONS],
-					description: ACTION_DESCRIPTION
+					enum: [...ACTIONS$2],
+					description: ACTION_DESCRIPTION$1
 				},
 				id: {
 					type: "string",
@@ -2835,14 +2836,14 @@ function teamTool(deps) {
 				required: ["ok"],
 				additionalProperties: false
 			},
-			render: (_args, value) => textResult$1(value)
+			render: (_args, value) => textResult$2(value)
 		},
 		async execute(args, exec) {
-			rejectRoomMemberCaller(deps, exec);
-			const input = argsOf(args);
-			const action = actionOf(deps, input);
+			rejectRoomMemberCaller$1(deps, exec);
+			const input = argsOf$2(args);
+			const action = actionOf$1(deps, input);
 			const id = requiredIdOf(deps, input, action, "team");
-			const db = openOrExplain$1(deps);
+			const db = openOrExplain$2(deps);
 			try {
 				if (action === "list") {
 					const roles = roleIndex(db);
@@ -2850,7 +2851,7 @@ function teamTool(deps) {
 					const withGraph = input.includeGraph === true;
 					const used = countActiveRoomsByTeam(db);
 					const stored = readTeamStoredShapes(db);
-					return jsonSafe$1({
+					return jsonSafe$2({
 						ok: true,
 						teams: listTeams(db).map((team) => teamView(team, roles, {
 							withPrompt,
@@ -2866,7 +2867,7 @@ function teamTool(deps) {
 				}
 				if (action === "create") {
 					const team = createTeam(db, pickFields(input, TEAM_INPUT_FIELDS), deps.gen);
-					return jsonSafe$1({
+					return jsonSafe$2({
 						ok: true,
 						team: teamView(team, roleIndex(db), {
 							withPrompt: true,
@@ -2883,7 +2884,7 @@ function teamTool(deps) {
 				if (action === "duplicate") {
 					const team = duplicateTeam(db, readDuplicateInput(duplicateBodyOf(input, id), "team"), deps.gen);
 					if (team === void 0) throwNotFound(deps, db, "team", id);
-					return jsonSafe$1({
+					return jsonSafe$2({
 						ok: true,
 						team: teamView(team, roleIndex(db), {
 							withPrompt: true,
@@ -2905,7 +2906,7 @@ function teamTool(deps) {
 					const team = updateTeam(db, id, patch, deps.gen);
 					if (team === void 0) throwNotFound(deps, db, "team", id);
 					const used = countActiveRoomsByTeam(db).get(team.id) ?? 0;
-					return jsonSafe$1({
+					return jsonSafe$2({
 						ok: true,
 						team: teamView(team, roleIndex(db), {
 							withPrompt: true,
@@ -2924,7 +2925,7 @@ function teamTool(deps) {
 				const team = getTeam(db, id);
 				if (team === void 0) throwNotFound(deps, db, "team", id);
 				if (!deleteTeam(db, id)) throwNotFound(deps, db, "team", id);
-				return jsonSafe$1({
+				return jsonSafe$2({
 					ok: true,
 					deleted: true,
 					team: {
@@ -2937,6 +2938,1202 @@ function teamTool(deps) {
 			}
 		}
 	};
+}
+/**
+* 计算每个节点的坐标：`x = 60 + 250×层`、`y = 140 + 140×层内序`。
+* - 从 `start` BFS：首次到达即定层，**已在层表里的节点不重定层**（回边 / 汇合边因此不推层）；
+* - 从 start 不可达的节点（坏图 / 孤岛）排到「最深可达层 + 1」，每个节点单独一行；
+* - 节点顺序完全按 `graph.nodes` 数组，保证确定性（不排序、不依赖 Map 迭代顺序以外的因素）。
+*/
+function layoutPositions(graph) {
+	const depth = /* @__PURE__ */ new Map();
+	const start = graph.nodes.find((node) => node.type === "start");
+	if (start !== void 0) {
+		depth.set(start.id, 0);
+		const queue = [start.id];
+		while (queue.length > 0) {
+			const id = queue.shift();
+			const base = depth.get(id);
+			for (const edge of graph.edges) {
+				if (edge.from !== id) continue;
+				if (depth.has(edge.to)) continue;
+				depth.set(edge.to, base + 1);
+				queue.push(edge.to);
+			}
+		}
+	}
+	let deepest = 0;
+	for (const value of depth.values()) deepest = Math.max(deepest, value);
+	for (const node of graph.nodes) {
+		if (depth.has(node.id)) continue;
+		depth.set(node.id, deepest + 1);
+	}
+	const rows = /* @__PURE__ */ new Map();
+	const positions = /* @__PURE__ */ new Map();
+	for (const node of graph.nodes) {
+		const layer = depth.get(node.id);
+		const row = rows.get(layer) ?? 0;
+		rows.set(layer, row + 1);
+		positions.set(node.id, {
+			x: 60 + layer * 250,
+			y: 140 + row * 140
+		});
+	}
+	return positions;
+}
+/** 返回**新图**（不改入参）：按布局结果重写每个节点的 position */
+function layoutGraph(graph) {
+	const positions = layoutPositions(graph);
+	return {
+		nodes: graph.nodes.map((node) => ({
+			...node,
+			position: { ...positions.get(node.id) ?? node.position }
+		})),
+		edges: graph.edges.map((edge) => ({ ...edge }))
+	};
+}
+//#endregion
+//#region
+/** op 拒绝（三段式的第一、二段；第三段由图状态补齐） */
+var FlowOpReject = class extends Error {
+	summary;
+	hint;
+	constructor(summary, hint) {
+		super(summary);
+		this.summary = summary;
+		this.hint = hint;
+		this.name = "FlowOpReject";
+	}
+};
+var NODE_TITLE = {
+	start: "开始",
+	end: "结束",
+	agent: "Agent 节点",
+	decision: "判断节点"
+};
+function cloneNode(node) {
+	return {
+		...node,
+		roles: node.roles.map((role) => ({ ...role })),
+		position: { ...node.position }
+	};
+}
+function cloneEdge(edge) {
+	return { ...edge };
+}
+function cloneGraph(graph) {
+	return {
+		nodes: graph.nodes.map(cloneNode),
+		edges: graph.edges.map(cloneEdge)
+	};
+}
+function requireNode(graph, id, field) {
+	const node = graph.nodes.find((entry) => entry.id === id);
+	if (node === void 0) throw new FlowOpReject(`${field} 指向的节点「${id}」不存在。`, "先 action:get 取当前节点 id（形如 n_1a2b3c4d），不要用标题或序号当 id。");
+	return node;
+}
+function requireEdge(graph, id) {
+	const edge = graph.edges.find((entry) => entry.id === id);
+	if (edge === void 0) throw new FlowOpReject(`边「${id}」不存在。`, "先 action:get 取当前边 id（形如 e_1a2b3c4d）；节点出口的 id 在 nodes[].exits 里。");
+	return edge;
+}
+function outEdges(graph, nodeId) {
+	return graph.edges.filter((edge) => edge.from === nodeId);
+}
+function defaultEdgeOf(graph, nodeId) {
+	return outEdges(graph, nodeId).find((edge) => edge.isDefault === true);
+}
+function freshId(taken, gen, what) {
+	for (let attempt = 0; attempt < 100; attempt += 1) {
+		const id = gen();
+		if (!taken.has(id)) return id;
+	}
+	throw new FlowOpReject(`${what} id 连续 100 次与既有 id 撞号。`, "重试一次；若仍失败说明 id 生成器异常。");
+}
+/** 默认出口转移时给被降级的旧默认边挑一个不撞车的键（不撞同源既有键） */
+function uniqueBranchKey(taken, base) {
+	if (!taken.has(base)) return base;
+	for (let index = 2; index < 1e3; index += 1) {
+		const key = `${base}-${index}`;
+		if (!taken.has(key)) return key;
+	}
+	throw new FlowOpReject("无法为被降级的默认出口生成唯一分支键。", "手动传一个唯一的 branchKey 再试。");
+}
+function nodeIdSet(graph) {
+	return new Set(graph.nodes.map((node) => node.id));
+}
+function edgeIdSet(graph) {
+	return new Set(graph.edges.map((edge) => edge.id));
+}
+/** 标题缺省值：按类型（校验不查标题，但画布与状态条会显示，空标题很难看） */
+function titleOf(type, title) {
+	const trimmed = title?.trim() ?? "";
+	return trimmed === "" ? NODE_TITLE[type] : trimmed;
+}
+/** agent 节点的角色绑定：roleIds 不能为空；keepSession 缺省 false（与画布新建一致） */
+function rolesOf(input) {
+	const roleIds = input.roleIds ?? [];
+	if (roleIds.length === 0) throw new FlowOpReject("agent 节点至少要绑 1 个角色。", "传 roleIds（先 teamagents_role {action:\"list\"} 取启用角色的 id）；只想做判断点就用 type:\"decision\"。");
+	const seen = /* @__PURE__ */ new Set();
+	const roles = [];
+	for (const roleId of roleIds) {
+		const id = roleId.trim();
+		if (id === "") throw new FlowOpReject("roleIds 里有空串。", "roleIds 只放角色 id（role-<uuid>），不要放名字或空值。");
+		if (seen.has(id)) continue;
+		seen.add(id);
+		roles.push({
+			roleId: id,
+			keepSession: input.keepSession === true
+		});
+	}
+	return roles;
+}
+/** 判断节点/agent 的提示词：校验要求非空；空串在这里就拒绝，错误更早更准 */
+function promptOf(node, prompt) {
+	if (prompt === void 0) return node.prompt;
+	if (prompt.trim() === "" && node.type !== "start" && node.type !== "end") throw new FlowOpReject(`节点「${node.title}」的提示词不能为空。`, "agent/decision 节点必须有提示词（进入节点时注入角色）；删掉该节点请用 action:remove-node。");
+	return prompt;
+}
+/**
+* 插入节点并**拼接**：把 `anchor` 的默认出口 `anchor→原目标` 拆成 `anchor→new→原目标`。
+* 新边成为 anchor 的默认出口，原边保持 id/键/说明、只把 `from` 改到新节点——图始终合法。
+*/
+function addNode(source, input, gen) {
+	if (input.type !== "agent" && input.type !== "decision") throw new FlowOpReject(`add-node 只支持 agent / decision（收到「${String(input.type)}」）。`, "end 节点由 create 建立；需要多个结束节点时用整图 PUT（teamagents_team {graph}）。");
+	const graph = cloneGraph(source);
+	const endNode = graph.nodes.find((node) => node.type === "end");
+	const anchor = input.after !== void 0 ? requireNode(graph, input.after, "after") : graph.nodes.find((node) => defaultEdgeOf(graph, node.id)?.to === endNode?.id) ?? graph.nodes.find((node) => node.type === "start");
+	if (anchor === void 0) throw new FlowOpReject("图里没有可插入的位置。", "流程至少要有 start 与 end；图异常时用 validate 查看问题。");
+	if (anchor.type === "end") throw new FlowOpReject("不能插到 end 节点之后。", "after 传上一个 agent/decision 节点 id，或省略（插在默认链末端）。");
+	const anchorDefault = defaultEdgeOf(graph, anchor.id);
+	if (anchorDefault === void 0) throw new FlowOpReject(`节点「${anchor.title}」没有默认出口，无法插入。`, "先用 add-edge 给它建一条出边并设为默认，再插节点。");
+	if (input.type === "decision" && (input.roleIds?.length ?? 0) > 0) throw new FlowOpReject("判断节点不能绑角色。", "decision 由 Lead 运行时按提示词选分支；要派发角色请用 type:\"agent\"。");
+	const node = {
+		id: freshId(nodeIdSet(graph), gen.nodeId, "节点"),
+		type: input.type,
+		title: titleOf(input.type, input.title),
+		prompt: input.prompt ?? "",
+		roles: input.type === "agent" ? rolesOf(input) : [],
+		position: {
+			x: 0,
+			y: 0
+		}
+	};
+	const edge = {
+		id: freshId(edgeIdSet(graph), gen.edgeId, "边"),
+		from: anchor.id,
+		to: node.id,
+		branchKey: "default",
+		isDefault: true
+	};
+	anchorDefault.from = node.id;
+	graph.nodes.push(node);
+	graph.edges.push(edge);
+	return {
+		graph,
+		node
+	};
+}
+/** 改节点：`type` 不可变（换类型 = remove-node + add-node，避免角色与边半改） */
+function updateNode(source, input) {
+	const graph = cloneGraph(source);
+	const node = requireNode(graph, input.nodeId, "nodeId");
+	if (input.title !== void 0) node.title = titleOf(node.type, input.title);
+	if (input.prompt !== void 0) {
+		if (node.type === "start" || node.type === "end") throw new FlowOpReject(`${node.type} 节点不需要提示词。`, "start/end 的提示词恒为空；要写流程说明请写团队约定（teams.prompt）。");
+		node.prompt = promptOf(node, input.prompt);
+	}
+	if (input.roleIds !== void 0) {
+		if (node.type !== "agent") throw new FlowOpReject(`${node.type} 节点不能绑角色。`, "角色只属于 agent 节点；判断节点由 Lead 运行时选分支，不需要角色。");
+		node.roles = rolesOf({
+			roleIds: input.roleIds,
+			keepSession: input.keepSession
+		});
+	} else if (input.keepSession !== void 0) node.roles = node.roles.map((role) => ({
+		roleId: role.roleId,
+		keepSession: input.keepSession === true
+	}));
+	return {
+		graph,
+		node
+	};
+}
+/** 删节点并**拼接**：唯一入边直接改指到唯一出边的目标；start / 最后一个 end 拒绝 */
+function removeNode(source, nodeId) {
+	const graph = cloneGraph(source);
+	const node = requireNode(graph, nodeId, "nodeId");
+	if (node.type === "start") throw new FlowOpReject("不能删除开始节点。", "流程必须恰有一个 start；要重画请新建流程组或用整图 PUT。");
+	if (node.type === "end") {
+		if (graph.nodes.filter((entry) => entry.type === "end").length <= 1) throw new FlowOpReject("不能删除最后一个结束节点。", "流程至少要有 1 个 end；先加一个 end 再删这个。");
+		graph.edges = graph.edges.filter((edge) => edge.to !== node.id);
+		graph.nodes = graph.nodes.filter((entry) => entry.id !== node.id);
+		return {
+			graph,
+			removed: node
+		};
+	}
+	const incoming = graph.edges.filter((edge) => edge.to === node.id);
+	const outgoing = outEdges(graph, node.id);
+	if (incoming.length !== 1 || outgoing.length !== 1) throw new FlowOpReject(`节点「${node.title}」有 ${incoming.length} 条入边 / ${outgoing.length} 条出边，无法自动拼接。`, "先把多余的分支删掉或改接到别的节点（update-edge / remove-edge），再删它；保留一进一出才能自动续接。");
+	const inbound = incoming[0];
+	const outbound = outgoing[0];
+	if (inbound.from === outbound.to) throw new FlowOpReject(`删除「${node.title}」会让「${inbound.from}」连到自己。`, "先把其中一条边改接到别的节点，再删。");
+	inbound.to = outbound.to;
+	graph.edges = graph.edges.filter((edge) => edge.id !== outbound.id);
+	graph.nodes = graph.nodes.filter((entry) => entry.id !== node.id);
+	return {
+		graph,
+		removed: node
+	};
+}
+/**
+* 加边：源节点还没有默认出口时，新边**自动成为默认**；否则按非默认处理，
+* 且多出口的非默认边必须带 `description`（12 条校验要求，这里提前拦住）。
+*/
+function addEdge(source, input, gen) {
+	const graph = cloneGraph(source);
+	const from = requireNode(graph, input.from, "from");
+	const to = requireNode(graph, input.to, "to");
+	if (from.type === "end") throw new FlowOpReject("end 节点不能有出边。", "改 from 为上游的 agent/decision 节点。");
+	if (to.type === "start") throw new FlowOpReject("不能连到 start 节点。", "分支只能指向 agent / decision / end 节点（回边除外：回到上游 agent 是允许的）。");
+	if (from.id === to.id) throw new FlowOpReject("节点不能连到自己。", "改 to 为其它节点。");
+	const existing = outEdges(graph, from.id);
+	const hasDefault = existing.some((edge) => edge.isDefault === true);
+	const wantDefault = input.isDefault === true || !hasDefault;
+	const description = input.description?.trim() ?? "";
+	if (!wantDefault && description === "") throw new FlowOpReject(`节点「${from.title}」已有默认出口，新边必须写分支说明。`, "description 写一句「什么情况走这条」（Lead 运行时靠它选分支）；或将 isDefault 设为 true 让新边接管默认出口。");
+	const branchKey = wantDefault ? "default" : input.branchKey?.trim() || `branch-${existing.length + 1}`;
+	if (wantDefault) {
+		const taken = new Set(existing.filter((entry) => entry.isDefault !== true).map((entry) => entry.branchKey));
+		taken.add("default");
+		for (const other of existing) {
+			if (other.isDefault !== true) continue;
+			other.isDefault = false;
+			other.branchKey = uniqueBranchKey(taken, "branch");
+			taken.add(other.branchKey);
+		}
+	} else if (existing.some((edge) => edge.branchKey === branchKey)) throw new FlowOpReject(`节点「${from.title}」的分支键「${branchKey}」已被占用。`, "换一个唯一键（如 pass / fail / rework），或省略 branchKey 让 Host 生成 branch-N。");
+	const edge = {
+		id: freshId(edgeIdSet(graph), gen.edgeId, "边"),
+		from: from.id,
+		to: to.id,
+		branchKey,
+		isDefault: wantDefault
+	};
+	if (input.label !== void 0 && input.label.trim() !== "") edge.label = input.label.trim();
+	if (description !== "") edge.description = description;
+	graph.edges.push(edge);
+	return {
+		graph,
+		edge
+	};
+}
+/** 改边：`isDefault:true` = **原子转移默认出口**（同时把原默认边降级并让出 default 键） */
+function updateEdge(source, input) {
+	const graph = cloneGraph(source);
+	const edge = requireEdge(graph, input.edgeId);
+	const siblings = outEdges(graph, edge.from).filter((entry) => entry.id !== edge.id);
+	if (input.isDefault === true) {
+		edge.branchKey = "default";
+		const taken = new Set(siblings.map((entry) => entry.branchKey));
+		taken.add("default");
+		for (const other of siblings) {
+			if (other.isDefault !== true) continue;
+			other.isDefault = false;
+			taken.delete(other.branchKey);
+			other.branchKey = uniqueBranchKey(taken, "branch");
+			taken.add(other.branchKey);
+		}
+		edge.isDefault = true;
+	} else if (input.isDefault === false) {
+		if (edge.isDefault === true && !siblings.some((entry) => entry.isDefault === true)) throw new FlowOpReject("这条是唯一默认出口，不能取消默认。", "先把另一条边设为默认（update-edge {isDefault:true}），再取消这条。");
+		edge.isDefault = false;
+	}
+	if (input.branchKey !== void 0) {
+		const key = input.branchKey.trim();
+		if (key === "") throw new FlowOpReject("branchKey 不能是空串。", "默认出口固定 default；其它分支用 pass / fail 这类唯一键。");
+		if (edge.isDefault === true && key !== "default") throw new FlowOpReject("默认出口的分支键必须是 default。", "要换键请先把默认出口转移到另一条边。");
+		if (siblings.some((entry) => entry.branchKey === key)) throw new FlowOpReject(`分支键「${key}」在源节点已被占用。`, "换一个唯一键。");
+		edge.branchKey = key;
+	}
+	if (input.label !== void 0) {
+		const label = input.label.trim();
+		if (label === "") delete edge.label;
+		else edge.label = label;
+	}
+	if (input.description !== void 0) {
+		const description = input.description.trim();
+		if (description === "") delete edge.description;
+		else edge.description = description;
+	}
+	if (edge.isDefault !== true && siblings.length > 0 && (edge.description?.trim() ?? "") === "") throw new FlowOpReject("多出口的非默认边必须有分支说明。", "description 写一句「什么情况走这条」，否则 Lead 无法判断该走哪条。");
+	return {
+		graph,
+		edge
+	};
+}
+/** 删边：会留下「无出口」或「没有默认出口」的节点时拒绝（提示先改接/设默认） */
+function removeEdge(source, edgeId) {
+	const graph = cloneGraph(source);
+	const edge = requireEdge(graph, edgeId);
+	const node = requireNode(graph, edge.from, "edge.from");
+	const siblings = outEdges(graph, node.id).filter((entry) => entry.id !== edge.id);
+	if (node.type !== "end" && siblings.length === 0) throw new FlowOpReject(`删这条边会让「${node.title}」没有出口。`, "先 add-edge 建一条替代出边，再删这条；或直接 remove-node 把节点一起摘掉。");
+	if (edge.isDefault === true && !siblings.some((entry) => entry.isDefault === true)) throw new FlowOpReject(`删这条边会让「${node.title}」没有默认出口。`, `先把另一条边设为默认（update-edge {isDefault:true, edgeId}），再删它。`);
+	graph.edges = graph.edges.filter((entry) => entry.id !== edge.id);
+	return {
+		graph,
+		removed: edge
+	};
+}
+//#endregion
+//#region
+var ACTIONS$1 = [
+	"create",
+	"get",
+	"add-node",
+	"update-node",
+	"remove-node",
+	"add-edge",
+	"update-edge",
+	"remove-edge",
+	"layout",
+	"validate"
+];
+var ACTION_DESCRIPTION = "动作：create 新建流程组（只传 name，Host 建 start→end 最小图）；get 读图摘要；add-node / update-node / remove-node 改节点；add-edge / update-edge / remove-edge 改连线；layout 自动布局；validate 只校验不写。所有写动作成功后返回最新图摘要，不需要再 get。";
+/**
+* 注册 teamagents_flow（§37）。与配置工具同口径：非房间成员子代理可见（D26），
+* 库不可用时按「不是成员」→ 可见（不静默隐藏）。
+*/
+function registerFlowTools(ctx, deps) {
+	const when = ({ agent }) => {
+		if (typeof agent?.id !== "string" || agent.id === "") return true;
+		try {
+			return !isRoomMemberSession(deps.openDb(), agent.id);
+		} catch {
+			return true;
+		}
+	};
+	const dispose = ctx.tools.register(flowTool(deps), { when });
+	return () => {
+		try {
+			dispose();
+		} catch {}
+	};
+}
+function flowTool(deps) {
+	return {
+		name: "teamagents_flow",
+		description: "流程任务组的结构化编辑接口（不要手写整图 JSON）：一次改一个节点/一条边，Host 管 id、默认出口与坐标。create 建组 → add-node 加步骤 → add-edge 加分支 → layout 布局；每次返回最新图摘要与 issues。流程的语义、12 条校验与示例见 teamagents_guide（topic: \"flow-ops\"）。",
+		parameters: {
+			type: "object",
+			properties: {
+				action: {
+					type: "string",
+					enum: [...ACTIONS$1],
+					description: ACTION_DESCRIPTION
+				},
+				teamId: {
+					type: "string",
+					description: "流程组 id（team-<uuid>）；除 create 外都必填。先 teamagents_team {action:\"list\"} 取"
+				},
+				name: {
+					type: "string",
+					description: "create：流程组名（必填）"
+				},
+				description: {
+					type: "string",
+					description: "create：分组说明（可选，展示用）"
+				},
+				prompt: {
+					type: "string",
+					description: "create：团队约定（可选，≤4000；开房时注入 Lead 与每个成员章程）"
+				},
+				includePrompt: {
+					type: "boolean",
+					description: "get：是否带每个节点的提示词全文（缺省 false，只给 promptLength）"
+				},
+				type: {
+					type: "string",
+					enum: ["agent", "decision"],
+					description: "add-node：节点类型（agent 派发角色 / decision 由 Lead 选分支）；end 由 create 建"
+				},
+				nodeId: {
+					type: "string",
+					description: "update-node / remove-node：节点 id（n_<8hex>，从 get 取）"
+				},
+				nodeTitle: {
+					type: "string",
+					description: "add-node / update-node：节点标题（缺省按类型给「Agent 节点 / 判断节点」）"
+				},
+				nodePrompt: {
+					type: "string",
+					description: "add-node / update-node：节点提示词（agent/decision 必填；进入节点时注入角色）"
+				},
+				roleIds: {
+					type: "array",
+					items: { type: "string" },
+					description: "add-node / update-node：agent 节点绑定的角色 id（≥1，先 teamagents_role {action:\"list\"}）"
+				},
+				keepSession: {
+					type: "boolean",
+					description: "add-node / update-node：这些角色离开本节点后是否保留会话（缺省 false）"
+				},
+				after: {
+					type: "string",
+					description: "add-node：插到哪个节点之后（缺省 = 默认链末端）；Host 把 after→原目标 拆成 after→新节点→原目标"
+				},
+				edgeId: {
+					type: "string",
+					description: "update-edge / remove-edge：边 id（e_<8hex>，从 get 取）"
+				},
+				from: {
+					type: "string",
+					description: "add-edge：源节点 id（不能是 end）"
+				},
+				to: {
+					type: "string",
+					description: "add-edge：目标节点 id（不能是 start）"
+				},
+				branchKey: {
+					type: "string",
+					description: "add-edge / update-edge：分支键（同源唯一；默认出口恒为 default，其余如 pass/fail）"
+				},
+				label: {
+					type: "string",
+					description: "add-edge / update-edge：画布与状态条短文案"
+				},
+				branchDescription: {
+					type: "string",
+					description: "add-edge / update-edge：分支说明（多出口的非默认边必填：什么情况走这条）"
+				},
+				isDefault: {
+					type: "boolean",
+					description: "add-edge / update-edge：是否设为默认出口（源节点还没有默认出口时自动成为默认）"
+				},
+				graph: {
+					type: "object",
+					description: "validate：直接校验一份图（不读库、不写库）；省略则校验 teamId 指向的图"
+				}
+			},
+			required: ["action"],
+			additionalProperties: false
+		},
+		output: {
+			schema: {
+				type: "object",
+				properties: {
+					ok: { type: "boolean" },
+					action: { type: "string" },
+					teamId: { type: "string" },
+					changed: {
+						type: "array",
+						items: { type: "string" }
+					},
+					node: {
+						type: "object",
+						additionalProperties: true
+					},
+					edge: {
+						type: "object",
+						additionalProperties: true
+					},
+					issues: {
+						type: "array",
+						items: {
+							type: "object",
+							additionalProperties: true
+						}
+					},
+					graph: {
+						type: "object",
+						additionalProperties: true
+					}
+				},
+				required: ["ok", "action"],
+				additionalProperties: true
+			},
+			render: (_args, value) => textResult$1(value)
+		},
+		async execute(args, exec) {
+			rejectRoomMemberCaller(deps, exec);
+			const input = argsOf$1(args);
+			const action = actionOf(input);
+			const db = openOrExplain$1(deps);
+			try {
+				if (action === "create") return createFlow(deps, db, input);
+				if (action === "validate") return validateOnly(deps, db, input);
+				const teamId = requiredTeamId(input);
+				const loaded = loadFlow(db, teamId);
+				if (action === "get") return jsonSafe$1({
+					ok: true,
+					action,
+					teamId,
+					graph: digest(db, loaded.team, loaded.graph, input.includePrompt === true),
+					issues: issuesOf(db, loaded.graph)
+				});
+				if (action === "layout") return ok(deps, db, action, teamId, commitGraph(db, teamId, layoutGraph(loaded.graph), deps.gen), { changed: ["layout"] });
+				if (action === "add-node") {
+					const result = addNode(loaded.graph, nodeInputOf(input), deps.flowIds);
+					const next = commitGraph(db, teamId, result.graph, deps.gen);
+					return ok(deps, db, action, teamId, next, {
+						changed: ["add-node"],
+						node: nodeView(next, result.node.id)
+					});
+				}
+				if (action === "update-node") {
+					const result = updateNode(loaded.graph, nodeInputOfUpdate(input));
+					const next = commitGraph(db, teamId, result.graph, deps.gen);
+					return ok(deps, db, action, teamId, next, {
+						changed: ["update-node"],
+						node: nodeView(next, result.node.id)
+					});
+				}
+				if (action === "remove-node") {
+					const result = removeNode(loaded.graph, requiredNodeId(input));
+					return ok(deps, db, action, teamId, commitGraph(db, teamId, result.graph, deps.gen), {
+						changed: ["remove-node"],
+						node: {
+							id: result.removed.id,
+							title: result.removed.title
+						}
+					});
+				}
+				if (action === "add-edge") {
+					const result = addEdge(loaded.graph, edgeInputOf(input), deps.flowIds);
+					return ok(deps, db, action, teamId, commitGraph(db, teamId, result.graph, deps.gen), {
+						changed: ["add-edge"],
+						edge: {
+							id: result.edge.id,
+							from: result.edge.from,
+							to: result.edge.to
+						}
+					});
+				}
+				if (action === "update-edge") {
+					const result = updateEdge(loaded.graph, edgeInputOfUpdate(input));
+					return ok(deps, db, action, teamId, commitGraph(db, teamId, result.graph, deps.gen), {
+						changed: ["update-edge"],
+						edge: {
+							id: result.edge.id,
+							from: result.edge.from,
+							to: result.edge.to
+						}
+					});
+				}
+				const result = removeEdge(loaded.graph, requiredEdgeId(input));
+				return ok(deps, db, action, teamId, commitGraph(db, teamId, result.graph, deps.gen), {
+					changed: ["remove-edge"],
+					edge: { id: result.removed.id }
+				});
+			} catch (error) {
+				adaptFlowError(error, db);
+			}
+		}
+	};
+}
+function createFlow(deps, db, input) {
+	const name = typeof input.name === "string" ? input.name.trim() : "";
+	if (name === "") throw new FlowOpReject("create 需要 name（流程组名）。", "传一个名字，例如 {\"action\":\"create\",\"name\":\"我的流程\"}；建好后再用 add-node 逐步加步骤。");
+	const startId = deps.flowIds.nodeId();
+	const endId = deps.flowIds.nodeId();
+	const graph = {
+		nodes: [{
+			id: startId,
+			type: "start",
+			title: "开始",
+			prompt: "",
+			roles: [],
+			position: {
+				x: 60,
+				y: 140
+			}
+		}, {
+			id: endId,
+			type: "end",
+			title: "结束",
+			prompt: "",
+			roles: [],
+			position: {
+				x: 310,
+				y: 140
+			}
+		}],
+		edges: [{
+			id: deps.flowIds.edgeId(),
+			from: startId,
+			to: endId,
+			branchKey: "default",
+			isDefault: true
+		}]
+	};
+	const team = createTeam(db, {
+		name,
+		kind: "flow",
+		graph,
+		...typeof input.description === "string" ? { description: input.description } : {},
+		...typeof input.prompt === "string" ? { prompt: input.prompt } : {}
+	}, deps.gen);
+	return jsonSafe$1({
+		ok: true,
+		action: "create",
+		teamId: team.id,
+		changed: ["create"],
+		graph: digest(db, team, graph, false),
+		issues: []
+	});
+}
+function validateOnly(deps, db, input) {
+	const raw = input.graph;
+	if (raw !== void 0) {
+		const graph = parseGraphInput(raw);
+		return jsonSafe$1({
+			ok: true,
+			action: "validate",
+			changed: [],
+			issues: issuesOf(db, graph),
+			graph: digest(db, void 0, graph, false)
+		});
+	}
+	const teamId = requiredTeamId(input);
+	const loaded = loadFlow(db, teamId);
+	return jsonSafe$1({
+		ok: true,
+		action: "validate",
+		teamId,
+		changed: [],
+		issues: issuesOf(db, loaded.graph),
+		graph: digest(db, loaded.team, loaded.graph, false)
+	});
+}
+/** 提交：先布局（结构变更用），再整图写回（updateTeam 内部跑同一套 12 条校验） */
+function commitGraph(db, teamId, graph, gen) {
+	return updateTeam(db, teamId, { graph: layoutGraph(graph) }, gen)?.graph ?? graph;
+}
+function ok(deps, db, action, teamId, graph, extra) {
+	const team = getTeam(db, teamId);
+	if (team === void 0) throw new FlowOpReject(`流程组「${teamId}」写回后读不到了。`, "先 teamagents_team {action:\"list\"} 确认分组还在。");
+	return jsonSafe$1({
+		ok: true,
+		action,
+		teamId,
+		changed: extra.changed,
+		...extra.node !== void 0 ? { node: extra.node } : {},
+		...extra.edge !== void 0 ? { edge: extra.edge } : {},
+		graph: digest(db, team, graph, false),
+		issues: []
+	});
+}
+function loadFlow(db, teamId) {
+	const team = getTeam(db, teamId);
+	if (team === void 0) throw new FlowOpReject(`未找到流程组「${teamId}」。`, "先 teamagents_team {action:\"list\"} 取分组 id（team-<uuid>）；新建用 teamagents_flow {action:\"create\"}。");
+	const stored = readTeamStoredShape(db, teamId);
+	if ((stored?.storedKind ?? team.kind) !== "flow") throw new FlowOpReject(`「${team.name}」是普通任务组，没有流程图。`, "普通任务组改成员用 teamagents_team {roleIds}；要流程图请用 teamagents_flow {action:\"create\"} 新建一个流程组（模式不可互转）。");
+	if (stored?.graph === null || stored?.graph === void 0) throw new FlowOpReject(`「${team.name}」的流程图数据无法读取。`, `原因：${stored?.graphError ?? "图列为空或解析失败"}。用 teamagents_team {action:"update", graph} 重传一份合法图修复，或删了重建。`);
+	return {
+		team,
+		graph: stored.graph
+	};
+}
+function issuesOf(db, graph) {
+	return validateFlowGraph(graph, new Map(listRoles(db).map((role) => [role.id, role])));
+}
+function nodeView(graph, nodeId) {
+	const node = graph.nodes.find((entry) => entry.id === nodeId);
+	if (node === void 0) return { id: nodeId };
+	return {
+		id: node.id,
+		type: node.type,
+		title: node.title,
+		promptLength: node.prompt.length,
+		roleIds: node.roles.map((role) => role.roleId)
+	};
+}
+/** 图摘要（§37.3：每次返回都带，AI 不用再 get；默认不带提示词全文） */
+function digest(db, team, graph, includePrompt) {
+	const names = new Map(listRoles(db).map((role) => [role.id, role.name]));
+	return {
+		...team !== void 0 ? {
+			teamId: team.id,
+			name: team.name
+		} : {},
+		nodeCount: graph.nodes.length,
+		edgeCount: graph.edges.length,
+		nodes: graph.nodes.map((node) => ({
+			id: node.id,
+			type: node.type,
+			title: node.title,
+			roles: node.roles.map((role) => names.get(role.roleId) ?? role.roleId),
+			keepSession: node.roles.map((role) => role.keepSession),
+			...includePrompt ? { prompt: node.prompt } : { promptLength: node.prompt.length },
+			position: node.position
+		})),
+		edges: graph.edges.map((edge) => ({
+			id: edge.id,
+			from: edge.from,
+			to: edge.to,
+			branchKey: edge.branchKey,
+			isDefault: edge.isDefault === true,
+			...edge.label !== void 0 ? { label: edge.label } : {},
+			...edge.description !== void 0 ? { description: edge.description } : {}
+		})),
+		members: deriveMembersFromGraph(graph).map((roleId) => names.get(roleId) ?? roleId)
+	};
+}
+function argsOf$1(args) {
+	if (args !== null && typeof args === "object" && !Array.isArray(args)) return args;
+	return {};
+}
+function actionOf(input) {
+	const action = input.action;
+	if (typeof action === "string" && ACTIONS$1.includes(action)) return action;
+	if (action === void 0) throw new FlowOpReject("缺少 action。", `action 必填，可选：${ACTIONS$1.join(" / ")}。`);
+	throw new FlowOpReject(`未知 action「${String(action)}」。`, `action 只能是 ${ACTIONS$1.join(" / ")} 之一；新建流程组从 create 开始。`);
+}
+function requiredTeamId(input) {
+	const teamId = typeof input.teamId === "string" ? input.teamId.trim() : "";
+	if (teamId === "") throw new FlowOpReject("该动作需要 teamId。", "teamId 形如 team-<uuid>；先 teamagents_team {action:\"list\"} 或 teamagents_flow {action:\"create\"}。");
+	return teamId;
+}
+function requiredNodeId(input) {
+	const nodeId = typeof input.nodeId === "string" ? input.nodeId.trim() : "";
+	if (nodeId === "") throw new FlowOpReject("该动作需要 nodeId。", "nodeId 形如 n_1a2b3c4d；先 action:get 看当前节点。");
+	return nodeId;
+}
+function requiredEdgeId(input) {
+	const edgeId = typeof input.edgeId === "string" ? input.edgeId.trim() : "";
+	if (edgeId === "") throw new FlowOpReject("该动作需要 edgeId。", "edgeId 形如 e_1a2b3c4d；先 action:get 看当前连线。");
+	return edgeId;
+}
+function stringArrayOf$1(value) {
+	if (!Array.isArray(value)) return void 0;
+	return value.filter((entry) => typeof entry === "string");
+}
+function nodeInputOf(input) {
+	return {
+		type: input.type === "decision" ? "decision" : "agent",
+		...typeof input.nodeTitle === "string" ? { title: input.nodeTitle } : {},
+		...typeof input.nodePrompt === "string" ? { prompt: input.nodePrompt } : {},
+		...stringArrayOf$1(input.roleIds) !== void 0 ? { roleIds: stringArrayOf$1(input.roleIds) } : {},
+		...typeof input.keepSession === "boolean" ? { keepSession: input.keepSession } : {},
+		...typeof input.after === "string" ? { after: input.after } : {}
+	};
+}
+function nodeInputOfUpdate(input) {
+	return {
+		nodeId: requiredNodeId(input),
+		...typeof input.nodeTitle === "string" ? { title: input.nodeTitle } : {},
+		...typeof input.nodePrompt === "string" ? { prompt: input.nodePrompt } : {},
+		...stringArrayOf$1(input.roleIds) !== void 0 ? { roleIds: stringArrayOf$1(input.roleIds) } : {},
+		...typeof input.keepSession === "boolean" ? { keepSession: input.keepSession } : {}
+	};
+}
+function edgeInputOf(input) {
+	const from = typeof input.from === "string" ? input.from.trim() : "";
+	const to = typeof input.to === "string" ? input.to.trim() : "";
+	if (from === "" || to === "") throw new FlowOpReject("add-edge 需要 from 与 to（节点 id）。", "两个 id 都从 action:get 的 nodes 里取。");
+	return {
+		from,
+		to,
+		...typeof input.branchKey === "string" ? { branchKey: input.branchKey } : {},
+		...typeof input.label === "string" ? { label: input.label } : {},
+		...typeof input.branchDescription === "string" ? { description: input.branchDescription } : {},
+		...typeof input.isDefault === "boolean" ? { isDefault: input.isDefault } : {}
+	};
+}
+function edgeInputOfUpdate(input) {
+	return {
+		edgeId: requiredEdgeId(input),
+		...typeof input.branchKey === "string" ? { branchKey: input.branchKey } : {},
+		...typeof input.label === "string" ? { label: input.label } : {},
+		...typeof input.branchDescription === "string" ? { description: input.branchDescription } : {},
+		...typeof input.isDefault === "boolean" ? { isDefault: input.isDefault } : {}
+	};
+}
+/** validate 的直传图：只认 {nodes, edges} 形状（结构细节交给 validateFlowGraph 判） */
+function parseGraphInput(raw) {
+	if (raw === null || typeof raw !== "object" || Array.isArray(raw)) throw new FlowOpReject("graph 必须是对象。", "形状 {nodes:[…], edges:[…]}；不写图时用 teamId 校验库里那份。");
+	const candidate = raw;
+	if (!Array.isArray(candidate.nodes) || !Array.isArray(candidate.edges)) throw new FlowOpReject("graph 缺少 nodes / edges 数组。", "形状 {nodes:[{id,type,title,prompt,roles,position}], edges:[{id,from,to,branchKey,isDefault}]}。");
+	return candidate;
+}
+function textResult$1(value) {
+	return [{
+		type: "text",
+		text: JSON.stringify(value, null, 2)
+	}];
+}
+function jsonSafe$1(value) {
+	return JSON.parse(JSON.stringify(value));
+}
+function openOrExplain$1(deps) {
+	try {
+		return deps.openDb();
+	} catch {
+		throw new FlowOpReject("TeamAgents 数据库不可用（打开失败）。", "先 GET /teamagents/state 看 available / reason；修复后重试。请求未被处理，数据未改动。");
+	}
+}
+function rejectRoomMemberCaller(deps, exec) {
+	const agentId = exec.agent?.id;
+	if (typeof agentId !== "string" || agentId === "") return;
+	try {
+		if (isRoomMemberSession(deps.openDb(), agentId)) throw new FlowOpReject("房间成员子代理不能改流程配置。", "让 Lead（房间主会话）或普通会话调用 teamagents_flow；成员只处理被派发的任务。");
+	} catch (error) {
+		if (error instanceof FlowOpReject) throw error;
+	}
+}
+/**
+* 错误 → 三段式。图校验错误优先（第三段用图自身状态），其次是 FlowOpReject，
+* 再是字段校验（第三段用库状态）。
+*/
+function adaptFlowError(error, db) {
+	if (error instanceof FlowGraphInvalidError) throw new Error([
+		error.issue.summary,
+		error.issue.hint,
+		error.graphState
+	].join("\n"));
+	if (error instanceof FlowOpReject) {
+		const state = graphStateOf$1(db);
+		throw new Error([
+			error.summary,
+			error.hint,
+			state
+		].join("\n"));
+	}
+	if (error instanceof FieldValidationError) throw new Error([
+		error.issue.summary,
+		error.issue.hint,
+		"请求未被处理，数据未改动。"
+	].join("\n"));
+	throw error;
+}
+function graphStateOf$1(db) {
+	return `当前 ${db.prepare("SELECT COUNT(*) AS n FROM teams").get().n} 个分组；请求未被处理，数据未改动。`;
+}
+//#endregion
+//#region
+var GUIDE_SECTIONS = [
+	{
+		id: "overview",
+		title: "总览：两种任务组与四个工具的职责",
+		whenToUse: "第一次配置、不确定该用哪个工具时",
+		body: [
+			"TeamAgents 把会话变成 IM 群房间：Lead 是主 Agent，成员是它派生的真实子代理。配置有四个工具：",
+			"- teamagents_role：角色库（人格 + 职责提示词 + 默认模型）。角色是全局的，被分组引用。",
+			"- teamagents_team：预分组（普通组 / 流程组），以及分组级团队约定。",
+			"- teamagents_flow：流程组的结构化编辑（加节点、加边、布局、校验）。**画流程只用它，不要手写整图 JSON**。",
+			"- teamagents_guide：本说明书（你现在读的这一份）。",
+			"",
+			"两种任务组（模式不可互转，只能新建或复制）：",
+			"- 普通任务组 plain：手选角色阵容 + 团队约定；Lead 自由派发，没有节点与闸门。",
+			"- 流程任务组 flow：一张流程图（节点 + 连线），成员名册由图里节点绑定的角色推导（只读）。",
+			"",
+			"推荐顺序：",
+			"1. teamagents_role {action:\"list\"} 看现有角色（很多时候不用新建）。",
+			"2. 按需要 create / update 角色（见 topic roles）。",
+			"3. 建组：普通组用 teamagents_team {kind:\"plain\", roleIds}；流程组用 teamagents_flow {action:\"create\"} 再逐步加节点。",
+			"4. 写团队约定（teams.prompt），把你对流程的共同规矩写进去（见 topic prompts）。",
+			"5. 在 DSH 新建会话时选择该任务组，会话即成为房间。",
+			"",
+			"边界：配置工具在**普通会话与房间 Lead** 可见；房间成员子代理不能改配置。改分组不影响已开启的房间（开房时快照）。"
+		].join("\n")
+	},
+	{
+		id: "roles",
+		title: "角色：字段语义与命名规则",
+		whenToUse: "新建或修改角色时",
+		body: [
+			"字段（teamagents_role）：",
+			"- name：必填，**不能含任何空白字符**，不区分大小写唯一（重名会被拒）。改名不影响既有房间（快照）。",
+			"- description：一句话身份（展示用，会出现在名册与成员卡）。",
+			"- prompt：职责提示词全文，注入成员章程。写清边界与产出格式，别写成愿望清单。",
+			"- provider / model / reasoningEffort：留空 = 跟随 Lead；填了就是该成员的默认模型。",
+			"- color：blue / violet / green / amber / red / deepseek（头像与气泡染色）。",
+			"- avatar：short / long / bun / curly / cap / glasses / beard / headset；留空 = 按名字稳定散列。",
+			"- sort：列表顺序（小的在前）。enabled：停用后不能进新房间的候选，已开房间按快照不受影响。",
+			"- agentPreset：绑一个 DSH Agent preset，该角色会拿到 preset 的 persona / 工具 / 技能集；留空 = 继承 Lead 组合。",
+			"",
+			"list 默认**不返回 prompt 全文**（省上下文）；要读加 includePrompt:true。",
+			"改角色用 update + id（id 形如 role-<uuid>），不要用 name 当 id；删除要 confirm:true。",
+			"",
+			"写提示词的三条经验：",
+			"1. 只写这个角色该做的事，别把整条流程的规则抄进来（那是团队约定的职责）。",
+			"2. 产物要可判定：给文件路径 + 结论 + 阻塞项，而不是「我大致看了一下」。",
+			"3. 只读角色（取证、审查）明确写「只读、不改文件、不提交」，否则它真的会动手改。"
+		].join("\n")
+	},
+	{
+		id: "teams-plain",
+		title: "普通任务组：成员与团队约定",
+		whenToUse: "建普通组、改成员顺序、写团队约定时",
+		body: [
+			"teamagents_team 的字段：",
+			"- name：分组名（可重名，允许空格）；description：展示用说明。",
+			"- kind：\"plain\" 或缺省；\"flow\" 必须走 teamagents_flow。**kind 不可互转**：要换模式只能新建或 duplicate。",
+			"- roleIds：角色 id 的**有序**数组（顺序 = 群内成员顺序，不要排序）。update 传了就全量替换，省略 = 沿用。",
+			"- prompt：团队约定（≤4000 字符），开房时快照进房间，注入 Lead 章程与**每个成员**章程；空串 = 不注入。",
+			"",
+			"典型：",
+			"teamagents_team {action:\"create\", name:\"我的开发组\", kind:\"plain\",",
+			"  roleIds:[\"role-…\",\"role-…\"], prompt:\"本组跑…\" }",
+			"",
+			"团队约定写什么（普通组尤其重要，因为没有流程节点帮你分工）：",
+			"- 一轮的范围与结束条件；",
+			"- 谁产出什么、放在哪个目录；",
+			"- 缺陷派给谁修、谁来验收；",
+			"- 提交与推送的规矩（谁提交、什么情况下不提交）。",
+			"",
+			"duplicate 会连说明、团队约定、成员顺序一起复制；它不碰既有房间。"
+		].join("\n")
+	},
+	{
+		id: "teams-flow",
+		title: "流程组：节点、出口与 12 条校验",
+		whenToUse: "理解流程图怎么才合法、规划节点与分支时",
+		body: [
+			"图 = nodes + edges。节点四种类型：",
+			"- start：恰好 1 个，不能有入边，恰好 1 条出边。",
+			"- end：至少 1 个，不能有出边。",
+			"- agent：绑 1..N 个启用角色（每个角色声明 keepSession = 离开本节点后是否保留会话）；进入节点时这些角色**同批派发、并行开工**，全部回报后节点才完成。必须有提示词（≤2000 字符）。",
+			"- decision：不绑角色，进入即等 Lead 选分支；必须有提示词（写清判断依据）。",
+			"",
+			"出口规则：",
+			"- 每个非 end 节点**恰好一条默认出口**，默认出口的分支键固定为 \"default\"。",
+			"- 多出口节点里，**非默认边必须写 branchDescription**（一句话：什么情况走这条）。",
+			"- 同源的分支键唯一；回边（连回上游）不限次数。",
+			"",
+			"12 条校验（违反任何一条都写不进去）：唯一 start；start 无入边；end 无出边；start 恰 1 出边；agent 恰 1 出边；非 end 必有出口；非 start 必有入口；同源分支键唯一；非 end 恰 1 默认出口且键为 default；agent ≥1 启用角色（decision/start/end 不绑角色）；可达性与「能到 end」；规模 ≤40 节点 / 80 边；另有：agent/decision 提示词非空、多出口非默认边有说明、不能自连。",
+			"",
+			"运行时：单出边节点结算后**自动前进**；多出口进入「等待分支」，由 Lead 读提示词 + 成员产出 + 分支说明后 decide。手动 dispatch 只能派当前节点绑定的角色（@ 不受限）。",
+			"",
+			"坐标 position 只是画布位置，不参与校验；用 layout 自动排。"
+		].join("\n")
+	},
+	{
+		id: "flow-ops",
+		title: "用 teamagents_flow 画图：动作与完整示例",
+		whenToUse: "要新建或修改流程组时（默认走这一章）",
+		body: [
+			"不要手写整图 JSON：一次改一个节点或一条边，Host 负责 id、默认出口与坐标，并保证写进去的图始终合法。",
+			"",
+			"动作一览：",
+			"- create {name, description?, prompt?}：建组，Host 建 start→end 最小图。",
+			"- get {teamId, includePrompt?}：读摘要（节点/边/名册/issues），默认不给提示词全文。",
+			"- add-node {teamId, type:\"agent\"|\"decision\", nodeTitle?, nodePrompt?, roleIds?, keepSession?, after?}：插到 after 之后（缺省 = 默认链末端），Host 把 after→原目标 拆成 after→新节点→原目标。",
+			"- update-node {teamId, nodeId, nodeTitle?, nodePrompt?, roleIds?, keepSession?}：type 不可变。",
+			"- remove-node {teamId, nodeId}：自动拼接入边到出边（要求一进一出）；start 与最后一个 end 不能删。",
+			"- add-edge {teamId, from, to, branchKey?, label?, branchDescription?, isDefault?}：源节点还没有默认出口时自动成为默认；否则非默认边必须写 branchDescription。",
+			"- update-edge {teamId, edgeId, branchKey?, label?, branchDescription?, isDefault?}：isDefault:true = 原子转移默认出口。",
+			"- remove-edge {teamId, edgeId}：会造成「无出口」或「没有默认出口」时被拒。",
+			"- layout {teamId}：重算坐标。",
+			"- validate {teamId} 或 {graph}：只校验不写。",
+			"",
+			"完整示例（三步流程：任务 → 开发五角色 → 结束）：",
+			"1. {action:\"create\", name:\"我的流程\"}",
+			"2. {action:\"add-node\", teamId, type:\"agent\", nodeTitle:\"① 生成任务\", nodePrompt:\"…\", roleIds:[\"role-…\"]}",
+			"3. {action:\"add-node\", teamId, type:\"agent\", nodeTitle:\"② 开发\", nodePrompt:\"…\", roleIds:[\"role-…\",\"role-…\"]}",
+			"4. {action:\"add-node\", teamId, type:\"decision\", nodeTitle:\"③ 检查\", nodePrompt:\"…\"}",
+			"5. {action:\"add-edge\", teamId, from:检查节点id, to:开发节点id, branchKey:\"continue\", label:\"继续开发\", branchDescription:\"还有未完成项或验收未过\"}",
+			"（判断节点此时有两条出口：默认那条指向 end，continue 这条回开发——默认出口已存在，所以新边必须带说明。）",
+			"",
+			"返回：每次写动作都带最新图摘要（nodes/edges/members）+ issues，不需要再 get。",
+			"",
+			"常见拒绝与对策：",
+			"- 「节点没有默认出口」：先 add-edge 并 isDefault:true。",
+			"- 「多出口的非默认边必须有分支说明」：补 branchDescription。",
+			"- 「删这条边会让节点没有出口/没有默认出口」：先建替代边或把另一条设为默认。",
+			"- 「节点有 N 条入边 / M 条出边，无法自动拼接」：先 remove-edge/update-edge 精简到一进一出。"
+		].join("\n")
+	},
+	{
+		id: "prompts",
+		title: "怎么写角色提示词与团队约定",
+		whenToUse: "写文案、拆分工、设计交接时",
+		body: [
+			"原则：**每一步只装它需要的材料**。上下文越长、无关材料越多，注意力越散——所以提示词要写「这个角色需要什么、产出什么」，不要把全量规则抄进每个人的提示词。",
+			"",
+			"拆分判据（什么时候该给专门角色）：",
+			"- 值得拆：读多写少、输出可判定（路径:行号 / 通过 / 必改项 / 命令结果）——取证、审查、测试。",
+			"- 不该拆：需要全局视野、需要来回商量、产出是一段连贯判断——设计主笔、汇总。",
+			"",
+			"团队约定（teams.prompt）应包含：",
+			"1. 流程与角色分工（谁在哪一步做什么）；",
+			"2. 交接物：路径、内容最小集、什么时候清理；",
+			"3. 协作语义：同节点 @ 是**异步投递**（发完这一轮就结束，等不到答复）；要「等对方做完」靠节点次序；",
+			"4. 提交与验收：谁提交、什么情况下不提交、最小验收命令怎么找（以仓库自己的文件为准）；",
+			"5. 终止条件：什么算完成、什么时候回上一步。",
+			"",
+			"交接物写法：只写「下游做决定所需的最小集 + 可回查指针（路径:行号 / commit sha）」；不要写「详见 git diff」「参考上面的讨论」——那等于把重建上下文的工作退给下游。",
+			"",
+			"仓库事实（命令、目录、文档结构）不要写死在提示词里：写「以仓库的 AGENTS.md / README / package.json / CI 配置为准」，换仓库就不用改。"
+		].join("\n")
+	},
+	{
+		id: "troubleshooting",
+		title: "报错怎么读：三段式与 12 个校验码",
+		whenToUse: "工具报错、图写不进去时",
+		body: [
+			"所有拒绝都是三段式：第一段「错在哪」、第二段「正确姿势」、第三段「当前状态」。按第二段改，不要猜。",
+			"",
+			"常见非校验类错误：",
+			"- 未找到流程组 / 角色：先 list 取 id（team-<uuid> / role-<uuid>），不要把 name 当 id。",
+			"- 该分组是普通任务组：普通组没有图，改成员用 teamagents_team {roleIds}；要图请新建流程组（模式不可互转）。",
+			"- 流程图数据无法读取：库里那张图解析失败，用 teamagents_team {action:\"update\", graph} 重传合法图，或删了重建。",
+			"- 房间成员子代理不能改配置：让 Lead 或普通会话调用。",
+			"",
+			"12 个校验码 → 处置：",
+			"- start-count / start-inlet / start-outlet：开始节点必须唯一、无入边、恰 1 条出边。",
+			"- end-outlet：结束节点不能有出边。",
+			"- no-outlet / no-inlet：每个非 end 要有出口、每个非 start 要有入口。",
+			"- branch-duplicate：同一节点的分支键重复，换成唯一键。",
+			"- default-count：每个非 end 节点恰好一条默认出口，且键必须是 default。",
+			"- agent-outlet：agent 节点也只能有 1 条出边（多出口请用 decision 节点）。",
+			"- role-empty / role-invalid / role-forbidden：agent 必须绑启用的角色；decision/start/end 不能绑角色。",
+			"- prompt-empty / prompt-forbidden：agent/decision 必须有提示词（≤2000）；start/end 不能有。",
+			"- branch-desc-missing：多出口节点的非默认边必须写分支说明（≤200 字符）。",
+			"- unreachable / dead-end：每个节点都要从 start 可达、并且能到 end。",
+			"- self-loop：节点不能连自己。",
+			"- too-large：最多 40 节点 / 80 边，超了拆成多个流程组。"
+		].join("\n")
+	}
+];
+/** topic → 章节（list 与 get 共用同一份索引） */
+var GUIDE_BY_ID = new Map(GUIDE_SECTIONS.map((section) => [section.id, section]));
+//#endregion
+//#region
+var ACTIONS = ["list", "get"];
+/**
+* 注册 teamagents_guide。可见性与配置工具同口径（非房间成员子代理）：
+* 普通会话与房间 Lead 能查，成员子代理不需要（它们不改配置）。
+*/
+function registerGuideTools(ctx, deps) {
+	const when = ({ agent }) => {
+		if (typeof agent?.id !== "string" || agent.id === "") return true;
+		try {
+			return !isRoomMemberSession(deps.openDb(), agent.id);
+		} catch {
+			return true;
+		}
+	};
+	const dispose = ctx.tools.register(guideTool(), { when });
+	return () => {
+		try {
+			dispose();
+		} catch {}
+	};
+}
+function guideTool() {
+	return {
+		name: "teamagents_guide",
+		description: "TeamAgents 配置说明书（按需取，不占默认上下文）：list 看章节目录，get {topic} 取正文。第一次配置先 get overview；画流程用 flow-ops；报错看 troubleshooting。",
+		parameters: {
+			type: "object",
+			properties: {
+				action: {
+					type: "string",
+					enum: [...ACTIONS],
+					description: "list：章节目录（id + 一句话 + 何时用）；get：取正文（需 topic）"
+				},
+				topic: {
+					type: "string",
+					description: "get：章节 id（overview / roles / teams-plain / teams-flow / flow-ops / prompts / troubleshooting），用 list 取全量"
+				},
+				section: {
+					type: "string",
+					description: "get（可选）：只返回包含该关键字的段落（省上下文；省略 = 整章）"
+				}
+			},
+			required: ["action"],
+			additionalProperties: false
+		},
+		output: {
+			schema: {
+				type: "object",
+				properties: {
+					ok: { type: "boolean" },
+					sections: {
+						type: "array",
+						items: {
+							type: "object",
+							properties: {
+								id: { type: "string" },
+								title: { type: "string" },
+								whenToUse: { type: "string" },
+								size: { type: "integer" }
+							},
+							required: [
+								"id",
+								"title",
+								"whenToUse"
+							],
+							additionalProperties: false
+						}
+					},
+					topic: { type: "string" },
+					title: { type: "string" },
+					body: { type: "string" }
+				},
+				required: ["ok"],
+				additionalProperties: false
+			},
+			render: (_args, value) => [{
+				type: "text",
+				text: JSON.stringify(value, null, 2)
+			}]
+		},
+		async execute(args) {
+			const input = argsOf(args);
+			const action = input.action;
+			if (action === "list") return {
+				ok: true,
+				sections: GUIDE_SECTIONS.map((section) => ({
+					id: section.id,
+					title: section.title,
+					whenToUse: section.whenToUse,
+					size: section.body.length
+				}))
+			};
+			if (action !== "get") throw new Error([
+				action === void 0 ? "缺少 action。" : `未知 action「${String(action)}」。`,
+				"action 只能是 list / get；先 list 看章节目录，再 get {topic} 取正文。",
+				`当前说明书共 ${GUIDE_SECTIONS.length} 章。`
+			].join("\n"));
+			const topic = typeof input.topic === "string" ? input.topic.trim() : "";
+			if (topic === "") throw new Error([
+				"get 需要 topic（章节 id）。",
+				`topic 取 ${GUIDE_SECTIONS.map((section) => section.id).join(" / ")} 之一；不确定就先 action:list。`,
+				`当前说明书共 ${GUIDE_SECTIONS.length} 章。`
+			].join("\n"));
+			const section = GUIDE_BY_ID.get(topic);
+			if (section === void 0) throw new Error([
+				`没有章节「${topic}」。`,
+				`可用 topic：${GUIDE_SECTIONS.map((entry) => entry.id).join(" / ")}；先用 action:list 看目录与「何时用」。`,
+				`当前说明书共 ${GUIDE_SECTIONS.length} 章。`
+			].join("\n"));
+			const body = filterBody(section.body, typeof input.section === "string" ? input.section.trim() : "");
+			return {
+				ok: true,
+				topic: section.id,
+				title: section.title,
+				body
+			};
+		}
+	};
+}
+/**
+* `section` 过滤：按空行切段，保留含关键字的段（含首段说明），命中为空时回整章并在末尾说明。
+* 目的是让模型可以「只取我关心的那几段」，而不是为了分页。
+*/
+function filterBody(body, keyword) {
+	if (keyword === "") return body;
+	const lower = keyword.toLowerCase();
+	const kept = body.split(/\n{2,}/).filter((block, index) => index === 0 || block.toLowerCase().includes(lower));
+	if (kept.length === 1) return `${body}\n\n（section「${keyword}」未命中任何段落，已返回整章）`;
+	return kept.join("\n\n");
+}
+function argsOf(args) {
+	if (args !== null && typeof args === "object" && !Array.isArray(args)) return args;
+	return {};
 }
 //#endregion
 //#region
@@ -6959,6 +8156,14 @@ var idGen = {
 	teamId: () => `${TEAM_ID_PREFIX}${randomUUID()}`,
 	now: () => (/* @__PURE__ */ new Date()).toISOString()
 };
+/**
+* 流程图内的节点/边 id（§37 / D91）：形状与画布一致（`n_` / `e_` + uuid 前 8 位）。
+* 由 Host 生成，AI 不产出 id；碰撞由 flow-ops 的 freshId 兜底（取新值重试）。
+*/
+var flowIds = {
+	nodeId: () => `n_${randomUUID().slice(0, 8)}`,
+	edgeId: () => `e_${randomUUID().slice(0, 8)}`
+};
 /** 请求本身坏掉（JSON 不合法/过大）：数据未改动，state 固定 */
 var BadRequestError = class extends Error {
 	summary;
@@ -7181,6 +8386,12 @@ function apply(ctx) {
 		openDb,
 		gen: idGen
 	}));
+	ctx.effect(() => registerFlowTools(ctx, {
+		openDb,
+		gen: idGen,
+		flowIds
+	}));
+	ctx.effect(() => registerGuideTools(ctx, { openDb }));
 	ctx.effect(() => {
 		const disposeListener = ctx.on("agent/created", (payload) => {
 			const agent = payload?.agent;

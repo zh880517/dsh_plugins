@@ -709,6 +709,12 @@ const FLOW_ISSUE_STATE_LABEL: Readonly<Record<FlowIssueCode, string>> = {
   'branch-desc-missing': '缺少分支说明',
 };
 
+/**
+ * 全部校验码（运行时清单，供说明书/测试做**双向一致性**：代码新增而文档漏写即挂）。
+ * 从标签表派生——新增 code 必须同时补标签，否则 `Record<FlowIssueCode, string>` 编译不过。
+ */
+export const FLOW_ISSUE_CODES: readonly FlowIssueCode[] = Object.keys(FLOW_ISSUE_STATE_LABEL) as FlowIssueCode[];
+
 /** 节点展示名（标题空 = 用 id；标题不参与校验，只影响文案） */
 function nodeLabel(node: FlowNode): string {
   const title = node.title.trim();
