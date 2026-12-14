@@ -2939,59 +2939,6 @@ function teamTool(deps) {
 		}
 	};
 }
-/**
-* 计算每个节点的坐标：`x = 60 + 250×层`、`y = 140 + 140×层内序`。
-* - 从 `start` BFS：首次到达即定层，**已在层表里的节点不重定层**（回边 / 汇合边因此不推层）；
-* - 从 start 不可达的节点（坏图 / 孤岛）排到「最深可达层 + 1」，每个节点单独一行；
-* - 节点顺序完全按 `graph.nodes` 数组，保证确定性（不排序、不依赖 Map 迭代顺序以外的因素）。
-*/
-function layoutPositions(graph) {
-	const depth = /* @__PURE__ */ new Map();
-	const start = graph.nodes.find((node) => node.type === "start");
-	if (start !== void 0) {
-		depth.set(start.id, 0);
-		const queue = [start.id];
-		while (queue.length > 0) {
-			const id = queue.shift();
-			const base = depth.get(id);
-			for (const edge of graph.edges) {
-				if (edge.from !== id) continue;
-				if (depth.has(edge.to)) continue;
-				depth.set(edge.to, base + 1);
-				queue.push(edge.to);
-			}
-		}
-	}
-	let deepest = 0;
-	for (const value of depth.values()) deepest = Math.max(deepest, value);
-	for (const node of graph.nodes) {
-		if (depth.has(node.id)) continue;
-		depth.set(node.id, deepest + 1);
-	}
-	const rows = /* @__PURE__ */ new Map();
-	const positions = /* @__PURE__ */ new Map();
-	for (const node of graph.nodes) {
-		const layer = depth.get(node.id);
-		const row = rows.get(layer) ?? 0;
-		rows.set(layer, row + 1);
-		positions.set(node.id, {
-			x: 60 + layer * 250,
-			y: 140 + row * 140
-		});
-	}
-	return positions;
-}
-/** 返回**新图**（不改入参）：按布局结果重写每个节点的 position */
-function layoutGraph(graph) {
-	const positions = layoutPositions(graph);
-	return {
-		nodes: graph.nodes.map((node) => ({
-			...node,
-			position: { ...positions.get(node.id) ?? node.position }
-		})),
-		edges: graph.edges.map((edge) => ({ ...edge }))
-	};
-}
 //#endregion
 //#region
 /** op 拒绝（三段式的第一、二段；第三段由图状态补齐） */
@@ -3018,13 +2965,13 @@ function cloneNode(node) {
 		position: { ...node.position }
 	};
 }
-function cloneEdge(edge) {
+function cloneEdge$1(edge) {
 	return { ...edge };
 }
 function cloneGraph(graph) {
 	return {
 		nodes: graph.nodes.map(cloneNode),
-		edges: graph.edges.map(cloneEdge)
+		edges: graph.edges.map(cloneEdge$1)
 	};
 }
 function requireNode(graph, id, field) {
@@ -3288,6 +3235,82 @@ function removeEdge(source, edgeId) {
 }
 //#endregion
 //#region
+function cloneEdge(edge) {
+	const copy = {
+		id: edge.id,
+		from: edge.from,
+		to: edge.to,
+		branchKey: edge.branchKey
+	};
+	if (edge.label !== void 0) copy.label = edge.label;
+	if (edge.description !== void 0) copy.description = edge.description;
+	if (edge.isDefault !== void 0) copy.isDefault = edge.isDefault;
+	return copy;
+}
+function outgoingOf(graph, nodeId) {
+	return graph.edges.filter((edge) => edge.from === nodeId);
+}
+/**
+* 自动布局（§8.16）：从所有 start 做 BFS 求最短层号；环上未被访问的节点追加到
+* `maxDepth+1` 列（同为 nodes 数组顺序）。列内顺序 = `nodes` 数组顺序，坐标
+* `x = 40 + depth*260`、`y = 40 + i*110`。**确定性**：同一图两次结果逐字段相同；
+* 只改 `position`，节点/边对象其余字段原样（返回新图）。
+*/
+function autoLayout(graph) {
+	const depths = /* @__PURE__ */ new Map();
+	const queue = [];
+	for (const node of graph.nodes) {
+		if (node.type !== "start") continue;
+		depths.set(node.id, 0);
+		queue.push(node.id);
+	}
+	while (queue.length > 0) {
+		const id = queue.shift();
+		const depth = depths.get(id);
+		for (const edge of outgoingOf(graph, id)) {
+			if (depths.has(edge.to)) continue;
+			depths.set(edge.to, depth + 1);
+			queue.push(edge.to);
+		}
+	}
+	let maxDepth = 0;
+	for (const depth of depths.values()) maxDepth = Math.max(maxDepth, depth);
+	const fallbackDepth = depths.size === 0 ? 1 : maxDepth + 1;
+	const columns = /* @__PURE__ */ new Map();
+	for (const node of graph.nodes) {
+		const depth = depths.get(node.id) ?? fallbackDepth;
+		const column = columns.get(depth);
+		if (column === void 0) columns.set(depth, [node]);
+		else column.push(node);
+	}
+	const positions = /* @__PURE__ */ new Map();
+	for (const [depth, column] of columns) column.forEach((node, index) => {
+		positions.set(node.id, {
+			x: 40 + depth * 260,
+			y: 40 + index * 110
+		});
+	});
+	return {
+		nodes: graph.nodes.map((node) => {
+			const position = positions.get(node.id) ?? node.position;
+			return {
+				...node,
+				roles: node.roles.map((role) => ({ ...role })),
+				position: {
+					x: position.x,
+					y: position.y
+				}
+			};
+		}),
+		edges: graph.edges.map((edge) => cloneEdge(edge))
+	};
+}
+/**
+* 分支说明是否缺失（§8.11 / I10）：多出口节点的**非默认边**必填。
+* 返回 null = 合规；否则返回面板要展示的红字（界面直接内联判定，未导出为公共 API）。
+*/
+//#endregion
+//#region
 var ACTIONS$1 = [
 	"create",
 	"get",
@@ -3472,10 +3495,10 @@ function flowTool(deps) {
 					graph: digest(db, loaded.team, loaded.graph, input.includePrompt === true),
 					issues: issuesOf(db, loaded.graph)
 				});
-				if (action === "layout") return ok(deps, db, action, teamId, commitGraph(db, teamId, layoutGraph(loaded.graph), deps.gen), { changed: ["layout"] });
+				if (action === "layout") return ok(deps, db, action, teamId, commitGraph(db, teamId, loaded.graph, deps.gen, true), { changed: ["layout"] });
 				if (action === "add-node") {
 					const result = addNode(loaded.graph, nodeInputOf(input), deps.flowIds);
-					const next = commitGraph(db, teamId, result.graph, deps.gen);
+					const next = commitGraph(db, teamId, result.graph, deps.gen, true);
 					return ok(deps, db, action, teamId, next, {
 						changed: ["add-node"],
 						node: nodeView(next, result.node.id)
@@ -3491,7 +3514,7 @@ function flowTool(deps) {
 				}
 				if (action === "remove-node") {
 					const result = removeNode(loaded.graph, requiredNodeId(input));
-					return ok(deps, db, action, teamId, commitGraph(db, teamId, result.graph, deps.gen), {
+					return ok(deps, db, action, teamId, commitGraph(db, teamId, result.graph, deps.gen, true), {
 						changed: ["remove-node"],
 						node: {
 							id: result.removed.id,
@@ -3606,9 +3629,14 @@ function validateOnly(deps, db, input) {
 		graph: digest(db, loaded.team, loaded.graph, false)
 	});
 }
-/** 提交：先布局（结构变更用），再整图写回（updateTeam 内部跑同一套 12 条校验） */
-function commitGraph(db, teamId, graph, gen) {
-	return updateTeam(db, teamId, { graph: layoutGraph(graph) }, gen)?.graph ?? graph;
+/**
+* 提交：整图写回（updateTeam 内部跑同一套 12 条校验）。
+* `layout=true` 时先自动布局——只有**结构变更**（create / add-node / remove-node / layout）才重排坐标，
+* 改提示词或分支说明不碰画布上用户拖好的位置。
+* 布局复用画布那一份 `ui/flow-logic.autoLayout`（纯函数、确定性）——不另写一套坐标算法。
+*/
+function commitGraph(db, teamId, graph, gen, layout = false) {
+	return updateTeam(db, teamId, { graph: layout ? autoLayout(graph) : graph }, gen)?.graph ?? graph;
 }
 function ok(deps, db, action, teamId, graph, extra) {
 	const team = getTeam(db, teamId);

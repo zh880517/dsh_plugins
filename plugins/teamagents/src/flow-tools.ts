@@ -16,7 +16,6 @@ import {
   type Team,
 } from './db.js';
 import { readTeamStoredShape, type StoredTeamShape } from './config-tools.js';
-import { layoutGraph } from './flow-layout.js';
 import {
   FlowOpReject,
   addEdge,
@@ -28,6 +27,7 @@ import {
   type FlowIdGen,
 } from './flow-ops.js';
 import { isRoomMemberSession } from './rooms.js';
+import { autoLayout } from './ui/flow-logic.js';
 import { FieldValidationError, validateFlowGraph, type FlowIssue } from './validation.js';
 
 /** 注册所需能力（host.ts 装配；flowIds 与画布 id 形状一致：n_<8hex> / e_<8hex>） */
@@ -168,12 +168,12 @@ function flowTool(deps: FlowToolsDeps): FlowToolDefinition {
         const loaded = loadFlow(db, teamId);
         if (action === 'get') return jsonSafe({ ok: true, action, teamId, graph: digest(db, loaded.team, loaded.graph, input.includePrompt === true), issues: issuesOf(db, loaded.graph) });
         if (action === 'layout') {
-          const next = commitGraph(db, teamId, layoutGraph(loaded.graph), deps.gen);
+          const next = commitGraph(db, teamId, loaded.graph, deps.gen, true);
           return ok(deps, db, action, teamId, next, { changed: ['layout'] });
         }
         if (action === 'add-node') {
           const result = addNode(loaded.graph, nodeInputOf(input), deps.flowIds);
-          const next = commitGraph(db, teamId, result.graph, deps.gen);
+          const next = commitGraph(db, teamId, result.graph, deps.gen, true);
           return ok(deps, db, action, teamId, next, { changed: ['add-node'], node: nodeView(next, result.node.id) });
         }
         if (action === 'update-node') {
@@ -183,7 +183,7 @@ function flowTool(deps: FlowToolsDeps): FlowToolDefinition {
         }
         if (action === 'remove-node') {
           const result = removeNode(loaded.graph, requiredNodeId(input));
-          const next = commitGraph(db, teamId, result.graph, deps.gen);
+          const next = commitGraph(db, teamId, result.graph, deps.gen, true);
           return ok(deps, db, action, teamId, next, { changed: ['remove-node'], node: { id: result.removed.id, title: result.removed.title } });
         }
         if (action === 'add-edge') {
@@ -254,9 +254,14 @@ function validateOnly(deps: FlowToolsDeps, db: SqlWriter, input: Record<string, 
   return jsonSafe({ ok: true, action: 'validate', teamId, changed: [], issues: issuesOf(db, loaded.graph), graph: digest(db, loaded.team, loaded.graph, false) });
 }
 
-/** 提交：先布局（结构变更用），再整图写回（updateTeam 内部跑同一套 12 条校验） */
-function commitGraph(db: SqlWriter, teamId: string, graph: FlowGraph, gen: IdGen): FlowGraph {
-  return updateTeam(db, teamId, { graph: layoutGraph(graph) }, gen)?.graph ?? graph;
+/**
+ * 提交：整图写回（updateTeam 内部跑同一套 12 条校验）。
+ * `layout=true` 时先自动布局——只有**结构变更**（create / add-node / remove-node / layout）才重排坐标，
+ * 改提示词或分支说明不碰画布上用户拖好的位置。
+ * 布局复用画布那一份 `ui/flow-logic.autoLayout`（纯函数、确定性）——不另写一套坐标算法。
+ */
+function commitGraph(db: SqlWriter, teamId: string, graph: FlowGraph, gen: IdGen, layout = false): FlowGraph {
+  return updateTeam(db, teamId, { graph: layout ? autoLayout(graph) : graph }, gen)?.graph ?? graph;
 }
 
 function ok(
