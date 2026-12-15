@@ -1499,3 +1499,16 @@ protocol.handle('dsh-app', (request) => {
 **关键语义**：op 的产出始终合法（拼接插删、默认出口原子转移、多出口非默认边必须带说明）；id 与坐标归 Host（`n_`/`e_` + 8hex，单调不复用）；`create` 不传图（`start→end` 种子）；`validate` 零写入；画布整图 PUT 与 op 序列 parity（存储字节相同）。
 
 **测试**：typecheck / 全量 vitest 2454 / check:plugin / check:docs 均通过。
+
+## v1.15.2 配置入口按钮（§39 / D93，已实施）
+
+| # | 改动 | 落点 |
+|---|---|---|
+| 1 | 纯逻辑：快照 → 提示词（四步做法 + 以 list 为准）；建会话适配器（uiWorkspace.startSession） | `src/ui/config-session.ts` |
+| 2 | 配置页页头「新建配置会话」按钮 + 3 秒内联提示（不支持时复制兜底） | `src/ui/config-page.tsx`、`src/ui/i18n.ts` |
+| 3 | Client 入口把 ctx 注入 sessionApi（createConfigSessionApi(() => ctx)） | `src/client.tsx` |
+| 4 | 测试 5：提示词内容/空流程组、start 参数（cordis/replace/undefined workspace）、四种降级、prompt() 与 start 同源 | `tests/teamagents/config-session.test.ts` |
+
+**依赖事实**：`@deepseek-ai/dsh-client-ui-workspace` 的 `UiWorkspaceService`（服务名 `uiWorkspace`）提供 `startSession(workspaceId, { agentPreset, prompt, whenDraftExists })`：建空白会话 → 导航 → `conversation.input.requestDraftInitialization` 预填草稿；`cordis` = UI 里的「创造模式」。
+
+**测试**：typecheck / 全量 vitest / check:plugin / check:docs 通过。

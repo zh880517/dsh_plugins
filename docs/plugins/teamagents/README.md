@@ -169,6 +169,9 @@ git+https://github.com/zh880517/dsh_plugins.git#main&path:/plugins/teamagents
   （见 [design.md §38](./design.md)）。
 - **装好后对 AI 说一句话就够**：「用 `teamagents_guide` 取 `overview`，然后帮我配一个开发组」——
   Agent 会自己按目录取流程与字段说明，不需要你复制长提示词。
+- **也可以点按钮**：配置页右上角「**新建配置会话**」→ 在创造模式新开一个空白会话并预填提示词
+  （当前角色/分组快照 + 「先取 guide 再改、流程组只用 `teamagents_flow`」的做法）；输入框直接按发送即可。
+  旧宿主没有建会话 API 时退化成复制提示词。
 - 删除要 `confirm: true`（缺省拒绝并列出影响面）；写回执带 `changed`（这次实际改了哪些字段），
   角色列表/回执带 `teams`（该角色在哪些任务组里）。
 - 与配置页同口径：工具与 REST 共用同一服务层（同一份字段校验、同一套三段式错误）。
