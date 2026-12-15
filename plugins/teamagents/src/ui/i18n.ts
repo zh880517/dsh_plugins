@@ -23,6 +23,10 @@ const ZH: Record<string, string> = {
   'page.subtitle':
     '角色是预定义的 Agent 人格；任务组是预编好的阵容（普通组手选角色，流程组用流程图编排每一步）。新建会话时选一个任务组即组建群聊。这里只做配置，不影响已开启的房间。',
   'page.refresh': '刷新',
+  'page.newSession': '新建配置会话',
+  'page.newSessionHint': '在创造模式新建会话，并预填「取说明书 + 当前配置快照」的提示词',
+  'page.newSessionCopied': '已复制配置提示词：请在创造模式的会话里粘贴',
+  'page.newSessionCopyFailed': '当前 DSH 不支持直接新建会话，复制也失败：请手动新建创造模式会话',
   'page.refreshing': '刷新中…',
   'page.loading': '读取中…',
   'page.retry': '重试',
@@ -502,6 +506,10 @@ const EN: Record<string, string> = {
   'page.subtitle':
     'Roles are predefined agent personas; groups are prebuilt line-ups (plain groups hand-pick roles, flow groups orchestrate each step with a flow chart). Pick a group when starting a conversation to turn it into a group chat. This page is configuration only and never touches open rooms.',
   'page.refresh': 'Refresh',
+  'page.newSession': 'New setup chat',
+  'page.newSessionHint': 'Open a new Creator-mode chat with a prepared prompt and the current configuration snapshot',
+  'page.newSessionCopied': 'Setup prompt copied: paste it into a Creator-mode chat',
+  'page.newSessionCopyFailed': 'This DSH cannot open a chat directly and copying failed: start a Creator-mode chat yourself',
   'page.refreshing': 'Refreshing…',
   'page.loading': 'Loading…',
   'page.retry': 'Retry',

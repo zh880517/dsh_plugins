@@ -25,7 +25,9 @@ import {
 } from './logic.js';
 import { taJson } from './ta-fetch.js';
 import { FlowEditor, FlowEditorSkeleton, type FlowEditorApi, type FlowSaveApiResult, type FlowTeamDraft } from './flow-editor.js';
-import { GroupsSkeleton, GroupsView, isFlowGraphBroken, type TeamListRow } from './groups-view.js';
+import { GroupsSkeleton, GroupsView, isFlowGraphBroken, teamSectionOf, type TeamListRow } from './groups-view.js';
+import { PATH_TOAST_CLEAR_MS, copyTextToClipboard, resolveClipboard } from './clipboard.js';
+import type { ConfigSessionApi, ConfigSnapshot } from './config-session.js';
 import { RolesView } from './roles-view.js';
 import { ConfirmDialog, ErrorBanner, LoadingState } from './widgets.js';
 
@@ -88,10 +90,11 @@ function teamOfDetail(row: TeamDetailRow): Team {
 
 /**
  * TeamAgents 配置页根组件。
- * @param props - `t` 由 main 槽位按 `locale: NS` 下发（translateOf 包过兜底）。
+ * @param props - `t` 由 main 槽位按 `locale: NS` 下发（translateOf 包过兜底）；
+ *   `sessionApi` 由 client 注入（新建配置会话；省略 = 不渲染该按钮，测试/旧宿主安全）。
  */
-export function TeamAgentsConfigPage(props: { t: Translate }): React.ReactElement {
-  const { t } = props;
+export function TeamAgentsConfigPage(props: { t: Translate; sessionApi?: ConfigSessionApi }): React.ReactElement {
+  const { t, sessionApi } = props;
   const [phase, setPhase] = React.useState<PagePhase>('loading');
   const [stateInfo, setStateInfo] = React.useState<StatePayload | null>(null);
   const [roles, setRoles] = React.useState<Role[]>([]);
@@ -115,6 +118,8 @@ export function TeamAgentsConfigPage(props: { t: Translate }): React.ReactElemen
   const [editorError, setEditorError] = React.useState<unknown>(null);
   /** 等确认的「打开编辑器」（普通组表单有未保存修改时先确认，卸载会丢表单） */
   const [pendingEditor, setPendingEditor] = React.useState<EditorState>(null);
+  /** 「新建配置会话」的兜底提示（当前 DSH 不支持直接开新会话时复制提示词的结果） */
+  const [sessionNotice, setSessionNotice] = React.useState<'copied' | 'failed' | null>(null);
   /** 编辑器装载轮次：关闭/换目标后，在飞的 GET 响应作废 */
   const editorSeq = React.useRef(0);
   const onRolesDirty = React.useCallback((dirty: boolean) => {
@@ -186,6 +191,33 @@ export function TeamAgentsConfigPage(props: { t: Translate }): React.ReactElemen
       setRefreshing(false);
     }
   }, [load]);
+
+  /** 兜底提示 3 秒后自动消失（与复制路径同一节奏） */
+  React.useEffect(() => {
+    if (sessionNotice === null) return;
+    const timer = setTimeout(() => setSessionNotice(null), PATH_TOAST_CLEAR_MS);
+    return () => clearTimeout(timer);
+  }, [sessionNotice]);
+
+  /**
+   * 「新建配置会话」（§39）：在创造模式开一个空白会话并预填提示词。
+   * 旧宿主没有 `uiWorkspace.startSession` 时退化成复制提示词，并给出提示。
+   */
+  const startConfigSession = React.useCallback((): void => {
+    if (sessionApi === undefined) return;
+    const snapshot: ConfigSnapshot = {
+      roleCount: roles.length,
+      teamCount: teams.length,
+      flows: teams
+        .filter((team) => teamSectionOf(team) === 'flow')
+        .map((team) => ({ name: team.name, nodeCount: team.nodeCount ?? 0 })),
+    };
+    if (sessionApi.start(snapshot) === 'started') return;
+    void (async () => {
+      const outcome = await copyTextToClipboard(sessionApi.prompt(snapshot), resolveClipboard());
+      setSessionNotice(outcome === 'copied' ? 'copied' : 'failed');
+    })();
+  }, [sessionApi, roles.length, teams]);
 
   /** 真正切视图：重置两侧脏标记（旧视图即将卸载，表单随组件销毁） */
   const switchView = (next: View): void => {
@@ -340,6 +372,22 @@ export function TeamAgentsConfigPage(props: { t: Translate }): React.ReactElemen
           <p className="ta-subtitle">{t('page.subtitle')}</p>
         </div>
         <div className="ta-header-side">
+          {sessionApi !== undefined && !inEditor && (
+            <button
+              type="button"
+              className="ta-btn"
+              onClick={startConfigSession}
+              disabled={phase !== 'ready'}
+              title={t('page.newSessionHint')}
+            >
+              {t('page.newSession')}
+            </button>
+          )}
+          {sessionNotice !== null && (
+            <span className="ta-stat" role="status">
+              {t(sessionNotice === 'copied' ? 'page.newSessionCopied' : 'page.newSessionCopyFailed')}
+            </span>
+          )}
           {phase === 'ready' && stateInfo !== null && !inEditor && (
             <span className="ta-stat">
               {/* P2：配置页 header 不暴露 schema 版本（开发者信息；诊断空态里的 reason 仍保留） */}

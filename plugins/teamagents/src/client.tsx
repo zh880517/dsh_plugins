@@ -30,6 +30,7 @@ import { HeroOption } from './ui/hero-option.js';
 import { TeamChatView } from './ui/chat-view.js';
 import { MentionDock } from './ui/mention-dock.js';
 import { createTaFlowApi, createTaHeroApi, createTaMemberApi, createTaResetTeamApi, createTaRoomApi, type HeroRoomApi } from './ui/room-api.js';
+import { createConfigSessionApi } from './ui/config-session.js';
 import type { MemberInterruptApi, ResetTeamApi } from './ui/room-logic.js';
 import type { FlowStopApi } from './ui/flow-status.js';
 import { createRoomTracker, type RoomTracker } from './ui/room-store.js';
@@ -141,6 +142,8 @@ function runApply(ctx: any, deps: ApplyDeps | undefined): void {
   const memberApi = deps?.memberApi ?? createTaMemberApi();
   const flowApi = deps?.flowApi ?? createTaFlowApi();
   const resetTeamApi = deps?.resetTeamApi ?? createTaResetTeamApi();
+  // v1.15.2 / §39：配置页「新建配置会话」——从 Client 上下文取 uiWorkspace（没有则按钮退化成复制提示词）
+  const sessionApi = createConfigSessionApi(() => ctx);
 
   ctx.effect(() => () => {
     tracker.dispose();
@@ -282,7 +285,7 @@ function runApply(ctx: any, deps: ApplyDeps | undefined): void {
       try {
         return ctx.slots.register(
           { name: MAIN_SLOT, key: PANEL_ID, locale: NS },
-          (props: Record<string, unknown>) => <TeamAgentsConfigPage t={translateOf(props)} />,
+          (props: Record<string, unknown>) => <TeamAgentsConfigPage t={translateOf(props)} sessionApi={sessionApi} />,
         );
       } catch {
         return () => undefined;

@@ -77,6 +77,10 @@ var ZH = {
 	"page.title": "TeamAgents · 角色与分组",
 	"page.subtitle": "角色是预定义的 Agent 人格；任务组是预编好的阵容（普通组手选角色，流程组用流程图编排每一步）。新建会话时选一个任务组即组建群聊。这里只做配置，不影响已开启的房间。",
 	"page.refresh": "刷新",
+	"page.newSession": "新建配置会话",
+	"page.newSessionHint": "在创造模式新建会话，并预填「取说明书 + 当前配置快照」的提示词",
+	"page.newSessionCopied": "已复制配置提示词：请在创造模式的会话里粘贴",
+	"page.newSessionCopyFailed": "当前 DSH 不支持直接新建会话，复制也失败：请手动新建创造模式会话",
 	"page.refreshing": "刷新中…",
 	"page.loading": "读取中…",
 	"page.retry": "重试",
@@ -497,6 +501,10 @@ var EN = {
 	"page.title": "TeamAgents · Roles & groups",
 	"page.subtitle": "Roles are predefined agent personas; groups are prebuilt line-ups (plain groups hand-pick roles, flow groups orchestrate each step with a flow chart). Pick a group when starting a conversation to turn it into a group chat. This page is configuration only and never touches open rooms.",
 	"page.refresh": "Refresh",
+	"page.newSession": "New setup chat",
+	"page.newSessionHint": "Open a new Creator-mode chat with a prepared prompt and the current configuration snapshot",
+	"page.newSessionCopied": "Setup prompt copied: paste it into a Creator-mode chat",
+	"page.newSessionCopyFailed": "This DSH cannot open a chat directly and copying failed: start a Creator-mode chat yourself",
 	"page.refreshing": "Refreshing…",
 	"page.loading": "Loading…",
 	"page.retry": "Retry",
@@ -7307,6 +7315,39 @@ function GroupsView(props) {
 }
 //#endregion
 //#region
+/** 复制结果提示的自动清除时长（与成员栏行内错误同一节奏） */
+var PATH_TOAST_CLEAR_MS = 3e3;
+/**
+* 从任意全局作用域解析 clipboard（生产传 globalThis；测试传假作用域）。
+* 形状不对/缺 writeText → null（调用方按「不可用」提示，不抛错）。
+* 绑定调用 this —— 浏览器原生 Clipboard 方法依赖 this。
+*/
+function resolveClipboard(scope = globalThis) {
+	if (typeof scope !== "object" || scope === null) return null;
+	const navigator = scope.navigator;
+	if (typeof navigator !== "object" || navigator === null) return null;
+	const clipboard = navigator.clipboard;
+	if (typeof clipboard !== "object" || clipboard === null) return null;
+	const writeText = clipboard.writeText;
+	if (typeof writeText !== "function") return null;
+	return { writeText: (text) => writeText.call(clipboard, text) };
+}
+/**
+* 复制文本：成功 'copied'；clipboard 缺席、writeText 抛错/拒绝 → 'failed'（绝不抛）。
+* @param text 要高亮的路径原文（原样复制，不做归一）
+* @param clipboard resolveClipboard 的产物（测试注入假件）
+*/
+async function copyTextToClipboard(text, clipboard) {
+	if (clipboard === null || text === "") return "failed";
+	try {
+		await clipboard.writeText(text);
+		return "copied";
+	} catch {
+		return "failed";
+	}
+}
+//#endregion
+//#region
 /**
 * 基础结构（所有头像共用，避免 8 份重复）：
 * - 头部椭圆（cx 12 / cy 11.2 / rx 5.1 / ry 5.4，约等于 r5；尽量占满圆形色块，24px 下五官才不糊）
@@ -8033,10 +8074,11 @@ function teamOfDetail(row) {
 }
 /**
 * TeamAgents 配置页根组件。
-* @param props - `t` 由 main 槽位按 `locale: NS` 下发（translateOf 包过兜底）。
+* @param props - `t` 由 main 槽位按 `locale: NS` 下发（translateOf 包过兜底）；
+*   `sessionApi` 由 client 注入（新建配置会话；省略 = 不渲染该按钮，测试/旧宿主安全）。
 */
 function TeamAgentsConfigPage(props) {
-	const { t } = props;
+	const { t, sessionApi } = props;
 	const [phase, setPhase] = react.useState("loading");
 	const [stateInfo, setStateInfo] = react.useState(null);
 	const [roles, setRoles] = react.useState([]);
@@ -8063,6 +8105,8 @@ function TeamAgentsConfigPage(props) {
 	const [editorError, setEditorError] = react.useState(null);
 	/** 等确认的「打开编辑器」（普通组表单有未保存修改时先确认，卸载会丢表单） */
 	const [pendingEditor, setPendingEditor] = react.useState(null);
+	/** 「新建配置会话」的兜底提示（当前 DSH 不支持直接开新会话时复制提示词的结果） */
+	const [sessionNotice, setSessionNotice] = react.useState(null);
 	/** 编辑器装载轮次：关闭/换目标后，在飞的 GET 响应作废 */
 	const editorSeq = react.useRef(0);
 	const onRolesDirty = react.useCallback((dirty) => {
@@ -8134,6 +8178,36 @@ function TeamAgentsConfigPage(props) {
 			setRefreshing(false);
 		}
 	}, [load]);
+	/** 兜底提示 3 秒后自动消失（与复制路径同一节奏） */
+	react.useEffect(() => {
+		if (sessionNotice === null) return;
+		const timer = setTimeout(() => setSessionNotice(null), PATH_TOAST_CLEAR_MS);
+		return () => clearTimeout(timer);
+	}, [sessionNotice]);
+	/**
+	* 「新建配置会话」（§39）：在创造模式开一个空白会话并预填提示词。
+	* 旧宿主没有 `uiWorkspace.startSession` 时退化成复制提示词，并给出提示。
+	*/
+	const startConfigSession = react.useCallback(() => {
+		if (sessionApi === void 0) return;
+		const snapshot = {
+			roleCount: roles.length,
+			teamCount: teams.length,
+			flows: teams.filter((team) => teamSectionOf(team) === "flow").map((team) => ({
+				name: team.name,
+				nodeCount: team.nodeCount ?? 0
+			}))
+		};
+		if (sessionApi.start(snapshot) === "started") return;
+		(async () => {
+			const outcome = await copyTextToClipboard(sessionApi.prompt(snapshot), resolveClipboard());
+			setSessionNotice(outcome === "copied" ? "copied" : "failed");
+		})();
+	}, [
+		sessionApi,
+		roles.length,
+		teams
+	]);
 	/** 真正切视图：重置两侧脏标记（旧视图即将卸载，表单随组件销毁） */
 	const switchView = (next) => {
 		setViewDirty({
@@ -8302,7 +8376,16 @@ function TeamAgentsConfigPage(props) {
 	/** 编辑器的图坏了（detail 只有 graphError）：空画布 + 顶部红色 banner（§7.4） */
 	const editorGraphError = editorTeam !== null && isFlowGraphBroken(editorTeam) && typeof editorTeam.graphError === "string" ? editorTeam.graphError : null;
 	const inEditor = editor !== null;
-	return /* @__PURE__ */ react.createElement("div", { className: "ta-page" }, /* @__PURE__ */ react.createElement(Styles, null), /* @__PURE__ */ react.createElement("header", { className: "ta-header" }, /* @__PURE__ */ react.createElement("div", { className: "ta-header-main" }, /* @__PURE__ */ react.createElement("h2", { className: "ta-title" }, t("page.title")), /* @__PURE__ */ react.createElement("p", { className: "ta-subtitle" }, t("page.subtitle"))), /* @__PURE__ */ react.createElement("div", { className: "ta-header-side" }, phase === "ready" && stateInfo !== null && !inEditor && /* @__PURE__ */ react.createElement("span", { className: "ta-stat" }, t("page.statLine", {
+	return /* @__PURE__ */ react.createElement("div", { className: "ta-page" }, /* @__PURE__ */ react.createElement(Styles, null), /* @__PURE__ */ react.createElement("header", { className: "ta-header" }, /* @__PURE__ */ react.createElement("div", { className: "ta-header-main" }, /* @__PURE__ */ react.createElement("h2", { className: "ta-title" }, t("page.title")), /* @__PURE__ */ react.createElement("p", { className: "ta-subtitle" }, t("page.subtitle"))), /* @__PURE__ */ react.createElement("div", { className: "ta-header-side" }, sessionApi !== void 0 && !inEditor && /* @__PURE__ */ react.createElement("button", {
+		type: "button",
+		className: "ta-btn",
+		onClick: startConfigSession,
+		disabled: phase !== "ready",
+		title: t("page.newSessionHint")
+	}, t("page.newSession")), sessionNotice !== null && /* @__PURE__ */ react.createElement("span", {
+		className: "ta-stat",
+		role: "status"
+	}, t(sessionNotice === "copied" ? "page.newSessionCopied" : "page.newSessionCopyFailed")), phase === "ready" && stateInfo !== null && !inEditor && /* @__PURE__ */ react.createElement("span", { className: "ta-stat" }, t("page.statLine", {
 		roles: stateInfo.counts.roles,
 		teams: stateInfo.counts.teams
 	})), /* @__PURE__ */ react.createElement("button", {
@@ -11167,39 +11250,6 @@ function applyNewMessages(state) {
 }
 //#endregion
 //#region
-/** 复制结果提示的自动清除时长（与成员栏行内错误同一节奏） */
-var PATH_TOAST_CLEAR_MS = 3e3;
-/**
-* 从任意全局作用域解析 clipboard（生产传 globalThis；测试传假作用域）。
-* 形状不对/缺 writeText → null（调用方按「不可用」提示，不抛错）。
-* 绑定调用 this —— 浏览器原生 Clipboard 方法依赖 this。
-*/
-function resolveClipboard(scope = globalThis) {
-	if (typeof scope !== "object" || scope === null) return null;
-	const navigator = scope.navigator;
-	if (typeof navigator !== "object" || navigator === null) return null;
-	const clipboard = navigator.clipboard;
-	if (typeof clipboard !== "object" || clipboard === null) return null;
-	const writeText = clipboard.writeText;
-	if (typeof writeText !== "function") return null;
-	return { writeText: (text) => writeText.call(clipboard, text) };
-}
-/**
-* 复制文本：成功 'copied'；clipboard 缺席、writeText 抛错/拒绝 → 'failed'（绝不抛）。
-* @param text 要高亮的路径原文（原样复制，不做归一）
-* @param clipboard resolveClipboard 的产物（测试注入假件）
-*/
-async function copyTextToClipboard(text, clipboard) {
-	if (clipboard === null || text === "") return "failed";
-	try {
-		await clipboard.writeText(text);
-		return "copied";
-	} catch {
-		return "failed";
-	}
-}
-//#endregion
-//#region
 /** 两位补零（小时/分钟/月/日） */
 function pad2(value) {
 	return String(value).padStart(2, "0");
@@ -11957,6 +12007,55 @@ function createTaResetTeamApi() {
 }
 //#endregion
 //#region
+/** 配置会话使用的 Agent preset：创造模式（DSH 内置 `cordis` 预设，显示名「创造模式」） */
+var CONFIG_SESSION_PRESET = "cordis";
+/**
+* 生成配置提示词：先给快照（AI 不用先 list 一遍），再给四步做法（取说明书 → 问需求 → 只用工具改 → 汇报）。
+* 快照是「打开会话那一刻」的状态，提示词里明确要求以实际 list 为准，避免陈旧数据误导。
+* @param snapshot - 配置页当前的角色/分组/流程计数
+* @returns 预填进输入框的提示词全文
+*/
+function buildConfigSessionPrompt(snapshot) {
+	const flows = snapshot.flows.length === 0 ? "暂无流程组" : `流程组：${snapshot.flows.map((flow) => `${flow.name}（${flow.nodeCount} 节点）`).join("、")}`;
+	return [
+		`我要用 TeamAgents 调整配置。当前快照：角色 ${snapshot.roleCount} 个 · 分组 ${snapshot.teamCount} 个；${flows}。`,
+		"",
+		"请按这个顺序做：",
+		"1. 先调 teamagents_guide {action:\"list\"} 看目录，取 overview；需要时再取 roles / teams-plain / teams-flow / flow-ops。",
+		"2. 先问我这次要改什么（加或改哪个角色、哪条流程、哪段团队约定），不要自行猜测改动范围。",
+		"3. 改动只用工具：角色用 teamagents_role、普通组用 teamagents_team、流程组的节点与连线用 teamagents_flow（不要手写整图 JSON）。",
+		"4. 改完告诉我：改了什么（对象与字段）、影响哪些分组、以及怎么用（新开会话时选哪个分组；已开启的房间需要重开才生效）。",
+		"",
+		"快照来自打开这个会话的时刻；如果你 list 到的与它不一致，以实际数据为准。"
+	].join("\n");
+}
+/**
+* 建配置会话的适配器：从 Client 上下文取 `uiWorkspace` 并调用 `startSession`。
+* 取不到服务、方法缺失、调用抛错一律返回 'unsupported'（绝不把异常抛给按钮）。
+* @param getContext - 返回当前 Client 上下文（可为 null：插件未就绪）
+* @returns 供配置页调用的 API
+*/
+function createConfigSessionApi(getContext) {
+	return {
+		prompt: buildConfigSessionPrompt,
+		start(snapshot) {
+			const workspace = getContext()?.get?.("uiWorkspace");
+			if (workspace === void 0 || typeof workspace.startSession !== "function") return "unsupported";
+			try {
+				workspace.startSession(void 0, {
+					agentPreset: CONFIG_SESSION_PRESET,
+					prompt: buildConfigSessionPrompt(snapshot),
+					whenDraftExists: "replace"
+				});
+				return "started";
+			} catch {
+				return "unsupported";
+			}
+		}
+	};
+}
+//#endregion
+//#region
 /**
 * dropped 追赶的连续立即轮上限（防御：服务端异常时「每轮都声称有积压」不应造成紧循环；
 * 200 条/页 → 万条积压才触顶，触顶后回正常节奏继续推进）。
@@ -12341,6 +12440,7 @@ function runApply(ctx, deps) {
 	const memberApi = deps?.memberApi ?? createTaMemberApi();
 	const flowApi = deps?.flowApi ?? createTaFlowApi();
 	const resetTeamApi = deps?.resetTeamApi ?? createTaResetTeamApi();
+	const sessionApi = createConfigSessionApi(() => ctx);
 	ctx.effect(() => () => {
 		tracker.dispose();
 		disposeTexts();
@@ -12447,7 +12547,10 @@ function runApply(ctx, deps) {
 				name: MAIN_SLOT,
 				key: PANEL_ID,
 				locale: NS
-			}, (props) => /* @__PURE__ */ react.createElement(TeamAgentsConfigPage, { t: translateOf(props) }));
+			}, (props) => /* @__PURE__ */ react.createElement(TeamAgentsConfigPage, {
+				t: translateOf(props),
+				sessionApi
+			}));
 		} catch {
 			return () => void 0;
 		}
