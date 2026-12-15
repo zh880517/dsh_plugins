@@ -40,9 +40,16 @@ function fakeScopeDeps(): LeadScopeDeps {
 }
 
 /** fake agent：记录 section 注册与 dispose 计数、pre-step 监听器注册与摘除 */
+type SectionInput = { name: string; order: number; text: string | (() => string) };
+
+/** 章程段 text 支持字符串或 provider（§40 动态流程运行态段）；测试统一取出最终文本 */
+function sectionText(input: SectionInput): string {
+  return typeof input.text === 'function' ? input.text() : input.text;
+}
+
 interface FakeAgent {
   agent: LeadAgent;
-  sections: Array<{ input: { name: string; order: number; text: string }; disposed: boolean }>;
+  sections: Array<{ input: SectionInput; disposed: boolean }>;
   preStepListeners: Array<{ handler: PreStepHandler; disposed: boolean }>;
 }
 
@@ -68,7 +75,7 @@ function fakeAgent(id: string): FakeAgent {
       };
     },
     systemPrompt: {
-      section(input: { name: string; order: number; text: string }) {
+      section(input: SectionInput) {
         const record = { input, disposed: false };
         sections.push(record);
         return () => {
@@ -118,7 +125,7 @@ describe('attachLeadScope 章程段与 pre-step 路由注册', () => {
     expect(section.input.name).toBe('teamagents:lead-charter');
     expect(section.input.order).toBe(600);
     // 章程关键内容（设计 §6.1 全量要点）
-    const text = section.input.text;
+    const text = sectionText(section.input);
     expect(text).toContain('评审组');
     expect(text).toContain('- Architect：把关技术方案');
     expect(text).toContain('- Dev：写代码');
@@ -138,7 +145,7 @@ describe('attachLeadScope 章程段与 pre-step 路由注册', () => {
   it('手选角色（teamName null）的章程标题用手选阵容措辞', () => {
     const { agent, sections } = fakeAgent('session-1');
     attachLeadScope(agent, { ...sampleRoom(), teamName: null }, fakeScopeDeps());
-    expect(sections[0]!.input.text).toContain('手选角色阵容');
+    expect(sectionText(sections[0]!.input)).toContain('手选角色阵容');
   });
 
   it('disposer 幂等：重复调用不重复 dispose、不抛错', () => {
@@ -244,4 +251,3 @@ describe('attachAgentIfRoom（agent/created 过滤逻辑）', () => {
     expect(sections).toHaveLength(0);
   });
 });
-

@@ -79,6 +79,9 @@ git+https://github.com/zh880517/dsh_plugins.git#main&path:/plugins/teamagents
 ### 流程任务组：运行
 
 - **开始**：Lead `teamagents_flow_run({action:'start', task})` → 进入开始节点的后继；`task` 是这一轮的任务名。
+- **Lead 自动引导**（v1.15.3）：Lead 就是房间会话的主 Agent 本身（不是额外角色）。流程组房间的 Lead 章程会明确要求
+  「收到执行任务先 `start`、运行中不要自己实现或绕过节点」，并每步注入「流程运行态」段
+  （未开始 / 当前节点 / 等待分支出口 / 已结束 / 坏图），主 Agent 不会再漏掉启动或自己把活干完（见 design.md §40）。
 - **并行执行**：Agent 节点的角色**同时**派发（复用成员投递链路），**全部结算**后节点才算完成；
   派发失败也计为结算（否则节点会卡死）。节点提示词拼进每个角色的派发任务，也作为 `status` 回执的
   `nodePrompt` 返回给 Lead。
@@ -226,7 +229,7 @@ git+https://github.com/zh880517/dsh_plugins.git#main&path:/plugins/teamagents
    连出口（拖锚点或面板「＋ 添加出口」）→ 给节点写提示词、给每个角色选「保留/重置会话」→
    多出口节点给非默认边写分支说明 → 保存（校验不过会被拦在 banner 里）。
 2. **开房**：新建会话选这个流程任务组；成员 = 图里节点绑定角色去重，无需单独配置。
-3. **让 Lead 开跑**：把这一轮任务名交给 Lead（它会调 `teamagents_flow_run({action:'start', task})`），
+3. **让 Lead 开跑**：把这一轮目标发给 Lead 即可（流程组 Lead 章程要求它先调 `teamagents_flow_run({action:'start', task})`），
    节点内角色并行开工；有多个出口时 Lead 读产出后 `decide`。
 4. **需要时干预**：状态条右侧「结束流程」（确认后中断并重置在跑角色，已完成的节点不受影响）；
    Lead 也可 `action:'stop'`。改图只影响此后开启的房间（房间按开房时的快照运行）。

@@ -49,7 +49,7 @@ UI 形态（五个挂点，全部宿主槽位）：
 
 1. **房间即会话** — TeamAgents 房间就是一个普通 DSH 会话（开启功能后）。工具调用、权限沙盒、上下文压缩、fork/恢复、侧栏列表、原生输入框全部照旧；插件只增加页签、成员栏、@路由与群聊投影。普通会话与房间之间只差一个「是否 enable」。
 2. **会话日志是唯一事实源** — 群消息流是插件对多份会话日志的**派生投影**，SQLite 消息表是缓存（Lead 会话可重放对齐补齐；成员会话离线事件不回补，P2）。
-3. **派发是引导，不是约束** — Lead 章程引导它按「群主」行事；原生 `subagent`/`send_message` 能力保留（aiworkflow「引导视角」同哲学）。投影层对原生通路做兜底映射（§8.3），Lead 偶尔绕开专用工具时群聊视图不残缺。
+3. **派发是引导，不是约束** — Lead 章程引导它按「群主」行事；原生 `subagent`/`send_message` 能力保留（aiworkflow「引导视角」同哲学）。投影层对原生通路做兜底映射（§8.3），Lead 偶尔绕开专用工具时群聊视图不残缺。**流程任务组例外**（§40 / v1.15.3）：Lead 是房间会话的主 Agent 本身（不是额外角色），章程明确要求收到执行任务先 `teamagents_flow_run start`、运行中不绕开节点自己实现（仍属章程约束，不做运行时拦截）。
 4. **@即路由，严格 IM 语义** — 消息里 `@成员` → 只有该成员处理；`@Lead` 或无 @ → Lead 处理；`@所有人` → 全体成员（不含 Lead）。手打的 @ 与按钮插入的 @ 同等路由（都靠文本解析）。
 5. **角色配置确定性注入** — 成员的提示词、模型、强度由 Host 从角色快照直接组装进 `startActivation`，不经 Lead 转述。
 6. **报错自愈** — 三段式（错在哪 + 正确姿势 + 当前状态）。
@@ -274,6 +274,8 @@ function attachLeadScope(agent, room, deps): () => void {
 - 段落在 agent scope 注册（per-agent shadow 全局段，dsh-system-prompt/src/index.ts:414-422）；不用 `complete:true`，宿主身份/工具/运行时上下文段全保留。
 
 Lead 章程要点（同 v1：名册 + 派发协议 + room_context/roster 补偿通道 + **「上下文被压缩后，先调 room_context 恢复现场再继续编排」** + 「你仍有全部原生能力」）。
+
+v1.15.3（§40）：房间是流程任务组（`flowGraph` 非空）时，静态章程改用「流程任务组 · 编排协议」（收到执行任务先 `teamagents_flow_run({action:'start', task})`；运行中不要自己实现/绕过节点），并另挂 `teamagents:lead-flow` 动态段（`order = TEAM_POLICY + 1`，`text` 是 provider，每次装配重读 `flowSnapshot`）；普通组与升级前逐字一致。
 
 ### 6.2 工具挂载（全局注册 + `when`）
 
@@ -1815,7 +1817,7 @@ interface FlowEdge {
 房间状态：`flow_run`（JSON，字段以开发案 §2.5 为准）= `{ task, status, nodeId, nodeStartedAt, startedAt, endedAt, endReason, tasks, pending, settled, failed, visitCounts, visitOrder, loopCount, branchKeys, branch }`。
 `pending` 是**并行结算的真正依据**（节点内所有角色 roleId 的待结算集合）。
 
-1. **开始**：Lead `teamagents_flow_run({action:'start', task})` → 校验流程组、无进行中 run、图有效 → 进入 `start` 节点的后继（`start` 只有出口，多条出边时按默认边推进）。
+1. **开始**：Lead `teamagents_flow_run({action:'start', task})` → 校验流程组、无进行中 run、图有效 → 进入 `start` 节点的后继（`start` 只有出口，多条出边时按默认边推进）。**Lead 是房间主 Agent 本身**；v1.15.3 起其章程会明确要求收到执行任务第一步先 `start`，并在每步注入流程运行态（§40）。
 2. **agent 节点（并行）**：Host 把任务**同时**派发给节点绑定的所有角色（复用 `deliverToMember`）；节点在**全部角色结算后**完成（结算 = subagent/end；派发失败也算结算并记入 `failed`，否则节点会卡死）。
    **提示词注入**：进入节点时把 `prompt` 拼进每个角色的派发任务（"本步要求 + 出口说明"），并作为 `teamagents_flow_run({action:'status'})` 的 `nodePrompt` 返回给 Lead——Lead 每次都从工具回执里拿到这一步要什么、有哪些出口、每条的说明。
 3. **分支判定（由 Lead 判断，不是表达式）**：
@@ -2285,7 +2287,43 @@ uiWorkspace.startSession(undefined, { agentPreset: 'cordis', prompt, whenDraftEx
 3. 模拟无 `startSession` 的宿主 → 按钮提示「已复制」，剪贴板拿到同一份提示词；
 4. `npm run check` 四门通过。
 
-## 18. 评审决策点（结论记录；D1–D13 = 2026-12-01 v2 评审，D14–D24 = 实现期决策 / v1.0.0 定稿，D25–D28 = M7 配置管理 / v1.1.x，D29–D34 = M8 一次性成员 / v1.2.0，D35–D38 = M9 角色 Preset / v1.3.0，D39–D42 = M10 数据根 / M11 头像 / v1.4–v1.5，D43–D59 = M12 开发流水线 / v1.6.0 已实施，其中 D57/D58 为修订轮 2、D59 为修订轮 3 按用户反馈新增，D60–D61 = M13 分组级成员会话策略 / v1.7.0 已实施，D62–D68 = M14 宿主能力对齐 / v1.8.0，D69–D70 = M15 复制 / v1.9.0，D71–D72 = M16 团队约定 / v1.10.0，D73–D76 = M17–M20 显示修复、长消息折叠与左右归属 / v1.10.3 已实施、D75 于 v1.10.4 修订，D77 = M21 派发撞名修复 / v1.10.5 已实施，D78 = M22 气泡作者行顶对齐 / v1.10.6 已实施，D79 = M23 成员栏状态词汇 / v1.10.7 已实施，D80 = M24 会话策略归位与单任务语义修正 / v1.11.0 已实施，D81 = M25 气泡时间戳 / v1.12.0 已实施，D82–D84 = M26 房间流程设置 / v1.13.0 已实施（v1.14 起由 M27 取代），D85–D89 = M27 分组二分与流程图驱动 / v1.14.0 已实施，D90 = 角色分工判据 / 2026-12-14 文档定稿，D91–D92 = 流程结构编辑接口与 AI 说明书 / v1.15.0 已实施，D93 = 配置会话入口 / 2026-12-15 已实施）
+## 40. 流程任务组的 Lead 注入：编排协议 + 动态流程运行态（v1.15.3 / D94）
+
+> 口径：本节与全篇说的 **Lead 就是房间会话的主 Agent 本身**，不是额外角色/成员；8 个角色（示例里）都是被派发的成员。
+> 问题：2026-12-15 `session-129c5377-bbe0-47d5-8221-cafad8b97b03` 中，主 Agent 以「派发协议是引导不是约束」为据
+> 决定自己读仓库实现，流程 `flow_run` 始终为空、8 名成员全未激活（16 步 / 58 次工具调用，0 次 TeamAgents 调用）。结论进 D94。
+
+### 40.1 根因
+
+1. 流程组的「开始」只能由 Lead 调 `teamagents_flow_run({action:'start', task})` 触发；idle 态 UI 没有开始按钮（§34.8）。
+2. Lead 章程（§6.1）只有普通组的通用派发协议「收到用户任务先判断自己答还是派成员」+ 结尾「派发协议是引导不是约束」；
+   团队约定只是自然语言描述循环阶段，没有点名 `teamagents_flow_run` 与 `start`；
+3. 成员在 dispatch 时有「流程位置」段（§6.5），Lead 没有；流程未开始时 `flow_run=null` 派发闸门放行，绕过流程无阻力。
+
+### 40.2 修复（纯注入面，不改流程引擎 / UI / 数据 / 工具注册面）
+
+| 注入面 | 触发条件 | 内容 |
+|---|---|---|
+| 静态 `teamagents:lead-charter`（§6.1） | 房间开启时 `flow_graph != ''` | 用「流程任务组 · 编排协议」替代通用派发协议：流程由你启动（收到执行任务先 `teamagents_flow_run({action:'start', task})`）；启动后 Host 自动并行派发节点角色，Lead 只做等待/status/decide；运行中不得自己实现或用原生 subagent/`teamagents_dispatch` 绕过；纯对话可直接答；结尾把「引导不是约束」明确为流程组不适用 |
+| 动态 `teamagents:lead-flow`（新段，`order=TEAM_POLICY+1`） | 同一条件；`text` 是 provider | 每次装配 system prompt 读 `flowSnapshot`：未开始 → 明确要求先 start；运行中 → 当前节点 i/N、标题、状态、本轮任务、暂停原因与「等成员结算」；`waiting_branch` → 出口列表 + `decide`；已结束 → 下一轮再 start；坏图 → 先 `teamagents_flow validate` 修图 |
+| 成员「流程位置」段 | 不变（§6.5） | 不变 |
+
+- **为什么用 `systemPrompt.section` 的 text provider**：DSH `PromptSection.text` 支持 `string | ((ctx) => string)`（核实 `dsh-system-prompt/src/index.ts:66-80`，每次 `assemble` 求值）；Lead 章程只在 `agent/created` 渲染一次，流程 start / 节点推进后需要重读；provider 比在 pre-step 里改消息更干净，也不产生群聊投影。
+- 动态段独立于静态章程：流程状态变化只产生该小段的新 system 提示，不会把整份章程重复注入会话。
+- 普通组 / 旧房间零变化：`flow` 参数缺省时 `renderLeadCharter` 与升级前逐字一致（`team-prompt-host` 字符串级守门继续过）；`teamagents:lead-flow` 只在 `flowGraph !== ''` 的房间挂。
+- 运行态读失败（DB 暂时不可用）返回一句「先 `teamagents_flow_run status`」的兜底，绝不让 system prompt 装配抛错。
+- 不改：流程引擎、`flow_run` 契约、UI（idle 仍无开始按钮）、工具注册面、数据模型。
+
+### 40.3 验收
+
+1. 流程组房间开启后（run 为空），Lead 系统提示含「流程由你启动」+ 动态段「流程状态：未开始」+ `start` 指令；普通组文案逐字不变；
+2. `startFlow` 后 provider 立即给出「当前节点：第 2/N 步 · 标题（执行中）」与「等成员结算」；结算进入 `waiting_branch` 后给出出口与 `decide`；`stopFlow` 后给出「已结束（手动停止）」；
+3. 坏图（`graphOk=false`）时静态与动态段都提示先修图再 start；
+4. 挂载/卸载：`teamagents:lead-flow` 与章程、pre-step 同一 disposer；`npm run check` 四门通过。
+
+（§40 按 2026-12-15 用户拍板「其它的按照 A 修复」实施 v1.15.3。）
+
+## 18. 评审决策点（结论记录；D1–D13 = 2026-12-01 v2 评审，D14–D24 = 实现期决策 / v1.0.0 定稿，D25–D28 = M7 配置管理 / v1.1.x，D29–D34 = M8 一次性成员 / v1.2.0，D35–D38 = M9 角色 Preset / v1.3.0，D39–D42 = M10 数据根 / M11 头像 / v1.4–v1.5，D43–D59 = M12 开发流水线 / v1.6.0 已实施，其中 D57/D58 为修订轮 2、D59 为修订轮 3 按用户反馈新增，D60–D61 = M13 分组级成员会话策略 / v1.7.0 已实施，D62–D68 = M14 宿主能力对齐 / v1.8.0，D69–D70 = M15 复制 / v1.9.0，D71–D72 = M16 团队约定 / v1.10.0，D73–D76 = M17–M20 显示修复、长消息折叠与左右归属 / v1.10.3 已实施、D75 于 v1.10.4 修订，D77 = M21 派发撞名修复 / v1.10.5 已实施，D78 = M22 气泡作者行顶对齐 / v1.10.6 已实施，D79 = M23 成员栏状态词汇 / v1.10.7 已实施，D80 = M24 会话策略归位与单任务语义修正 / v1.11.0 已实施，D81 = M25 气泡时间戳 / v1.12.0 已实施，D82–D84 = M26 房间流程设置 / v1.13.0 已实施（v1.14 起由 M27 取代），D85–D89 = M27 分组二分与流程图驱动 / v1.14.0 已实施，D90 = 角色分工判据 / 2026-12-14 文档定稿，D91–D92 = 流程结构编辑接口与 AI 说明书 / v1.15.0 已实施，D93 = 配置会话入口 / 2026-12-15 已实施，D94 = 流程组 Lead 章程注入 / v1.15.3 已实施）
 
 | # | 决策 | 结论 |
 |---|---|---|
@@ -2382,3 +2420,4 @@ uiWorkspace.startSession(undefined, { agentPreset: 'cordis', prompt, whenDraftEx
 | D91 | 流程组提供结构化编辑接口，而不是让 AI 产出整图 JSON | **2026-12-14 用户拍板（用户原话「流程组应该提供创建、查询接口，而不是直接提供json结构。可以调用自动布局接口，可以检查」）、设计定稿、v1.15.0 待实施**：新增 `teamagents_flow`（`create` / `get` / `add-node` / `update-node` / `remove-node` / `add-edge` / `update-edge` / `remove-edge` / `layout` / `validate`）。三条硬语义：① **写进去的图永远合法**——op 以「变换后仍过 12 条校验」为前提（拼接插删、默认出口原子转移、多出口非默认边必须带说明），失败不写，因此**不加草稿态、不加迁移、不放宽校验**；② **id 与坐标归 Host**——`n*`/`e*` 单调不复用，坐标由 `flow-layout.ts` 纯函数算（BFS 定层、回边不参与、确定性），画布拖拽仍走整图 PUT；③ **每次返回自带紧凑 digest**（对齐 D90 信噪比原则），AI 无需再 `get`。实现为「读图 → 纯函数变换 → 校验 → `updateTeam` 整图写回」的糖：零新写路径、零迁移，与画布/复制/导入 parity 测试钉死同一序列化。`create` 不传图（Host 建 `start→end` 最小合法图）；`validate` 只读（`updated_at` 不变）；节点 `type` 不可变；删 `start`/最后一个 `end` 拒绝；并发保持 last-write-wins（CAS 触发条件见 D68）（§37） |
 | D92 | AI 说明书按需获取，不预注入上下文 | **2026-12-14 用户拍板（用户原话「还要有给AI的说明书，让AI知道借口干嘛的，如何使用，并且不是直接注入到上下文，而是让AI通过接口去获取」）、设计定稿、v1.15.0 待实施**：新增 `teamagents_guide`（`list` 给章节目录、`get {topic, section?}` 给正文），`when = !isRoomMemberSession`（普通会话与房间 Lead 可用，成员子代理不可见，与配置工具同口径）。七章：`overview` / `roles` / `teams-plain` / `teams-flow` / `flow-ops` / `prompts` / `troubleshooting`；每章 ≤3000 字符、超长用 `section` 切片。正文作为数据随 `index.js` 内联（不读文件、不发网络、不新增路由）。工具 description ≤400 字符只做指针，其余三个配置工具 description 末尾加一行「字段与规则见 `teamagents_guide`」；三段式错误在确有对应章节时附 `参考：teamagents_guide {action:"get", topic:"…"}`。**防漂移靠 CI**：op/action 枚举、`FlowIssueCode` 全集、字段名、章节 id 双向一致性测试（代码新增而说明书漏写即挂）（§38） |
 | D93 | 配置入口：配置页「新建配置会话」按钮（创造模式 + 预填提示词） | **2026-12-15 用户拍板（用户原话「新建配置会话，直接跳到新会话并预填好提示词，当前配置快照」）、已实施 v1.15.2**：配置页页头右侧按钮 → Client 调 `uiWorkspace.startSession(undefined, { agentPreset: 'cordis', prompt, whenDraftExists: 'replace' })`——在**创造模式**（DSH 内置 `cordis` 预设）开空白会话、导航过去、输入框预填提示词；**不自动发送**。提示词 = 当前快照（角色数 · 分组数 · 流程组名称+节点数）+ 四步做法（先 `teamagents_guide` 取 overview → 先问需求 → 只用 `teamagents_role`/`teamagents_team`/`teamagents_flow` 改 → 汇报改动与用法）+ 「以实际 list 为准」。`uiWorkspace`/`startSession` 缺失或抛错 → 返回 `unsupported`，退化成**复制提示词** + 3 秒内联提示。**不改工具注册面、不改 preset、不写 profile**——用显式入口替代「全局注入 vs preset deny」之争（§39） |
+| D94 | 流程组 Lead 必须被明确要求启动，并持续看到流程状态 | **2026-12-15 用户拍板（用户原话「房间的leader就是主Agent啊，为啥会有一个额外Leader的角色，其它的按照A修复」）、已实施 v1.15.3**：先澄清口径——**Lead 就是房间会话的主 Agent 本身，不是额外角色/成员**，原 8 个角色都是成员。修复（纯注入面）：① 流程组 Lead 静态章程改用「流程任务组 · 编排协议」——收到执行任务先 `teamagents_flow_run({action:'start', task})`，启动后等成员结算/status/decide，运行中不得自己实现或用 subagent/`teamagents_dispatch` 绕过；② 新挂动态段 `teamagents:lead-flow`（`text` 为 provider，每次装配读 `flowSnapshot`）——未开始/运行中当前节点/等待分支出口/已结束/坏图分别给出下一步；③ 普通组逐字不变、流程引擎与 UI 不改。根因与验收见 §40 |

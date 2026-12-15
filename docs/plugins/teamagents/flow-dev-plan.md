@@ -1512,3 +1512,16 @@ protocol.handle('dsh-app', (request) => {
 **依赖事实**：`@deepseek-ai/dsh-client-ui-workspace` 的 `UiWorkspaceService`（服务名 `uiWorkspace`）提供 `startSession(workspaceId, { agentPreset, prompt, whenDraftExists })`：建空白会话 → 导航 → `conversation.input.requestDraftInitialization` 预填草稿；`cordis` = UI 里的「创造模式」。
 
 **测试**：typecheck / 全量 vitest / check:plugin / check:docs 通过。
+
+## v1.15.3 流程组 Lead 编排协议注入（§40 / D94，已实施）
+
+| # | 改动 | 落点 |
+|---|---|---|
+| 1 | 静态章程：流程任务组（`flow` 参数非空）用「流程任务组 · 编排协议」替代通用派发协议——收到执行任务先 `teamagents_flow_run({action:'start', task})`、运行中不自己实现/不用 subagent 或 dispatch 绕过；普通组逐字不变 | `src/charter.ts:renderLeadCharter` |
+| 2 | 新增 `renderLeadFlowSection`：未开始 / 当前节点 / 等待分支出口 / 已结束 / 坏图的下一步文案 | `src/charter.ts` |
+| 3 | 新动态段 `teamagents:lead-flow`（`order=TEAM_POLICY+1`，仅 `flowGraph` 非空的房间）：`text` 为 provider，每次装配读 `flowSnapshot` + `flowPosition`，流程 start/节点推进后无需重挂 | `src/lead-scope.ts` |
+| 4 | `loadLeadRoom` 带 `flowGraph` 供挂载判断；DB 读失败返回兜底提示，绝不抛错 | `src/rooms.ts`、`src/lead-scope.ts` |
+| 5 | 说明书 `teams-flow` 补「流程由 Lead（主 Agent）用 flow_run start 启动」 | `src/guide-data.ts` |
+| 6 | 测试 3：静态流程协议（替代通用派发 + 不含「自己答还是派成员」）；动态 provider 走过 未开始 → 执行中 → 等待分支 → 已结束；坏图提示；既有普通组字符串级守门不改 | `tests/teamagents/lead-flow-prompt.test.ts` |
+
+**根因**：2026-12-15 `session-129c5377…` 的房间流程从未 start（`flow_run=''`、8 成员全 `not_started`），主 Agent（Lead）以章程结尾「派发协议是引导不是约束」为据决定自己读仓库实现。修复只改注入面：静态编排协议 + 动态运行态段（§40）。
