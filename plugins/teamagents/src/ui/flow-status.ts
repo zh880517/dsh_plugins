@@ -250,9 +250,18 @@ function statusTextOf(
 
 /**
  * 轨道推导（§9.1，按 `nodeOrder` 顺序）。优先级：
- * 已结束 → 已访问 `✓` / 未访问 `○`（快照保到底，回边节点也显示 `✓`）；
- * 非结束 → 出错 `!` → 回边 `↺n`（次数 > 1，含正在重试的当前节点）→ 当前节点（running/waiting_dispatch
- * 的 `◉`、waiting_branch/paused 的 `⏸`、done 的 `✓`）→ 已访问 `✓` → 未访问 `○`。
+ * 已结束 → 已访问 `✓` / 未访问 `○`；
+ * 非结束 → 出错 `!` → 当前卡住态 `⏸` → 当前重试 `↺n`（running + 访问次数 > 1）→ 当前节点
+ * （running/waiting_dispatch 的 `◉`、done 的 `✓`）→ 已访问 `✓` → 未访问 `○`。
+ *
+ * v1.15.4 / §41 修订：
+ * - **开始节点**：引擎从 start 的后继直接进入、永远不「进入」start，`visitCounts` 里没有它；
+ *   流程已启动（`startedAt !== null`）后按已执行 `✓` 展示（`startNodeId` 由 Host 视图提供，
+ *   旧快照缺字段时保持原样 ○）；
+ * - **已执行的节点统一是 ✓**：非当前节点即使访问次数 > 1 也不再画成回边 `↺`（那是「回边重试」
+ *   的语义，容易把已完成的节点误读成还在重试）；`↺` 只留给当前节点第二圈重跑；
+ * - **执行次数**：`visitCounts > 1` 的节点头上始终带次数（`count = 访问次数`），不再只在 `↺`
+ *   分支显示——已结束、等待分支/暂停、失败节点也会显示 `×n`。
  */
 function trackOf(
   flow: Extract<RoomFlowView, { kind: 'flow' }>,
@@ -261,36 +270,38 @@ function trackOf(
 ): FlowStatusTrackItem[] {
   const counts = flow.visitCounts ?? {};
   const status = flow.nodeStatus;
+  const started = flow.startedAt !== null;
+  const startNodeId = typeof flow.startNodeId === 'string' ? flow.startNodeId : null;
   return flow.nodeOrder.map((node) => {
-    const visits = visitCount(counts[node.id]);
+    const recorded = visitCount(counts[node.id]);
+    // 开始节点没有 visitCount，但流程已启动即代表它已被经过（只影响轨道展示，不改进度计数）
+    const visits = recorded > 0 ? recorded : started && startNodeId !== null && node.id === startNodeId ? 1 : 0;
+    const repeat = visits > 1 ? visits : 0;
     const isCurrent = node.id === flow.nodeId;
     const base = { id: node.id, title: node.title };
     if (status === 'ended') {
       return visits > 0
-        ? { ...base, symbol: '✓' as const, tone: 'done' as const, count: 0 }
+        ? { ...base, symbol: '✓' as const, tone: 'done' as const, count: repeat }
         : { ...base, symbol: '○' as const, tone: 'pending' as const, count: 0 };
     }
-    if (failed.has(node.id)) return { ...base, symbol: '!' as const, tone: 'error' as const, count: 0 };
+    if (failed.has(node.id)) return { ...base, symbol: '!' as const, tone: 'error' as const, count: repeat };
     // 当前节点的「卡住」态优先：等待分支 / 暂停必须看得见（它们才是要人去处理的），
     // 即使这个节点是回边重跑的第二圈。
     if (isCurrent && (status === 'waiting_branch' || status === 'paused')) {
-      return { ...base, symbol: '⏸' as const, tone: 'paused' as const, count: 0 };
+      return { ...base, symbol: '⏸' as const, tone: 'paused' as const, count: repeat };
     }
     if (isCurrent && status === 'retrying') {
       // 回边刚触发、计数还没落到 2：仍按 ↺ 展示（§9.2「重试中 → 轨道当前节点 ↺n」）
       return { ...base, symbol: '↺' as const, tone: 'loop' as const, count: retryCount };
     }
-    // 回边重跑：§9.1 把「当前节点 ◉」写在「visitCounts>1 → ↺」之前，但引擎在 M28-7 起把
-    // 「running + visitCounts>1」派生成 `retrying`（上一次进入已重跑），严格按那个顺序排会让
-    // 「第二圈刚进节点」看起来跟第一次进来一模一样，与 §15-06 的「↺2 代码开发（回边重试）」稿
-    // 不符——所以 ↺ 提前到当前态之前（当前项仍高亮加粗，data-current 不受影响）。
-    if (visits > 1) return { ...base, symbol: '↺' as const, tone: 'loop' as const, count: visits };
+    // 当前节点第二次进入（引擎派生 retrying 前的 running 边界）：仍按重试展示并带次数
+    if (isCurrent && visits > 1) return { ...base, symbol: '↺' as const, tone: 'loop' as const, count: visits };
     if (isCurrent) {
       if (status === 'done') return { ...base, symbol: '✓' as const, tone: 'done' as const, count: 0 };
       if (status === 'waiting_dispatch') return { ...base, symbol: '◉' as const, tone: 'waiting' as const, count: 0 };
       return { ...base, symbol: '◉' as const, tone: 'current' as const, count: 0 };
     }
-    if (visits > 0) return { ...base, symbol: '✓' as const, tone: 'done' as const, count: 0 };
+    if (visits > 0) return { ...base, symbol: '✓' as const, tone: 'done' as const, count: repeat };
     return { ...base, symbol: '○' as const, tone: 'pending' as const, count: 0 };
   });
 }

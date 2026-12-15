@@ -10127,15 +10127,28 @@ function statusTextOf(status, t, extras) {
 }
 /**
 * 轨道推导（§9.1，按 `nodeOrder` 顺序）。优先级：
-* 已结束 → 已访问 `✓` / 未访问 `○`（快照保到底，回边节点也显示 `✓`）；
-* 非结束 → 出错 `!` → 回边 `↺n`（次数 > 1，含正在重试的当前节点）→ 当前节点（running/waiting_dispatch
-* 的 `◉`、waiting_branch/paused 的 `⏸`、done 的 `✓`）→ 已访问 `✓` → 未访问 `○`。
+* 已结束 → 已访问 `✓` / 未访问 `○`；
+* 非结束 → 出错 `!` → 当前卡住态 `⏸` → 当前重试 `↺n`（running + 访问次数 > 1）→ 当前节点
+* （running/waiting_dispatch 的 `◉`、done 的 `✓`）→ 已访问 `✓` → 未访问 `○`。
+*
+* v1.15.4 / §41 修订：
+* - **开始节点**：引擎从 start 的后继直接进入、永远不「进入」start，`visitCounts` 里没有它；
+*   流程已启动（`startedAt !== null`）后按已执行 `✓` 展示（`startNodeId` 由 Host 视图提供，
+*   旧快照缺字段时保持原样 ○）；
+* - **已执行的节点统一是 ✓**：非当前节点即使访问次数 > 1 也不再画成回边 `↺`（那是「回边重试」
+*   的语义，容易把已完成的节点误读成还在重试）；`↺` 只留给当前节点第二圈重跑；
+* - **执行次数**：`visitCounts > 1` 的节点头上始终带次数（`count = 访问次数`），不再只在 `↺`
+*   分支显示——已结束、等待分支/暂停、失败节点也会显示 `×n`。
 */
 function trackOf(flow, failed, retryCount) {
 	const counts = flow.visitCounts ?? {};
 	const status = flow.nodeStatus;
+	const started = flow.startedAt !== null;
+	const startNodeId = typeof flow.startNodeId === "string" ? flow.startNodeId : null;
 	return flow.nodeOrder.map((node) => {
-		const visits = visitCount(counts[node.id]);
+		const recorded = visitCount(counts[node.id]);
+		const visits = recorded > 0 ? recorded : started && startNodeId !== null && node.id === startNodeId ? 1 : 0;
+		const repeat = visits > 1 ? visits : 0;
 		const isCurrent = node.id === flow.nodeId;
 		const base = {
 			id: node.id,
@@ -10145,7 +10158,7 @@ function trackOf(flow, failed, retryCount) {
 			...base,
 			symbol: "✓",
 			tone: "done",
-			count: 0
+			count: repeat
 		} : {
 			...base,
 			symbol: "○",
@@ -10156,13 +10169,13 @@ function trackOf(flow, failed, retryCount) {
 			...base,
 			symbol: "!",
 			tone: "error",
-			count: 0
+			count: repeat
 		};
 		if (isCurrent && (status === "waiting_branch" || status === "paused")) return {
 			...base,
 			symbol: "⏸",
 			tone: "paused",
-			count: 0
+			count: repeat
 		};
 		if (isCurrent && status === "retrying") return {
 			...base,
@@ -10170,7 +10183,7 @@ function trackOf(flow, failed, retryCount) {
 			tone: "loop",
 			count: retryCount
 		};
-		if (visits > 1) return {
+		if (isCurrent && visits > 1) return {
 			...base,
 			symbol: "↺",
 			tone: "loop",
@@ -10200,7 +10213,7 @@ function trackOf(flow, failed, retryCount) {
 			...base,
 			symbol: "✓",
 			tone: "done",
-			count: 0
+			count: repeat
 		};
 		return {
 			...base,
@@ -10444,6 +10457,8 @@ function Track(props) {
 		"data-scroll": vm.track.length > 8 ? "true" : "false"
 	}, vm.track.map((item, position) => {
 		const current = vm.status !== "ended" && vm.index === position + 1;
+		const word = trackWord(item, props.currentWord, t);
+		const status = item.count > 1 ? `${word} ×${item.count}` : word;
 		return /* @__PURE__ */ react.createElement("span", {
 			key: item.id,
 			className: "ta-flow-step",
@@ -10453,13 +10468,13 @@ function Track(props) {
 			title: t("flow.status.trackTitle", {
 				index: position + 1,
 				title: item.title,
-				status: trackWord(item, props.currentWord, t)
+				status
 			})
 		}, /* @__PURE__ */ react.createElement("span", {
 			className: "ta-flow-step-symbol",
 			"data-tone": item.tone,
 			"aria-hidden": "true"
-		}, item.symbol), /* @__PURE__ */ react.createElement("span", { className: "ta-flow-step-title" }, item.title), item.count > 0 && /* @__PURE__ */ react.createElement("span", { className: "ta-flow-step-count" }, item.count));
+		}, item.symbol), /* @__PURE__ */ react.createElement("span", { className: "ta-flow-step-title" }, item.title), item.count > 0 && /* @__PURE__ */ react.createElement("span", { className: "ta-flow-step-count" }, `×${item.count}`));
 	}));
 }
 /**

@@ -4502,6 +4502,7 @@ function flowSnapshot(db, roomId) {
 		branches: branchRowsOf(node, graph),
 		outputs: outputsOf(db, roomId, run?.nodeStartedAt ?? null),
 		nodeOrder,
+		startNodeId: graph?.nodes.find((node) => node.type === "start")?.id ?? null,
 		visitCounts: run?.visitCounts ?? {},
 		loopCount: run?.loopCount ?? 0,
 		pending: nodeStatus === "waiting_branch",

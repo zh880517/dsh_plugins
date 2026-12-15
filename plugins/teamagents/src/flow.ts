@@ -147,6 +147,12 @@ export type RoomFlowView =
       branches: RoomFlowBranch[];
       outputs: RoomFlowOutput[];
       nodeOrder: RoomFlowNode[];
+      /**
+       * 开始节点 id（M28-8 / v1.15.4）：开始节点由 `start` 直接跳过、引擎不会「进入」它，
+       * `visitCounts` 里永远没有它；状态条据此在流程启动后把它画成已执行（见 ui/flow-status.ts）。
+       * 可选：旧 Host 快照缺失时客户端按旧的 ○ 展示，不崩。
+       */
+      startNodeId?: string | null;
       visitCounts: Record<string, number>;
       loopCount: number;
       pending: boolean;
@@ -543,6 +549,7 @@ export function flowSnapshot(db: SqlDatabase, roomId: string): RoomFlowView {
     branches: branchRowsOf(node, graph),
     outputs: outputsOf(db, roomId, run?.nodeStartedAt ?? null),
     nodeOrder,
+    startNodeId: graph?.nodes.find((node) => node.type === 'start')?.id ?? null,
     visitCounts: run?.visitCounts ?? {},
     loopCount: run?.loopCount ?? 0,
     pending: nodeStatus === 'waiting_branch',

@@ -224,6 +224,9 @@ function Track(props: {
     >
       {vm.track.map((item: FlowStatusTrackItem, position: number) => {
         const current = vm.status !== 'ended' && vm.index === position + 1;
+        const word = trackWord(item, props.currentWord, t);
+        // 执行次数 > 1：tooltip 里补一个 ×n（可见次数在标题后独立小字，§41）
+        const status = item.count > 1 ? `${word} ×${item.count}` : word;
         return (
           <span
             key={item.id}
@@ -234,14 +237,14 @@ function Track(props: {
             title={t('flow.status.trackTitle', {
               index: position + 1,
               title: item.title,
-              status: trackWord(item, props.currentWord, t),
+              status,
             })}
           >
             <span className="ta-flow-step-symbol" data-tone={item.tone} aria-hidden="true">
               {item.symbol}
             </span>
             <span className="ta-flow-step-title">{item.title}</span>
-            {item.count > 0 && <span className="ta-flow-step-count">{item.count}</span>}
+            {item.count > 0 && <span className="ta-flow-step-count">{`×${item.count}`}</span>}
           </span>
         );
       })}
