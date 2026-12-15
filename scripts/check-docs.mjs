@@ -46,13 +46,13 @@ for (const plugin of plugins) {
     problems.push(
       `${relativeReadme} 缺失。\n` +
         `  新增插件 ${id} 时要同时建 docs/plugins/${id}/README.md 与 design.md，\n` +
-        `  并在根 README「插件」表加一行（模板：docs/plugins/aiworkflow/README.md）。`,
+        `  并在根 README「插件」表加一行（模板：docs/plugins/handoff/README.md）。`,
     );
   }
   if (!existsSync(docsDesignPath)) {
     problems.push(
       `docs/plugins/${id}/design.md 缺失。\n` +
-        `  每个插件的架构与关键决策写在 design.md（模板：docs/plugins/aiworkflow/design.md）。`,
+        `  每个插件的架构与关键决策写在 design.md（模板：docs/plugins/handoff/design.md）。`,
     );
   }
   if (rootReadme !== undefined && !rootReadme.includes(relativeReadme)) {

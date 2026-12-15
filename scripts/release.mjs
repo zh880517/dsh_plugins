@@ -1,7 +1,7 @@
 // 一键生成发布物料：构建 → 提交插件（源码+产物）→ 刷新市场索引 → 提交索引 → 打印安装方式。
 //
 //   npm run release:plugin                  全部插件
-//   npm run release:plugin -- --only aiworkflow
+//   npm run release:plugin -- --only kinemesh
 //   npm run release:plugin -- --dry-run     只构建并打印步骤（会改写工作区产物），不提交、不生成索引
 //   npm run release:plugin -- --no-commit   只构建，不提交也不生成索引
 //

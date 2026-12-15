@@ -1,47 +1,17 @@
 # AI 工作流（aiworkflow）
 
+> **已停用（归档参考）**：aiworkflow 插件不再安装、构建或发布。代码从 `plugins/aiworkflow/` 移到
+> [`reference/aiworkflow/`](../../../reference/aiworkflow/)，文档移到 `docs/reference/aiworkflow/`，
+> 保留下来作为以后其它工具的开发参考。本目录不再有安装入口。
+
 **把「这件事该怎么做」画成流程图，Agent 一次只领一步。**
 
 它解决的不是「Agent 不听话」，而是「一次把几千字流程灌进去，它就不专注了」。流程图在这里的作用是描述
 **何时披露什么**，而不是当笼子。Agent 每领一步 → 做完回报 `summary`/`payload` → 再领下一步。
 
-这是本仓库的第一个 DSH 插件，包目录 [`plugins/aiworkflow/`](../../../plugins/aiworkflow/)。
+这是本仓库的第一个 DSH 插件，现归档在 [`reference/aiworkflow/`](../../../reference/aiworkflow/)。
 不依赖独立服务，也不支持其它 Agent 客户端：Host 半用 `node:sqlite` 直接打开 `~/.aiworkflow/aiworkflow.db`，
 执行引擎复用 `shared/src/` 的同一份实现（构建时内联）。
-
----
-
-## 安装
-
-构建产物 `index.js`、`client.js` 已随仓库提交，安装时不需要 clone、不需要在本机构建。
-
-**DSH 侧栏 Plugins → Add plugin**，粘贴：
-
-```
-git+https://github.com/zh880517/dsh_plugins.git#main&path:/plugins/aiworkflow
-```
-
-- `#main` 跟随主分支；要固定版本就换成 commit（只能钉在包含构建产物的提交上，用 `git log --oneline -- plugins/aiworkflow/index.js` 查）；
-- `&path:/plugins/aiworkflow` 指定包在仓库子目录里（一个仓库可以有多个插件，每个一条 spec）；
-- 装完自动加入 profile 的 bundle 列表并启用，重开 DSH 生效。
-
-也可以让 Agent 代装：`plugin_manager` 的 `install_bundle`，`target` 填同一串。
-
-启用了插件市场（Discover）实验 bundle 后，可以加索引来源，然后在市场里搜 aiworkflow 直接装：
-
-```
-https://raw.githubusercontent.com/zh880517/dsh_plugins/main/market/index.json
-```
-
-升级没有原地升级：重新安装新的 commit（或先 Remove 再装）。本地开发时 `npm run build` 后填本机绝对路径
-（例如 `D:/path/to/dsh_plugins/plugins/aiworkflow`），改完重新构建再让条目重新加载。
-
-装好之后：
-
-- 侧栏出现「可视化工作流」，进去是流程库 + 画布编辑器；
-- 对话输入框左侧的「工作流」按钮列出可启动的主流程（`kind=flow`；子 Agent 配置不出现，它只能被主流程引用），
-  选一张就直接建 run（不经过输入框、不产生用户消息；Host 会用 `followup` 注入一条唤醒 Agent 的系统消息）；
-- 跑起来后标题栏出现胶囊，点开是进度面板；面板里可以打开「运行图」或「放弃」当前 run。
 
 ---
 
@@ -166,21 +136,18 @@ Host 半在 `ctx.tools` 上注册 8 个工具，和面板改的是同一份 SQLi
 
 ---
 
-## 开发
+## 开发参考
+
+归档后的代码不参与 `npm run build`、`check:plugin`、`release:plugin`、`market:plugin` 与
+`install-profile.ps1`（这些命令只扫描 `plugins/`）。代码行为仍由 `tests/aiworkflow/` 覆盖，
+可直接跑 `npm test`；手动检查参考代码的类型：
 
 ```bash
-npm install
-npm run typecheck                 # shared + 所有插件
-npm test                          # vitest（tests/aiworkflow/）
-npm run build                     # 生成 plugins/*/index.js 与 client.js（产物要提交）
-npm run build -- --only aiworkflow
-npm run check:plugin              # 重建并与暂存区比对（源码需先 git add）
-npm run release:plugin -- --only aiworkflow   # 构建 → 提交 → 刷新市场索引 → 打印安装链接
+node node_modules/typescript/bin/tsc -p reference/aiworkflow/tsconfig.json --noEmit
 ```
 
-产物必须提交：pnpm 11 默认拦下 git 依赖的 `prepare` 脚本，仓库里带产物才是零构建、零脚本；代价是可能忘提交/过期，`check:plugin` 负责抓。
-
-装到本机 profile 后，改 Host 半需要让条目重新加载（`plugin_manager` 先关再开）；改 Client 半需要重新 `npm run build` 并重载条目——只有 `pnpm run dev:web` 在跑时才有无刷新热更。
+归档前 build 产物提交的理由（保留作参考）：pnpm 11 默认拦下 git 依赖的 `prepare` 脚本，仓库里带产物才是
+零构建、零脚本；代价是可能忘提交/过期，`check:plugin` 负责抓。
 
 ---
 
@@ -198,4 +165,4 @@ npm run release:plugin -- --only aiworkflow   # 构建 → 提交 → 刷新市�
 - 架构与关键决策：[design.md](./design.md)
 - 编辑器实现交接：[editor.md](./editor.md)
 - 仓库文档规则与索引：[docs/README.md](../../README.md)
-- 插件源码与开发说明：[plugins/aiworkflow/README.md](../../../plugins/aiworkflow/README.md)
+- 参考源码与包说明：[reference/aiworkflow/README.md](../../../reference/aiworkflow/README.md)

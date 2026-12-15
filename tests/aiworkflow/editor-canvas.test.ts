@@ -12,7 +12,7 @@ import {
   TEMPLATES,
   type CanvasEdge,
   type CanvasNode,
-} from '../../plugins/aiworkflow/src/editor/model.js';
+} from '../../reference/aiworkflow/src/editor/model.js';
 import { validateFlow } from '../../shared/src/validate.js';
 import type { GateNode, SubagentNode } from '../../shared/src/types.js';
 

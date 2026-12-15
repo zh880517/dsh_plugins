@@ -4,21 +4,21 @@
 
 ## 目标
 
-修 `plugins/aiworkflow/src/editor/` 下的编辑交互问题（拖拽 / 连线 / 属性面板 / 分支条件 / 保存校验等）。
+修 `reference/aiworkflow/src/editor/` 下的编辑交互问题（拖拽 / 连线 / 属性面板 / 分支条件 / 保存校验等）。
 插件已 profile 级安装，**不用重装**；改完构建 + 重载即可看到效果。
 
 ## 文件地图
 
 | 文件 | 职责 |
 |---|---|
-| `plugins/aiworkflow/src/editor/page.tsx` | 页面壳：流程库（列出/新建/删除）→ 画布编辑器；保存、错误横幅、返回会话；撤销/重做历史、复制粘贴、右键菜单接线、快捷键 |
-| `plugins/aiworkflow/src/editor/canvas.tsx` | React Flow 画布（provider / fitView / Background / Controls）；节点类型 `wf`；右键与拖动回调；视口中心 API |
-| `plugins/aiworkflow/src/editor/menu.tsx` | 画布右键菜单（创建节点 / 复制 / 粘贴 / 删除 / 设为入口），视口坐标 + 贴边翻转 |
-| `plugins/aiworkflow/src/editor/model.ts` | DSL ⇄ 画布映射：`canvasOf` / `buildFlow` / `makeNode` / `typeLabel` |
-| `plugins/aiworkflow/src/editor/inspector.tsx` | 右侧属性面板：分区标题 + 加粗字段名 + 独立灰色说明；按节点类型给字段、多出边时编辑分支条件、设入口、删除节点 |
-| `plugins/aiworkflow/src/editor/api.ts` | 前端 HTTP：`GET/PUT/DELETE /aiworkflow/flows[/:id]` |
-| `plugins/aiworkflow/src/editor/styles.ts` | `.wf-*` 样式，只用 `--dsw-alias-*` token |
-| `plugins/aiworkflow/src/client.tsx` | 注册侧栏页签 `aiworkflow` + 主面板 `main.key='aiworkflow'` |
+| `reference/aiworkflow/src/editor/page.tsx` | 页面壳：流程库（列出/新建/删除）→ 画布编辑器；保存、错误横幅、返回会话；撤销/重做历史、复制粘贴、右键菜单接线、快捷键 |
+| `reference/aiworkflow/src/editor/canvas.tsx` | React Flow 画布（provider / fitView / Background / Controls）；节点类型 `wf`；右键与拖动回调；视口中心 API |
+| `reference/aiworkflow/src/editor/menu.tsx` | 画布右键菜单（创建节点 / 复制 / 粘贴 / 删除 / 设为入口），视口坐标 + 贴边翻转 |
+| `reference/aiworkflow/src/editor/model.ts` | DSL ⇄ 画布映射：`canvasOf` / `buildFlow` / `makeNode` / `typeLabel` |
+| `reference/aiworkflow/src/editor/inspector.tsx` | 右侧属性面板：分区标题 + 加粗字段名 + 独立灰色说明；按节点类型给字段、多出边时编辑分支条件、设入口、删除节点 |
+| `reference/aiworkflow/src/editor/api.ts` | 前端 HTTP：`GET/PUT/DELETE /aiworkflow/flows[/:id]` |
+| `reference/aiworkflow/src/editor/styles.ts` | `.wf-*` 样式，只用 `--dsw-alias-*` token |
+| `reference/aiworkflow/src/client.tsx` | 注册侧栏页签 `aiworkflow` + 主面板 `main.key='aiworkflow'` |
 
 ## 构建 / 重载 / 验证
 

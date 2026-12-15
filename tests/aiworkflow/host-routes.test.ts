@@ -5,8 +5,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { Readable } from 'node:stream';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { apply } from '../../plugins/aiworkflow/src/host.js';
-import { closeDatabase } from '../../plugins/aiworkflow/src/db.js';
+import { apply } from '../../reference/aiworkflow/src/host.js';
+import { closeDatabase } from '../../reference/aiworkflow/src/db.js';
 
 interface Mounted {
   handler: (req: unknown, res: unknown) => Promise<void>;

@@ -10,55 +10,6 @@
   },
   "plugins": [
     {
-      "name": "@aiworkflow/dsh-plugin",
-      "title": {
-        "en": "aiworkflow",
-        "zh": "AI 工作流"
-      },
-      "description": {
-        "en": "Run aiworkflow flows in a DSH session, watch the run graph, and edit flows on a canvas.",
-        "zh": "在 DSH 会话里发起 aiworkflow 流程、查看运行图，并在画布上编辑流程图。"
-      },
-      "icon": "../plugins/aiworkflow/icon.svg",
-      "author": "zh880517",
-      "homepage": "https://github.com/zh880517/dsh_plugins",
-      "repository": {
-        "url": "https://github.com/zh880517/dsh_plugins",
-        "directory": "plugins/aiworkflow"
-      },
-      "metadata": {
-        "keywords": [
-          "workflow",
-          "flowchart",
-          "agent",
-          "dsh",
-          "editor"
-        ]
-      },
-      "versions": [
-        {
-          "version": "0.1.5",
-          "publishTimestamp": 1797301631,
-          "source": {
-            "type": "git",
-            "url": "https://github.com/zh880517/dsh_plugins",
-            "commit": "2bbf8ba076bb18a143cc79b1c9708b51dedfc579",
-            "path": "plugins/aiworkflow"
-          }
-        },
-        {
-          "version": "0.1.4",
-          "publishTimestamp": 1793330218,
-          "source": {
-            "type": "git",
-            "url": "https://github.com/zh880517/AIWorkFlow",
-            "commit": "dc5faf6edc10f568281ed03634086b9815458066",
-            "path": "plugins/aiworkflow"
-          }
-        }
-      ]
-    },
-    {
       "name": "@handoff/dsh-plugin",
       "title": {
         "en": "handoff",
