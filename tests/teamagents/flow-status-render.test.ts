@@ -93,6 +93,7 @@ function flowView(overrides: Partial<FlowView> = {}): FlowView {
     branches: [],
     outputs: [],
     nodeOrder: NODES,
+    startNodeId: 'n1',
     visitCounts: { n1: 1, n2: 1, n3: 1 },
     loopCount: 0,
     pending: false,
@@ -138,7 +139,15 @@ const ENDABLE: NodeStatus[] = ['waiting_dispatch', 'running', 'waiting_branch', 
 
 describe('八态文案与 tone（§9.2 逐态一条）', () => {
   it('idle：未开始 / tone=idle / 灰点无计时 / 结束按钮置灰 / 步号位显示「尚未开始」', () => {
-    const flow = flowView({ nodeId: null, nodeTitle: null, nodeIndex: 0, nodeStatus: 'idle', nodeStartedAt: null, visitCounts: {} });
+    const flow = flowView({
+      nodeId: null,
+      nodeTitle: null,
+      nodeIndex: 0,
+      nodeStatus: 'idle',
+      nodeStartedAt: null,
+      startedAt: null,
+      visitCounts: {},
+    });
     const vm = vmOf(flow);
     expect(vm.statusText).toBe('未开始');
     expect(vm.tone).toBe('idle');
@@ -317,14 +326,14 @@ describe('八态文案与 tone（§9.2 逐态一条）', () => {
 // —————————————————————————— 轨道 ——————————————————————————
 
 describe('轨道符号序列（§9.1 规则）', () => {
-  it('回边：访问次数 > 1 → ↺ + 次数（当前节点与非当前节点同口径）', () => {
+  it('已执行的节点（非当前）即使访问次数 > 1 也保持 ✓，并在标题后显示 ×次数（§41）', () => {
     const flow = flowView({ visitCounts: { n1: 1, n2: 2, n3: 1 } });
     const vm = vmOf(flow);
-    expect(vm.track.map((item) => `${item.symbol}${item.count > 0 ? item.count : ''}`)).toEqual(['✓', '↺2', '◉', '○', '○']);
+    expect(vm.track.map((item) => `${item.symbol}${item.count > 0 ? item.count : ''}`)).toEqual(['✓', '✓2', '◉', '○', '○']);
     const html = renderBar(flow);
-    // 次数渲染成独立小字（符号 + 计数两段）
-    expect(html).toContain('<span class="ta-flow-step-symbol" data-tone="loop" aria-hidden="true">↺</span>');
-    expect(html).toContain('<span class="ta-flow-step-count">2</span>');
+    // 次数渲染成独立小字（×2），做过的节点保持勾 + 绿色
+    expect(html).toContain('<span class="ta-flow-step-symbol" data-tone="done" aria-hidden="true">✓</span>');
+    expect(html).toContain('<span class="ta-flow-step-count">×2</span>');
   });
 
   it('出错：当前节点有角色处于 error → ! （failed 的第二层兜底）', () => {
@@ -379,10 +388,10 @@ describe('轨道符号序列（§9.1 规则）', () => {
     expect(renderBar(flow)).toContain('data-current="true"');
   });
 
-  it('卡住态优先于回边：重跑第二圈的节点若在等分支，仍显示 ⏸', () => {
+  it('卡住态优先于回边：重跑第二圈的节点若在等分支，仍显示 ⏸ 并带次数；非当前已执行节点仍是 ✓2', () => {
     const flow = flowView({ nodeStatus: 'waiting_branch', visitCounts: { n1: 1, n2: 2, n3: 2 } });
-    expect(vmOf(flow).track[2]).toMatchObject({ symbol: '⏸' });
-    expect(vmOf(flow).track[1]).toMatchObject({ symbol: '↺', count: 2 });
+    expect(vmOf(flow).track[2]).toMatchObject({ symbol: '⏸', count: 2 });
+    expect(vmOf(flow).track[1]).toMatchObject({ symbol: '✓', count: 2, tone: 'done' });
   });
 
   it('当前项高亮（data-current）与 title「第 k 步 · 标题 · 状态」；轨道只读（不是按钮）', () => {
@@ -407,11 +416,48 @@ describe('轨道符号序列（§9.1 规则）', () => {
     const running = renderBar(flowView());
     expect(running).toContain('title="第 4 步 · 代码审查 · 未到"');
     expect(running).not.toContain('第 4 步 · 代码审查 · 未开始');
-    // 回边项播「回边重试」；出错项复用成员状态词「出错」
-    expect(renderBar(flowView({ visitCounts: { n1: 1, n2: 2, n3: 1 } }))).toContain('第 2 步 · 方案细化 · 回边重试');
+    // 已执行且访问过多次的节点播「已完成 ×2」；出错项复用成员状态词「出错」
+    expect(renderBar(flowView({ visitCounts: { n1: 1, n2: 2, n3: 1 } }))).toContain('第 2 步 · 方案细化 · 已完成 ×2');
     expect(
       renderBar(flowView({ roles: [{ roleId: 'r1', name: '代码开发', keepSession: false, memberStatus: 'error' }] })),
     ).toContain('第 3 步 · 代码开发 · 出错');
+  });
+
+  it('开始节点：流程已启动后即使 visitCounts 没有它，也显示 ✓（引擎不进入 start，靠 startedAt + startNodeId）', () => {
+    // Host 真实快照里 start 永远没有 visitCount（startFlow 直接进入后继）
+    const flow = flowView({
+      startNodeId: 'n1',
+      startedAt: isoAgo(1000),
+      nodeId: 'n2',
+      nodeTitle: '方案细化',
+      nodeIndex: 2,
+      visitCounts: { n2: 1 },
+    });
+    expect(vmOf(flow).track.map((item) => item.symbol)).toEqual(['✓', '◉', '○', '○', '○']);
+    // 未启动（idle）仍保持 ○；旧快照缺 startNodeId 时也不臆造 ✓
+    const idle = flowView({
+      startNodeId: 'n1',
+      startedAt: null,
+      nodeId: null,
+      nodeTitle: null,
+      nodeIndex: 0,
+      nodeStatus: 'idle',
+      nodeStartedAt: null,
+      visitCounts: {},
+    });
+    expect(vmOf(idle).track.map((item) => item.symbol)).toEqual(['○', '○', '○', '○', '○']);
+    const legacy = flowView({ startNodeId: undefined, startedAt: isoAgo(1000), nodeId: 'n2', visitCounts: { n2: 1 } });
+    expect(vmOf(legacy).track[0]?.symbol).toBe('○');
+  });
+
+  it('执行次数在各状态都保留：已结束的 ✓ / 等待分支 ⏸ / 失败 ! 都带 count（§41）', () => {
+    const ended = flowView({ nodeStatus: 'ended', endReason: 'end-node', visitCounts: { n1: 1, n2: 2, n3: 1 } });
+    expect(vmOf(ended).track.map((item) => item.count)).toEqual([0, 2, 0, 0, 0]);
+    expect(vmOf(ended).track[1]).toMatchObject({ symbol: '✓', count: 2 });
+    const failed = flowView({ visitCounts: { n1: 1, n2: 2, n3: 1 }, failedNodes: ['n2'] });
+    expect(vmOf(failed).track[1]).toMatchObject({ symbol: '!', count: 2 });
+    const waiting = flowView({ nodeStatus: 'waiting_branch', visitCounts: { n1: 1, n2: 2, n3: 2 } });
+    expect(vmOf(waiting).track[2]).toMatchObject({ symbol: '⏸', count: 2 });
   });
 
   it('>8 节点才开横向滚动（data-scroll）', () => {

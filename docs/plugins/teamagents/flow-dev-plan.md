@@ -409,6 +409,7 @@ export type RoomFlowView =
       branches: Array<{ key: string; label: string | null; description: string | null; isDefault: boolean }>;
       outputs: Array<{ roleName: string; content: string; ts: string }>; // 本节点内各角色最后一条产出
       nodeOrder: Array<{ id: string; title: string }>;   // 轨道渲染顺序（= graph.nodes 顺序）
+      startNodeId: string | null;    // v1.15.4：图里 start 节点 id（轨道标已执行；旧 Host 可缺）
       visitCounts: Record<string, number>;
       loopCount: number;
       pending: boolean;              // = nodeStatus==='waiting_branch'
@@ -773,12 +774,14 @@ export interface FlowStatusVM {
 export function deriveFlowStatus(flow: RoomFlowView, now: number, t: Translate): FlowStatusVM;
 ```
 
-- 轨道推导：按 `graph` 节点顺序（视图需带 `nodeOrder: Array<{id,title}>`——**补字段**，见 §6.4 增补），每个节点：
+- 轨道推导（v1.15.4 / design §41 修订）：按 `graph` 节点顺序（视图需带 `nodeOrder: Array<{id,title}>`——**补字段**，见 §6.4 增补），每个节点：
   - `id === nodeId && status==='running'` → `◉`；`waiting_dispatch` → `◉`（灰）；`waiting_branch` → `⏸`；`paused` → `⏸`；该节点在 `failed` 非空 → `!`
-  - `visitCounts[id] > 1` → `↺` + 次数
-  - 已访问且非当前 → `✓`
-  - 未访问 → `○`
-  - `ended` → 全部已访问 `✓`
+  - 开始节点（`startNodeId`）在流程已启动（`startedAt !== null`）后按已访问展示 `✓`（引擎不进入 start，`visitCounts` 没有它；旧快照缺字段不臆造）
+  - 非当前已访问节点 → `✓`（访问次数 > 1 也保持 ✓，不再画 `↺`）
+  - 当前节点第二圈重跑（`retrying` / `running` + 访问次数 > 1）→ `↺` + 次数（`↺` 只留给当前重试）
+  - `visitCounts[id] > 1` → 轨道标题后显示 `×次数`（所有状态：已完成 / 已结束 / 等待分支 / 暂停 / 失败 / 当前重试）
+  - 未访问（且不是已启动后的 start） → `○`
+  - `ended` → 全部已访问 `✓`（仍带 `×次数`）
 - `ended` 时 `ended.visits = visitOrder.length`（去重后节点数）。
 
 > §6.4 的 `nodeOrder` 就是轨道数据源；**不下发整张图**（省流量，也让状态条与编辑器解耦）。
@@ -1525,3 +1528,15 @@ protocol.handle('dsh-app', (request) => {
 | 6 | 测试 3：静态流程协议（替代通用派发 + 不含「自己答还是派成员」）；动态 provider 走过 未开始 → 执行中 → 等待分支 → 已结束；坏图提示；既有普通组字符串级守门不改 | `tests/teamagents/lead-flow-prompt.test.ts` |
 
 **根因**：2026-12-15 `session-129c5377…` 的房间流程从未 start（`flow_run=''`、8 成员全 `not_started`），主 Agent（Lead）以章程结尾「派发协议是引导不是约束」为据决定自己读仓库实现。修复只改注入面：静态编排协议 + 动态运行态段（§40）。
+
+## v1.15.4 节点轨道：已执行状态与执行次数（§41 / D95，已实施）
+
+| # | 改动 | 落点 |
+|---|---|---|
+| 1 | 视图契约加可选 `startNodeId`（Host flowSnapshot 填图里 start 节点 id） | `src/flow.ts` |
+| 2 | 开始节点：`startedAt !== null` 且是 start 时轨道显示 `✓`（引擎不进入 start、visitCounts 无它；旧快照缺字段仍 ○） | `src/ui/flow-status.ts:trackOf` |
+| 3 | 已执行节点统一 `✓`：非当前节点访问 >1 不再画 `↺`（`↺` 只留给当前节点第二圈重跑） | `src/ui/flow-status.ts` |
+| 4 | 执行次数：`visitCounts > 1` 在所有状态都显示 `×N`（✓ / ⏸ / ! / ended / 当前重试），tooltip 同步 | `src/ui/flow-status.ts`、`src/ui/flow-status-bar.tsx` |
+| 5 | 测试更新与新增：开始节点 ✓、✓×N、各状态保留次数、旧快照缺字段不变；flow-engine 断言 startNodeId | `tests/teamagents/flow-status-render.test.ts`、`flow-engine.test.ts` |
+
+**范围**：纯展示层（状态条），不改流程引擎、`flow_run` 存储、`ended.visits` 计数口径；`npm run check` 四门通过。

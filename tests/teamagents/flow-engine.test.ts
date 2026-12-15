@@ -497,6 +497,8 @@ describe('start 与并行派发', () => {
     expect(snapshot.task).toBe('做登录页');
     expect(snapshot.startedAt).not.toBeNull();
     expect(snapshot.pending).toBe(false);
+    // §41：start 本身不会被进入（visitCounts 没它），视图额外给出 startNodeId 供轨道展示已执行
+    expect(snapshot.startNodeId).toBe('s1');
 
     // 每个角色一次 dispatch，任务文本 = prompt + 标题 + 出口说明
     expect(fixture.flow.calls).toHaveLength(2);
