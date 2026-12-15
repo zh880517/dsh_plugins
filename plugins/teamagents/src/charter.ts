@@ -11,6 +11,14 @@
 import { flowStatusLabel, type FlowExitView, type FlowPosition } from './flow.js';
 import type { LeadRoom, RoomMemberSnapshot } from './rooms.js';
 
+/** 流程任务组 Lead 注入所需的运行态视图（lead-scope.ts 每次装配用 flowSnapshot/flowPosition 构造） */
+export interface LeadFlowView {
+  /** 房间流程视图（必定是 flow 分支） */
+  view: FlowPosition['view'];
+  /** 当前节点的出口（未进入节点时为空） */
+  exits: FlowExitView[];
+}
+
 /** 章程头（房间与角色身份声明） */
 export function roomTitle(teamName: string | null): string {
   return teamName === null ? '手选角色阵容' : teamName;
@@ -52,10 +60,100 @@ function teamPromptOf(room: { teamPrompt?: string | null }): string | null {
   return typeof room.teamPrompt === 'string' && room.teamPrompt !== '' ? room.teamPrompt : null;
 }
 
+/** 流程结束原因的中文标签（Lead 流程段用；未知值原样返回） */
+function endReasonLabel(reason: string | null): string {
+  switch (reason) {
+    case 'end-node':
+      return '到达结束节点';
+    case 'stopped':
+      return '手动停止';
+    case 'broken-graph':
+      return '流程图损坏';
+    default:
+      return reason ?? '未知';
+  }
+}
+
+/**
+ * 流程任务组的 Lead 编排协议（静态段，§40）：替代普通组的「自己答还是派成员」——
+ * 流程组的执行必须走流程节点，Lead 负责 start / 等待结算 / decide，不允许自己实现任务绕过流程。
+ */
+function flowLeadProtocol(flow: LeadFlowView): string[] {
+  const view = flow.view;
+  const nodeList =
+    view.nodeOrder.length === 0
+      ? '（空）'
+      : view.nodeOrder.map((node, index) => `${index + 1}. ${node.title}`).join(' → ');
+  const lines = [
+    '流程任务组 · 编排协议：',
+    `- 本房间是流程任务组${view.groupName === '' ? '' : `「${view.groupName}」`}（${view.nodeCount} 节点）：${nodeList}`,
+    "- 流程由你启动：收到需要执行的任务后，第一件事是调用 teamagents_flow_run({action:'start', task})（task 用 1–500 字描述这一轮目标，不必先读完仓库）；启动前不要自己设计/实现，也不要用原生 subagent 绕过流程。",
+    '- 流程启动后，当前节点绑定的角色由 Host 自动派发并行开工：你负责编排与验收——等待成员结算通知；需要时用 teamagents_flow_run({action:"status"}) 看本步提示词与成员产出；多出口节点用 teamagents_flow_run({action:"decide", branch}) 选分支。',
+    '- 流程运行中不要自己实现任务，不要用原生 subagent / 直接改文件替代节点角色，也不要用 teamagents_dispatch 绕过节点自由派发（流程锁只允许当前节点角色）。',
+    '- 只有纯对话问题（状态/配置/闲聊）可以直接回答；需要动手执行的任务必须走流程节点。需要汇报进展或澄清用 teamagents_post({content})；成员完成会以原生结算通知回到你这里；用户 @成员 的消息会直接转投给该成员处理，不需要你中转。',
+  ];
+  if (!view.graphOk) {
+    lines.push(
+      `- 注意：流程图当前不合法（${view.graphError ?? '校验未通过'}）；先修图（teamagents_flow validate）再 start，不要绕开流程自己实现任务。`,
+    );
+  }
+  return lines;
+}
+
+/**
+ * 流程运行态段（动态段，§40）：lead-scope 以 systemPrompt.section 的 text provider 注册，
+ * 每次装配 system prompt 时重算——流程未开始时明确要求先 flow_run start，运行中给出当前
+ * 节点与下一步（等结算 / decide），已结束时提示下一轮再 start。
+ */
+export function renderLeadFlowSection(flow: LeadFlowView): string {
+  const view = flow.view;
+  const lines: string[] = ['[流程运行态 · Host 注入]'];
+  if (!view.graphOk) {
+    lines.push(`流程图当前不合法：${view.graphError ?? '校验未通过'}`);
+    lines.push(
+      '下一步：先用 teamagents_flow validate / 编辑修好图，再调用 teamagents_flow_run({action:"start", task}) 启动；不要绕过流程自己实现任务。',
+    );
+    return lines.join('\n');
+  }
+  if (view.startedAt === null) {
+    lines.push('流程状态：未开始（当前没有进行中的 run）。');
+    lines.push(
+      '下一步：收到需要执行的任务时，先调用 teamagents_flow_run({action:"start", task}) 启动这一轮；启动前不要自己实现任务，也不要用 subagent 或 teamagents_dispatch 绕过流程。',
+    );
+    return lines.join('\n');
+  }
+  if (view.nodeStatus === 'ended' || view.endReason !== null) {
+    lines.push(`流程状态：已结束（${endReasonLabel(view.endReason)}）；上一轮任务：${view.task === '' ? '未命名' : view.task}。`);
+    lines.push('下一步：需要跑下一轮时先调用 teamagents_flow_run({action:"start", task})；本轮结果可直接向用户汇报。');
+    return lines.join('\n');
+  }
+  const title = view.nodeTitle ?? view.nodeId ?? '（未进入节点）';
+  lines.push(`当前节点：第 ${view.nodeIndex}/${view.nodeCount} 步 · ${title}（${flowStatusLabel(view.nodeStatus)}）`);
+  if (view.task !== '') lines.push(`本轮任务：${view.task}`);
+  if (view.pauseReason !== null) lines.push(`暂停原因：${view.pauseReason}`);
+  if (view.nodeStatus === 'waiting_branch') {
+    const exits = flow.exits.length === 0 ? '（无）' : flow.exits.map(exitLineOf).join(' · ');
+    lines.push(`出口：${exits}`);
+    lines.push(
+      '下一步：读本步提示词、成员产出与各出口说明，调用 teamagents_flow_run({action:"decide", branch, reason?}) 选择分支；不要自己实现任务。',
+    );
+  } else if (view.nodeStatus === 'paused') {
+    lines.push('下一步：流程已暂停（看上面的暂停原因）；修正或结束后用 teamagents_flow_run({action:"stop"}) 收尾再 start。');
+  } else {
+    lines.push(
+      '下一步：等待节点成员结算（完成通知会回到你这里）；需要本步提示词/成员产出/出口时用 teamagents_flow_run({action:"status"}) 查看；不要自己实现任务、不要绕过节点派发。',
+    );
+  }
+  return lines.join('\n');
+}
+
 /**
  * Lead 章程全文：身份声明 + 名册 + 派发协议 + 状态恢复通道 + 原生能力声明。
  * §6.1 要点全部落进文本：room_context/roster 是状态恢复通道、上下文被压缩后先调
  * room_context 恢复现场、你仍有全部原生能力。
+ * §40（v1.15.3）：传入 `flow`（流程任务组）时用「流程任务组 · 编排协议」替代普通组的
+ * 「自己答还是派成员」派发协议，并把结尾的「引导不是约束」改为流程任务的硬约束；
+ * 不传 `flow` 时输出与升级前逐字一致（普通组/旧房间零变化）。
  */
 export function renderLeadCharter(
   room: {
@@ -66,6 +164,7 @@ export function renderLeadCharter(
     teamPrompt?: string | null;
   },
   members: Array<RoomMemberSnapshot & { roleId: string }>,
+  flow?: LeadFlowView,
 ): string {
   const scratchDir = scratchDirOf(room);
   const lines: string[] = [
@@ -92,21 +191,33 @@ export function renderLeadCharter(
   if (teamPrompt !== null) {
     lines.push('', '团队约定（分组级 · Host 注入）：', teamPrompt);
   }
+  lines.push('');
+  if (flow === undefined) {
+    lines.push(
+      '派发协议：',
+      '- 收到用户任务先判断「自己答」还是「派成员」：直接对话的问题就自己答；需要角色专属视角、并行推进或大量独立工作时派给成员。',
+      '- 用 teamagents_dispatch({role, task, context?}) 派发或追加任务；首次派发会把该成员拉起入群（惰性创建，不占闲余量）。',
+      '- 派发后在群里用 teamagents_post({content}) 汇报进度、澄清、汇总或收尾；成员完成会以原生结算通知回到你这里，由你决定下一步。',
+      '- 用户 @成员 的消息会直接转投给该成员处理，不需要你中转；无 @ 与 @Lead 的消息由你应答。',
+    );
+  } else {
+    lines.push(...flowLeadProtocol(flow));
+  }
   lines.push(
-    '',
-    '派发协议：',
-    '- 收到用户任务先判断「自己答」还是「派成员」：直接对话的问题就自己答；需要角色专属视角、并行推进或大量独立工作时派给成员。',
-    '- 用 teamagents_dispatch({role, task, context?}) 派发或追加任务；首次派发会把该成员拉起入群（惰性创建，不占闲余量）。',
-    '- 派发后在群里用 teamagents_post({content}) 汇报进度、澄清、汇总或收尾；成员完成会以原生结算通知回到你这里，由你决定下一步。',
-    '- 用户 @成员 的消息会直接转投给该成员处理，不需要你中转；无 @ 与 @Lead 的消息由你应答。',
     '',
     '状态恢复通道（你的外部记忆，比你的上下文更持久）：',
     '- teamagents_roster：名册 + 各成员状态 + 每人最近一条消息摘要。',
     '- teamagents_room_context({limit?})：最近 N 条群消息。',
     '- 你的上下文被压缩后，先调 teamagents_room_context 恢复现场，再继续编排。',
     '',
-    '你仍有全部原生能力：subagent、send_message、工具调用、文件读写照旧可用；TeamAgents 的派发协议是引导不是约束。',
   );
+  if (flow === undefined) {
+    lines.push('你仍有全部原生能力：subagent、send_message、工具调用、文件读写照旧可用；TeamAgents 的派发协议是引导不是约束。');
+  } else {
+    lines.push(
+      '你仍有全部原生能力：subagent、send_message、工具调用、文件读写照旧可用；但在流程任务组里，执行类任务必须通过流程节点角色完成（先 start 流程），不要把「派发是引导不是约束」当作绕过流程自己干的理由。',
+    );
+  }
   return lines.join('\n');
 }
 

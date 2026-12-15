@@ -105,6 +105,7 @@ export const GUIDE_SECTIONS: readonly GuideSection[] = [
       '12 条校验（违反任何一条都写不进去）：唯一 start；start 无入边；end 无出边；start 恰 1 出边；agent 恰 1 出边；非 end 必有出口；非 start 必有入口；同源分支键唯一；非 end 恰 1 默认出口且键为 default；agent ≥1 启用角色（decision/start/end 不绑角色）；可达性与「能到 end」；规模 ≤40 节点 / 80 边；另有：agent/decision 提示词非空、多出口非默认边有说明、不能自连。',
       '',
       '运行时：单出边节点结算后**自动前进**；多出口进入「等待分支」，由 Lead 读提示词 + 成员产出 + 分支说明后 decide。手动 dispatch 只能派当前节点绑定的角色（@ 不受限）。',
+      '房间里的流程由 Lead（主 Agent）启动：teamagents_flow_run({action:"start", task})；未启动时状态条显示「未开始」。Lead 章程要求收到执行任务先 start，运行中不要自己实现任务。',
       '',
       '坐标 position 只是画布位置，不参与校验；用 layout 自动排。',
     ].join('\n'),

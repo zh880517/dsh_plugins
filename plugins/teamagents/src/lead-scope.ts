@@ -11,7 +11,11 @@
 //   （幂等，防 agent 重建后旧 disposer 悬空——startup/resume/clear/compact 全触发源
 //   都经 agent/created 重挂）；attachAgentIfRoom 是 agent/created 的过滤入口（在 rooms
 //   的挂、不在的不挂）。
-import { renderLeadCharter } from './charter.js';
+// - v1.15.3（§40）：流程任务组额外挂静态流程编排协议（写进 Lead 章程）与动态「流程运行态」
+//   段（systemPrompt.section 的 text provider，每次装配重读 flowSnapshot）——流程未开始时
+//   明确要求先 teamagents_flow_run start，运行中提示当前节点/下一步；普通组不挂该段。
+import { renderLeadCharter, renderLeadFlowSection, type LeadFlowView } from './charter.js';
+import { flowPosition, flowSnapshot } from './flow.js';
 import type { LeadRoom } from './rooms.js';
 import { createPreStepRouter, type PreStepHandler, type PreStepRouteDeps } from './route.js';
 
@@ -32,7 +36,7 @@ export interface LeadAgent {
     effect(fn: () => unknown): () => void;
     on(event: 'agent/pre-step', handler: PreStepHandler, options?: { prepend?: boolean }): () => void;
     systemPrompt: {
-      section(input: { name: string; order: number; text: string }): () => void;
+      section(input: { name: string; order: number; text: string | (() => string) }): () => void;
       getSectionOrder(name: string): number;
     };
   };
@@ -45,6 +49,25 @@ export interface LeadScopeDeps {
 
 /** 章程段名（agent scope 内注册；与其它段以 name 区分，同名重复注册会抛错——幂等由 registry 保证） */
 const CHARTER_SECTION_NAME = 'teamagents:lead-charter';
+/** 流程运行态段名（仅流程任务组；`text` 是 provider，每次装配重算） */
+const LEAD_FLOW_SECTION_NAME = 'teamagents:lead-flow';
+
+/**
+ * 读房间最新流程态（§40；每次装配 system prompt 时调用）：普通组、DB 异常、图快照读不出
+ * 一律返回 undefined（章程渲染绝不能让 prompt 装配失败）。运行态类型由 flowSnapshot 的
+ * flow 分支保证；exits 由 flowPosition 补目标节点标题（未进入节点时为空）。
+ */
+function readLeadFlow(sessionId: string, deps: LeadScopeDeps): LeadFlowView | undefined {
+  try {
+    const db = deps.route.openDb();
+    const view = flowSnapshot(db, sessionId);
+    if (view.kind !== 'flow') return undefined;
+    const position = flowPosition(db, sessionId);
+    return { view, exits: position?.exits ?? [] };
+  } catch {
+    return undefined;
+  }
+}
 
 /**
  * 把章程段与 pre-step @ 路由挂到 live Agent（设计 §6.1：同 disposer 生命周期）。
@@ -52,18 +75,40 @@ const CHARTER_SECTION_NAME = 'teamagents:lead-charter';
  */
 export function attachLeadScope(agent: LeadAgent, room: LeadRoom, deps: LeadScopeDeps): () => void {
   const router = createPreStepRouter(deps.route);
+  const flowAtAttach = readLeadFlow(room.sessionId, deps);
+  const sectionOrder = agent.ctx.systemPrompt.getSectionOrder('TEAM_POLICY');
   const disposeSection = agent.ctx.effect(() =>
     agent.ctx.systemPrompt.section({
       name: CHARTER_SECTION_NAME,
       // 槽位按源码核实：TEAM_POLICY 是宿主为中心分配的团队协作段位（SECTION_ORDERS，
       // dsh-system-prompt/src/index.ts:136-173；Agent Teams 的 team:policy 同位）。
-      order: agent.ctx.systemPrompt.getSectionOrder('TEAM_POLICY'),
-      text: renderLeadCharter(room, room.members),
+      order: sectionOrder,
+      // 静态章程：流程组注入「流程任务组 · 编排协议」（§40）；普通组与升级前逐字一致
+      text: renderLeadCharter(room, room.members, flowAtAttach),
     }),
   );
+  // 动态「流程运行态」段：仅流程任务组（room.flowGraph 快照非空）注册；text provider 每次
+  // 装配重读 flowSnapshot → 流程 start/节点推进后无需重挂章程，模型下一步就拿到新状态。
+  let disposeFlowSection: (() => void) | undefined;
+  if (typeof room.flowGraph === 'string' && room.flowGraph !== '') {
+    disposeFlowSection = agent.ctx.effect(() =>
+      agent.ctx.systemPrompt.section({
+        name: LEAD_FLOW_SECTION_NAME,
+        order: sectionOrder + 1,
+        text: () => {
+          const flow = readLeadFlow(room.sessionId, deps);
+          // DB 暂时不可用/房间已不存在：给一句自恢复提示而不是空段（空段会触发宿主退休通知）
+          return flow === undefined
+            ? '[流程运行态 · Host 注入]\n流程状态暂时读不到；先调用 teamagents_flow_run({action:"status"}) 确认当前节点再行动。'
+            : renderLeadFlowSection(flow);
+        },
+      }),
+    );
+  }
   const disposePreStep = agent.ctx.on('agent/pre-step', router);
   return () => {
     disposeSection();
+    disposeFlowSection?.();
     disposePreStep();
   };
 }

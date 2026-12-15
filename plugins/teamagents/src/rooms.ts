@@ -77,6 +77,11 @@ export interface LeadRoom {
   teamName: string | null;
   scratchDir: string | null;
   /**
+   * 流程任务组开房快照（v1.14 起；plain 房间与旧房间为 ''）。lead-scope 用它判断是否
+   * 挂流程组专用章程段（§40）；渲染所需的运行态每次装配另读 flowSnapshot。
+   */
+  flowGraph?: string;
+  /**
    * 分组级团队约定快照（M16 / D71，设计 §26.2）：enable 按 teamId 开启时复制 `teams.prompt`，
    * 手选 roleIds 开启为 `''`；旧房间由迁移 v10 回填空串。`''` = 无约定（章程零注入）。
    */
@@ -253,6 +258,7 @@ export function loadLeadRoom(db: SqlDatabase, sessionId: string): LeadRoom | und
     sessionId: row.id,
     teamName: row.team_name,
     scratchDir: row.scratch_dir,
+    flowGraph: typeof row.flow_graph === 'string' ? row.flow_graph : '',
     // M16 / D71：NOT NULL DEFAULT '' 列；防御式归一，旧 fixture/旧库都不会读到 undefined
     teamPrompt: typeof row.team_prompt === 'string' ? row.team_prompt : '',
     members: listRoomMemberRows(db, row.id).map((member) => ({

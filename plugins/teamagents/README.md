@@ -11,6 +11,8 @@ DeepSeek Harness 插件：角色化多 Agent 协作。预定义角色（Agent �
   节点有 >1 条出口时由 Lead 读「提示词 + 成员产出 + 各出口说明」调 `teamagents_flow_run` 的 `decide` 推进，
   出边 =1 自动前进；默认出口兜底未知/空分支，回边不限次数；运行中只有当前节点绑定的角色能被
   `teamagents_dispatch` 派发（派发闸门），坏图自动降级为普通组。
+  房间开启后 Lead（房间主 Agent）章程会要求先 `teamagents_flow_run({action:'start', task})` 启动，
+  并每步注入当前节点/下一步的流程运行态（v1.15.3）。
 
 共同能力：角色库（**Agent preset 绑定**：角色专属工具与技能；8 个内置卡通头像 + 颜色染色）、
 团队约定（≤4000 字符，开房时注入 Lead 与每个成员章程）、`@` 定向路由与成员间 mention、
