@@ -310,6 +310,7 @@ npm run release:plugin -- --only teamagents   # 构建 → 提交 → 刷新市�
 
 - 架构与关键决策：[design.md](./design.md)
 - 流程任务的交互稿：[flow-ux.md](./flow-ux.md)；开发案：[flow-dev-plan.md](./flow-dev-plan.md)
+- 流程故障恢复与通信优化开发案（待实施，v1.16+）：[flow-optimization-dev-plan.md](./flow-optimization-dev-plan.md)
 - 仓库文档规则与插件索引：[docs/README.md](../../README.md)
 - 根目录插件表：[README.md](../../../README.md)
 - 插件源码与包内短版说明：[plugins/teamagents/README.md](../../../plugins/teamagents/README.md)
