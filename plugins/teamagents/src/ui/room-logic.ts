@@ -252,7 +252,8 @@ function readCount(value: unknown): number | null {
  * - **核心字段**缺失或类型不对（groupName/graphOk/nodeId/nodeIndex/nodeCount/nodeStatus/
  *   nodeOrder/visitCounts/roles/branches/pending/loopCount）→ `{kind:'plain'}`：状态条宁可
  *   整块不渲染，也不拿半截数据画轨道（节点推进会错位、进度会撒谎）；
- * - **展示型字段**（nodeTitle/graphError/三个时间戳/endReason/nodePrompt/task/outputs）缺失或
+ * - **展示型字段**（nodeTitle/graphError/三个时间戳/endReason/nodePrompt/task/outputs/
+ *   startNodeId）缺失或
  *   类型不对按空值归一——它们不影响推进的正确性；
  * - M28-7 新增的 `pauseReason` / `failedNodes` 同样按展示型容错：缺失 → `null` / `[]`，
  *   **不**整包降级（v1.13 快照 / 旧 Host 仍能画状态条，只是暂停 tooltip 与 `!` 退化）；
@@ -358,6 +359,9 @@ export function parseRoomFlowView(raw: unknown): RoomFlowView {
     branches,
     outputs,
     nodeOrder,
+    // v1.15.4 / §41：开始节点 id 是轨道展示字段；这里必须透传，否则 Host 已下发也会被
+    // 客户端解析器丢掉，导致流程启动后开始节点仍画 ○（v1.15.5 修正）。旧 Host 缺字段 → null。
+    startNodeId: readString(raw.startNodeId),
     visitCounts,
     loopCount,
     pending: raw.pending,

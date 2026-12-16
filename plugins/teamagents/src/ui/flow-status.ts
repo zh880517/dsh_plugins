@@ -250,8 +250,8 @@ function statusTextOf(
 
 /**
  * 轨道推导（§9.1，按 `nodeOrder` 顺序）。优先级：
- * 已结束 → 已访问 `✓` / 未访问 `○`；
- * 非结束 → 出错 `!` → 当前卡住态 `⏸` → 当前重试 `↺n`（running + 访问次数 > 1）→ 当前节点
+ * 出错 `!`（含已结束/手动停止的历史失败节点，不能被 `✓` 覆盖）→ 已结束 → 已访问 `✓` /
+ * 未访问 `○`；非结束 → 当前卡住态 `⏸` → 当前重试 `↺n`（running + 访问次数 > 1）→ 当前节点
  * （running/waiting_dispatch 的 `◉`、done 的 `✓`）→ 已访问 `✓` → 未访问 `○`。
  *
  * v1.15.4 / §41 修订：
@@ -279,12 +279,14 @@ function trackOf(
     const repeat = visits > 1 ? visits : 0;
     const isCurrent = node.id === flow.nodeId;
     const base = { id: node.id, title: node.title };
+    // 失败标记优先于结束态：否则手动停止/结束后 `failedNodes` 会被 ended 的 ✓ 掩盖，
+    // 用户只看到「已结束」+ 全绿轨道，看不出哪个节点实际失败过（v1.15.5 / §42）。
+    if (failed.has(node.id)) return { ...base, symbol: '!' as const, tone: 'error' as const, count: repeat };
     if (status === 'ended') {
       return visits > 0
         ? { ...base, symbol: '✓' as const, tone: 'done' as const, count: repeat }
         : { ...base, symbol: '○' as const, tone: 'pending' as const, count: 0 };
     }
-    if (failed.has(node.id)) return { ...base, symbol: '!' as const, tone: 'error' as const, count: repeat };
     // 当前节点的「卡住」态优先：等待分支 / 暂停必须看得见（它们才是要人去处理的），
     // 即使这个节点是回边重跑的第二圈。
     if (isCurrent && (status === 'waiting_branch' || status === 'paused')) {

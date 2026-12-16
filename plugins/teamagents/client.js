@@ -8623,7 +8623,8 @@ function readCount(value) {
 * - **核心字段**缺失或类型不对（groupName/graphOk/nodeId/nodeIndex/nodeCount/nodeStatus/
 *   nodeOrder/visitCounts/roles/branches/pending/loopCount）→ `{kind:'plain'}`：状态条宁可
 *   整块不渲染，也不拿半截数据画轨道（节点推进会错位、进度会撒谎）；
-* - **展示型字段**（nodeTitle/graphError/三个时间戳/endReason/nodePrompt/task/outputs）缺失或
+* - **展示型字段**（nodeTitle/graphError/三个时间戳/endReason/nodePrompt/task/outputs/
+*   startNodeId）缺失或
 *   类型不对按空值归一——它们不影响推进的正确性；
 * - M28-7 新增的 `pauseReason` / `failedNodes` 同样按展示型容错：缺失 → `null` / `[]`，
 *   **不**整包降级（v1.13 快照 / 旧 Host 仍能画状态条，只是暂停 tooltip 与 `!` 退化）；
@@ -8732,6 +8733,7 @@ function parseRoomFlowView(raw) {
 		branches,
 		outputs,
 		nodeOrder,
+		startNodeId: readString(raw.startNodeId),
 		visitCounts,
 		loopCount,
 		pending: raw.pending,
@@ -10127,8 +10129,8 @@ function statusTextOf(status, t, extras) {
 }
 /**
 * 轨道推导（§9.1，按 `nodeOrder` 顺序）。优先级：
-* 已结束 → 已访问 `✓` / 未访问 `○`；
-* 非结束 → 出错 `!` → 当前卡住态 `⏸` → 当前重试 `↺n`（running + 访问次数 > 1）→ 当前节点
+* 出错 `!`（含已结束/手动停止的历史失败节点，不能被 `✓` 覆盖）→ 已结束 → 已访问 `✓` /
+* 未访问 `○`；非结束 → 当前卡住态 `⏸` → 当前重试 `↺n`（running + 访问次数 > 1）→ 当前节点
 * （running/waiting_dispatch 的 `◉`、done 的 `✓`）→ 已访问 `✓` → 未访问 `○`。
 *
 * v1.15.4 / §41 修订：
@@ -10154,6 +10156,12 @@ function trackOf(flow, failed, retryCount) {
 			id: node.id,
 			title: node.title
 		};
+		if (failed.has(node.id)) return {
+			...base,
+			symbol: "!",
+			tone: "error",
+			count: repeat
+		};
 		if (status === "ended") return visits > 0 ? {
 			...base,
 			symbol: "✓",
@@ -10164,12 +10172,6 @@ function trackOf(flow, failed, retryCount) {
 			symbol: "○",
 			tone: "pending",
 			count: 0
-		};
-		if (failed.has(node.id)) return {
-			...base,
-			symbol: "!",
-			tone: "error",
-			count: repeat
 		};
 		if (isCurrent && (status === "waiting_branch" || status === "paused")) return {
 			...base,
