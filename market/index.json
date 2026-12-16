@@ -10,6 +10,46 @@
   },
   "plugins": [
     {
+      "name": "@delete-guard/dsh-plugin",
+      "title": {
+        "en": "Directory delete guard",
+        "zh": "目录删除守卫"
+      },
+      "description": {
+        "en": "Blocks directory deletion on drive C: outside the user's temporary directory: first deny with repair guidance, then require an explicit directories+reason approval request and allow the approved directory tree for the session.",
+        "zh": "拦截对 C 盘目录（用户临时目录除外）的删除：先拒绝并提示 AI 修复，AI 执意执行时必须提交目录和理由申请审批，批准后本会话内该目录树直接放行。"
+      },
+      "icon": "../plugins/delete-guard/icon.svg",
+      "author": "zh880517",
+      "homepage": "https://github.com/zh880517/dsh_plugins",
+      "repository": {
+        "url": "https://github.com/zh880517/dsh_plugins",
+        "directory": "plugins/delete-guard"
+      },
+      "metadata": {
+        "keywords": [
+          "delete",
+          "directory",
+          "guard",
+          "approval",
+          "powershell",
+          "dsh"
+        ]
+      },
+      "versions": [
+        {
+          "version": "0.1.0",
+          "publishTimestamp": 1797408038,
+          "source": {
+            "type": "git",
+            "url": "https://github.com/zh880517/dsh_plugins",
+            "commit": "cf5078a8d99c23d161b684185b23054fecbf4525",
+            "path": "plugins/delete-guard"
+          }
+        }
+      ]
+    },
+    {
       "name": "@handoff/dsh-plugin",
       "title": {
         "en": "handoff",
@@ -38,11 +78,11 @@
       "versions": [
         {
           "version": "0.1.2",
-          "publishTimestamp": 1797401953,
+          "publishTimestamp": 1797408038,
           "source": {
             "type": "git",
             "url": "https://github.com/zh880517/dsh_plugins",
-            "commit": "69bd4968eee9c6ff751c6ed2af4f062d62a4388d",
+            "commit": "cf5078a8d99c23d161b684185b23054fecbf4525",
             "path": "plugins/handoff"
           }
         },
@@ -102,11 +142,11 @@
       "versions": [
         {
           "version": "0.10.5",
-          "publishTimestamp": 1797401953,
+          "publishTimestamp": 1797408038,
           "source": {
             "type": "git",
             "url": "https://github.com/zh880517/dsh_plugins",
-            "commit": "69bd4968eee9c6ff751c6ed2af4f062d62a4388d",
+            "commit": "cf5078a8d99c23d161b684185b23054fecbf4525",
             "path": "plugins/kinemesh"
           }
         },
@@ -202,11 +242,11 @@
       "versions": [
         {
           "version": "0.3.5",
-          "publishTimestamp": 1797401953,
+          "publishTimestamp": 1797408038,
           "source": {
             "type": "git",
             "url": "https://github.com/zh880517/dsh_plugins",
-            "commit": "69bd4968eee9c6ff751c6ed2af4f062d62a4388d",
+            "commit": "cf5078a8d99c23d161b684185b23054fecbf4525",
             "path": "plugins/stock-push"
           }
         },
@@ -316,11 +356,11 @@
       "versions": [
         {
           "version": "1.15.5",
-          "publishTimestamp": 1797401953,
+          "publishTimestamp": 1797408038,
           "source": {
             "type": "git",
             "url": "https://github.com/zh880517/dsh_plugins",
-            "commit": "69bd4968eee9c6ff751c6ed2af4f062d62a4388d",
+            "commit": "cf5078a8d99c23d161b684185b23054fecbf4525",
             "path": "plugins/teamagents"
           }
         },
