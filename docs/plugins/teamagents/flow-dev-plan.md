@@ -775,13 +775,13 @@ export function deriveFlowStatus(flow: RoomFlowView, now: number, t: Translate):
 ```
 
 - 轨道推导（v1.15.4 / design §41 修订）：按 `graph` 节点顺序（视图需带 `nodeOrder: Array<{id,title}>`——**补字段**，见 §6.4 增补），每个节点：
-  - `id === nodeId && status==='running'` → `◉`；`waiting_dispatch` → `◉`（灰）；`waiting_branch` → `⏸`；`paused` → `⏸`；该节点在 `failed` 非空 → `!`
-  - 开始节点（`startNodeId`）在流程已启动（`startedAt !== null`）后按已访问展示 `✓`（引擎不进入 start，`visitCounts` 没有它；旧快照缺字段不臆造）
+  - `id === nodeId && status==='running'` → `◉`；`waiting_dispatch` → `◉`（灰）；`waiting_branch` → `⏸`；`paused` → `⏸`；该节点在 `failedNodes` 非空 → `!`（优先于 ended，已结束/手动停止仍保留失败标记）
+  - 开始节点（`startNodeId`）在流程已启动（`startedAt !== null`）后按已访问展示 `✓`（引擎不进入 start，`visitCounts` 没有它；旧快照缺字段不臆造；客户端 `parseRoomFlowView` 必须透传该字段，v1.15.5）
   - 非当前已访问节点 → `✓`（访问次数 > 1 也保持 ✓，不再画 `↺`）
   - 当前节点第二圈重跑（`retrying` / `running` + 访问次数 > 1）→ `↺` + 次数（`↺` 只留给当前重试）
   - `visitCounts[id] > 1` → 轨道标题后显示 `×次数`（所有状态：已完成 / 已结束 / 等待分支 / 暂停 / 失败 / 当前重试）
   - 未访问（且不是已启动后的 start） → `○`
-  - `ended` → 全部已访问 `✓`（仍带 `×次数`）
+  - `ended` → 未失败的已访问节点 `✓`（仍带 `×次数`）；失败节点保持 `!`
 - `ended` 时 `ended.visits = visitOrder.length`（去重后节点数）。
 
 > §6.4 的 `nodeOrder` 就是轨道数据源；**不下发整张图**（省流量，也让状态条与编辑器解耦）。
@@ -1540,3 +1540,14 @@ protocol.handle('dsh-app', (request) => {
 | 5 | 测试更新与新增：开始节点 ✓、✓×N、各状态保留次数、旧快照缺字段不变；flow-engine 断言 startNodeId | `tests/teamagents/flow-status-render.test.ts`、`flow-engine.test.ts` |
 
 **范围**：纯展示层（状态条），不改流程引擎、`flow_run` 存储、`ended.visits` 计数口径；`npm run check` 四门通过。
+
+## v1.15.5 节点轨道：结束态失败标记与 startNodeId 客户端透传（§42 / D96，已实施）
+
+| # | 改动 | 落点 |
+|---|---|---|
+| 1 | 客户端 `parseRoomFlowView` 透传可选 `startNodeId`（缺失/非字符串 → null）；修复 v1.15.4 只在 Host `flowSnapshot` 加字段、客户端解析器按白名单重建对象时丢字段，导致流程启动后「开始」仍是 ○ | `src/ui/room-logic.ts` |
+| 2 | 轨道推导把 `failedNodes` 的 `!` 提到 `ended` 分支之前：手动停止/结束后失败节点不再被 `✓` 覆盖 | `src/ui/flow-status.ts` |
+| 3 | 回归测试：解析器透传 startNodeId；已结束 + failedNodes 显示 `!` | `tests/teamagents/room-logic.test.ts`、`flow-status-render.test.ts` |
+
+**根因**：2026-12-15 v1.15.4 的 Host 视图已有 `startNodeId`，但 Client 的 `parseRoomFlowView` 未透传（测试直接喂视图对象，绕过了真实解析路径）；同时 `trackOf` 的 ended 分支优先于 failed 分支。用户截图（已结束 + ② 开发失败）暴露两处。**范围**：纯展示层，不改流程引擎/存储；`npm run check` 四门通过。
+

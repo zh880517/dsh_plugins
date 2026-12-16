@@ -352,6 +352,23 @@ describe('parseRoomFlowView：契约容错（M28-6 / §6.4）', () => {
     expect(parsed.endReason).toBeNull();
   });
 
+  it('startNodeId（v1.15.4）作为展示字段透传：字符串保留，缺失/坏值归一 null（v1.15.5）', () => {
+    const kept = parseRoomFlowView({ ...flowView(), startNodeId: 'n1' });
+    expect(kept.kind).toBe('flow');
+    if (kept.kind !== 'flow') return;
+    expect(kept.startNodeId).toBe('n1');
+
+    const missing = parseRoomFlowView(flowView());
+    expect(missing.kind).toBe('flow');
+    if (missing.kind !== 'flow') return;
+    expect(missing.startNodeId).toBeNull();
+
+    const broken = parseRoomFlowView({ ...flowView(), startNodeId: 7 });
+    expect(broken.kind).toBe('flow');
+    if (broken.kind !== 'flow') return;
+    expect(broken.startNodeId).toBeNull();
+  });
+
   it('kind 不是 flow / 非对象 / null / undefined → plain（普通房间与旧 Host 同一条路）', () => {
     for (const raw of [undefined, null, {}, { kind: 'plain' }, { kind: 'loop' }, 'flow', 3, []]) {
       expect(parseRoomFlowView(raw), JSON.stringify(raw)).toEqual({ kind: 'plain' });

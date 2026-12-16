@@ -460,6 +460,19 @@ describe('轨道符号序列（§9.1 规则）', () => {
     expect(vmOf(waiting).track[2]).toMatchObject({ symbol: '⏸', count: 2 });
   });
 
+  it('已结束但节点失败过：失败节点仍为 !，不被 ended 的 ✓ 覆盖（v1.15.5）', () => {
+    const flow = flowView({
+      nodeStatus: 'ended',
+      endReason: 'stopped',
+      nodeStartedAt: null,
+      endedAt: isoAgo(1000),
+      failedNodes: ['n3'],
+      visitCounts: { n1: 1, n2: 1, n3: 1 },
+    });
+    expect(vmOf(flow).track.map((item) => item.symbol)).toEqual(['✓', '✓', '!', '○', '○']);
+    expect(vmOf(flow).track[2]).toMatchObject({ symbol: '!', tone: 'error', count: 0 });
+  });
+
   it('>8 节点才开横向滚动（data-scroll）', () => {
     const many = Array.from({ length: 9 }, (_unused, index) => ({ id: `m${index + 1}`, title: `步骤 ${index + 1}` }));
     const wide = renderBar(flowView({ nodeOrder: many, visitCounts: { m1: 1 }, nodeId: 'm1', nodeTitle: '步骤 1', nodeIndex: 1 }));
