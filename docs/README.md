@@ -27,6 +27,7 @@
 |---|---|---|---|
 | handoff | [docs/plugins/handoff/README.md](./plugins/handoff/README.md) | `plugins/handoff/` | `@handoff/dsh-plugin` |
 | kinemesh | [docs/plugins/kinemesh/README.md](./plugins/kinemesh/README.md) | `plugins/kinemesh/` | `@kinemesh/dsh-plugin` |
+| delete-guard | [docs/plugins/delete-guard/README.md](./plugins/delete-guard/README.md) | `plugins/delete-guard/` | `@delete-guard/dsh-plugin` |
 | stock-push | [docs/plugins/stock-push/README.md](./plugins/stock-push/README.md) | `plugins/stock-push/` | `@stock-push/dsh-plugin` |
 | teamagents | [docs/plugins/teamagents/README.md](./plugins/teamagents/README.md) | `plugins/teamagents/` | `@teamagents/dsh-plugin` |
 

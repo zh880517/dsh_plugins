@@ -1,0 +1,19 @@
+{
+  "name": "@delete-guard/dsh-plugin",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "只拦截 C 盘（用户临时目录除外）的目录删除：先拒绝并提示 AI 修复，执意执行时必须带目录与理由申请审批，批准后本会话放行该目录树；脚本侧为启发式扫描，真正的兜底是 workspace-write 沙箱。",
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "files": ["index.js", "client.js", "cordis.patch.yml", "market.json", "locale/*.json", "icon.svg"],
+  "dsh": {
+    "bundle": { "patch": "./cordis.patch.yml" }
+  },
+  "keywords": ["dsh", "delete", "directory", "guard", "approval", "powershell"],
+  "license": "MIT"
+}

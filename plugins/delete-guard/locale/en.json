@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Directory delete guard",
+    "description": "Blocks directory deletion on drive C: outside the user's temporary directory. The agent is told to fix the operation first; if it insists, it must submit the directories and a reason for user approval, and the approved directory tree is allowed for the rest of the session."
+  }
+}
