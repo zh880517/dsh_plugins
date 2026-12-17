@@ -815,6 +815,70 @@ describe('sessions 房间路由（M2-1）', () => {
     expect(locked.summary).toContain('锁定');
   });
 
+  it('POST enable：preset 不存在时响应带 warnings（不阻塞开启；W2）', async () => {
+    mounted.presets.value = { list: async () => [{ id: 'cordis', name: 'Cordis' }] };
+    const role = await createRole('WarnPreset', { agentPreset: 'gone-preset' });
+    mounted.sessionQuery.value = blankSessions('sess-enable-warn');
+    const { status, json } = await call(mounted, 'POST', '/teamagents/sessions/sess-enable-warn/enable', {
+      roleIds: [role.id],
+    });
+    expect(status).toBe(200);
+    expect(json.room).toMatchObject({ sessionId: 'sess-enable-warn', memberCount: 1 });
+    expect(json.warnings.join('\n')).toContain('Agent preset「gone-preset」在当前 DSH 中不存在');
+  });
+
+  it('subagent/end(error) 结算流程成员：reason 带 stopReason 并让流程失败暂停（W1/W2）', async () => {
+    const role = await createRole('HostFlowDev', { prompt: '写代码' });
+    const graph = {
+      nodes: [
+        { id: 's1', type: 'start', title: '开始', prompt: '', roles: [], position: { x: 0, y: 0 } },
+        {
+          id: 'n2',
+          type: 'agent',
+          title: '宿主开发',
+          prompt: '实现功能',
+          roles: [{ roleId: role.id, keepSession: false }],
+          position: { x: 0, y: 0 },
+        },
+        { id: 'e1', type: 'end', title: '结束', prompt: '', roles: [], position: { x: 0, y: 0 } },
+      ],
+      edges: [
+        { id: 'e1', from: 's1', to: 'n2', branchKey: 'default', isDefault: true },
+        { id: 'e2', from: 'n2', to: 'e1', branchKey: 'default', isDefault: true },
+      ],
+    };
+    const team = (
+      await call(mounted, 'POST', '/teamagents/teams', { name: '宿主流程失败组', kind: 'flow', graph })
+    ).json.team;
+    mounted.sessionQuery.value = blankSessions('sess-flow-settle-1');
+    mounted.agents.set('sess-flow-settle-1', fakeAgent('sess-flow-settle-1'));
+    expect(
+      (await call(mounted, 'POST', '/teamagents/sessions/sess-flow-settle-1/enable', { teamId: team.id })).status,
+    ).toBe(200);
+    const started = await call(mounted, 'POST', '/teamagents/sessions/sess-flow-settle-1/flow-run', {
+      action: 'start',
+      task: '做登录页',
+    });
+    expect(started.status).toBe(200);
+    await new Promise((resolve) => setTimeout(resolve, 0)); // 放掉 fire-and-forget 派发链
+
+    const db = openDatabase();
+    const member = db
+      .prepare('SELECT child_session_id FROM room_members WHERE room_id = ? AND role_id = ?')
+      .get('sess-flow-settle-1', role.id) as { child_session_id: string | null };
+    expect(typeof member.child_session_id).toBe('string');
+    fireSubagentEvent('subagent/end', { id: member.child_session_id, stopReason: 'error' });
+
+    const runRow = db.prepare('SELECT flow_run FROM rooms WHERE id = ?').get('sess-flow-settle-1') as { flow_run: string };
+    const run = JSON.parse(runRow.flow_run) as Record<string, unknown>;
+    expect(run).toMatchObject({ status: 'paused', pauseKind: 'member-failure', nodeId: 'n2', pending: [] });
+    expect(String(run.pauseReason)).toContain('HostFlowDev');
+    expect(String(run.pauseReason)).toContain('stopReason=error');
+    const view = await call(mounted, 'GET', '/teamagents/sessions/sess-flow-settle-1/flow-run');
+    expect(view.json.flow).toMatchObject({ nodeStatus: 'paused' });
+    expect(view.json.flow.pauseReason).toContain('stopReason=error');
+  });
+
   it('方法与路由形态：enable 用 GET → 405；/sessions/:id 非 GET → 405；/messages 非 GET → 405', async () => {
     expectSelfHealing(await call(mounted, 'GET', '/teamagents/sessions/sess-x/enable'), 405);
     expectSelfHealing(await call(mounted, 'POST', '/teamagents/sessions/sess-x'), 405);

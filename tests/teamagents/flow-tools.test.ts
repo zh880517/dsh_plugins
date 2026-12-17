@@ -150,7 +150,14 @@ interface Harness {
   dispose: () => void;
 }
 
-async function setup(options: { kind?: 'plain' | 'flow'; subagents?: Parameters<typeof fakeSubagents>[0] } = {}): Promise<Harness> {
+async function setup(
+  options: {
+    kind?: 'plain' | 'flow';
+    subagents?: Parameters<typeof fakeSubagents>[0];
+    /** W2：预检用 preset 清单（缺省不注入 → 跳过 preset 存在性检查） */
+    presets?: { available: boolean; presets: Array<{ id: string; broken?: string }> };
+  } = {},
+): Promise<Harness> {
   const db = openMemoryDb();
   const gen = makeGen();
   const dev = createRole(db, { name: 'Dev', description: '写代码', prompt: '你是写代码的。' }, gen);
@@ -185,6 +192,7 @@ async function setup(options: { kind?: 'plain' | 'flow'; subagents?: Parameters<
     subagents: fake,
     requestId: () => `req-${fake.starts.length + 1}`,
     leadAgentOf: (sessionId: string) => (sessionId === ROOM_ID ? { id: sessionId } : undefined),
+    ...(options.presets === undefined ? {} : { listPresets: async () => options.presets! }),
   };
   const dispose = registerLeadTools(ctx as never, deps);
   return { db, gen, fake, tools, devRoleId: dev.id, dispose };
@@ -203,6 +211,7 @@ interface FlowReceipt {
   action: string;
   flow?: Record<string, unknown>;
   note?: string;
+  warnings?: string[];
   error?: { code: string; summary: string; hint: string; state: string };
 }
 
@@ -243,6 +252,20 @@ function settle(harness: Harness, roleId: string): void {
   onMemberSettled(deps, { roomId: ROOM_ID, roleId, ok: true });
 }
 
+/** 测试侧失败结算（等价宿主 subagent/end(error) → 成员行 error + onMemberSettled(ok=false)） */
+function failSettle(harness: Harness, roleId: string, reason = '模型或传输失败（stopReason=error）'): void {
+  harness.db
+    .prepare("UPDATE room_members SET member_status = 'error' WHERE room_id = ? AND role_id = ?")
+    .run(ROOM_ID, roleId);
+  const deps: FlowDeps = {
+    db: harness.db,
+    now: () => harness.gen.now(),
+    dispatch: () => {},
+    interrupt: () => {},
+  };
+  onMemberSettled(deps, { roomId: ROOM_ID, roleId, ok: false, reason, kind: 'member' });
+}
+
 /** 三段式错误回执断言：code 命中 + 三段非空 */
 function expectFailure(receipt: FlowReceipt, code: string): NonNullable<FlowReceipt['error']> {
   expect(receipt.ok).toBe(false);
@@ -281,24 +304,28 @@ describe('teamagents_flow_run：注册形状（§6.2）', () => {
     }
   });
 
-  it('入参 schema：action 四值枚举 + task/branch/reason；输出 schema 覆盖成功与失败两种回执', async () => {
+  it('入参 schema：action 五值枚举 + task/branch/reason；输出 schema 覆盖成功/失败/warnings/retry 错误码', async () => {
     const h = await setup();
     try {
       const tool = toolOf(h, 'teamagents_flow_run');
       const params = tool.parameters as { properties: Record<string, { enum?: string[] }>; required: string[] };
       expect(Object.keys(params.properties).sort()).toEqual(['action', 'branch', 'reason', 'task']);
-      expect(params.properties.action?.enum).toEqual(['status', 'start', 'decide', 'stop']);
+      expect(params.properties.action?.enum).toEqual(['status', 'start', 'decide', 'stop', 'retry']);
       expect(params.required).toEqual(['action']);
-      const schema = tool.output?.schema as { properties: Record<string, unknown>; required: string[] };
-      expect(Object.keys(schema.properties).sort()).toEqual(['action', 'error', 'flow', 'note', 'ok']);
+      const schema = tool.output?.schema as {
+        properties: Record<string, { properties?: { code?: { enum?: string[] } } }>;
+        required: string[];
+      };
+      expect(Object.keys(schema.properties).sort()).toEqual(['action', 'error', 'flow', 'note', 'ok', 'warnings']);
       expect(schema.required).toEqual(['ok']);
+      expect(schema.properties.error?.properties?.code?.enum).toContain('retry-unavailable');
     } finally {
       await teardown(h);
     }
   });
 });
 
-describe('teamagents_flow_run：四个 action 的成功回执（§6.2）', () => {
+describe('teamagents_flow_run：五个 action 的成功回执（§6.2 / v1.16）', () => {
   it('status：未开始时 flow 视图为 flow 房间 + 未开始（idle / nodeId=null）', async () => {
     const h = await setup();
     try {
@@ -412,6 +439,59 @@ describe('teamagents_flow_run：四个 action 的成功回执（§6.2）', () =>
       expect(receipt.flow?.endedAt).not.toBeNull();
       expect(h.fake.interrupts).toHaveLength(1);
       expect(systemTexts(h.db).some((text) => text.includes('流程已停止'))).toBe(true);
+    } finally {
+      await teardown(h);
+    }
+  });
+
+  it('retry：失败暂停后重派失败角色（不新建 run、不增加 visitCounts），error 成员复用会话', async () => {
+    const h = await setup();
+    try {
+      expect((await run(h, { action: 'start', task: '把登录页做出来' })).ok).toBe(true);
+      expect(h.fake.starts).toHaveLength(1);
+      failSettle(h, h.devRoleId, '未知 agentPreset role-doc-reader');
+      let state = readFlowState(h.db, ROOM_ID)!;
+      expect(state).toMatchObject({
+        status: 'paused',
+        pauseKind: 'member-failure',
+        nodeId: 'n2',
+        pending: [],
+        failed: [h.devRoleId],
+        failedNodes: ['n2'],
+        visitCounts: { n2: 1 },
+      });
+      expect(state.pauseReason).toContain('未知 agentPreset role-doc-reader');
+
+      const retried = await run(h, { action: 'retry' });
+      expect(retried.ok).toBe(true);
+      expect(retried.action).toBe('retry');
+      expect(retried.flow).toMatchObject({ nodeId: 'n2', nodeStatus: 'running' });
+      state = readFlowState(h.db, ROOM_ID)!;
+      expect(state.status).toBe('running');
+      expect(state.pending).toEqual([h.devRoleId]);
+      expect(state.failed).toEqual([]);
+      expect(state.failedNodes).toEqual([]);
+      expect(state.visitCounts).toEqual({ n2: 1 });
+      expect(state.pauseKind).toBeNull();
+      expect(state.pauseReason).toBeNull();
+      // error 状态成员保留子会话：复用 prompt，不新开
+      expect(h.fake.starts).toHaveLength(1);
+      expect(h.fake.prompts).toHaveLength(1);
+
+      settle(h, h.devRoleId);
+      expect(readFlowState(h.db, ROOM_ID)?.status).toBe('waiting_branch');
+    } finally {
+      await teardown(h);
+    }
+  });
+
+  it('retry-unavailable：未暂停时 retry 返回三段式错误回执（不改变 run）', async () => {
+    const h = await setup();
+    try {
+      await run(h, { action: 'start', task: '把登录页做出来' });
+      const error = expectFailure(await run(h, { action: 'retry' }), 'retry-unavailable');
+      expect(error.summary).toContain('不在暂停态');
+      expect(readFlowState(h.db, ROOM_ID)?.status).toBe('running');
     } finally {
       await teardown(h);
     }
@@ -547,6 +627,94 @@ describe('teamagents_flow_run：参数校验与回执可 JSON 化', () => {
     try {
       const receipt = await run(h, { action: 'start', task: '把登录页做出来' });
       expect(JSON.parse(JSON.stringify(receipt))).toEqual(receipt);
+    } finally {
+      await teardown(h);
+    }
+  });
+});
+
+describe('teamagents_flow_run：W2 配置预检 warnings', () => {
+  it('开房快照与角色库/团队流程图不一致时 start/status 给出可读 warning，不自动改快照', async () => {
+    const h = await setup({ presets: { available: true, presets: [{ id: 'other' }] } });
+    try {
+      // 1) 改角色库 agentPreset；房间名册快照仍是旧值
+      h.db.prepare('UPDATE roles SET agent_preset = ? WHERE id = ?').run('new-preset', h.devRoleId);
+      // 2) 改团队流程图；房间 flow_graph 快照仍是旧图
+      const team = h.db.prepare('SELECT id, graph FROM teams LIMIT 1').get() as { id: string; graph: string };
+      const graph = JSON.parse(team.graph) as { nodes: Array<{ id: string; title: string }> };
+      graph.nodes.find((entry) => entry.id === 'n2')!.title = '代码开发（改）';
+      h.db.prepare('UPDATE teams SET graph = ? WHERE id = ?').run(JSON.stringify(graph), team.id);
+
+      const status = await run(h, { action: 'status' });
+      expect(status.ok).toBe(true);
+      expect(status.warnings).toBeInstanceOf(Array);
+      const joined = status.warnings!.join('\n');
+      expect(joined).toContain('开房快照');
+      expect(joined).toContain('agentPreset=new-preset');
+      expect(joined).toContain('流程图');
+      expect(joined).toContain('不一致');
+
+      const started = await run(h, { action: 'start', task: '做登录页' });
+      expect(started.ok).toBe(true);
+      expect(started.warnings?.join('\n')).toContain('开房快照');
+
+      // 不自动改快照：房间名册仍是开房时的 agentPreset=''
+      const snapshot = h.db
+        .prepare('SELECT snapshot FROM room_members WHERE room_id = ? AND role_id = ?')
+        .get(ROOM_ID, h.devRoleId) as { snapshot: string };
+      expect((JSON.parse(snapshot.snapshot) as { agentPreset: string }).agentPreset).toBe('');
+    } finally {
+      await teardown(h);
+    }
+  });
+
+  it('preset 清单可用时：名册快照绑定不存在 / 不可部署的 preset 都会给出 warning', async () => {
+    const h = await setup({
+      presets: { available: true, presets: [{ id: 'broken-preset', broken: '缺少依赖服务' }] },
+    });
+    try {
+      const setSnapshotPreset = (preset: string): void => {
+        const row = h.db
+          .prepare('SELECT snapshot FROM room_members WHERE room_id = ? AND role_id = ?')
+          .get(ROOM_ID, h.devRoleId) as { snapshot: string };
+        const snapshot = JSON.parse(row.snapshot) as { agentPreset?: string };
+        snapshot.agentPreset = preset;
+        h.db
+          .prepare('UPDATE room_members SET snapshot = ? WHERE room_id = ? AND role_id = ?')
+          .run(JSON.stringify(snapshot), ROOM_ID, h.devRoleId);
+      };
+
+      setSnapshotPreset('role-doc-reader');
+      let status = await run(h, { action: 'status' });
+      expect(status.ok).toBe(true);
+      expect(status.warnings?.join('\n')).toContain('Agent preset「role-doc-reader」在当前 DSH 中不存在');
+
+      setSnapshotPreset('broken-preset');
+      status = await run(h, { action: 'status' });
+      expect(status.ok).toBe(true);
+      expect(status.warnings?.join('\n')).toContain('当前不可部署');
+      expect(status.warnings?.join('\n')).toContain('缺少依赖服务');
+    } finally {
+      await teardown(h);
+    }
+  });
+
+  it('宿主未提供 preset 清单时不阻塞 status/start（跳过存在性检查，仅保留快照差异 warning）', async () => {
+    const h = await setup();
+    try {
+      const row = h.db
+        .prepare('SELECT snapshot FROM room_members WHERE room_id = ? AND role_id = ?')
+        .get(ROOM_ID, h.devRoleId) as { snapshot: string };
+      const snapshot = JSON.parse(row.snapshot) as { agentPreset?: string };
+      snapshot.agentPreset = 'role-doc-reader';
+      h.db
+        .prepare('UPDATE room_members SET snapshot = ? WHERE room_id = ? AND role_id = ?')
+        .run(JSON.stringify(snapshot), ROOM_ID, h.devRoleId);
+      const status = await run(h, { action: 'status' });
+      expect(status.ok).toBe(true);
+      expect(status.warnings?.join('\n') ?? '').not.toContain('Agent preset「role-doc-reader」');
+      const started = await run(h, { action: 'start', task: '做登录页' });
+      expect(started.ok).toBe(true);
     } finally {
       await teardown(h);
     }
@@ -732,8 +900,8 @@ describe('teamagents_team：kind / graph / includeGraph / changed（§6.1）', (
 
 // ---- teamagents_reconcile：流程结算兜底（M28-3 / §6.6） ----------------------------------
 
-describe('teamagents_reconcile：流程结算兜底（§6.6）', () => {
-  it('pending 里已 ended 的成员按结算处理（防外部中断后节点卡死），回执如实报数量且幂等', async () => {
+describe('teamagents_reconcile：流程失败兜底（§6.6 / v1.16 W1）', () => {
+  it('pending 里已 ended 的成员按失败处理 → 流程暂停，retry 后可恢复；回执报数量且幂等', async () => {
     const h = await setup();
     try {
       await run(h, { action: 'start', task: '把登录页做出来' });
@@ -748,28 +916,62 @@ describe('teamagents_reconcile：流程结算兜底（§6.6）', () => {
         ok: boolean;
         status: string;
         settledFlowMembers: number;
+        failedFlowMembers: number;
         notice: string;
       };
       expect(reconciled.ok).toBe(true);
       expect(reconciled.status).toBe('ok');
-      expect(reconciled.settledFlowMembers).toBe(1);
-      expect(reconciled.notice).toContain('按流程结算 1 个成员');
-      // 节点结算完成 → 出边 1 条自动前进到判断节点（等 Lead 选分支）
-      expect(readFlowState(h.db, ROOM_ID)).toMatchObject({ nodeId: 'n3', status: 'waiting_branch', pending: [] });
+      expect(reconciled.settledFlowMembers).toBe(0);
+      expect(reconciled.failedFlowMembers).toBe(1);
+      expect(reconciled.notice).toContain('流程已暂停');
+      expect(reconciled.notice).toContain('retry');
+      // 不再把失联/已结束成员当成功推进：节点在 n2 失败暂停，失败原因可见
+      expect(readFlowState(h.db, ROOM_ID)).toMatchObject({
+        nodeId: 'n2',
+        status: 'paused',
+        pauseKind: 'lost-members',
+        pending: [],
+        failed: [h.devRoleId],
+        failedNodes: ['n2'],
+      });
+      expect(readFlowState(h.db, ROOM_ID)?.pauseReason).toContain('对账：成员失联/已结束');
+
+      // retry：只重派失败角色，不新建 run、不增加 visitCounts
+      const retried = await run(h, { action: 'retry' });
+      expect(retried.ok).toBe(true);
+      expect(retried.action).toBe('retry');
+      expect(retried.flow).toMatchObject({ nodeId: 'n2', nodeStatus: 'running' });
+      expect(readFlowState(h.db, ROOM_ID)).toMatchObject({
+        nodeId: 'n2',
+        status: 'running',
+        pending: [h.devRoleId],
+        failed: [],
+        failedNodes: [],
+        visitCounts: { n2: 1 },
+      });
+      expect(h.fake.starts).toHaveLength(2); // ended 成员重新拉起子会话
+      expect(h.fake.prompts).toHaveLength(0);
+      settle(h, h.devRoleId);
+      expect(readFlowState(h.db, ROOM_ID)?.status).toBe('waiting_branch');
 
       // 幂等：再对账一次不重复结算
-      const again = (await reconcile.execute({}, EXEC)) as { settledFlowMembers: number };
+      const again = (await reconcile.execute({}, EXEC)) as { settledFlowMembers: number; failedFlowMembers: number };
       expect(again.settledFlowMembers).toBe(0);
+      expect(again.failedFlowMembers).toBe(0);
     } finally {
       await teardown(h);
     }
   });
 
-  it('普通任务组房间：对账结果 settledFlowMembers 恒为 0（没有 flow_run）', async () => {
+  it('普通任务组房间：对账结果 settledFlowMembers / failedFlowMembers 恒为 0（没有 flow_run）', async () => {
     const h = await setup({ kind: 'plain' });
     try {
-      const result = (await toolOf(h, 'teamagents_reconcile').execute({}, EXEC)) as { settledFlowMembers: number };
+      const result = (await toolOf(h, 'teamagents_reconcile').execute({}, EXEC)) as {
+        settledFlowMembers: number;
+        failedFlowMembers: number;
+      };
       expect(result.settledFlowMembers).toBe(0);
+      expect(result.failedFlowMembers).toBe(0);
     } finally {
       await teardown(h);
     }

@@ -208,6 +208,26 @@ describe('§3.2 规则（各 1 合法 + 1 非法）', () => {
   });
 });
 
+describe('maxParallel 校验（v1.16 / W3）', () => {
+  it('1..20 的整数合法；0 / 21 / 小数 / 字符串报 max-parallel-invalid', () => {
+    for (const value of [1, 2, 20]) {
+      const graph = baseline();
+      graph.nodes[1]!.maxParallel = value;
+      expect(validateFlowGraph(graph, ROLES).filter((issue) => issue.code === 'max-parallel-invalid')).toEqual([]);
+    }
+    for (const value of [0, 21, 1.5, -1, '2' as unknown as number]) {
+      const graph = baseline();
+      graph.nodes[1]!.maxParallel = value;
+      const issues = issuesOf(graph, 'max-parallel-invalid');
+      expect(issues).toHaveLength(1);
+      expect(issues[0]!.nodeId).toBe('n2');
+      expect(issues[0]!.summary).toContain('maxParallel');
+      expect(issues[0]!.hint).toContain('1..20');
+      expect(issues[0]!.state.length).toBeGreaterThan(0);
+    }
+  });
+});
+
 describe('排序与三段式', () => {
   it('code 顺序 = §3.2 表顺序；同 code 内按 nodes 顺序', () => {
     const graph: FlowGraph = {

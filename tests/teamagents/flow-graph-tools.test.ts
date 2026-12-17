@@ -184,6 +184,42 @@ describe('结构化编辑闭环', () => {
     expect(graphOf(after).nodes).toHaveLength(2);
     expect(after.issues).toEqual([]);
   });
+
+  it('add-node / update-node 透传 maxParallel（digest 可见），非法值三段式拒绝', async () => {
+    const created = await call({ action: 'create', name: '并发流程' });
+    const teamId = created.teamId as string;
+    const added = await call({
+      action: 'add-node',
+      teamId,
+      type: 'agent',
+      nodeTitle: '并发开发',
+      nodePrompt: '并发做',
+      roleIds: [devRoleId],
+      maxParallel: 3,
+    });
+    const nodeId = (added.node as { id: string }).id;
+    expect(added.node).toMatchObject({ maxParallel: 3 });
+    expect((await call({ action: 'get', teamId, includePrompt: true })).graph).toMatchObject({
+      nodes: expect.arrayContaining([expect.objectContaining({ id: nodeId, maxParallel: 3 })]),
+    });
+
+    const updated = await call({ action: 'update-node', teamId, nodeId, maxParallel: 5 });
+    expect(updated.node).toMatchObject({ maxParallel: 5 });
+    // 省略 = 保留原值（缺省 2 由引擎生效）
+    const renamed = await call({ action: 'update-node', teamId, nodeId, nodeTitle: '改名' });
+    expect(renamed.node).toMatchObject({ maxParallel: 5 });
+
+    await expectToolError(
+      call({ action: 'add-node', teamId, type: 'agent', nodeTitle: '坏并发', nodePrompt: 'p', roleIds: [devRoleId], maxParallel: 0 }),
+      'maxParallel',
+      '1..20',
+    );
+    await expectToolError(
+      call({ action: 'update-node', teamId, nodeId, maxParallel: '3' }),
+      'maxParallel',
+      '1..20',
+    );
+  });
 });
 
 describe('validate', () => {

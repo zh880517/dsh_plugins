@@ -2372,7 +2372,75 @@ uiWorkspace.startSession(undefined, { agentPreset: 'cordis', prompt, whenDraftEx
 2. 已结束 + failedNodes 的失败节点显示 `!`，不会因 ended 变成 ✓；
 3. 目标测试与 `npm run check` 通过。
 
-## 18. 评审决策点（结论记录；D1–D13 = 2026-12-01 v2 评审，D14–D24 = 实现期决策 / v1.0.0 定稿，D25–D28 = M7 配置管理 / v1.1.x，D29–D34 = M8 一次性成员 / v1.2.0，D35–D38 = M9 角色 Preset / v1.3.0，D39–D42 = M10 数据根 / M11 头像 / v1.4–v1.5，D43–D59 = M12 开发流水线 / v1.6.0 已实施，其中 D57/D58 为修订轮 2、D59 为修订轮 3 按用户反馈新增，D60–D61 = M13 分组级成员会话策略 / v1.7.0 已实施，D62–D68 = M14 宿主能力对齐 / v1.8.0，D69–D70 = M15 复制 / v1.9.0，D71–D72 = M16 团队约定 / v1.10.0，D73–D76 = M17–M20 显示修复、长消息折叠与左右归属 / v1.10.3 已实施、D75 于 v1.10.4 修订，D77 = M21 派发撞名修复 / v1.10.5 已实施，D78 = M22 气泡作者行顶对齐 / v1.10.6 已实施，D79 = M23 成员栏状态词汇 / v1.10.7 已实施，D80 = M24 会话策略归位与单任务语义修正 / v1.11.0 已实施，D81 = M25 气泡时间戳 / v1.12.0 已实施，D82–D84 = M26 房间流程设置 / v1.13.0 已实施（v1.14 起由 M27 取代），D85–D89 = M27 分组二分与流程图驱动 / v1.14.0 已实施，D90 = 角色分工判据 / 2026-12-14 文档定稿，D91–D92 = 流程结构编辑接口与 AI 说明书 / v1.15.0 已实施，D93 = 配置会话入口 / 2026-12-15 已实施，D94 = 流程组 Lead 章程注入 / v1.15.3 已实施，D95 = 节点轨道已执行状态与执行次数 / v1.15.4 已实施，D96 = 节点轨道结束态失败标记与 startNodeId 客户端透传 / v1.15.5 已实施）
+## 43. 流程失败暂停、失败原因/配置预检与并发上限（v1.16.0 / D97–D99）
+
+> 依据：`flow-optimization-dev-plan.md`（v1.16.0 = W1 + W2 + W3）与 2026-12-16 真实运行
+> `session-d7b9ba88…` 的复盘：成员失败被静默跳过、重启对账不结算 pending、5 角色同节点
+> 并发触发 429、角色 `agentPreset` 失效且改角色库不回溯已开房间。
+
+### 43.1 W1：失败暂停、retry 与重启对账（D97）
+
+- **数据**：`FlowRun` 只做 JSON 可选字段增补——`queued?: string[]`、`pauseKind?: 'member-failure' |
+  'lost-members' | 'graph' | null`、`failures?: {nodeId, roleId, roleName, kind: 'dispatch' | 'member' |
+  'lost', message, ts}[]`；旧 run 缺省读成 `[] / null / []`，无 SQLite 迁移。`RoomFlowView` 不新增失败明细字段。
+- **失败结算**：`ok=true` 才进 `settled`；`ok=false` 只进 `failed`、`failures` 与 `failedNodes`。`pending`
+  空且 `failed` 非空时不再 `completeNode`，而是 `paused` + `pauseKind` + `pauseReason`（含角色名与最强可得的
+  错误摘要），并落一条 system 播报；`queued` 保留给 retry。结构问题继续走 `pauseKind='graph'`。
+- **retry**：`teamagents_flow_run` 新增 `action:'retry'`（REST `/flow-run` 同步支持）；仅 `status='paused'` 且
+  `pauseKind` 为 `member-failure` / `lost-members`、同时有 failed 或 queued 时可用。只重派当前节点**未成功**
+  的角色（失败 + 排队；已成功角色不重派），不新建 run、不增加 `visitCounts` / 不改 `visitOrder` / `nodeStartedAt`；
+  清空失败详情与暂停字段、从 `failedNodes` 去掉当前节点，按并发规则重新派发；返回 `flowSnapshot`。结构暂停、
+  旧 run（无 pauseKind）或无失败目标 → `FlowError('retry-unavailable')` 三段式，需 stop 后重新 start。
+- **队列**：`pending` 只表示已派发且未结算；同一节点最多同时派发 `maxParallel` 个，其余进 `queued`；成功结算后
+  按角色声明顺序补位；任一角色失败后不再从 queue 派发，等 `pending` 里的在跑成员结算完后暂停。`stopFlow` 清空
+  `pending` / `queued`；`paused` / `ended` 的迟到结算继续幂等忽略。对比：`startFlow` 仍可在 ended 后重新开始
+  （覆盖旧 run）。
+- **对账**：`flow_run.pending` 中成员已 `ended` / 失联（含本次从 `running` 纠正为 `idle` 的角色；`not_started` 视为
+  派发链可能在飞，保守跳过）调用 `onMemberSettled(ok=false, kind='lost', reason='对账：成员失联/已结束')`，不再
+  当成功推进；回执保留 `settledFlowMembers`（兼容字段、正常恒 0）并新增 `failedFlowMembers`，notice 明确写
+  「流程已暂停，可 `teamagents_flow_run({action:"retry"})`」。仍有在跑成员时先记录失败，它们结算后按 W1 暂停。
+- **Lead 提示**：`LeadFlowView.retryable` 由 `pauseKind` 计算；动态运行态在可重试暂停时提示先修根因再用 retry，
+  结构暂停/旧 run 仍提示 stop 后 start；`pauseReason` 原样注入。`fireDispatches` 的同步抛错与异步 reject 把
+  `error.message` 交给失败结算。
+
+### 43.2 W2：失败原因可见、preset/快照预检与配置护栏（D98）
+
+- **失败原因链路**：派发错误文本进入 `failures` 与 `pauseReason`；宿主 `settleFlowMember` 失败时传
+  `reason`（至少 `stopReason=<completed|aborted|error|max-tokens|refusal|unknown>`，宿主 end payload 若带错误
+  文本则附上）与 `kind='member'`。无错误文本时不伪造具体原因，使用保守占位。
+- **开房快照预检**（新 `src/flow-advice.ts`，只读 best-effort）：比较名册快照 `agentPreset` vs 角色库当前
+  `agent_preset`、流程快照 vs 团队当前图（键排序稳定比较）；不一致时给出可读 warning，说明「已开房间使用开房
+  快照；修改角色/团队不影响本房间，需要新开房间（disable 再 enable 重建）」。宿主暴露 `agentPresets` 清单时
+  对名册快照里的 preset 做存在/可部署性检查并给修复建议；服务缺失或读取失败跳过存在性检查，**不阻塞** enable /
+  start。`flow_run start/status/retry` 与 REST `flow-run`/enable 在 warning 非空时回执顶层带 `warnings`；不自动
+  改快照或共享配置。
+- **配置护栏**：Lead 流程章程新增硬规则——流程故障 / 角色配置错误时停止并报告、请求用户决定，不要为修流程
+  自动修改共享角色、分组或流程图配置；动态段同步提示。`guide-data` 的 `teams-flow` / `flow-ops` /
+  `troubleshooting` 补快照不回溯、失败后 retry 与 `maxParallel` 说明。
+- **实测事实**：清空全局角色 preset 后已开房间名册快照仍是旧 `role-doc-reader`；改团队 `n_cleanup` 提示词后
+  房间 `flow_graph` 仍是旧图。验收与文档不得假设「改角色/改流程立即生效」。
+
+### 43.3 W3：节点并发上限与派发队列（D99）
+
+- **图字段**：`FlowNode.maxParallel?: number`（1..20 的整数，缺省 2）。`isFlowNodeShape` 形状层、
+  `readFlowGraphObject` 精确三段式拒绝、Host `validateFlowGraph` 新增 `max-parallel-invalid` 校验码、Client
+  `validateGraph` 镜像同步（parity 测试覆盖）；`teamagents_flow` 的 add-node / update-node 透传并在 digest、
+  nodeView 保留。编辑器 UI 字段编辑留待后续版本，YAML/API 手写仍可用。
+- **调度**：引擎按 `maxParallel` 初始化 `pending`/`queued`；成功结算按声明顺序补位，失败后不补位；retry 把
+  failed + queued 按角色声明顺序重新入队；旧房间/旧 run 缺少字段按缺省 2 / 已全部派发兼容。
+- **429**：v1.16 不做按错误文本的自动重试退避；统一按成员失败暂停，限流恢复后由 Lead/用户 retry。
+
+### 43.4 验收与兼容
+
+1. 成员失败不再让节点进入 `waiting_branch` 或静默推进；`pauseReason` 在 Lead 注入、`flow_run status`、状态条
+   tooltip 与群 system 播报同源；`retry` 只重派失败/未完成角色且不增加 `visitCounts`/不重复结算已成功角色；
+2. 重启/对账对 ended/失联 pending 成员记 `failedFlowMembers` 并进入失败暂停，notice 明确可 retry；
+3. 5 角色节点默认同时最多 2 个 running；失败后队列不再派发；`stop` 清空队列；
+4. 旧 run（无 `queued`/`pauseKind`/`failures`）与旧房间（无 `maxParallel`）读取不崩、不改 schema；普通任务组
+   行为不变；
+5. `npm run check` 四门通过。
+
+## 18. 评审决策点（结论记录；D1–D13 = 2026-12-01 v2 评审，D14–D24 = 实现期决策 / v1.0.0 定稿，D25–D28 = M7 配置管理 / v1.1.x，D29–D34 = M8 一次性成员 / v1.2.0，D35–D38 = M9 角色 Preset / v1.3.0，D39–D42 = M10 数据根 / M11 头像 / v1.4–v1.5，D43–D59 = M12 开发流水线 / v1.6.0 已实施，其中 D57/D58 为修订轮 2、D59 为修订轮 3 按用户反馈新增，D60–D61 = M13 分组级成员会话策略 / v1.7.0 已实施，D62–D68 = M14 宿主能力对齐 / v1.8.0，D69–D70 = M15 复制 / v1.9.0，D71–D72 = M16 团队约定 / v1.10.0，D73–D76 = M17–M20 显示修复、长消息折叠与左右归属 / v1.10.3 已实施、D75 于 v1.10.4 修订，D77 = M21 派发撞名修复 / v1.10.5 已实施，D78 = M22 气泡作者行顶对齐 / v1.10.6 已实施，D79 = M23 成员栏状态词汇 / v1.10.7 已实施，D80 = M24 会话策略归位与单任务语义修正 / v1.11.0 已实施，D81 = M25 气泡时间戳 / v1.12.0 已实施，D82–D84 = M26 房间流程设置 / v1.13.0 已实施（v1.14 起由 M27 取代），D85–D89 = M27 分组二分与流程图驱动 / v1.14.0 已实施，D90 = 角色分工判据 / 2026-12-14 文档定稿，D91–D92 = 流程结构编辑接口与 AI 说明书 / v1.15.0 已实施，D93 = 配置会话入口 / 2026-12-15 已实施，D94 = 流程组 Lead 章程注入 / v1.15.3 已实施，D95 = 节点轨道已执行状态与执行次数 / v1.15.4 已实施，D96 = 节点轨道结束态失败标记与 startNodeId 客户端透传 / v1.15.5 已实施，D97–D99 = 流程失败暂停与 retry、失败原因/配置预检、节点并发上限 / v1.16.0 已实施）
 
 | # | 决策 | 结论 |
 |---|---|---|
@@ -2473,3 +2541,6 @@ uiWorkspace.startSession(undefined, { agentPreset: 'cordis', prompt, whenDraftEx
 | D95 | 节点轨道：已执行节点状态与执行次数 | **2026-12-15 用户反馈、已实施 v1.15.4**：① 开始节点在流程启动后按已执行 `✓` 展示（`RoomFlowView` 增可选 `startNodeId`；引擎仍不进入 start、`ended.visits` 不变）；② 非当前节点访问次数 > 1 不再画 `↺`，统一 `✓`（`↺` 只留给当前节点第二圈重跑）；③ `visitCounts > 1` 在已完成/已结束/等待分支/暂停/失败/当前重试的所有状态都显示 `×N`（tooltip 同步）。纯展示层修改，旧快照缺 `startNodeId` 按旧行为（§41） |
 
 | D96 | 节点轨道：结束态失败标记与 startNodeId 客户端透传 | **2026-12-16 用户反馈、已实施 v1.15.5**：① `parseRoomFlowView` 透传可选 `startNodeId`（缺失/非字符串 → null；旧 Host 缺字段不降级），修复 v1.15.4 只在 Host 视图加字段、客户端白名单解析器丢字段导致「开始」仍 ○；② `trackOf` 中 `failedNodes` 的 `!` 优先于 `ended`，已结束/手动停止后的历史失败节点不被 `✓` 覆盖（仍带 `×N`）；③ 补解析器透传与「已结束 + failedNodes」回归测试。纯展示层，不改引擎/存储（§42） |
+| D97 | 流程失败暂停、retry 与重启对账 | **2026-12-17 用户「开始实施吧」确认按开发案推荐默认、已实施 v1.16.0（W1）**：`FlowRun` 增可选 `queued` / `pauseKind` / `failures`（无迁移）；成员失败不再自动推进，等当前 pending 结算后 `paused` + `pauseKind=member-failure|lost-members` + `pauseReason`（角色名+错误摘要），结构暂停 `pauseKind=graph`；新增 `flow_run retry`（工具 + REST），只重派当前节点未成功角色、不新建 run/不增加 `visitCounts`，旧 run 与结构暂停 `retry-unavailable`；`stop` 清 `queued`。对账把 pending 中 ended/失联成员按失败处理（`kind='lost'`）而非成功推进，回执保留 `settledFlowMembers`（兼容恒 0）+ 新增 `failedFlowMembers`，notice 提示可 retry；Lead 动态运行态按 `retryable` 区分 retry / stop→start（§43.1） |
+| D98 | 失败原因可见、preset/快照预检与配置护栏 | **2026-12-17 用户确认、已实施 v1.16.0（W2）**：派发同步抛错/异步 reject 的错误文本与宿主失败结算的 `reason`（至少 `stopReason=...`，有错误文本再附）进入 `FlowRun.failures`/`pauseReason`，无错误文本用保守占位不伪造；新增只读 `roomConfigWarnings`（`src/flow-advice.ts`）比较名册快照 `agentPreset` vs 角色库、流程快照 vs 团队当前图，并在宿主提供 `agentPresets` 清单时校验名册 preset 存在/可部署——`flow_run start/status/retry` 与 REST `flow-run`/enable 的 `warnings` 只提示不阻塞、绝不自动改快照；Lead 流程静态章程加硬规则「故障/配置错误停止报告、请求用户决定、不自动改共享角色/分组/流程图」，动态段同步；guide/README/flow-ux 说明快照不回溯、失败后 retry（§43.2） |
+| D99 | 节点并发上限与派发队列 | **2026-12-17 用户确认、已实施 v1.16.0（W3）**：`FlowNode.maxParallel?: number`（1..20 整数，缺省 2）；形状校验、`readFlowGraphObject` 精确三段式、Host `validateFlowGraph` 新增 `max-parallel-invalid`、Client `validateGraph` 镜像 parity；`teamagents_flow` 的 add-node/update-node 透传并在 digest 保留（编辑器字段 UI 后补）。引擎 `pending` 只放已派发角色，超出并发进 `queued`，成功结算按声明顺序补位，失败后不补位、等 pending 结算后失败暂停；retry 重排 failed+queued；旧 run/旧房间缺字段按缺省 2/已全部派发兼容；429 不做自动退避，统一失败暂停后人工 retry（§43.3） |

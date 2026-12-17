@@ -1551,3 +1551,20 @@ protocol.handle('dsh-app', (request) => {
 
 **根因**：2026-12-15 v1.15.4 的 Host 视图已有 `startNodeId`，但 Client 的 `parseRoomFlowView` 未透传（测试直接喂视图对象，绕过了真实解析路径）；同时 `trackOf` 的 ended 分支优先于 failed 分支。用户截图（已结束 + ② 开发失败）暴露两处。**范围**：纯展示层，不改流程引擎/存储；`npm run check` 四门通过。
 
+## v1.16.0 流程失败暂停、配置预检与并发上限（§43 / D97–D99，已实施）
+
+> 依据：`flow-optimization-dev-plan.md`（v1.16.0 = W1 + W2 + W3），基线 v1.15.5。
+> **口径变更**：本版取代 §4.3-4 / §4.4「派发失败计入 failed、不阻塞推进」与 §17 风险 2 的旧口径——
+> 成员失败现在会使节点暂停并等待 `flow_run retry`；历史段落保留作 v1.14 设计记录。
+
+| # | 改动 | 落点 |
+|---|---|---|
+| 1 | `FlowRun` 可选字段 `queued` / `pauseKind` / `failures`（纯 JSON、无迁移）；旧 run 缺省读成 `[] / null / []` | `src/flow.ts` |
+| 2 | 失败结算只进 `failed`（不进 `settled`）；pending 空且有失败 → `paused(member-failure|lost-members)` + `pauseReason`（角色名+错误摘要）+ system 播报；结构暂停 `pauseKind=graph`；修复 `fireDispatches` 错误文本进入 failures | `src/flow.ts`、`src/host.ts` |
+| 3 | 新 `retryFlow` + `teamagents_flow_run({action:'retry'})` + REST `/flow-run` retry；只重派当前节点未成功角色，不新建 run/不增加 `visitCounts`，清失败详情与当前节点 `failedNodes`；`FlowErrorCode` 增 `retry-unavailable` | `src/flow.ts`、`src/tools.ts`、`src/host.ts` |
+| 4 | 对账：pending 中 ended/失联（含本次 running→idle）按 `onMemberSettled(ok=false, kind='lost')` 处理；结果保留 `settledFlowMembers`（恒 0）+ 新增 `failedFlowMembers`，notice 明确可 retry | `src/reconcile.ts`、`src/tools.ts` |
+| 5 | preset/快照预检：新只读 `roomConfigWarnings`（名册 preset vs 角色库、流程快照 vs 团队图、host 暴露清单时校验 preset 存在/可部署）；`flow_run start/status/retry` 与 REST `flow-run`/enable 响应带可选 `warnings`，不自动改快照 | `src/flow-advice.ts`（新）、`src/tools.ts`、`src/host.ts` |
+| 6 | Lead 章程硬规则（故障/配置错误停止报告、不改共享配置）+ 动态运行态按 `retryable` 区分 retry 与 stop→start；guide `teams-flow`/`flow-ops`/`troubleshooting` 补快照/retry/并发说明 | `src/charter.ts`、`src/lead-scope.ts`、`src/guide-data.ts` |
+| 7 | `FlowNode.maxParallel?`（1..20 整数，缺省 2）：形状层 + `readFlowGraphObject` 精确三段式 + Host/Client 校验镜像（新 `max-parallel-invalid`，parity 覆盖）+ `teamagents_flow` 透传/digest；引擎 `queued` 按声明顺序补位，失败后不补位，retry 重排 failed+queued，stop 清空 | `src/db.ts`、`src/validation.ts`、`src/flow-ops.ts`、`src/flow-tools.ts`、`src/flow.ts`、`src/ui/flow-logic.ts` |
+
+**测试**：新增/调整 `flow-engine`（失败暂停/retry/队列/失败原因/旧 run）、`flow-tools`（五 action、retry、warnings、对账失败暂停）、`reconcile-tool` / `reconcile`（failedFlowMembers）、`flow-ops` / `flow-graph-tools`（maxParallel）、`flow-validation` / parity（max-parallel-invalid）、`lead-flow-prompt`（失败暂停动态提示与章程硬规则）；全量 `npm run check` 四门通过。

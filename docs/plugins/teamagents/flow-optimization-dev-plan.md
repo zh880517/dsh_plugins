@@ -1,10 +1,11 @@
-# TeamAgents 流程优化开发文档（v1.16+，待实施）
+# TeamAgents 流程优化开发文档（v1.16+）
 
 > 依据：2026-12-16 对真实运行 `session-d7b9ba88-7c2c-4e37-a8ab-1c3e6a0a55cc`（Synaptex 开发循环工作流）的复盘，
 > 以及《TeamAgents 流程优化方案》。
 > 基线：**v1.15.5**（已含节点轨道解析补齐与结束态失败标记修复）。
 > 范围：`plugins/teamagents/`、`tests/teamagents/`、`docs/plugins/teamagents/`；不改 `shared/`、其它插件或 DSH 宿主。
-> 状态：**开发案，待拍板后实施**；§12 的默认值确认后再进入编码。
+> 状态：**v1.16.0（W1 + W2 + W3）已实施并发布**（2026-12-17）；v1.17.0（W4 + W5）与 v1.18.0（W6 + W7）待实施。
+> 实施结论见 `design.md` §43 / D97–D99 与 `flow-dev-plan.md` 的 v1.16.0 节。
 
 ---
 
@@ -364,4 +365,5 @@ interface FlowNodeAdditions {
 | 6 | `brief`/`notes` 上限 | `brief ≤ 8000`；`note` 单条 ≤ 2000、总计 ≤ 8000 | 与 `teamagents_dispatch` 的 8000 上限同量级；超长材料落文件给路径 |
 | 7 | 交接目录 | 新增可选 `handoffDir`；缺省房间 `scratchDir` | 需要用户在流程启动时显式决定；不自动推断仓库目录 |
 
-拍板后先实现 **v1.16.0（W1/W2/W3）**，再按版本推进；每步都在 `design.md` 登记 D 编号、更新 `flow-dev-plan.md` 与 README，并保留旧流程快照与普通任务组的回归。
+实施顺序：先完成 **v1.16.0（W1/W2/W3）**，再按版本推进；每步都在 `design.md` 登记 D 编号、更新 `flow-dev-plan.md` 与 README，并保留旧流程快照与普通任务组的回归。
+**v1.16.0 已按本表推荐值实施**（#1 失败暂停、#2 `maxParallel` 缺省 2、#5 429 手动 retry）；#3 notify、#4 阶段、#6 brief/notes 上限、#7 handoffDir 随 v1.17/v1.18 落地。

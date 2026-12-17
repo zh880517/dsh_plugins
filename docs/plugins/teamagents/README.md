@@ -41,7 +41,7 @@ git+https://github.com/zh880517/dsh_plugins.git#main&path:/plugins/teamagents
 
 ---
 
-## 当前版本能做什么（v1.14.0）
+## 当前版本能做什么（v1.16.0）
 
 ### 两种任务组（不能互相转化，复用只能复制）
 
@@ -81,10 +81,19 @@ git+https://github.com/zh880517/dsh_plugins.git#main&path:/plugins/teamagents
 - **开始**：Lead `teamagents_flow_run({action:'start', task})` → 进入开始节点的后继；`task` 是这一轮的任务名。
 - **Lead 自动引导**（v1.15.3）：Lead 就是房间会话的主 Agent 本身（不是额外角色）。流程组房间的 Lead 章程会明确要求
   「收到执行任务先 `start`、运行中不要自己实现或绕过节点」，并每步注入「流程运行态」段
-  （未开始 / 当前节点 / 等待分支出口 / 已结束 / 坏图），主 Agent 不会再漏掉启动或自己把活干完（见 design.md §40）。
-- **并行执行**：Agent 节点的角色**同时**派发（复用成员投递链路），**全部结算**后节点才算完成；
-  派发失败也计为结算（否则节点会卡死）。节点提示词拼进每个角色的派发任务，也作为 `status` 回执的
-  `nodePrompt` 返回给 Lead。
+  （未开始 / 当前节点 / 等待分支出口 / 失败暂停 / 已结束 / 坏图），主 Agent 不会再漏掉启动或自己把活干完（见 design.md §40）。
+- **并发执行与队列**（v1.16.0）：Agent 节点按 `maxParallel`（1..20，缺省 2；`teamagents_flow add-node/update-node` 可设）
+  派发角色，超出的角色进入 `queued`，成功结算后按声明顺序补位；全部成功结算后节点才算完成。节点提示词拼进每个
+  角色的派发任务，也作为 `status` 回执的 `nodePrompt` 返回给 Lead。
+- **失败暂停与 retry**（v1.16.0）：成员派发/执行失败或对账发现失联后，不再静默跳过节点——当前在跑角色结算完后
+  流程进入「已暂停」，`pauseReason` 写明角色与错误摘要（如未知 `agentPreset`、429 限流、`stopReason=error`）；
+  修复根因后由 Lead 调 `teamagents_flow_run({action:'retry'})` 只重派失败/未完成角色（不新建 run、不增加步数，
+  已成功角色不重派）。结构损坏（`pauseKind=graph`）或旧 run 不可 retry，需 stop 后重新 start。
+- **重启对账**（v1.16.0）：`teamagents_reconcile` 把 `flow_run.pending` 中已结束/失联的成员按失败处理并让流程暂停，
+  回执给出 `failedFlowMembers` 与「可 retry」提示；不会再把失联当成功自动推进。
+- **配置预检**（v1.16.0）：`flow_run start/status/retry`、REST `flow-run` 与开启房间的响应在发现「开房快照与
+  角色库/团队流程图不一致」或「角色绑定的 Agent preset 不存在/不可部署」时带 `warnings`（只提示、不自动改快照；
+  修改角色/团队/流程图不影响已开房间，需新开房间）。
 - **分支判定**：出边 =1 → 自动前进；出边 >1 → `waiting_branch`，Lead 读「提示词 + 成员产出 + 各出口说明」
   调 `decide`（可带 `reason` 落播报）；未知 / 空 / `default` → 走默认出口 + 回执 `note`（不报错、不暂停）。
   判断节点（decision）不派发角色，进入即等 Lead 选择。
@@ -94,7 +103,7 @@ git+https://github.com/zh880517/dsh_plugins.git#main&path:/plugins/teamagents
   不拦执行。
 - **派发闸门**：流程运行中，`teamagents_dispatch` 只允许派发**当前节点绑定的角色**，其它角色三段式拒绝
   （`flow-locked`）；未开始 / 已结束 / 坏图时放行；用户 `@` 与成员 `@` 不受限（会记一条「流程锁定中」的 system note）。
-- **停止**：`action:'stop'` → `ended(stopped)`，中断并重置当前待结算角色；图在运行中变坏也能收尾。
+- **停止**：`action:'stop'` → `ended(stopped)`，中断并重置当前待结算角色、清空未派发的 `queued`；图在运行中变坏也能收尾。
 - **坏图降级**：房间快照图解析/校验不过 → 状态条红条「流程不可用：…；本房间按普通任务组继续」，
   派发闸门放行（每房间只播报一次）。
 
@@ -310,7 +319,7 @@ npm run release:plugin -- --only teamagents   # 构建 → 提交 → 刷新市�
 
 - 架构与关键决策：[design.md](./design.md)
 - 流程任务的交互稿：[flow-ux.md](./flow-ux.md)；开发案：[flow-dev-plan.md](./flow-dev-plan.md)
-- 流程故障恢复与通信优化开发案（待实施，v1.16+）：[flow-optimization-dev-plan.md](./flow-optimization-dev-plan.md)
+- 流程故障恢复与通信优化开发案（v1.16.0 W1–W3 已实施；W4+ 待实施）：[flow-optimization-dev-plan.md](./flow-optimization-dev-plan.md)
 - 仓库文档规则与插件索引：[docs/README.md](../../README.md)
 - 根目录插件表：[README.md](../../../README.md)
 - 插件源码与包内短版说明：[plugins/teamagents/README.md](../../../plugins/teamagents/README.md)

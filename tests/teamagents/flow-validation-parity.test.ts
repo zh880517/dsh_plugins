@@ -131,6 +131,11 @@ const FIXTURES = [
     ];
     return graph;
   })()),
+  fixture('maxParallel 越界（两端都报 max-parallel-invalid）', (() => {
+    const graph = baseline();
+    graph.nodes[1]!.maxParallel = 21;
+    return graph;
+  })()),
 ];
 
 function sequenceOf(issues: Array<{ code: string; nodeId?: string; edgeId?: string }>): string[] {

@@ -147,8 +147,42 @@ describe('流程任务组 Lead 章程（§40）', () => {
       expect(charter).toContain("teamagents_flow_run({action:'start', task})");
       expect(charter).toContain('不要自己实现任务');
       expect(charter).toContain('② 开发');
+      expect(charter).toContain('不要为修流程自动修改共享角色');
+      expect(charter).toContain('teamagents_flow_run({action:"retry"})');
       expect(charter).not.toContain('先判断「自己答」还是「派成员」');
       expect(charter).not.toContain('TeamAgents 的派发协议是引导不是约束');
+    } finally {
+      db.close();
+    }
+  });
+
+  it('失败暂停：动态运行态给出暂停原因与 retry 下一步，不把结构问题说成可 retry（W1/W2）', async () => {
+    const { db, roleId, room } = await setupFlowRoom();
+    try {
+      const { agent, sections } = fakeAgent(ROOM_ID);
+      attachLeadScope(agent, room!, depsOf(db));
+      const flowText = (): string => sectionText(sections[1]!.input);
+      let tick = 0;
+      const flowDeps: FlowDeps = {
+        db,
+        now: () => `2026-12-15T02:00:${String((tick += 1)).padStart(2, '0')}.000Z`,
+        dispatch: () => {},
+      };
+      startFlow(flowDeps, { roomId: ROOM_ID, task: '实现 Y' });
+      onMemberSettled(flowDeps, {
+        roomId: ROOM_ID,
+        roleId,
+        ok: false,
+        reason: '未知 agentPreset role-doc-reader',
+        kind: 'member',
+      });
+      const text = flowText();
+      expect(text).toContain('当前节点：第 2/4 步 · ② 开发（已暂停）');
+      expect(text).toContain('暂停原因：');
+      expect(text).toContain('未知 agentPreset role-doc-reader');
+      expect(text).toContain('流程因成员失败/失联已暂停');
+      expect(text).toContain('teamagents_flow_run({action:"retry"})');
+      expect(text).toContain('不要为修流程自动修改');
     } finally {
       db.close();
     }

@@ -206,6 +206,8 @@ describe('reconcileRoom：成员行按强证据收口（§24.4）', () => {
       correctedMemberNames: ['Dev', 'Architect'], // 名册顺序（role_id ASC）
       // M28-3 / §6.6：普通房间没有 flow_run（pending 为空）→ 流程结算数为 0
       settledFlowMembers: 0,
+      // v1.16 / W1：普通房间没有被对账按失败处理的流程成员
+      failedFlowMembers: 0,
       reason: '',
     });
     // v1.14：对账一律置 idle——对账不是用户动作，不能替用户结束一轮。
@@ -226,7 +228,14 @@ describe('reconcileRoom：成员行按强证据收口（§24.4）', () => {
 
     // 幂等：再对账一次不再动作、不再播报
     const again = await reconcileRoom(depsOf(db, fake), roomId);
-    expect(again).toEqual({ status: 'ok', correctedMembers: 0, correctedMemberNames: [], settledFlowMembers: 0, reason: '' });
+    expect(again).toEqual({
+      status: 'ok',
+      correctedMembers: 0,
+      correctedMemberNames: [],
+      settledFlowMembers: 0,
+      failedFlowMembers: 0,
+      reason: '',
+    });
     expect(systemContents(db, roomId)).toHaveLength(3);
     expect(fake.listCalls).toHaveLength(2); // 每次触发 ≤1 次
     db.close();
@@ -776,4 +785,3 @@ describe('对账播报的 meta（F2：流水线暂停带徽标，成员失联不
     db.close();
   });
 });
-

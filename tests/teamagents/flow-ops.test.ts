@@ -170,6 +170,28 @@ describe('updateEdge / removeEdge', () => {
   });
 });
 
+describe('maxParallel（v1.16 / W3）', () => {
+  it('addNode 保留合法并发值，updateNode 可改；非法值三段式拒绝', () => {
+    const added = addNode(
+      seed(),
+      { type: 'agent', title: '并发', prompt: 'p', roleIds: ['role-3'], maxParallel: 3 },
+      counterGen(),
+    );
+    expect(added.node.maxParallel).toBe(3);
+    expect(addNode(seed(), { type: 'agent', title: '缺省', prompt: 'p', roleIds: ['role-3'] }, counterGen()).node.maxParallel).toBeUndefined();
+    expect(() =>
+      addNode(seed(), { type: 'agent', title: '越界', prompt: 'p', roleIds: ['role-3'], maxParallel: 21 }, counterGen()),
+    ).toThrow(/1\.\.20/);
+    expect(() =>
+      addNode(seed(), { type: 'agent', title: '非整数', prompt: 'p', roleIds: ['role-3'], maxParallel: 1.5 }, counterGen()),
+    ).toThrow(FlowOpReject);
+
+    const updated = updateNode(seed(), { nodeId: 'n_a', maxParallel: 20 });
+    expect(updated.node.maxParallel).toBe(20);
+    expect(() => updateNode(seed(), { nodeId: 'n_a', maxParallel: 0 })).toThrow(FlowOpReject);
+  });
+});
+
 describe('id 复用防护', () => {
   it('生成器撞号时取下一个不撞的 id', () => {
     let n = 0;
