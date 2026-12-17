@@ -7,7 +7,9 @@ const RISKY_A = 'C:\\GuardTest\\data\\a';
 const RISKY_B = 'C:\\GuardTest\\data\\b';
 const APPROVED = 'C:\\GuardTest\\data';
 
-function createCtx() {
+function createCtx(mode: { preset?: string; sandbox?: string } = {}) {
+  const permissionPreset = mode.preset ?? 'danger-full-access';
+  const sandboxMode = mode.sandbox ?? 'danger-full-access';
   let listener: ((exec: any, next: () => Promise<PreToolDecisionLike>) => Promise<PreToolDecisionLike>) | undefined;
   let listenerOptions: unknown;
   let tool: any;
@@ -16,6 +18,16 @@ function createCtx() {
     workingDirectory: {
       async ensure() {
         return 'D:\\work';
+      },
+    },
+    permissionPresets: {
+      current() {
+        return permissionPreset;
+      },
+    },
+    sandboxPolicy: {
+      resolve() {
+        return { mode: sandboxMode };
       },
     },
     on(event: string, fn: typeof listener, options?: unknown) {
@@ -202,5 +214,39 @@ describe('delete-guard host gate', () => {
     await expect(run(execFor('Remove-Item "C:\\GuardTest\\data\\file.txt" -Force', session), async () => {
       throw new Error('downstream failure');
     })).rejects.toThrow('downstream failure');
+  });
+
+  it('is disabled outside the full-access file mode', async () => {
+    const { run } = createCtx({ preset: 'workspace-write', sandbox: 'workspace-write' });
+    const session = createSession();
+    const next = nextTracker();
+    const decision = await run(execFor(commandDeleting(RISKY_A), session), next.next);
+    expect(decision.kind).toBe('allow');
+    expect(next.calls).toBe(1);
+    const approval = await run({
+      name: APPROVAL_TOOL_NAME,
+      arguments: { directories: [APPROVED], reason: 'x' },
+      agent: { session },
+    }, next.next);
+    expect(approval.kind).toBe('deny');
+    expect(approval.reason).toContain('only available in the full-access permission mode');
+  });
+
+  it('excludes the Auto-review preset even though it also runs in the full-access sandbox', async () => {
+    const { run } = createCtx({ preset: 'auto', sandbox: 'danger-full-access' });
+    const session = createSession();
+    const next = nextTracker();
+    const decision = await run(execFor(commandDeleting(RISKY_A), session), next.next);
+    expect(decision.kind).toBe('allow');
+    expect(next.calls).toBe(1);
+  });
+
+  it('stays enabled for a custom approval setting on top of the full-access sandbox', async () => {
+    const { run } = createCtx({ preset: 'custom', sandbox: 'danger-full-access' });
+    const session = createSession();
+    const next = nextTracker();
+    const decision = await run(execFor(commandDeleting(RISKY_A), session), next.next);
+    expect(decision.kind).toBe('deny');
+    expect(next.calls).toBe(0);
   });
 });

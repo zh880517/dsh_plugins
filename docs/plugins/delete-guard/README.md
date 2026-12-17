@@ -14,6 +14,15 @@ AI 写的 `.mjs` 测试脚本中再次出现 `$home` 删除的同类问题。
 
 ## 它怎么工作
 
+### 0. 启用条件（仅完全权限）
+
+- 只有当前会话的有效文件沙箱模式是 `danger-full-access`（即权限界面的「完全权限」）时才启用；
+  `workspace-write` / `read-only` 不介入。
+- 权限预设为「自动审查」（`auto`）时**不启用**：Auto 虽同样使用 full-access 文件沙箱，但已有自己的逐调用模型审查。
+- 在 full-access 基础上单独调整审批策略、导致权限预设显示为 `custom` 时仍启用（仍属完全权限）。
+- 判定实时读取 `ctx.sandboxPolicy.resolve({ session }).mode` 与 `ctx.permissionPresets.current(session)`；
+  切换权限模式后下一次工具调用即按新状态处理。插件卸载或在非完全权限模式下，不检查也不拒绝任何调用。
+
 ### 1. 风险判定
 
 一次操作同时满足以下条件才算风险：
@@ -79,9 +88,13 @@ D 盘目录、临时目录内的目录、删除单个文件不触发。
 git+https://github.com/zh880517/dsh_plugins.git#main&path:/plugins/delete-guard
 ```
 
-启用后自动生效，无需命令、无需新增权限模式、没有自己的面板；审批使用宿主的审批框。
-前提是当前会话审批策略为 `ask`。如果会话审批策略是 `never`，`ask` 会被自动拒绝，
-不会弹窗也不会执行。
+安装并启用插件后，只在会话处于「完全权限」（有效文件沙箱为 `danger-full-access` 且不是「自动审查」预设）
+时生效；`只可查看`、`工作区内修改`、`自动审查` 模式不介入。无需命令或新增权限模式，没有自己的面板；
+审批使用宿主的审批框。
+
+审批弹窗还要求会话审批策略为 `ask`。默认的「完全权限」预设审批策略是 `never`：
+此时风险仍会被识别并先拒绝，但 AI 执意提交的审批请求会被自动拒绝，不会弹窗也不会执行。
+如果希望完全权限下也能弹窗，需要把审批策略设为 `ask`（此时权限预设可能显示为 `custom`，文件沙箱仍是 full access，插件仍启用）。
 
 它不替代沙箱、不提供 UI，也不修改权限预设。
 
@@ -89,7 +102,8 @@ git+https://github.com/zh880517/dsh_plugins.git#main&path:/plugins/delete-guard
 
 ## 数据与权限
 
-- 只监听 `tools/pre-execute`，只注册一个工具 `request_directory_delete_approval`。
+- 只监听 `tools/pre-execute`，只注册一个工具 `request_directory_delete_approval`；仅在上述完全权限条件下观察/拦截。
+- 另读取 `permissionPresets` 与 `sandboxPolicy` 服务来判断当前权限模式，不修改它们。
 - 不写文件系统、不执行被扫描的命令或脚本；脚本只作为文本读取（上限 512 KiB）。
 - 状态按 live Session 存于内存；不写入 session 日志或磁盘。
 - 不读取会话对话内容（只用 `snapshotEvents()` 找最新用户消息序号来按轮次计数）。
@@ -102,6 +116,7 @@ git+https://github.com/zh880517/dsh_plugins.git#main&path:/plugins/delete-guard
 - 不是安全边界，只是启发式前置守卫；sandbox 才是执行层边界。
 - 只处理 `pwsh`（及名字为 `powershell` 的工具），不处理 `bash`。
 - 不处理 `apply_patch` 的单文件删除（它不能删除目录）。
+- 仅在全文件权限（`danger-full-access`）且非 Auto 预设时启用；Auto 模式由 Auto review 自己逐调用审查。
 - 不跟踪 `Set-Location`/`cd`；请用工具参数 `workdir`。
 - 不展开包管理器脚本、运行时字符串拼接、动态调用（`& $cmd`、`Invoke-Expression`）。
 - 非本地执行主机、非 Windows 主机上不保证匹配；只按字符串规范化路径，不解析符号链接。
@@ -124,6 +139,6 @@ npm run build -- --only delete-guard
 | `paths.ts` | Windows 路径归一化、C 盘/临时根/目录树判断 |
 | `scan.ts` | PowerShell 词法扫描、脚本发现、JS/Python 启发式扫描 |
 | `guard.ts` | 两段式状态机、提示文案、审批工具 |
-| `host.ts` | `tools/pre-execute` 注册、文件系统回调与生命周期 |
+| `host.ts` | 权限模式/沙箱判定、`tools/pre-execute` 注册、文件系统回调与生命周期 |
 
 设计、决策和测试矩阵见 [design.md](./design.md)。

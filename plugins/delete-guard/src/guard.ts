@@ -24,6 +24,8 @@ export interface GuardRuntime {
   readonly isDirectory: (targetPath: string) => boolean;
   readonly readFile: (scriptPath: string) => string | undefined;
   readonly getCwd: (exec: unknown) => Promise<string | undefined>;
+  /** Whether this guard is enabled for the session's current permission mode. */
+  readonly isEnabled: (session: unknown) => boolean;
   readonly log?: (message: string) => void;
 }
 
@@ -348,10 +350,18 @@ export function createGuard(runtime: GuardRuntime): Guard {
     next: () => Promise<PreToolDecisionLike>,
   ): Promise<PreToolDecisionLike> => {
     const name = isObject(exec) && typeof exec['name'] === 'string' ? exec['name'] : '';
+    const session = sessionOf(exec);
     if (name === APPROVAL_TOOL_NAME) {
+      if (session !== undefined && !runtime.isEnabled(session)) {
+        return {
+          kind: 'deny',
+          reason: `${APPROVAL_TOOL_NAME} is only available in the full-access permission mode; nothing was approved.`,
+        };
+      }
       return handleApprovalRequest(exec, next);
     }
     if (!isGuardedToolName(name)) return next();
+    if (!runtime.isEnabled(session)) return next();
 
     let findings: RiskFinding[];
     try {
@@ -363,7 +373,6 @@ export function createGuard(runtime: GuardRuntime): Guard {
       return next();
     }
     if (findings.length === 0) return next();
-    const session = sessionOf(exec);
     const state = stateOf(session);
     const unapproved = findings.filter(finding => !isCovered(finding.target, state));
     if (unapproved.length === 0) return next();
@@ -400,6 +409,13 @@ export function createGuard(runtime: GuardRuntime): Guard {
       const session = sessionOf(exec);
       if (session === undefined) {
         throw new Error('delete-guard: approval requires an active agent session');
+      }
+      if (!runtime.isEnabled(session)) {
+        return {
+          ok: false,
+          directories: [],
+          message: 'delete-guard is not active in the current permission mode; no approval was recorded.',
+        };
       }
       const parsed = await resolveApprovalArguments(rawArgs, exec);
       if (!parsed.ok) {

@@ -1,7 +1,7 @@
 # 目录删除守卫（delete-guard）设计文档
 
-日期：2026-12-16
-状态：v0.1.0 已实施
+日期：2026-12-16（2026-12-17 调整启用条件）
+状态：v0.1.1 已实施
 适用范围：`plugins/delete-guard/`
 
 ## 1. 定位
@@ -19,6 +19,15 @@
 - 不处理 D 盘及其他盘符；不处理 `bash` 工具；不处理 `apply_patch`（它不能删除目录）。
 - 不解析任意运行时拼接的路径；不会执行脚本或命令来求值。
 - 不是安全边界：真正的兜底是 DSH 的 `workspace-write` 沙箱。脚本内容扫描是启发式，用于提前给模型修复提示。
+
+### 1.1 启用条件：仅全文件权限、排除 Auto
+
+- 插件只在会话的有效文件沙箱模式为 `danger-full-access` 时运行；`workspace-write` / `read-only` 下完全透传。
+- 权限预设为「自动审查」（`auto`）时不运行。Auto 虽然也使用 `danger-full-access` 文件沙箱，但它通过自身的逐调用模型审查处理风险，本插件不与之叠加。
+- 判定写成“沙箱模式为 `danger-full-access` 且当前权限预设不是 `auto`”。在 full-access 基础上单独把审批策略设成 `ask` 会得到 `custom` 预设，这仍属于全文件权限，插件继续运行——否则用户无法在该模式下使用本插件的审批流程。
+- 运行时读取 `ctx.sandboxPolicy.resolve({ session }).mode` 与 `ctx.permissionPresets.current(session)`；服务不可用或读取失败时按未启用处理。
+- 监听器、审批工具处理与工具 `execute` 都以同一判定为准：未启用时不扫描/不拒绝风险调用；若模型仍调用 `request_directory_delete_approval`，则返回拒绝且不记录授权。
+- 注意默认的「完全权限」预设审批策略是 `never`：第一次风险仍会被拒绝，但用户的审批请求会被 DSH 自动拒绝、不会弹窗。要弹审批框需把会话审批策略设为 `ask`。
 
 ## 2. 为什么需要它
 
@@ -111,7 +120,7 @@ PowerShell 变量名大小写不敏感，`$home` 是只读自动变量 `$HOME`�
 ## 5. 与自动审查、其它策略的叠加
 
 - 本插件监听器用 `{ prepend: true }` 注册，确保能先看到风险调用；普通调用 `next()` 透传，风险调用直接 `deny`/`ask`，不绕过自身判断。
-- 如果同时启用实验性 Auto review，它仍在会话选择 Auto 时逐调用审查；本插件对已授权删除的放行会继续进入下游，未授权删除会在到达 Auto review 前被拒绝（模型先收到修复提示）。审批工具调用本身先由本插件 `ask`，用户批准后即执行。
+- 当前权限预设为 Auto 时本插件不运行；Auto review 按自己的逐调用审查处理。其它模式下本插件不扫描，也不会先于别的策略拒绝调用。
 - 不修改沙箱策略、不修改权限预设，也不改变模型系统提示词。`workspace-write` 沙箱仍是脚本启发式扫描漏判时的系统层兜底。
 
 ## 6. 测试矩阵
@@ -119,6 +128,7 @@ PowerShell 变量名大小写不敏感，`$home` 是只读自动变量 `$HOME`�
 - 扫描器纯逻辑：事故原样命令、`$HOME`、`$home` 赋值后删除、`$env:USERPROFILE`、带引号/反斜杠通配、字面 C 盘目录、非 C 盘、临时根内、单文件删除、`-WhatIf`、变量赋值与自动变量赋值、`-Path`/`-Force`/别名。
 - 脚本：`.ps1` 事故、`.mjs` 字符串内嵌 PowerShell 事故、`.mjs` 中 `os.homedir()` + `fs.rmSync(...recursive)`、临时目录目标不触发、D 盘目标不触发。
 - 宿主门禁：首次风险拒绝且不弹审批、同轮重复提示、新用户轮次恢复完整提示、审批工具含目录+理由弹 `ask`、批准后会话授权与子树覆盖、拒绝不写入、非法参数拒绝、已授权免审批、非风险/非 `pwsh` 调用透传。
+- 启用条件：`danger-full-access` 且非 Auto 时生效；`workspace-write` / `read-only` 透传；Auto 预设即使沙箱是 full-access 也不介入；`custom` full-access 仍生效。
 - 层约束：插件源码只依赖自身相对路径与 `node:` 内建，不 import `@deepseek-ai/*` 或其它裸包。
 
 ## 7. 已知限制

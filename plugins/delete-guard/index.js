@@ -1367,8 +1367,16 @@ function createGuard(runtime) {
 	};
 	const handle = async (exec, next) => {
 		const name = isObject(exec) && typeof exec["name"] === "string" ? exec["name"] : "";
-		if (name === "request_directory_delete_approval") return handleApprovalRequest(exec, next);
+		const session = sessionOf(exec);
+		if (name === "request_directory_delete_approval") {
+			if (session !== void 0 && !runtime.isEnabled(session)) return {
+				kind: "deny",
+				reason: `${APPROVAL_TOOL_NAME} is only available in the full-access permission mode; nothing was approved.`
+			};
+			return handleApprovalRequest(exec, next);
+		}
 		if (!isGuardedToolName(name)) return next();
+		if (!runtime.isEnabled(session)) return next();
 		let findings;
 		try {
 			const options = await scanOptions(exec);
@@ -1378,7 +1386,6 @@ function createGuard(runtime) {
 			return next();
 		}
 		if (findings.length === 0) return next();
-		const session = sessionOf(exec);
 		const state = stateOf(session);
 		const unapproved = findings.filter((finding) => !isCovered(finding.target, state));
 		if (unapproved.length === 0) return next();
@@ -1418,6 +1425,11 @@ function createGuard(runtime) {
 			async execute(rawArgs, exec) {
 				const session = sessionOf(exec);
 				if (session === void 0) throw new Error("delete-guard: approval requires an active agent session");
+				if (!runtime.isEnabled(session)) return {
+					ok: false,
+					directories: [],
+					message: "delete-guard is not active in the current permission mode; no approval was recorded."
+				};
 				const parsed = await resolveApprovalArguments(rawArgs, exec);
 				if (!parsed.ok) throw new Error(`delete-guard: ${parsed.message}`);
 				const state = stateOf(session);
@@ -1436,8 +1448,15 @@ function createGuard(runtime) {
 //#endregion
 //#region
 /** Host half: install the pre-execute gate and its directory-delete approval tool. */
-var inject = ["tools", "workingDirectory"];
+var inject = [
+	"tools",
+	"workingDirectory",
+	"permissionPresets",
+	"sandboxPolicy"
+];
 var MAX_SCRIPT_BYTES = 524288;
+var AUTO_REVIEW_PRESET = "auto";
+var FULL_ACCESS_SANDBOX_MODE = "danger-full-access";
 function normalizeRoot(root) {
 	if (root.trim() === "") return void 0;
 	const windows = normalizeWindowsPath(root);
@@ -1474,6 +1493,23 @@ function readScriptFile(scriptPath) {
 		return;
 	}
 }
+/**
+* Enable this guard only while the session is in the full-access file mode,
+* excluding the experimental Auto-review preset (which shares the full-access
+* sandbox but already runs its own model review).
+* @param ctx - Cordis host context.
+* @param session - live session whose permission mode is checked.
+* @returns true when the guard should observe and gate tool calls.
+*/
+function isGuardEnabled(ctx, session) {
+	if (session === null || typeof session !== "object") return false;
+	try {
+		if (ctx.permissionPresets.current(session) === AUTO_REVIEW_PRESET) return false;
+		return ctx.sandboxPolicy.resolve({ session }).mode === FULL_ACCESS_SANDBOX_MODE;
+	} catch {
+		return false;
+	}
+}
 async function resolveCwd(ctx, exec) {
 	let base;
 	const agent = exec?.agent;
@@ -1505,6 +1541,7 @@ function apply(ctx) {
 		isDirectory,
 		readFile: readScriptFile,
 		getCwd: (exec) => resolveCwd(ctx, exec),
+		isEnabled: (session) => isGuardEnabled(ctx, session),
 		log: (message) => {
 			try {
 				ctx.logger?.warn?.(message);

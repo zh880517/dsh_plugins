@@ -7,9 +7,11 @@ import path from 'node:path';
 import { createGuard } from './guard.js';
 import { normalizeWindowsPath } from './paths.js';
 
-export const inject = ['tools', 'workingDirectory'];
+export const inject = ['tools', 'workingDirectory', 'permissionPresets', 'sandboxPolicy'];
 
 const MAX_SCRIPT_BYTES = 512 * 1024;
+const AUTO_REVIEW_PRESET = 'auto';
+const FULL_ACCESS_SANDBOX_MODE = 'danger-full-access';
 
 function normalizeRoot(root: string): string | undefined {
   if (root.trim() === '') return undefined;
@@ -51,6 +53,24 @@ function readScriptFile(scriptPath: string): string | undefined {
   }
 }
 
+/**
+ * Enable this guard only while the session is in the full-access file mode,
+ * excluding the experimental Auto-review preset (which shares the full-access
+ * sandbox but already runs its own model review).
+ * @param ctx - Cordis host context.
+ * @param session - live session whose permission mode is checked.
+ * @returns true when the guard should observe and gate tool calls.
+ */
+function isGuardEnabled(ctx: any, session: unknown): boolean {
+  if (session === null || typeof session !== 'object') return false;
+  try {
+    if (ctx.permissionPresets.current(session) === AUTO_REVIEW_PRESET) return false;
+    return ctx.sandboxPolicy.resolve({ session }).mode === FULL_ACCESS_SANDBOX_MODE;
+  } catch {
+    return false;
+  }
+}
+
 async function resolveCwd(ctx: any, exec: any): Promise<string | undefined> {
   let base: string | undefined;
   const agent = exec?.agent;
@@ -89,6 +109,7 @@ export function apply(ctx: any): void {
     isDirectory,
     readFile: readScriptFile,
     getCwd: exec => resolveCwd(ctx, exec),
+    isEnabled: session => isGuardEnabled(ctx, session),
     log: message => {
       try {
         ctx.logger?.warn?.(message);

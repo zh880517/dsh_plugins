@@ -4,8 +4,8 @@
     "zh": "目录删除守卫"
   },
   "description": {
-    "en": "Blocks directory deletion on drive C: outside the user's temporary directory: first deny with repair guidance, then require an explicit directories+reason approval request and allow the approved directory tree for the session.",
-    "zh": "拦截对 C 盘目录（用户临时目录除外）的删除：先拒绝并提示 AI 修复，AI 执意执行时必须提交目录和理由申请审批，批准后本会话内该目录树直接放行。"
+    "en": "Active only in the full-access permission mode (not Auto review). Blocks directory deletion on drive C: outside the user's temporary directory: first deny with repair guidance, then require an explicit directories+reason approval request and allow the approved directory tree for the session.",
+    "zh": "仅在完全权限模式下启用（自动审查模式不介入）。拦截对 C 盘目录（用户临时目录除外）的删除：先拒绝并提示 AI 修复，AI 执意执行时必须提交目录和理由申请审批，批准后本会话内该目录树直接放行。"
   },
   "keywords": ["delete", "directory", "guard", "approval", "powershell", "dsh"]
 }
