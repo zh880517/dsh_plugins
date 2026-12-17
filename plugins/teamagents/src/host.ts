@@ -45,11 +45,13 @@ import {
   flowSnapshot,
   onMemberSettled,
   readFlowState,
+  retryFlow,
   startFlow,
   stopFlow,
   type FlowDeps,
   type FlowSnapshot,
 } from './flow.js';
+import { roomConfigWarnings } from './flow-advice.js';
 import { describeInterruptError, interruptMember, InterruptError } from './interrupt.js';
 import {
   LeadScopeRegistry,
@@ -346,6 +348,7 @@ export function apply(ctx: any): void {
       resolveLlm: () => pluginCtx?.get?.('llm') as LlmPreflight | undefined,
       parentRoute: leadRouteOf,
       leadAgentOf: (sessionId: string) => pluginCtx?.agents?.get?.(sessionId) as LeadAgent | undefined,
+      listPresets: () => listPresetCatalog(),
     }),
   );
 
@@ -522,16 +525,38 @@ function settleFlowMember(db: SqlWriter, info: unknown): void {
   if (typeof childSessionId !== 'string' || childSessionId === '') return;
   const linked = loadMemberRoomByChildSession(db, childSessionId);
   if (linked === undefined) return;
-  const stopReason = (info as { stopReason?: unknown }).stopReason;
+  const rawStopReason = (info as { stopReason?: unknown }).stopReason;
+  const stopReason = typeof rawStopReason === 'string' && rawStopReason !== '' ? rawStopReason : 'unknown';
+  const ok = stopReason === 'completed';
   try {
     onMemberSettled(flowDepsOf(db), {
       roomId: linked.room.sessionId,
       roleId: linked.member.roleId,
-      ok: stopReason === 'completed',
+      ok,
+      // v1.16 / W2：失败原因至少带 stopReason；宿主 end payload 若在未来提供错误文本则一并带上
+      ...(ok ? {} : { reason: failureReasonOfStop(info, stopReason), kind: 'member' as const }),
     });
   } catch (error) {
     warnDiagnostic(`流程结算钩子异常（房间 ${linked.room.sessionId}）`, error);
   }
+}
+
+/** 宿主 subagent/end 的失败原因摘要（不伪造错误详情：没有错误文本时只给 stopReason） */
+function failureReasonOfStop(info: unknown, stopReason: string): string {
+  const record = info !== null && typeof info === 'object' ? (info as Record<string, unknown>) : {};
+  let detail = '';
+  for (const key of ['error', 'errorMessage', 'message']) {
+    const value = record[key];
+    if (typeof value === 'string' && value.trim() !== '') {
+      detail = value.trim();
+      break;
+    }
+    if (value instanceof Error && value.message.trim() !== '') {
+      detail = value.message.trim();
+      break;
+    }
+  }
+  return detail === '' ? `stopReason=${stopReason}` : `stopReason=${stopReason}：${detail}`;
 }
 
 /**
@@ -852,7 +877,9 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise
         if (method === 'GET') {
           const db = openDb();
           if (!roomExists(db, sessionId)) throw new NotFoundError('room', sessionId);
-          send(res, 200, { flow: flowSnapshot(db, sessionId) });
+          const flow = flowSnapshot(db, sessionId);
+          const warnings = flow.kind === 'flow' ? await flowWarningList(db, sessionId) : [];
+          send(res, 200, warnings.length === 0 ? { flow } : { flow, warnings });
           return;
         }
         if (method !== 'POST') return methodNotAllowed(res, 'GET, POST');
@@ -861,7 +888,12 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise
         const body = await readJsonBody(req);
         const snapshot = runFlowCommand(openDb(), sessionId, body);
         const { note, ...flow } = snapshot;
-        send(res, 200, note === undefined ? { flow } : { flow, note });
+        const warnings = flow.kind === 'flow' ? await flowWarningList(openDb(), sessionId) : [];
+        send(res, 200, {
+          flow,
+          ...(note === undefined ? {} : { note }),
+          ...(warnings.length === 0 ? {} : { warnings }),
+        });
         return;
       }
       if (parts.length === 3 && parts[2] === 'messages') {
@@ -926,7 +958,11 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise
           });
           attachToLiveAgent(room.sessionId); // enable 成功即挂章程（拿不到 live Agent 时由 agent/created 兜底）
           if (room.scratchDir === null) postScratchUnavailableNotice(room.sessionId); // 降级可见，不阻塞开启
-          send(res, 200, { room: { sessionId: room.sessionId, teamName: room.teamName, memberCount: room.memberCount } });
+          const warnings = await flowWarningList(openDb(), room.sessionId);
+          send(res, 200, {
+            room: { sessionId: room.sessionId, teamName: room.teamName, memberCount: room.memberCount },
+            ...(warnings.length === 0 ? {} : { warnings }),
+          });
           return;
         }
         disableRoom(openDb(), sessionId);
@@ -1004,6 +1040,9 @@ function runFlowCommand(db: SqlWriter, sessionId: string, body: unknown): FlowSn
     const reason = typeof input.reason === 'string' ? input.reason.trim().slice(0, FLOW_REASON_MAX_CHARS) : '';
     return decideFlow(flowDepsOf(db), { roomId: sessionId, branch, reason });
   }
+  if (action === 'retry') {
+    return retryFlow(flowDepsOf(db), { roomId: sessionId });
+  }
   if (action === 'stop') {
     // M28-3 修复轮：只有「run 未结束且还有待结算成员」才需要中断通道——否则交给引擎自然出
     // run-idle / 正常停止（预检过宽会把「本来就没事可停」也说成 interrupt-unavailable）。
@@ -1020,9 +1059,27 @@ function runFlowCommand(db: SqlWriter, sessionId: string, body: unknown): FlowSn
     return stopFlow(flowDepsOf(db), { roomId: sessionId });
   }
   throw new BadRequestError(
-    `未知 action ${typeof action === 'string' ? `「${action}」` : JSON.stringify(action) ?? '（未传）'}（可用：start、decide、stop）`,
-    'start 带 task；decide 带 branch（reason 可选）；stop 无参数；看状态用 GET /teamagents/sessions/:sessionId/flow-run。',
+    `未知 action ${typeof action === 'string' ? `「${action}」` : JSON.stringify(action) ?? '（未传）'}（可用：start、decide、stop、retry）`,
+    'start 带 task；decide 带 branch（reason 可选）；stop / retry 无参数；看状态用 GET /teamagents/sessions/:sessionId/flow-run。',
   );
+}
+
+/**
+ * 房间配置提示（v1.16 / W2）：preset 清单 best-effort + 快照差异；任何失败都不阻塞
+ * enable / flow-run 响应（清单读取失败时仍给快照差异提示，preset 存在性检查跳过）。
+ */
+async function flowWarningList(db: SqlWriter, sessionId: string): Promise<string[]> {
+  try {
+    let catalog: Awaited<ReturnType<typeof listPresetCatalog>> | undefined;
+    try {
+      catalog = await listPresetCatalog();
+    } catch {
+      catalog = undefined;
+    }
+    return roomConfigWarnings(db, sessionId, catalog);
+  } catch {
+    return [];
+  }
 }
 
 /** '/teamagents/roles/x' → ['roles','x']；'/teamagents' 与尾斜杠 → []；空段忽略 */

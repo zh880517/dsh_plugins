@@ -357,7 +357,23 @@ export function isFlowNodeShape(value: unknown): value is FlowNode {
   const position = node.position as Record<string, unknown>;
   if (typeof position.x !== 'number' || !Number.isFinite(position.x)) return false;
   if (typeof position.y !== 'number' || !Number.isFinite(position.y)) return false;
+  if (node.maxParallel !== undefined && !isValidFlowMaxParallel(node.maxParallel)) return false;
   return true;
+}
+
+/** 节点并发上限的取值域（v1.16 / W3）：1..20 的整数；缺省 2 */
+export const FLOW_MAX_PARALLEL_DEFAULT = 2;
+export const FLOW_MAX_PARALLEL_MIN = 1;
+export const FLOW_MAX_PARALLEL_MAX = 20;
+
+/** 节点 `maxParallel` 是否合法（形状层与校验器共用） */
+export function isValidFlowMaxParallel(value: unknown): value is number {
+  return (
+    typeof value === 'number' &&
+    Number.isInteger(value) &&
+    value >= FLOW_MAX_PARALLEL_MIN &&
+    value <= FLOW_MAX_PARALLEL_MAX
+  );
 }
 
 /** 边形状：id/from/to/branchKey 必填；label/description 出现时必须是字符串、isDefault 必须是布尔 */
@@ -396,11 +412,21 @@ function readFlowGraphObject(value: unknown): FlowGraph {
   const nodes: FlowNode[] = [];
   const nodeIds = new Set<string>();
   raw.nodes.forEach((node: unknown, index: number) => {
+    if (node !== null && typeof node === 'object' && !Array.isArray(node)) {
+      const candidate = node as Record<string, unknown>;
+      if (candidate.maxParallel !== undefined && !isValidFlowMaxParallel(candidate.maxParallel)) {
+        fail(
+          `graph.nodes[${index}].maxParallel`,
+          `节点「${typeof candidate.title === 'string' && candidate.title.trim() !== '' ? candidate.title : candidate.id ?? index + 1}」的 maxParallel 不合法（收到 ${JSON.stringify(candidate.maxParallel)}；必须是 ${FLOW_MAX_PARALLEL_MIN}..${FLOW_MAX_PARALLEL_MAX} 的整数）`,
+          `maxParallel 控制同一节点同时派发的角色数，缺省 ${FLOW_MAX_PARALLEL_DEFAULT}；传 ${FLOW_MAX_PARALLEL_MIN}..${FLOW_MAX_PARALLEL_MAX} 的整数，省略 = 缺省。`,
+        );
+      }
+    }
     if (!isFlowNodeShape(node)) {
       fail(
         `graph.nodes[${index}]`,
         `graph.nodes 第 ${index + 1} 个节点形状不合法`,
-        '节点必须是 { id, type: start|end|agent|decision, title, prompt, roles: [{roleId, keepSession}], position: {x,y} }；roles 对 start/end/decision 恒为空数组。',
+        '节点必须是 { id, type: start|end|agent|decision, title, prompt, roles: [{roleId, keepSession}], position: {x,y}, maxParallel? }；roles 对 start/end/decision 恒为空数组。',
       );
     }
     if (nodeIds.has(node.id)) {
@@ -662,6 +688,7 @@ export type FlowIssueCode =
   | 'role-empty'
   | 'role-invalid'
   | 'role-forbidden'
+  | 'max-parallel-invalid'
   | 'unreachable'
   | 'dead-end'
   | 'too-large'
@@ -700,6 +727,7 @@ const FLOW_ISSUE_STATE_LABEL: Readonly<Record<FlowIssueCode, string>> = {
   'role-empty': '缺少角色',
   'role-invalid': '角色无效',
   'role-forbidden': '多余角色',
+  'max-parallel-invalid': '并发上限非法',
   unreachable: '不可达',
   'dead-end': '无法到达结束节点',
   'too-large': '超出规模',
@@ -864,6 +892,16 @@ export function validateFlowGraph(graph: FlowGraph, rolesById: ReadonlyMap<strin
     push('role-forbidden', `${label}不能绑定角色`, node.type === 'decision' ? '清空该节点的角色（判断由 Lead 选择分支）' : '清空该节点的角色', {
       nodeId: node.id,
     });
+  }
+  // 8.5 max-parallel-invalid（v1.16 / W3）：并发上限只允许 1..20 的整数
+  for (const node of nodes) {
+    if (node.maxParallel === undefined || isValidFlowMaxParallel(node.maxParallel)) continue;
+    push(
+      'max-parallel-invalid',
+      `节点「${nodeLabel(node)}」的 maxParallel 不合法（收到 ${JSON.stringify(node.maxParallel)}；必须是 ${FLOW_MAX_PARALLEL_MIN}..${FLOW_MAX_PARALLEL_MAX} 的整数）`,
+      `maxParallel 控制同一节点同时派发的角色数，缺省 ${FLOW_MAX_PARALLEL_DEFAULT}；省略或传 ${FLOW_MAX_PARALLEL_MIN}..${FLOW_MAX_PARALLEL_MAX} 的整数。`,
+      { nodeId: node.id },
+    );
   }
   // 10 unreachable / dead-end / too-large / self-loop
   const reachable = new Set<string>();

@@ -17,6 +17,11 @@ export interface LeadFlowView {
   view: FlowPosition['view'];
   /** 当前节点的出口（未进入节点时为空） */
   exits: FlowExitView[];
+  /**
+   * 当前暂停（pauseKind=member-failure / lost-members）能否用 flow_run retry 恢复
+   * （v1.16 / W1）：旧 run 与结构问题（graph）不可 retry，只能 stop 后重新 start。
+   */
+  retryable: boolean;
 }
 
 /** 章程头（房间与角色身份声明） */
@@ -88,8 +93,10 @@ function flowLeadProtocol(flow: LeadFlowView): string[] {
     '流程任务组 · 编排协议：',
     `- 本房间是流程任务组${view.groupName === '' ? '' : `「${view.groupName}」`}（${view.nodeCount} 节点）：${nodeList}`,
     "- 流程由你启动：收到需要执行的任务后，第一件事是调用 teamagents_flow_run({action:'start', task})（task 用 1–500 字描述这一轮目标，不必先读完仓库）；启动前不要自己设计/实现，也不要用原生 subagent 绕过流程。",
-    '- 流程启动后，当前节点绑定的角色由 Host 自动派发并行开工：你负责编排与验收——等待成员结算通知；需要时用 teamagents_flow_run({action:"status"}) 看本步提示词与成员产出；多出口节点用 teamagents_flow_run({action:"decide", branch}) 选分支。',
+    '- 流程启动后，当前节点绑定的角色由 Host 按并发上限自动派发开工：你负责编排与验收——等待成员结算通知；需要时用 teamagents_flow_run({action:"status"}) 看本步提示词与成员产出；多出口节点用 teamagents_flow_run({action:"decide", branch}) 选分支。',
+    '- 成员派发/执行失败或对账发现失联时，流程会暂停并给出原因（不再静默跳过节点）；先看清 pauseReason 与失败角色，修正根因后可用 teamagents_flow_run({action:"retry"}) 只重派失败/未完成角色（不新建 run、不增加步数）；结构损坏（pauseKind=graph）只能 stop 后重新 start。',
     '- 流程运行中不要自己实现任务，不要用原生 subagent / 直接改文件替代节点角色，也不要用 teamagents_dispatch 绕过节点自由派发（流程锁只允许当前节点角色）。',
+    '- 流程故障 / 角色配置错误时：停止并报告，请求用户决定；不要为修流程自动修改共享角色、分组或流程图配置（已开房间使用开房快照，改共享配置不会回溯本房间，需要新开房间）。',
     '- 只有纯对话问题（状态/配置/闲聊）可以直接回答；需要动手执行的任务必须走流程节点。需要汇报进展或澄清用 teamagents_post({content})；成员完成会以原生结算通知回到你这里；用户 @成员 的消息会直接转投给该成员处理，不需要你中转。',
   ];
   if (!view.graphOk) {
@@ -138,7 +145,11 @@ export function renderLeadFlowSection(flow: LeadFlowView): string {
       '下一步：读本步提示词、成员产出与各出口说明，调用 teamagents_flow_run({action:"decide", branch, reason?}) 选择分支；不要自己实现任务。',
     );
   } else if (view.nodeStatus === 'paused') {
-    lines.push('下一步：流程已暂停（看上面的暂停原因）；修正或结束后用 teamagents_flow_run({action:"stop"}) 收尾再 start。');
+    lines.push(
+      flow.retryable
+        ? '下一步：流程因成员失败/失联已暂停（看上面的暂停原因）；先修根因（如角色 preset、限流），再调用 teamagents_flow_run({action:"retry"}) 重派失败/未完成角色；不要为修流程自动修改共享角色/分组/流程图配置。也可 stop 收尾。'
+        : '下一步：流程已暂停（看上面的暂停原因）；修正或结束后用 teamagents_flow_run({action:"stop"}) 收尾再 start。',
+    );
   } else {
     lines.push(
       '下一步：等待节点成员结算（完成通知会回到你这里）；需要本步提示词/成员产出/出口时用 teamagents_flow_run({action:"status"}) 查看；不要自己实现任务、不要绕过节点派发。',

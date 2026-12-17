@@ -31,7 +31,14 @@ import {
   type DispatchMember,
   type DispatchRoom,
 } from './rooms.js';
-import { validateFlowGraph, type FlowIssue, type FlowRoleInfo } from './validation.js';
+import {
+  FLOW_MAX_PARALLEL_DEFAULT,
+  FLOW_MAX_PARALLEL_MAX,
+  FLOW_MAX_PARALLEL_MIN,
+  validateFlowGraph,
+  type FlowIssue,
+  type FlowRoleInfo,
+} from './validation.js';
 
 // ---- 类型（§6.4 / §2.5） ---------------------------------------------------------------
 
@@ -62,6 +69,27 @@ const NODE_STATUSES: ReadonlySet<string> = new Set<NodeStatus>([
 export type FlowEndReason = 'end-node' | 'stopped' | 'broken-graph';
 
 /**
+ * 暂停原因分类（v1.16 / W1）：
+ * - `member-failure` / `lost-members`：成员派发或执行失败、或对账发现失联，可由 `flow_run retry` 恢复；
+ * - `graph`：坏图 / 无默认出口 / 当前节点不在图里等结构问题，不可 retry（stop 后重新 start）。
+ * 旧 run 没有该字段 → 读成 null，按不可 retry 处理。
+ */
+export type FlowPauseKind = 'member-failure' | 'lost-members' | 'graph';
+
+/** 失败详情来源（v1.16 / W1-W2）：派发抛错 / 成员结算失败 / 对账发现失联 */
+export type FlowFailureKind = 'dispatch' | 'member' | 'lost';
+
+/** 本次运行中当前节点的失败详情（内部用；不进入 RoomFlowView） */
+export interface FlowFailure {
+  nodeId: string;
+  roleId: string;
+  roleName: string;
+  kind: FlowFailureKind;
+  message: string;
+  ts: string;
+}
+
+/**
  * 房间运行态（开发案 §2.5，**字段逐字**）。存 `rooms.flow_run`（JSON）；`''` = 未开始。
  * `pending` 是并行结算的唯一依据：只有它包含的 roleId 的结算事件才会推进流程。
  */
@@ -75,6 +103,12 @@ export interface FlowRun {
   endedAt: string | null;
   endReason: FlowEndReason | null;
   tasks: Record<string, string>;
+  /**
+   * 已派发、尚未结算的角色（v1.16 / W3）：`pending` 只装真正已派发的角色；
+   * 超过 `maxParallel` 的同节点角色进 `queued`，等前面角色成功结算后按顺序补位。
+   * 旧 run 无该字段 → 读成 []（`pending` 视为全部已派发，不重新派发）。
+   */
+  queued?: string[];
   pending: string[];
   settled: string[];
   failed: string[];
@@ -94,6 +128,10 @@ export interface FlowRun {
    * 旧 run / 非暂停态读成 `null`（回退状态词文案）。
    */
   pauseReason: string | null;
+  /** 暂停原因分类（v1.16 / W1）；旧 run 读成 null（不可 retry） */
+  pauseKind?: FlowPauseKind | null;
+  /** 本次运行当前节点的失败详情（v1.16 / W1-W2）；旧 run 读成 []，进入节点/retry/新 run 时清空 */
+  failures?: FlowFailure[];
 }
 
 /** 状态条角色 chip 行（§6.4；`memberStatus` 原样透出，含 'reset'） */
@@ -182,6 +220,7 @@ export type FlowErrorCode =
   | 'task-required'
   | 'run-not-waiting'
   | 'branch-unknown'
+  | 'retry-unavailable'
   | 'interrupt-unavailable'
   | 'interrupt-failed';
 
@@ -339,6 +378,33 @@ function stringArrayOf(value: unknown): string[] {
   return Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : [];
 }
 
+/** 暂停分类归一（未知值按 null = 旧 run / 不可 retry） */
+function pauseKindOf(value: unknown): FlowPauseKind | null {
+  return value === 'member-failure' || value === 'lost-members' || value === 'graph' ? value : null;
+}
+
+/** 失败详情归一（只收形状完整的条目；旧 run 缺失 → []） */
+function failuresOf(value: unknown): FlowFailure[] {
+  if (!Array.isArray(value)) return [];
+  const out: FlowFailure[] = [];
+  for (const item of value) {
+    if (item === null || typeof item !== 'object' || Array.isArray(item)) continue;
+    const row = item as Record<string, unknown>;
+    if (typeof row.nodeId !== 'string' || typeof row.roleId !== 'string' || typeof row.roleName !== 'string') continue;
+    if (row.kind !== 'dispatch' && row.kind !== 'member' && row.kind !== 'lost') continue;
+    if (typeof row.message !== 'string' || typeof row.ts !== 'string') continue;
+    out.push({
+      nodeId: row.nodeId,
+      roleId: row.roleId,
+      roleName: row.roleName,
+      kind: row.kind,
+      message: row.message,
+      ts: row.ts,
+    });
+  }
+  return out;
+}
+
 /** `Record<string, number>` 归一 */
 function countRecordOrEmpty(value: unknown): Record<string, number> {
   const out: Record<string, number> = {};
@@ -386,6 +452,7 @@ function parseFlowRun(raw: string): FlowRun | null {
     endedAt: typeof row.endedAt === 'string' ? row.endedAt : null,
     endReason,
     tasks: textRecordOrEmpty(row.tasks),
+    queued: stringArrayOf(row.queued),
     pending: stringArrayOf(row.pending),
     settled: stringArrayOf(row.settled),
     failed: stringArrayOf(row.failed),
@@ -396,6 +463,8 @@ function parseFlowRun(raw: string): FlowRun | null {
     branch: typeof row.branch === 'string' ? row.branch : null,
     // 旧 run（M28-6 及以前）没有这两个字段：读成 null / []，不整包降级
     pauseReason: typeof row.pauseReason === 'string' && row.pauseReason !== '' ? row.pauseReason : null,
+    pauseKind: pauseKindOf(row.pauseKind),
+    failures: failuresOf(row.failures),
     failedNodes: stringArrayOf(row.failedNodes),
   };
 }
@@ -600,6 +669,83 @@ export function flowPosition(db: SqlDatabase, roomId: string): FlowPosition | nu
 /** 进入节点的推进次数上限（脏图 / 全失败自环的护栏：超过即 paused，绝不死循环） */
 const MAX_FLOW_ENTRIES = 64;
 
+/** 失败消息摘要上限（写入 FlowRun.failures / pauseReason 的长度护栏） */
+const FAILURE_MESSAGE_MAX = 500;
+
+/** 节点并发上限（W3）：缺省 2，范围 1..20；脏值（绕过了形状校验的旧数据）回退缺省 */
+function maxParallelOf(node: FlowNode): number {
+  const value = node.maxParallel;
+  if (
+    typeof value === 'number' &&
+    Number.isInteger(value) &&
+    value >= FLOW_MAX_PARALLEL_MIN &&
+    value <= FLOW_MAX_PARALLEL_MAX
+  ) {
+    return value;
+  }
+  return FLOW_MAX_PARALLEL_DEFAULT;
+}
+
+/** 节点角色去重（保持声明顺序；同一角色在一个节点里只派发一次） */
+function nodeRoleIds(node: FlowNode): string[] {
+  return node.roles.map((role) => role.roleId).filter((roleId, index, all) => all.indexOf(roleId) === index);
+}
+
+/** 旧 run 可能没有 queued 字段：统一按数组访问（不原地写坏读取路径） */
+function queuedOf(run: FlowRun): string[] {
+  if (!Array.isArray(run.queued)) run.queued = [];
+  return run.queued;
+}
+
+/** 旧 run 可能没有 failures 字段：统一按数组访问 */
+function failureListOf(run: FlowRun): FlowFailure[] {
+  if (!Array.isArray(run.failures)) run.failures = [];
+  return run.failures;
+}
+
+/** 失败来源的短标签（pauseReason 混排时用） */
+const FAILURE_KIND_LABEL: Readonly<Record<FlowFailureKind, string>> = {
+  dispatch: '派发失败',
+  member: '执行失败',
+  lost: '失联/已结束',
+};
+
+/** 无错误摘要时的保守占位（不伪造具体原因） */
+function defaultFailureMessage(kind: FlowFailureKind): string {
+  if (kind === 'dispatch') return '派发失败（未返回错误详情）';
+  if (kind === 'lost') return '对账：成员失联/已结束';
+  return '成员执行失败（未返回错误原因）';
+}
+
+/** 暂停原因里的一条失败明细 */
+function failureDetailText(failure: FlowFailure, mixed: boolean): string {
+  const message = failure.message.trim() === '' ? defaultFailureMessage(failure.kind) : failure.message;
+  return mixed
+    ? `${failure.roleName}（${FAILURE_KIND_LABEL[failure.kind]}：${message}）`
+    : `${failure.roleName}（${message}）`;
+}
+
+/**
+ * 失败暂停原因摘要（W1/W2）：角色名 + 最强可得的错误摘要；同一种来源合并措辞，
+ * 混合来源逐条标注来源。queued 中尚未派发的角色也会说明，提示 retry 会一并重派。
+ */
+function failurePauseReason(node: FlowNode, failures: readonly FlowFailure[], queuedCount: number): string {
+  const count = failures.length;
+  const kinds = new Set(failures.map((failure) => failure.kind));
+  const uniform = kinds.size === 1 ? failures[0]!.kind : null;
+  const head =
+    uniform === 'lost'
+      ? `节点「${nodeLabel(node)}」对账发现 ${count} 个成员失联/已结束`
+      : uniform === 'dispatch'
+        ? `节点「${nodeLabel(node)}」有 ${count} 个角色派发失败`
+        : uniform === 'member'
+          ? `节点「${nodeLabel(node)}」有 ${count} 个角色执行失败`
+          : `节点「${nodeLabel(node)}」有 ${count} 个角色失败`;
+  const details = failures.map((failure) => failureDetailText(failure, uniform === null)).join('；');
+  const queuedPart = queuedCount === 0 ? '' : `；另有 ${queuedCount} 个角色排队未派发，retry 会一并重派`;
+  return `${head}：${details}${queuedPart}`;
+}
+
 /** 一次操作内待触发的派发（事务提交后统一触发；不在事务里调用外部派发通道） */
 interface DispatchRequest {
   roleId: string;
@@ -716,13 +862,51 @@ function buildNodeTask(node: FlowNode, edges: readonly FlowEdge[]): string {
   return lines.join('\n');
 }
 
-/** 坏图/不可推进 → 暂停（§4.2：endReason 留空，播报一次「流程不可用」；原因摘要落 `pauseReason`） */
+/**
+ * 坏图/不可推进 → 暂停（§4.2：endReason 留空，播报一次「流程不可用」；原因摘要落 `pauseReason`）。
+ * v1.16（W1）：结构类暂停写 `pauseKind='graph'`——不可 retry，需要修正后 stop 再 start。
+ */
 function pauseFlow(ctx: EngineCtx, run: FlowRun, reason: string): void {
   const first = run.status !== 'paused';
   run.status = 'paused';
   run.branchKeys = null;
   run.pauseReason = reason;
+  run.pauseKind = 'graph';
   if (first) safePost(ctx, `流程不可用：${reason}；流程已暂停，不会再推进。`);
+}
+
+/**
+ * 失败暂停（v1.16 / W1）：成员派发/执行失败或对账失联导致的暂停。
+ * - 保留 `queued`（未派发角色）与 `failed`（失败角色），等 retry 一并重派；
+ * - 进入 `paused` + `pauseKind=member-failure|lost-members`，原因为角色名 + 错误摘要；
+ * - 群内 system 播报说明可用 `flow_run retry` 恢复（与 Lead 注入、status、tooltip 同源）。
+ */
+function pauseForFailures(ctx: EngineCtx, run: FlowRun, node: FlowNode): void {
+  const recorded = failureListOf(run).filter((failure) => failure.nodeId === node.id);
+  const persisted: FlowFailure[] =
+    recorded.length > 0
+      ? recorded
+      : (run.failed ?? []).map((roleId) => ({
+          nodeId: node.id,
+          roleId,
+          roleName: memberOf(ctx, roleId)?.name ?? roleId,
+          kind: 'member',
+          message: defaultFailureMessage('member'),
+          ts: ctx.deps.now(),
+        }));
+  const kind: FlowPauseKind = persisted.some((failure) => failure.kind === 'lost') ? 'lost-members' : 'member-failure';
+  const reason = failurePauseReason(node, persisted, queuedOf(run).length);
+  const first = run.status !== 'paused';
+  run.status = 'paused';
+  run.branchKeys = null;
+  run.pauseKind = kind;
+  run.pauseReason = reason;
+  if (first) {
+    safePost(
+      ctx,
+      `流程已暂停：${reason}；修复根因后可调用 teamagents_flow_run({action:"retry"}) 重派失败/未完成角色。`,
+    );
+  }
 }
 
 /** 错误文本（中断失败播报用；非 Error 也给出可读串） */
@@ -849,10 +1033,14 @@ function enterNode(ctx: EngineCtx, run: FlowRun, node: FlowNode): void {
   const now = ctx.deps.now();
   run.nodeId = node.id;
   run.nodeStartedAt = now;
+  run.queued = [];
   run.pending = [];
   run.settled = [];
   run.failed = [];
+  run.failures = [];
   run.branchKeys = null;
+  run.pauseKind = null;
+  run.pauseReason = null;
   run.visitCounts[node.id] = (run.visitCounts[node.id] ?? 0) + 1;
   if (!run.visitOrder.includes(node.id)) run.visitOrder.push(node.id);
   const edges = outEdgesOf(ctx.graph, node.id);
@@ -875,13 +1063,15 @@ function enterNode(ctx: EngineCtx, run: FlowRun, node: FlowNode): void {
   if (node.type === 'agent') {
     ctx.post(`进入第 ${step} 步 · ${nodeLabel(node)}`);
     run.status = 'running';
-    run.pending = node.roles
-      .map((role) => role.roleId)
-      .filter((roleId, index, all) => all.indexOf(roleId) === index);
+    const roleIds = nodeRoleIds(node);
+    const limit = maxParallelOf(node);
+    // W3：同时最多派发 maxParallel 个角色，其余进 queued 等成功结算后按声明顺序补位。
+    run.pending = roleIds.slice(0, limit);
+    run.queued = roleIds.slice(limit);
     for (const roleId of run.pending) {
       ctx.dispatches.push({ roleId, roleName: memberOf(ctx, roleId)?.name ?? roleId, task: run.tasks[node.id] ?? '' });
     }
-    if (run.pending.length === 0) completeNode(ctx, run, node); // 脏图：agent 节点没有角色 → 立即结算
+    if (run.pending.length === 0 && run.queued.length === 0) completeNode(ctx, run, node); // 脏图：agent 节点没有角色 → 立即结算
     return;
   }
   // start：I2 保证无入边（不会被进入）；脏图里被走到时按单出边前进，不抛异常
@@ -891,8 +1081,9 @@ function enterNode(ctx: EngineCtx, run: FlowRun, node: FlowNode): void {
 /**
  * 触发本次操作收集的派发（§4.3-3：**并行**、不等待）。
  * - 没有注入 `dispatch`（退化组合）→ 直接按派发失败结算，节点不会永久卡死；
- * - 同步抛错 → 同样按失败结算（只记 failed，不阻塞推进，§4.4）；
+ * - 同步抛错 → 按失败结算并记录错误文本（W2：进入 failures/pauseReason）；
  * - 返回 Promise → 挂 `.catch` 记为失败结算（成功结算由宿主 subagent/end 事件驱动）。
+ * - 失败结算会等其它在跑成员结束后让节点进入失败暂停（W1），不会静默推进。
  */
 function fireDispatches(ctx: EngineCtx): void {
   const requests = ctx.dispatches;
@@ -900,23 +1091,25 @@ function fireDispatches(ctx: EngineCtx): void {
   for (const request of requests) {
     const dispatch = ctx.deps.dispatch;
     if (dispatch === undefined) {
-      settleFailed(ctx.deps, ctx.roomId, request.roleId);
+      settleFailed(ctx.deps, ctx.roomId, request.roleId, '流程引擎未注入派发通道');
       continue;
     }
     try {
       const pending = dispatch({ roomId: ctx.roomId, ...request });
       if (pending !== undefined && typeof (pending as Promise<void>).catch === 'function') {
-        (pending as Promise<void>).catch(() => settleFailed(ctx.deps, ctx.roomId, request.roleId));
+        (pending as Promise<void>).catch((error) =>
+          settleFailed(ctx.deps, ctx.roomId, request.roleId, errorText(error)),
+        );
       }
-    } catch {
-      settleFailed(ctx.deps, ctx.roomId, request.roleId);
+    } catch (error) {
+      settleFailed(ctx.deps, ctx.roomId, request.roleId, errorText(error));
     }
   }
 }
 
-/** 派发失败 = 一次失败结算（幂等：`pending` 不含该角色时 onMemberSettled 自行忽略） */
-function settleFailed(deps: FlowDeps, roomId: string, roleId: string): void {
-  onMemberSettled(deps, { roomId, roleId, ok: false });
+/** 派发失败 = 一次失败结算（带错误文本；幂等：`pending` 不含该角色时 onMemberSettled 自行忽略） */
+function settleFailed(deps: FlowDeps, roomId: string, roleId: string, reason: string): void {
+  onMemberSettled(deps, { roomId, roleId, ok: false, reason, kind: 'dispatch' });
 }
 
 // ---- 引擎入口（§4.1） -----------------------------------------------------------------
@@ -933,6 +1126,7 @@ function newRun(task: string, now: string): FlowRun {
     endedAt: null,
     endReason: null,
     tasks: {},
+    queued: [],
     pending: [],
     settled: [],
     failed: [],
@@ -943,6 +1137,8 @@ function newRun(task: string, now: string): FlowRun {
     branchKeys: null,
     branch: null,
     pauseReason: null,
+    pauseKind: null,
+    failures: [],
   };
 }
 
@@ -1037,7 +1233,7 @@ export function startFlow(deps: FlowDeps, input: { roomId: string; task: string 
         throw new FlowError(
           'run-active',
           `流程已在运行中（第 ${nodeStepText(graph, existing)}），不能重复开始`,
-          '先等当前节点结算、用 teamagents_flow_run decide 推进，或 action:stop 结束这一轮再 start。',
+          '先等当前节点结算、用 teamagents_flow_run decide 推进；成员失败暂停时先 action:retry 重派，或 action:stop 结束这一轮再 start（结构问题不能 retry）。',
           runStateText(graph, existing),
         );
       }
@@ -1098,7 +1294,7 @@ export function decideFlow(deps: FlowDeps, input: { roomId: string; branch: stri
     throw new FlowError(
       'run-not-waiting',
       `当前流程不在等待分支（状态：${statusText(state.status)}）`,
-      '只有节点全部结算（或判断节点）进入「等待分支」后才需要 decide；等成员结算即可，或用 action:stop 结束。',
+      '只有节点全部结算（或判断节点）进入「等待分支」后才需要 decide；成员失败暂停时先 action:retry 重派，结构问题或收尾用 action:stop。',
       runStateText(graph, state),
     );
   }
@@ -1149,6 +1345,99 @@ export function decideFlow(deps: FlowDeps, input: { roomId: string; branch: stri
   return note === undefined ? snapshot : { ...snapshot, note };
 }
 
+/** retry 不可用（三段式；state 段尽量给出当前运行态） */
+function retryUnavailableError(graph: FlowGraph | null, run: FlowRun | null, summary: string): FlowError {
+  return new FlowError(
+    'retry-unavailable',
+    summary,
+    'flow_run retry 只用于成员派发/执行失败或对账失联造成的暂停；修正根因后重试。结构损坏（pauseKind=graph）或旧 run 请先 action:stop 结束，再 action:start 开新一轮。',
+    graph !== null && run !== null ? runStateText(graph, run) : '当前没有可重试的流程运行。',
+  );
+}
+
+/**
+ * 重试失败暂停的流程（v1.16 / W1-W3）：只重派**当前节点尚未成功结算**的角色（失败 + 排队），
+ * 不新建 run、不增加 `visitCounts` / 不改 `visitOrder`、保留已成功角色；清空本次失败详情与
+ * 暂停原因，从 `failedNodes` 去掉当前节点；按节点 `maxParallel` 重新并发派发。
+ * 前置：`status='paused'` 且 `pauseKind` 为 `member-failure` / `lost-members`，有 failed 或 queued。
+ * @throws FlowError room-not-enabled / not-flow-room / graph-invalid / retry-unavailable
+ */
+export function retryFlow(deps: FlowDeps, input: { roomId: string }): FlowSnapshot {
+  const roomId = input.roomId;
+  const { check } = requireFlowRoom(deps, roomId, 'parsable');
+  const graph = check.graph!;
+  const state = readFlowState(deps.db, roomId);
+  if (state === null) throw retryUnavailableError(graph, null, '当前没有可重试的流程（还没 start）');
+  if (state.status !== 'paused') {
+    throw retryUnavailableError(graph, state, `当前流程不在暂停态（状态：${statusText(state.status)}），没有可重试的失败`);
+  }
+  if (state.pauseKind !== 'member-failure' && state.pauseKind !== 'lost-members') {
+    throw retryUnavailableError(
+      graph,
+      state,
+      state.pauseKind === 'graph'
+        ? '当前暂停是流程图/结构问题导致的，不能 retry；修正后 stop 再 start'
+        : '当前暂停来自旧版本或未知原因（pauseKind 缺失），不能 retry；stop 后重新 start',
+    );
+  }
+  if ((state.failed?.length ?? 0) === 0 && (state.queued?.length ?? 0) === 0) {
+    throw retryUnavailableError(graph, state, '当前暂停没有失败或未派发的角色，无需 retry');
+  }
+
+  const ctx = createCtx(deps, roomId, graph);
+  try {
+    deps.db.transaction(() => {
+      const run = readFlowState(deps.db, roomId);
+      if (run === null) throw retryUnavailableError(graph, null, '当前没有可重试的流程（还没 start）');
+      if (run.status !== 'paused') {
+        throw retryUnavailableError(graph, run, `当前流程不在暂停态（状态：${statusText(run.status)}），没有可重试的失败`);
+      }
+      if (run.pauseKind !== 'member-failure' && run.pauseKind !== 'lost-members') {
+        throw retryUnavailableError(graph, run, '当前暂停不是成员失败/失联导致的，不能 retry');
+      }
+      if ((run.failed?.length ?? 0) === 0 && (run.queued?.length ?? 0) === 0) {
+        throw retryUnavailableError(graph, run, '当前暂停没有失败或未派发的角色，无需 retry');
+      }
+      const node = currentNodeOf(graph, run);
+      if (node === null || node.type !== 'agent') {
+        throw retryUnavailableError(graph, run, '当前节点不在流程图里或不是可派发角色的 Agent 节点，不能 retry');
+      }
+      const alreadySettled = new Set(run.settled);
+      const requeue = nodeRoleIds(node).filter((roleId) => !alreadySettled.has(roleId));
+      if (requeue.length === 0) throw retryUnavailableError(graph, run, '当前节点没有失败或未完成的角色，无需 retry');
+
+      run.failed = [];
+      run.failures = [];
+      run.pending = [];
+      run.queued = [];
+      run.branchKeys = null;
+      run.pauseKind = null;
+      run.pauseReason = null;
+      run.failedNodes = run.failedNodes.filter((nodeId) => nodeId !== node.id);
+      run.status = 'running';
+      if (typeof run.tasks[node.id] !== 'string') {
+        run.tasks[node.id] = buildNodeTask(node, outEdgesOf(graph, node.id));
+      }
+      const limit = maxParallelOf(node);
+      run.pending = requeue.slice(0, limit);
+      run.queued = requeue.slice(limit);
+      for (const roleId of run.pending) {
+        ctx.dispatches.push({ roleId, roleName: memberOf(ctx, roleId)?.name ?? roleId, task: run.tasks[node.id] ?? '' });
+      }
+      ctx.post(
+        `流程重试 · 节点「${nodeLabel(node)}」重派 ${requeue.length} 个角色（已成功角色不重派）：${requeue
+          .map((roleId) => memberOf(ctx, roleId)?.name ?? roleId)
+          .join('、')}`,
+      );
+      writeFlowRun(deps.db, roomId, run);
+    })();
+  } finally {
+    flushInterruptFailures(ctx);
+  }
+  fireDispatches(ctx);
+  return flowSnapshot(deps.db, roomId);
+}
+
 /**
  * 停止流程（§4.2 stop 行 / §4.6）：
  * `status='ended'` + `endReason='stopped'` + `endedAt`；`pending` 里的角色**一律**
@@ -1190,6 +1479,7 @@ export function stopFlow(deps: FlowDeps, input: { roomId: string }): FlowSnapsho
     const now = deps.now();
     for (const roleId of run.pending) clearMemberSession(deps.db, roomId, roleId);
     run.pending = [];
+    run.queued = [];
     run.branchKeys = null;
     run.status = 'ended';
     run.endReason = 'stopped';
@@ -1238,11 +1528,16 @@ let settleDepth = 0;
 /**
  * 成员结算钩子（§4.4；宿主 subagent/end 折叠路径在 `applySubagentEnd` **之后**调用）：
  * - `pending` 不含该 roleId → 忽略（旧节点迟到事件 / 重复事件；天然幂等）；
- * - 移除并记入 `settled`（`ok=false` 同时记 `failed`，**不阻塞推进**）；
- * - `pending` 空 → 节点完成 → 解析分支 → keepSession 处理 → 进入下一节点。
+ * - 成功：移除并记入 `settled`，按 W3 从 `queued` 补位；`pending`/`queued` 都空才完成节点；
+ * - 失败（v1.16 / W1）：移除并记入 `failed` + `failures`，不再从 `queued` 补位；
+ *   等 `pending` 里的在跑成员结算完，再进入 `paused`（可 retry），绝不静默推进；
+ * - `reason` / `kind` 由派发失败（dispatch）、宿主成员结算（member）、对账失联（lost）传入。
  * 引擎同步、绝不向上抛（派发/中断的失败只影响簿记）。
  */
-export function onMemberSettled(deps: FlowDeps, input: { roomId: string; roleId: string; ok: boolean }): void {
+export function onMemberSettled(
+  deps: FlowDeps,
+  input: { roomId: string; roleId: string; ok: boolean; reason?: string; kind?: FlowFailureKind },
+): void {
   // 同步闭环护栏：派发同步失败 + 回边会形成 settle → advance → dispatch(throw) → settle 的
   // 同步递归（脏图里可能无限），超过深度就在**最外层能落地的地方**把 run 暂停，绝不打爆调用栈。
   if (settleDepth >= MAX_SETTLE_DEPTH) {
@@ -1272,8 +1567,10 @@ function forcePauseRun(deps: FlowDeps, roomId: string, reason: string): void {
     run.status = 'paused';
     run.branchKeys = null;
     run.pauseReason = reason;
+    run.pauseKind = 'graph';
     // 修复轮 F3：暂停即清空 pending——残留待结算项会让「已暂停」的 run 被迟到事件推进
     run.pending = [];
+    run.queued = [];
     writeFlowRun(deps.db, roomId, run);
     insertRoomMessage(deps.db, {
       roomId,
@@ -1289,8 +1586,26 @@ function forcePauseRun(deps: FlowDeps, roomId: string, reason: string): void {
   })();
 }
 
+/**
+ * 从 `queued` 按顺序补位到 `pending`（并发不超过节点 `maxParallel`），并为新派发角色登记
+ * 事务提交后的派发请求（W3）。只在没有失败角色时调用——有失败时不再派发新角色。
+ */
+function refillQueue(ctx: EngineCtx, run: FlowRun, node: FlowNode): void {
+  const limit = maxParallelOf(node);
+  const queued = queuedOf(run);
+  while (run.pending.length < limit && queued.length > 0) {
+    const roleId = queued.shift()!;
+    if (run.pending.includes(roleId) || run.settled.includes(roleId) || run.failed.includes(roleId)) continue;
+    run.pending.push(roleId);
+    ctx.dispatches.push({ roleId, roleName: memberOf(ctx, roleId)?.name ?? roleId, task: run.tasks[node.id] ?? '' });
+  }
+}
+
 /** 单次结算处理（onMemberSettled 的主体；护栏与测试用外层壳保证深度可回收） */
-function settleOnce(deps: FlowDeps, input: { roomId: string; roleId: string; ok: boolean }): void {
+function settleOnce(
+  deps: FlowDeps,
+  input: { roomId: string; roleId: string; ok: boolean; reason?: string; kind?: FlowFailureKind },
+): void {
   const roomId = input.roomId;
   const row = loadRoomFlowRow(deps.db, roomId);
   if (row === undefined || row.flowGraph === '') return;
@@ -1306,20 +1621,39 @@ function settleOnce(deps: FlowDeps, input: { roomId: string; roleId: string; ok:
       if (run === null || run.status === 'paused' || run.status === 'ended') return;
       if (!run.pending.includes(input.roleId)) return;
       run.pending = run.pending.filter((roleId) => roleId !== input.roleId);
-      if (!run.settled.includes(input.roleId)) run.settled.push(input.roleId);
-      if (!input.ok) {
+      if (input.ok) {
+        if (!run.settled.includes(input.roleId)) run.settled.push(input.roleId);
+      } else {
         if (!run.failed.includes(input.roleId)) run.failed.push(input.roleId);
         // 历史失败节点（§9.4 的 `!`）：记**当前节点**（去重），`enterNode` 不清它——
         // 只有 `start` 建新 run 时才归零，这样推进到下一节点后失败仍标得出来。
         if (run.nodeId !== null && !run.failedNodes.includes(run.nodeId)) run.failedNodes.push(run.nodeId);
+        const kind = input.kind ?? 'member';
+        const rawReason = typeof input.reason === 'string' ? input.reason.trim() : '';
+        const message = (rawReason === '' ? defaultFailureMessage(kind) : rawReason).slice(0, FAILURE_MESSAGE_MAX);
+        failureListOf(run).push({
+          nodeId: run.nodeId ?? '',
+          roleId: input.roleId,
+          roleName: memberOf(ctx, input.roleId)?.name ?? input.roleId,
+          kind,
+          message,
+          ts: deps.now(),
+        });
       }
+      const node = graph === null ? null : currentNodeOf(graph, run);
+      // 成功且没有失败角色时才补位；一旦有角色失败，queued 保留给 retry，不再派发新角色。
+      if (input.ok && run.failed.length === 0 && node !== null) refillQueue(ctx, run, node);
       if (run.pending.length > 0) {
         writeFlowRun(deps.db, roomId, run);
         return;
       }
-      const node = graph === null ? null : currentNodeOf(graph, run);
       if (graph === null || node === null) {
         pauseFlow(ctx, run, graph === null ? '流程快照无法解析' : '当前节点不在流程图里');
+        writeFlowRun(deps.db, roomId, run);
+        return;
+      }
+      if (run.failed.length > 0) {
+        pauseForFailures(ctx, run, node);
         writeFlowRun(deps.db, roomId, run);
         return;
       }

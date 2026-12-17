@@ -3379,6 +3379,7 @@ var FLOW_ISSUE_STATE_LABEL = {
 	"role-empty": "缺少角色",
 	"role-invalid": "角色无效",
 	"role-forbidden": "多余角色",
+	"max-parallel-invalid": "并发上限非法",
 	unreachable: "不可达",
 	"dead-end": "无法到达结束节点",
 	"too-large": "超出规模",
@@ -3483,6 +3484,10 @@ function validateGraph(graph, roleIds) {
 	for (const node of nodes) {
 		if (node.type === "agent" || node.roles.length === 0) continue;
 		push("role-forbidden", `${node.type === "decision" ? "判断节点" : node.type === "start" ? "开始节点" : "结束节点"}不能绑定角色`, node.type === "decision" ? "清空该节点的角色（判断由 Lead 选择分支）" : "清空该节点的角色", { nodeId: node.id });
+	}
+	for (const node of nodes) {
+		if (node.maxParallel === void 0 || typeof node.maxParallel === "number" && Number.isInteger(node.maxParallel) && node.maxParallel >= 1 && node.maxParallel <= 20) continue;
+		push("max-parallel-invalid", `节点「${nodeLabel(node)}」的 maxParallel 不合法（收到 ${JSON.stringify(node.maxParallel)}；必须是 1..20 的整数）`, `maxParallel 控制同一节点同时派发的角色数，缺省 2；省略或传 1..20 的整数。`, { nodeId: node.id });
 	}
 	const reachable = /* @__PURE__ */ new Set();
 	const forward = starts.map((node) => node.id);

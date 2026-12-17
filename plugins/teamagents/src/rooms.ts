@@ -556,6 +556,8 @@ export function loadDispatchRoom(db: SqlDatabase, sessionId: string): DispatchRo
  */
 export interface RoomFlowRow {
   sessionId: string;
+  /** 房间所属分组（手选角色开启 = null；用于对比开房图快照与团队当前图，W2） */
+  teamId: string | null;
   teamName: string | null;
   flowGraph: string;
   flowRun: string;
@@ -567,6 +569,7 @@ export function loadRoomFlowRow(db: SqlDatabase, sessionId: string): RoomFlowRow
   if (row === undefined) return undefined;
   return {
     sessionId: row.id,
+    teamId: row.team_id,
     teamName: row.team_name,
     flowGraph: typeof row.flow_graph === 'string' ? row.flow_graph : '',
     flowRun: typeof row.flow_run === 'string' ? row.flow_run : '',

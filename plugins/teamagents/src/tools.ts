@@ -22,6 +22,7 @@ import {
   FlowError,
   flowSnapshot,
   readFlowState,
+  retryFlow,
   startFlow,
   stopFlow,
   type FlowDeps,
@@ -29,6 +30,7 @@ import {
   type FlowSnapshot,
   type RoomFlowView,
 } from './flow.js';
+import { roomConfigWarnings, type RoomPresetCatalog } from './flow-advice.js';
 import { interruptMember, InterruptError } from './interrupt.js';
 import { describeMentionError, MentionError, mentionInRoom } from './mention.js';
 import { reconcileRoom, type ReconcileResult } from './reconcile.js';
@@ -65,6 +67,8 @@ export interface LeadToolsDeps {
   parentRoute?: (parent: unknown) => { provider?: string; model?: string } | undefined;
   /** M4：房间 Lead 的 live Agent 读取（成员 @ 另一成员时拉起子代理的 parent；best-effort） */
   leadAgentOf?: (sessionId: string) => unknown | undefined;
+  /** v1.16 / W2：Agent preset 清单读取（best-effort；缺省跳过 preset 存在性检查） */
+  listPresets?: () => Promise<RoomPresetCatalog>;
 }
 
 /** 工具执行上下文的最小形状（宿主 ToolRunContext：exec.agent 即调用者 live Agent——dispatch 需要整个 agent 作 startActivation 的 parent） */
@@ -514,8 +518,8 @@ function dispatchDepsOf(deps: LeadToolsDeps): DispatchDeps {
 
 // ---- 流程运行面（M28-3 / §6.2 teamagents_flow_run） -------------------------------------
 
-/** 流程工具的四个动作（参数 enum 与 execute 的校验共用同一份） */
-const FLOW_ACTIONS = ['status', 'start', 'decide', 'stop'] as const;
+/** 流程工具的五个动作（参数 enum 与 execute 的校验共用同一份；retry = v1.16 / W1） */
+const FLOW_ACTIONS = ['status', 'start', 'decide', 'stop', 'retry'] as const;
 
 type FlowAction = (typeof FLOW_ACTIONS)[number];
 
@@ -534,6 +538,7 @@ const FLOW_ERROR_CODES: readonly FlowErrorCode[] = [
   'task-required',
   'run-not-waiting',
   'branch-unknown',
+  'retry-unavailable',
   'interrupt-unavailable',
   'interrupt-failed',
 ];
@@ -551,12 +556,13 @@ interface FlowRunFailure {
   error: { code: FlowErrorCode; summary: string; hint: string; state: string };
 }
 
-/** 成功回执（§6.2：`flow` 恒有；`note` 只在 decide 走了默认出口时出现） */
+/** 成功回执（§6.2：`flow` 恒有；`note` 只在 decide 走了默认出口时出现；warnings = W2 预检提示） */
 interface FlowRunSuccess {
   ok: true;
   action: FlowAction;
   flow: RoomFlowView;
   note?: string;
+  warnings?: string[];
 }
 
 /** 一次中断失败（工具层据 code 决定回执码：通道缺失 = interrupt-unavailable，抛错 = interrupt-failed） */
@@ -655,9 +661,30 @@ function flowFailureCode(
 }
 
 /** 回执成功分支：把引擎快照里的 `note` 提到回执顶层（§6.2：decide 走默认出口时的一句说明） */
-function flowRunSuccess(action: FlowAction, snapshot: FlowSnapshot): FlowRunSuccess {
+function flowRunSuccess(action: FlowAction, snapshot: FlowSnapshot, warnings?: string[]): FlowRunSuccess {
   const { note, ...flow } = snapshot;
-  return note === undefined ? { ok: true, action, flow } : { ok: true, action, flow, note };
+  const receipt: FlowRunSuccess = note === undefined ? { ok: true, action, flow } : { ok: true, action, flow, note };
+  return warnings === undefined || warnings.length === 0 ? receipt : { ...receipt, warnings };
+}
+
+/**
+ * 房间配置提示（W2）：preset 清单 best-effort 读取 + 快照差异；任何一步失败都不阻塞流程动作
+ * （清单缺失/读取失败时仍给出快照差异提示，preset 存在性检查跳过）。
+ */
+async function flowWarningsOf(db: SqlWriter, sessionId: string, deps: LeadToolsDeps): Promise<string[]> {
+  try {
+    let catalog: RoomPresetCatalog | undefined;
+    if (deps.listPresets !== undefined) {
+      try {
+        catalog = await deps.listPresets();
+      } catch {
+        catalog = undefined;
+      }
+    }
+    return roomConfigWarnings(db, sessionId, catalog);
+  } catch {
+    return [];
+  }
 }
 
 /**
@@ -669,11 +696,11 @@ function flowRunTool(deps: LeadToolsDeps): LeadToolDefinition {
   return {
     name: 'teamagents_flow_run',
     description:
-      '流程运行（仅流程任务组房间，Lead 专用）：status 看当前走到第几步/本步提示词/出口/各角色产出；start 开一轮（task = 本轮任务描述，1–500 字）；decide 在「等待分支」时选出口（branch 传出口的分支键或显示文案，未知/空会自动走默认出口并在 note 里说明）；stop 结束这一轮（在跑成员会被中断、未保留的会话被重置）。节点结算由成员完成事件自动推进（出边只有 1 条时自动走）。用法：action 选 status/start/decide/stop；start 带 task，decide 带 branch（reason 可选，只落群内播报）。',
+      '流程运行（仅流程任务组房间，Lead 专用）：status 看当前走到第几步/本步提示词/出口/各角色产出；start 开一轮（task = 本轮任务描述，1–500 字）；decide 在「等待分支」时选出口（branch 传出口的分支键或显示文案，未知/空会自动走默认出口并在 note 里说明）；stop 结束这一轮（在跑成员会被中断、未保留的会话被重置）；retry 在成员失败/对账失联导致的暂停后重派失败/未完成角色（不新建 run、不增加步数；结构损坏请 stop 后重新 start）。节点结算由成员完成事件自动推进（出边只有 1 条时自动走）；成员失败会让流程暂停并给出原因，不再静默跳过。用法：action 选 status/start/decide/stop/retry；start 带 task，decide 带 branch（reason 可选，只落群内播报）。',
     parameters: {
       type: 'object',
       properties: {
-        action: { type: 'string', enum: [...FLOW_ACTIONS], description: '动作：status 查看 / start 开始 / decide 选分支 / stop 结束' },
+        action: { type: 'string', enum: [...FLOW_ACTIONS], description: '动作：status 查看 / start 开始 / decide 选分支 / stop 结束 / retry 重派失败或未完成角色' },
         task: {
           type: 'string',
           description: 'start 必填：本轮任务描述（1–500 字，一句话说明这一轮要完成什么）；它也是状态条与结束播报里的任务名',
@@ -700,6 +727,11 @@ function flowRunTool(deps: LeadToolsDeps): LeadToolDefinition {
               '房间流程视图（§6.4）：{kind:"plain"} 或 {kind:"flow", groupName, graphOk, graphError, nodeId, nodeTitle, nodeIndex, nodeCount, nodeStatus, nodeStartedAt, startedAt, endedAt, endReason, nodePrompt, roles:[{roleId,name,keepSession,memberStatus}], branches:[{key,label,description,isDefault}], outputs:[{roleName,content,ts}], nodeOrder:[{id,title}], visitCounts, loopCount, pending, task}',
           },
           note: { type: 'string', description: 'decide 走到默认出口时的一句说明（未知/空分支不报错）' },
+          warnings: {
+            type: 'array',
+            items: { type: 'string' },
+            description: 'W2 配置预检提示（开房快照与当前角色/流程图不一致、角色绑定的 Agent preset 不存在/不可部署）；不阻塞动作，需要用户决定是否新开房间/修复 preset',
+          },
           error: {
             type: 'object',
             properties: {
@@ -724,14 +756,19 @@ function flowRunTool(deps: LeadToolsDeps): LeadToolDefinition {
       if (!(FLOW_ACTIONS as readonly unknown[]).includes(action)) {
         toolError(
           `未知 action ${typeof action === 'string' ? `「${action}」` : JSON.stringify(action) ?? '（未传）'}（可用：${FLOW_ACTIONS.join('、')}）。`,
-          'action 选 status / start / decide / stop：status 无参数；start 带 task；decide 带 branch（reason 可选）；stop 无参数。',
+          'action 选 status / start / decide / stop / retry：status 无参数；start 带 task；decide 带 branch（reason 可选）；stop / retry 无参数。',
           `会话 ${sessionId} 的流程状态未改动。`,
         );
       }
       const verb = action as FlowAction;
       const db = openOrExplain(deps);
       try {
-        if (verb === 'status') return jsonSafe(flowStatusOf(db, sessionId, verb));
+        if (verb === 'status') {
+          const receipt = flowStatusOf(db, sessionId, verb);
+          if (!receipt.ok) return jsonSafe(receipt);
+          const warnings = await flowWarningsOf(db, sessionId, deps);
+          return jsonSafe(warnings.length === 0 ? receipt : { ...receipt, warnings });
+        }
         if (verb === 'start') {
           const task = typeof input.task === 'string' ? input.task.trim() : '';
           if (task.length > FLOW_TASK_MAX_CHARS) {
@@ -746,7 +783,9 @@ function flowRunTool(deps: LeadToolsDeps): LeadToolDefinition {
             );
           }
           // 空 task 交给引擎（task-required 的三段式由引擎产出，文案不在本层复制）
-          return jsonSafe(flowRunSuccess(verb, startFlow(flowDepsOf(db, deps), { roomId: sessionId, task })));
+          const snapshot = startFlow(flowDepsOf(db, deps), { roomId: sessionId, task });
+          const warnings = await flowWarningsOf(db, sessionId, deps);
+          return jsonSafe(flowRunSuccess(verb, snapshot, warnings));
         }
         if (verb === 'decide') {
           const branch = typeof input.branch === 'string' ? input.branch : '';
@@ -755,6 +794,11 @@ function flowRunTool(deps: LeadToolsDeps): LeadToolDefinition {
           return jsonSafe(
             flowRunSuccess(verb, decideFlow(flowDepsOf(db, deps), { roomId: sessionId, branch, reason })),
           );
+        }
+        if (verb === 'retry') {
+          const snapshot = retryFlow(flowDepsOf(db, deps), { roomId: sessionId });
+          const warnings = await flowWarningsOf(db, sessionId, deps);
+          return jsonSafe(flowRunSuccess(verb, snapshot, warnings));
         }
         // stop：先按「房间 / 模式」给出三段式（错误优先级与引擎一致）；中断通道只在
         // **确实有在跑成员可中断**时才预检（§6.2 interrupt-unavailable）——run 已结束 / 没有
@@ -927,25 +971,33 @@ function resetTeamTool(deps: LeadToolsDeps): LeadToolDefinition {
 /**
  * 对账工具的一段人话结论（M14 / D63）：ok 说清纠正了什么 / 没有可纠正的；unavailable
  * 说清为什么 + 状态保持原样（不假装成功、也不把不可用升级成工具错误）。
- * M28-3（§6.6）：流程房间还要报「按流程结算 N 个成员」——pending 里已 ended 的成员被当结算处理，
- * 防成员被外部中断后节点永久卡死。
+ * M28-3（§6.6）→ v1.16 / W1：流程房间报「按失败处理 N 个成员」——pending 里已 ended / 失联的
+ * 成员由引擎记为失败并让流程暂停（不再静默当成功推进），notice 提示 `flow_run retry` 恢复。
  */
-function reconcileNotice(result: ReconcileResult, flowSettled: number): string {
-  const flowPart = flowSettled === 0 ? '' : `；另外按流程结算 ${flowSettled} 个成员（节点已按结算推进）`;
+function reconcileNotice(result: ReconcileResult, flowPaused: boolean): string {
+  const failed = result.failedFlowMembers;
+  const flowPart =
+    failed === 0
+      ? ''
+      : flowPaused
+        ? `；流程侧把 ${failed} 个失联/已结束成员按失败处理：流程已暂停，可调用 teamagents_flow_run({action:"retry"}) 重派失败/未完成角色`
+        : `；流程侧把 ${failed} 个失联/已结束成员按失败处理：还有在跑成员，它们结算后流程会暂停，再用 teamagents_flow_run({action:"retry"}) 重派`;
   if (result.status === 'unavailable') {
     return `对账暂不可用：${result.reason}；成员状态按旧记录保持原样（未做任何改动）。`;
   }
   if (result.correctedMembers === 0) {
     return `对账完成：没有发现卡在运行态但实际已结束的成员${flowPart}。`;
   }
-  return `对账完成：把 ${result.correctedMembers} 名成员（${result.correctedMemberNames.join('、')}）按结束处理${flowPart}。可继续派发。`;
+  return `对账完成：把 ${result.correctedMembers} 名成员（${result.correctedMemberNames.join('、')}）按结束处理${flowPart}。${
+    failed === 0 ? '可继续派发。' : ''
+  }`;
 }
 
 function reconcileTool(deps: LeadToolsDeps): LeadToolDefinition {
   return {
     name: 'teamagents_reconcile',
     description:
-      '活性对账（怀疑卡死时主动调）：用宿主子会话目录核对成员是否真的还在运行——漏结束事件卡在「工作中」的成员会按结束处理（一律回空闲：会话仍可复用）并播报；流程房间里待结算但已结束的成员按结算处理，防止节点永久卡住。用法：无参数。ok=false 表示对账未跑通（状态未变）。',
+      '活性对账（怀疑卡死时主动调）：用宿主子会话目录核对成员是否真的还在运行——漏结束事件卡在「工作中」的成员会按结束处理（一律回空闲：会话仍可复用）并播报；流程房间里待结算但已结束/失联的成员按失败处理，流程会暂停（不会静默推进），可再用 teamagents_flow_run({action:"retry"}) 重派。用法：无参数。ok=false 表示对账未跑通（状态未变）。',
     parameters: { type: 'object', properties: {}, additionalProperties: false },
     output: {
       schema: {
@@ -956,12 +1008,16 @@ function reconcileTool(deps: LeadToolsDeps): LeadToolDefinition {
           correctedMembers: { type: 'integer', description: '被纠正的成员行数（置回空闲）' },
           settledFlowMembers: {
             type: 'integer',
-            description: '流程房间里按流程结算掉的成员数（flow_run.pending 里已 ended 的成员；0 = 没有卡住的节点）',
+            description: '流程房间里按成功/普通结算处理的成员数（v1.16 起对账不再把 pending 成员当成功结算，保留字段兼容，正常恒 0）',
+          },
+          failedFlowMembers: {
+            type: 'integer',
+            description: '流程房间里被对账按失败处理的成员数（flow_run.pending 中已 ended / 失联的成员；0 = 没有卡住的节点）',
           },
           unavailable: { type: 'boolean', description: 'true=对账不可用，成员状态保持原样（未做任何改动）' },
           notice: { type: 'string', description: '人话结论：纠正了什么、按流程结算了几个或为什么不可用；不可用时状态仍按旧记录' },
         },
-        required: ['ok', 'status', 'correctedMembers', 'settledFlowMembers', 'unavailable', 'notice'],
+        required: ['ok', 'status', 'correctedMembers', 'settledFlowMembers', 'failedFlowMembers', 'unavailable', 'notice'],
         additionalProperties: false,
       },
       render: (_args, value) => textResult(value),
@@ -986,6 +1042,7 @@ function reconcileTool(deps: LeadToolsDeps): LeadToolDefinition {
           sessionId,
           { ...(exec.signal === undefined ? {} : { signal: exec.signal }) },
         );
+        const flow = readFlowState(db, sessionId);
         return jsonSafe({
           // ok 是模型的首要信号（M6 裁决）：对账不可用 = 未跑通 → false，配合 unavailable/notice
           // 说明「状态未变」。宁可保守，避免模型把 ok:true 当成功而忽略 notice。
@@ -993,8 +1050,9 @@ function reconcileTool(deps: LeadToolsDeps): LeadToolDefinition {
           status: result.status,
           correctedMembers: result.correctedMembers,
           settledFlowMembers: result.settledFlowMembers,
+          failedFlowMembers: result.failedFlowMembers,
           unavailable: result.status === 'unavailable',
-          notice: reconcileNotice(result, result.settledFlowMembers),
+          notice: reconcileNotice(result, flow?.status === 'paused'),
         });
       } catch (error) {
         adaptError(error);

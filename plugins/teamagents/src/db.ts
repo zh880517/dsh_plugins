@@ -72,6 +72,11 @@ export interface FlowNode {
   /** agent 必填 ≥1；decision/start/end 恒 [] */
   roles: FlowNodeRole[];
   position: { x: number; y: number };
+  /**
+   * 同一节点最多同时派发的角色数（v1.16 / W3）：1..20 的整数，缺省 2。
+   * 超出的角色在 `flow_run.queued` 排队，等前面角色成功结算后按角色声明顺序补位。
+   */
+  maxParallel?: number;
 }
 
 /** 流程边（分支键同源唯一；默认出口固定 branchKey='default' 且 isDefault=true） */

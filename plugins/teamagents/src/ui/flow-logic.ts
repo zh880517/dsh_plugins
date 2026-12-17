@@ -17,6 +17,10 @@ export const FLOW_EDGE_LIMIT = 80;
 /** 提示词 / 分支说明上限（与 Host 同值；输入框 maxlength 与校验同口径） */
 export const FLOW_PROMPT_MAX = 2000;
 export const FLOW_BRANCH_DESC_MAX = 200;
+/** 节点并发上限（与 Host validation.FLOW_MAX_PARALLEL_* 同值；v1.16 / W3） */
+export const FLOW_MAX_PARALLEL_DEFAULT = 2;
+export const FLOW_MAX_PARALLEL_MIN = 1;
+export const FLOW_MAX_PARALLEL_MAX = 20;
 
 /** 默认出口的固定分支键（I5） */
 export const DEFAULT_BRANCH_KEY = 'default';
@@ -446,6 +450,7 @@ export type FlowIssueCode =
   | 'role-empty'
   | 'role-invalid'
   | 'role-forbidden'
+  | 'max-parallel-invalid'
   | 'unreachable'
   | 'dead-end'
   | 'too-large'
@@ -477,6 +482,7 @@ const FLOW_ISSUE_STATE_LABEL: Readonly<Record<FlowIssueCode, string>> = {
   'role-empty': '缺少角色',
   'role-invalid': '角色无效',
   'role-forbidden': '多余角色',
+  'max-parallel-invalid': '并发上限非法',
   unreachable: '不可达',
   'dead-end': '无法到达结束节点',
   'too-large': '超出规模',
@@ -607,6 +613,23 @@ export function validateGraph(graph: FlowGraph, roleIds: readonly string[]): Flo
     push('role-forbidden', `${label}不能绑定角色`, node.type === 'decision' ? '清空该节点的角色（判断由 Lead 选择分支）' : '清空该节点的角色', {
       nodeId: node.id,
     });
+  }
+  for (const node of nodes) {
+    if (
+      node.maxParallel === undefined ||
+      (typeof node.maxParallel === 'number' &&
+        Number.isInteger(node.maxParallel) &&
+        node.maxParallel >= FLOW_MAX_PARALLEL_MIN &&
+        node.maxParallel <= FLOW_MAX_PARALLEL_MAX)
+    ) {
+      continue;
+    }
+    push(
+      'max-parallel-invalid',
+      `节点「${nodeLabel(node)}」的 maxParallel 不合法（收到 ${JSON.stringify(node.maxParallel)}；必须是 ${FLOW_MAX_PARALLEL_MIN}..${FLOW_MAX_PARALLEL_MAX} 的整数）`,
+      `maxParallel 控制同一节点同时派发的角色数，缺省 ${FLOW_MAX_PARALLEL_DEFAULT}；省略或传 ${FLOW_MAX_PARALLEL_MIN}..${FLOW_MAX_PARALLEL_MAX} 的整数。`,
+      { nodeId: node.id },
+    );
   }
   const reachable = new Set<string>();
   const forward: string[] = starts.map((node) => node.id);
@@ -1299,4 +1322,3 @@ export function invalidMarks(issues: readonly FlowIssue[]): FlowInvalidMarks {
  * 分支说明是否缺失（§8.11 / I10）：多出口节点的**非默认边**必填。
  * 返回 null = 合规；否则返回面板要展示的红字（界面直接内联判定，未导出为公共 API）。
  */
-

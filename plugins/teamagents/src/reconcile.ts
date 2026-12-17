@@ -14,9 +14,11 @@
 // - 行不是 `running` → 不动作（对账可重复调用、幂等）。
 //
 // v1.14（M28）：流水线已被删除，对账只剩成员行收口（不再有阶段的兜底暂停）。
-// M28-3（§6.6）：新增**流程结算兜底**——flow 房间 `flow_run.pending` 里已经 `ended` 的成员
-// 视为已结算（`onMemberSettled(ok=true)`），防成员被外部中断（漏 subagent/end 事件）后节点
-// 永久卡死。只在 reconcile 工具被调用时执行（无定时器/轮询）；派发/中断能力由调用方注入
+// M28-3（§6.6）起有流程结算兜底；v1.16（W1）改为**按失败结算**：`flow_run.pending` 里已经
+// `ended` / 失联（本次从 running 纠正为 idle）的成员不再当成成功推进节点，而是调用
+// `onMemberSettled(ok=false, reason='对账：成员失联/已结束', kind='lost')`——由引擎等其余在跑
+// 成员结算后把流程暂停（`pauseKind=member-failure|lost-members`），由 Lead `flow_run retry` 恢复。
+// 只在 reconcile 工具被调用时执行（无定时器/轮询）；派发/中断能力由调用方注入
 // （`ReconcileDeps.flow`），没注入就只做成员对账（绝不半残推进）。
 //
 // 成本纪律：每次触发 ≤1 次 `listDescendants`（读会话目录、不加载/不恢复 Agent），带 5s
@@ -87,22 +89,41 @@ export interface ReconcileResult {
   /** 被纠正的成员名（按名册顺序；播报已落库，这里供工具结果与诊断回显） */
   readonly correctedMemberNames: readonly string[];
   /**
-   * 流程房间里按流程结算掉的成员数（M28-3 / §6.6：`pending` 里已 `ended` 的成员）。
-   * 0 = 没有卡住的节点（或不是流程房间 / 调用方没注入流程推进能力）。
+   * 流程房间里按「成功/普通结算」处理的成员数（v1.16 起对账不再把 pending 成员当成功结算，
+   * 保留该字段与回执兼容；正常恒 0）。
    */
   readonly settledFlowMembers: number;
+  /**
+   * 流程房间里被对账按**失败**处理（`pending` 中已 `ended` / 失联；v1.16 / W1）的成员数。
+   * 0 = 没有卡住的节点（或不是流程房间 / 调用方没注入流程推进能力）。
+   */
+  readonly failedFlowMembers: number;
   /** unavailable 的原因（status='ok' 时为空串）；调用方据此如实回报「仍按旧状态」 */
   readonly reason: string;
 }
 
 /** 零写入的不可用结论 */
 function unavailable(reason: string): ReconcileResult {
-  return { status: 'unavailable', correctedMembers: 0, correctedMemberNames: [], settledFlowMembers: 0, reason };
+  return {
+    status: 'unavailable',
+    correctedMembers: 0,
+    correctedMemberNames: [],
+    settledFlowMembers: 0,
+    failedFlowMembers: 0,
+    reason,
+  };
 }
 
 /** 零改动的成功结论（对账跑通、没有需要纠正的行） */
 function nothingToDo(): ReconcileResult {
-  return { status: 'ok', correctedMembers: 0, correctedMemberNames: [], settledFlowMembers: 0, reason: '' };
+  return {
+    status: 'ok',
+    correctedMembers: 0,
+    correctedMemberNames: [],
+    settledFlowMembers: 0,
+    failedFlowMembers: 0,
+    reason: '',
+  };
 }
 
 /**
@@ -198,36 +219,52 @@ async function readActivities(
 }
 
 /**
- * 流程结算兜底（M28-3 / §6.6）：flow 房间 `flow_run.pending` 里**已经 `ended`** 的成员
- * 按已结算处理（`onMemberSettled(ok=true)`）——成员被外部中断 / 漏 `subagent/end` 事件时，
- * 节点会永远等一个不会再来事件的成员；对账是这类卡死的唯一人工出口。
- * - `pending` 里没有已 ended 的成员 → 0（幂等，可重复调用）；
+ * 流程失败兜底（M28-3 / §6.6 → v1.16 / W1）：flow 房间 `flow_run.pending` 里**已经不再运行**
+ * （`ended` / 本次失联纠正为 `idle` / 其它非 running、非 not_started 状态）的成员按失败结算
+ * （`onMemberSettled(ok=false, kind='lost')`）——成员被外部中断 / 漏 `subagent/end` 事件时，
+ * 节点会永远等一个不会再来事件的成员；对账是这类卡死的唯一人工出口，且绝不把失败当成功推进。
+ * - `pending` 里没有可结算的成员 → 0（幂等，可重复调用）；
  * - 调用方没注入推进能力（`ReconcileDeps.flow`）→ 0（不做半残推进，见该字段注释）；
- * - 单条结算抛错只影响该条（引擎事务回滚），不拖垮同一房间的其它对账工作。
- * @returns 实际结算掉的成员数（如实回报给工具的 settledFlowMembers）
+ * - 单条结算抛错只影响该条（引擎事务回滚），不拖垮同一房间的其它对账工作；
+ * - 还有其它 running 成员时，引擎只记录失败、不立即暂停；它们结算后按 W1 进入暂停。
+ * @returns `{ settled, failed }`（settled 保留为 0；failed 如实回报给工具的 failedFlowMembers）
  */
-function settleFlowPending(deps: ReconcileDeps, room: DispatchRoom): number {
+function settleFlowPending(
+  deps: ReconcileDeps,
+  room: DispatchRoom,
+  lostRoleIds: ReadonlySet<string>,
+): { settled: number; failed: number } {
   const capability = deps.flow;
-  if (capability === undefined) return 0;
+  if (capability === undefined) return { settled: 0, failed: 0 };
   const db = deps.openDb();
   const run = readFlowState(db, room.sessionId);
-  if (run === null || run.pending.length === 0) return 0;
-  const endedRoleIds = new Set(
-    room.members.filter((member) => member.memberStatus === 'ended').map((member) => member.roleId),
+  if (run === null || run.pending.length === 0) return { settled: 0, failed: 0 };
+  // 证据口径：pending 说明流程在等这个角色结算；成员行不再是 running / not_started 说明它
+  // 不会再有事件（not_started 可能是派发链还在 await startActivation，保守跳过，避免误杀）。
+  const settleable = new Set(
+    room.members
+      .filter((member) => member.memberStatus !== 'running' && member.memberStatus !== 'not_started')
+      .map((member) => member.roleId),
   );
-  const targets = run.pending.filter((roleId) => endedRoleIds.has(roleId));
-  if (targets.length === 0) return 0;
+  const targets = run.pending.filter((roleId) => lostRoleIds.has(roleId) || settleable.has(roleId));
+  if (targets.length === 0) return { settled: 0, failed: 0 };
   const flowDeps: FlowDeps = { db, now: () => deps.gen.now(), ...capability };
-  let settled = 0;
+  let failed = 0;
   for (const roleId of targets) {
     try {
-      onMemberSettled(flowDeps, { roomId: room.sessionId, roleId, ok: true });
-      settled += 1;
+      onMemberSettled(flowDeps, {
+        roomId: room.sessionId,
+        roleId,
+        ok: false,
+        reason: '对账：成员失联/已结束',
+        kind: 'lost',
+      });
+      failed += 1;
     } catch {
       // 单条结算失败（库异常等）：这一条留给下一次对账，其余成员照常
     }
   }
-  return settled;
+  return { settled: 0, failed };
 }
 
 /**
@@ -278,7 +315,8 @@ export async function reconcileRoom(
 
   if (lostMembers.length === 0) {
     // 成员行没有可纠正的，但流程节点可能还等在已结束的成员上（M28-3 / §6.6）
-    return { ...nothingToDo(), settledFlowMembers: settleFlowPending(deps, room) };
+    const flow = settleFlowPending(deps, room, new Set());
+    return { ...nothingToDo(), settledFlowMembers: flow.settled, failedFlowMembers: flow.failed };
   }
 
   // 单事务：成员行收口 + 系统播报。写入前已确认证据；`markMemberInactive`
@@ -286,6 +324,7 @@ export async function reconcileRoom(
   const outcome = db.transaction(() => {
     let correctedMembers = 0;
     const correctedMemberNames: string[] = [];
+    const correctedRoleIds: string[] = [];
     for (const member of lostMembers) {
       const changed = markMemberInactive(db, {
         roomId,
@@ -295,12 +334,21 @@ export async function reconcileRoom(
       if (!changed) continue;
       correctedMembers += 1;
       correctedMemberNames.push(member.name);
+      correctedRoleIds.push(member.roleId);
       postSystemMessage(db, roomId, `${member.name} 已失联（对账纠正）：按结束处理`, deps.gen);
     }
-    return { correctedMembers, correctedMemberNames };
+    return { correctedMembers, correctedMemberNames, correctedRoleIds };
   })();
 
   // 成员行已收口：再按流程结算已结束的 pending 成员（读最新名册，不用纠正前的快照）
   const fresh = loadDispatchRoom(db, roomId) ?? room;
-  return { status: 'ok', ...outcome, settledFlowMembers: settleFlowPending(deps, fresh), reason: '' };
+  const flow = settleFlowPending(deps, fresh, new Set(outcome.correctedRoleIds));
+  return {
+    status: 'ok',
+    correctedMembers: outcome.correctedMembers,
+    correctedMemberNames: outcome.correctedMemberNames,
+    settledFlowMembers: flow.settled,
+    failedFlowMembers: flow.failed,
+    reason: '',
+  };
 }

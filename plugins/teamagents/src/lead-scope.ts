@@ -15,7 +15,7 @@
 //   段（systemPrompt.section 的 text provider，每次装配重读 flowSnapshot）——流程未开始时
 //   明确要求先 teamagents_flow_run start，运行中提示当前节点/下一步；普通组不挂该段。
 import { renderLeadCharter, renderLeadFlowSection, type LeadFlowView } from './charter.js';
-import { flowPosition, flowSnapshot } from './flow.js';
+import { flowPosition, flowSnapshot, readFlowState } from './flow.js';
 import type { LeadRoom } from './rooms.js';
 import { createPreStepRouter, type PreStepHandler, type PreStepRouteDeps } from './route.js';
 
@@ -63,7 +63,12 @@ function readLeadFlow(sessionId: string, deps: LeadScopeDeps): LeadFlowView | un
     const view = flowSnapshot(db, sessionId);
     if (view.kind !== 'flow') return undefined;
     const position = flowPosition(db, sessionId);
-    return { view, exits: position?.exits ?? [] };
+    const run = readFlowState(db, sessionId);
+    return {
+      view,
+      exits: position?.exits ?? [],
+      retryable: run?.pauseKind === 'member-failure' || run?.pauseKind === 'lost-members',
+    };
   } catch {
     return undefined;
   }

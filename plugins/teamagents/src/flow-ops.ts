@@ -5,6 +5,12 @@
 // - 不读库、不写库、不碰时间与随机（id 由注入的 FlowIdGen 产生），可在单测里逐字节断言；
 // - 拒绝一律抛 FlowOpReject（summary + hint），由工具层补第三段（图状态）成三段式。
 import type { FlowEdge, FlowGraph, FlowNode, FlowNodeRole, FlowNodeType } from './db.js';
+import {
+  FLOW_MAX_PARALLEL_DEFAULT,
+  FLOW_MAX_PARALLEL_MAX,
+  FLOW_MAX_PARALLEL_MIN,
+  isValidFlowMaxParallel,
+} from './validation.js';
 
 /** 节点/边 id 生成器（Host 注入 `n_<8hex>` / `e_<8hex>`；测试注入计数器） */
 export interface FlowIdGen {
@@ -143,6 +149,18 @@ function promptOf(node: FlowNode, prompt: string | undefined): string {
   return prompt;
 }
 
+/** 节点并发上限（v1.16 / W3）：只接受 1..20 的整数；未提供时返回 undefined（引擎按缺省 2） */
+function maxParallelOf(value: number | undefined): number | undefined {
+  if (value === undefined) return undefined;
+  if (!isValidFlowMaxParallel(value)) {
+    throw new FlowOpReject(
+      `maxParallel 不合法（收到 ${JSON.stringify(value)}；必须是 ${FLOW_MAX_PARALLEL_MIN}..${FLOW_MAX_PARALLEL_MAX} 的整数）`,
+      `maxParallel 控制同一节点同时派发的角色数，缺省 ${FLOW_MAX_PARALLEL_DEFAULT}；省略该字段或传 ${FLOW_MAX_PARALLEL_MIN}..${FLOW_MAX_PARALLEL_MAX} 的整数。`,
+    );
+  }
+  return value;
+}
+
 // ---- add-node ------------------------------------------------------------------
 
 export interface AddNodeInput {
@@ -151,6 +169,7 @@ export interface AddNodeInput {
   prompt?: string;
   roleIds?: readonly string[];
   keepSession?: boolean;
+  maxParallel?: number;
   /** 插到哪个节点之后（缺省 = 默认链末端，即当前指向 end 的那一步） */
   after?: string;
 }
@@ -197,6 +216,7 @@ export function addNode(
     );
   }
   const id = freshId(nodeIdSet(graph), gen.nodeId, '节点');
+  const maxParallel = maxParallelOf(input.maxParallel);
   const node: FlowNode = {
     id,
     type: input.type,
@@ -204,6 +224,7 @@ export function addNode(
     prompt: input.prompt ?? '',
     roles: input.type === 'agent' ? rolesOf(input) : [],
     position: { x: 0, y: 0 },
+    ...(maxParallel === undefined ? {} : { maxParallel }),
   };
   const edge: FlowEdge = {
     id: freshId(edgeIdSet(graph), gen.edgeId, '边'),
@@ -226,6 +247,7 @@ export interface UpdateNodeInput {
   prompt?: string;
   roleIds?: readonly string[];
   keepSession?: boolean;
+  maxParallel?: number;
 }
 
 /** 改节点：`type` 不可变（换类型 = remove-node + add-node，避免角色与边半改） */
@@ -252,6 +274,10 @@ export function updateNode(source: FlowGraph, input: UpdateNodeInput): { graph: 
     node.roles = rolesOf({ roleIds: input.roleIds, keepSession: input.keepSession });
   } else if (input.keepSession !== undefined) {
     node.roles = node.roles.map((role) => ({ roleId: role.roleId, keepSession: input.keepSession === true }));
+  }
+  if (input.maxParallel !== undefined) {
+    const maxParallel = maxParallelOf(input.maxParallel);
+    if (maxParallel !== undefined) node.maxParallel = maxParallel;
   }
   return { graph, node };
 }

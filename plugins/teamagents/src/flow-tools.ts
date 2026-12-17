@@ -125,6 +125,12 @@ function flowTool(deps: FlowToolsDeps): FlowToolDefinition {
         nodePrompt: { type: 'string', description: 'add-node / update-node：节点提示词（agent/decision 必填；进入节点时注入角色）' },
         roleIds: { type: 'array', items: { type: 'string' }, description: 'add-node / update-node：agent 节点绑定的角色 id（≥1，先 teamagents_role {action:"list"}）' },
         keepSession: { type: 'boolean', description: 'add-node / update-node：这些角色离开本节点后是否保留会话（缺省 false）' },
+        maxParallel: {
+          type: 'integer',
+          minimum: 1,
+          maximum: 20,
+          description: 'add-node / update-node：同一节点最多同时派发的角色数（1..20，缺省 2）；超出的角色排队，前面的角色成功结算后按顺序补位',
+        },
         after: { type: 'string', description: 'add-node：插到哪个节点之后（缺省 = 默认链末端）；Host 把 after→原目标 拆成 after→新节点→原目标' },
         edgeId: { type: 'string', description: 'update-edge / remove-edge：边 id（e_<8hex>，从 get 取）' },
         from: { type: 'string', description: 'add-edge：源节点 id（不能是 end）' },
@@ -324,7 +330,14 @@ function issuesOf(db: SqlDatabase, graph: FlowGraph): FlowIssue[] {
 function nodeView(graph: FlowGraph, nodeId: string): unknown {
   const node = graph.nodes.find((entry) => entry.id === nodeId);
   if (node === undefined) return { id: nodeId };
-  return { id: node.id, type: node.type, title: node.title, promptLength: node.prompt.length, roleIds: node.roles.map((role) => role.roleId) };
+  return {
+    id: node.id,
+    type: node.type,
+    title: node.title,
+    promptLength: node.prompt.length,
+    roleIds: node.roles.map((role) => role.roleId),
+    ...(node.maxParallel === undefined ? {} : { maxParallel: node.maxParallel }),
+  };
 }
 
 /** 图摘要（§37.3：每次返回都带，AI 不用再 get；默认不带提示词全文） */
@@ -340,6 +353,7 @@ function digest(db: SqlDatabase, team: Team | undefined, graph: FlowGraph, inclu
       title: node.title,
       roles: node.roles.map((role) => names.get(role.roleId) ?? role.roleId),
       keepSession: node.roles.map((role) => role.keepSession),
+      ...(node.maxParallel === undefined ? {} : { maxParallel: node.maxParallel }),
       ...(includePrompt ? { prompt: node.prompt } : { promptLength: node.prompt.length }),
       position: node.position,
     })),
@@ -404,24 +418,38 @@ function stringArrayOf(value: unknown): string[] | undefined {
   return value.filter((entry): entry is string => typeof entry === 'string');
 }
 
+/** maxParallel 入参归一：非数字交给调用方拒绝（范围由 flow-ops 统一校验） */
+function maxParallelInputOf(input: Record<string, unknown>): number | undefined {
+  const value = input.maxParallel;
+  if (value === undefined) return undefined;
+  if (typeof value !== 'number') {
+    throw new FlowOpReject('maxParallel 必须是 1..20 的整数。', 'maxParallel 传 1..20 的整数（缺省 2）；不要传字符串或布尔值。');
+  }
+  return value;
+}
+
 function nodeInputOf(input: Record<string, unknown>): Parameters<typeof addNode>[1] {
+  const maxParallel = maxParallelInputOf(input);
   return {
     type: input.type === 'decision' ? 'decision' : 'agent',
     ...(typeof input.nodeTitle === 'string' ? { title: input.nodeTitle } : {}),
     ...(typeof input.nodePrompt === 'string' ? { prompt: input.nodePrompt } : {}),
     ...(stringArrayOf(input.roleIds) !== undefined ? { roleIds: stringArrayOf(input.roleIds)! } : {}),
     ...(typeof input.keepSession === 'boolean' ? { keepSession: input.keepSession } : {}),
+    ...(maxParallel === undefined ? {} : { maxParallel }),
     ...(typeof input.after === 'string' ? { after: input.after } : {}),
   };
 }
 
 function nodeInputOfUpdate(input: Record<string, unknown>): Parameters<typeof updateNode>[1] {
+  const maxParallel = maxParallelInputOf(input);
   return {
     nodeId: requiredNodeId(input),
     ...(typeof input.nodeTitle === 'string' ? { title: input.nodeTitle } : {}),
     ...(typeof input.nodePrompt === 'string' ? { prompt: input.nodePrompt } : {}),
     ...(stringArrayOf(input.roleIds) !== undefined ? { roleIds: stringArrayOf(input.roleIds)! } : {}),
     ...(typeof input.keepSession === 'boolean' ? { keepSession: input.keepSession } : {}),
+    ...(maxParallel === undefined ? {} : { maxParallel }),
   };
 }
 
